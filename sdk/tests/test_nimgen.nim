@@ -35,6 +35,14 @@ suite "ifc.nim-types: generated modules (D29)":
     for f in exportFixtures:
       checkpoint f.fixturePath
       check f.generated.get == readFile(f.fixturePath)
+
+  test "the meter fixture exports the contract it was generated from (DECISIONS G459) [IMPL]":
+    # Readers outside the SDK take the meter contract from the installed fixture,
+    # not from the mirror by path: it is the mirror's text, whole.
+    let (primary, interfaces, supporting) = meterDocuments()
+    check primary == mirror("IFC/3.9.1.module.cddl")
+    check interfaces.len == 0
+    check supporting.len == 0
     check generatedStorageFetchRoot().get == readFile(storageFetchRootPath)
 
   test "every generated module carries the provisional stamp of the pinned spec":
