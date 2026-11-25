@@ -388,6 +388,18 @@ its exact pins hold every SDK requirement, and `tools/lint/packaging.py` (the `l
 keeps the SDK's ranges, install lists and versions in step with them (G434, G435). A module repository
 requires the SDK by name ([sdk/docs/MODULE-KIT.md](sdk/docs/MODULE-KIT.md) §9).
 
+The SDK, core and the daemon go to their own repositories (G458). `tools/restructure/liftmap.toml`
+says which file goes where, and `tools/lint/xpkg.py` (the `lint-xpkg` check; stepW2-X-plan §4.4) finds each read
+that leaves its file's package by it: an import, a path, a mirror read by its path, a C include, a
+`staticRead`, installed code reading the working directory or climbing out of its source root, and
+a `config.nims` another package's files read. Each finding is allowed with its reason, or pending
+the step that removes it, in `tools/lint/xpkg.toml`; its blind spots are in its doc comment. To run
+it by hand, from the repository root:
+
+```bash
+python3 -I tools/lint/xpkg.py --self-test && python3 -I tools/lint/xpkg.py
+```
+
 | Path | What |
 |---|---|
 | `src/logos_core/` | The library, on `logos_sdk`. The slhdsa-c (FIPS 205) C sources are vendored under `crypto/slhdsa/` (`tools/update-slhdsa.sh`), and the BLAKE3 ones under `sdk/src/logos_sdk/crypto/blake3/` (`tools/update-blake3.sh`). |

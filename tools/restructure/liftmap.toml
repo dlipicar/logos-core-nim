@@ -1,0 +1,201 @@
+# The package each file of the monorepo goes to at the lift (stepW2-X-plan §3, §4.4; DECISIONS
+# G458). tools/lint/xpkg.py reads it: every file is given its package, `sdk`, `core`, `daemon` or
+# `shared`, by X0.5's planned moves first (a move into `daemon/` makes a daemon file), then each
+# package's `take` and `drop` on the moved path. A `take` or `drop` entry ending in `/` (or "")
+# covers a directory; `drop` wins over `take`. A file two packages take is `shared`, as are the
+# `[shared]` files: the root files each repository gets a copy of. A mirror under `spec/mirrors/`
+# is the package its `spec/mirrors.toml` entry names.
+#
+# A draft from the spike's map (w2x scratch, at c6f9ed4), derived again for what merged since
+# (5-6a, 5-6b, 5-7a-1, 5-7a-2): the remote programs by the owner's split (§3.5), and the support
+# files and suites placed by their readers. X0.5 derives it again when it moves the daemon, and
+# X0.9's lift reads it.
+
+[shared]
+files = [
+  "LICENSE-APACHE-v2", "LICENSE-MIT", ".gitignore", ".gitattributes", ".nph.toml", "config.nims",
+  "tools/check_installs.nim", "tools/ci/windows.ps1", "tests/support/sanitizers.c",
+]
+
+[sdk]
+take = [
+  "sdk/",
+  "tools/spectrace/",
+  "tools/lint/ctortry.py", "tools/lint/firstwrite.py", "tools/lint/layers.py",
+  "tools/lint/packaging.py", "tools/lint/xpkg.py",
+  "tools/affected_suites.py", "tools/ci_weights.py", "tools/update-blake3.sh", "tools/cites/",
+  "oracle/",
+  "nix/nim-overlay.nix", "nix/nimble.nix", "nix/nim-derivation.nix", "nix/nimble-deps.nix",
+  "nix/update-nimble-deps.sh", "nix/android.nix", "nix/ios.nix", "nix/test-android.sh",
+  "nix/test-ios.sh",
+  "spec/mirrors.toml", "spec/pins.toml",
+]
+drop = ["oracle/slhdsa.py"]
+
+[core]
+take = [""]
+drop = [
+  "sdk/", "daemon/",
+  "tools/spectrace/",
+  "tools/lint/ctortry.py", "tools/lint/firstwrite.py", "tools/lint/layers.py",
+  "tools/lint/packaging.py", "tools/lint/xpkg.py",
+  "tools/affected_suites.py", "tools/ci_weights.py", "tools/update-blake3.sh", "tools/cites/",
+  "oracle/cdcddle.py", "oracle/dcbor.py", "oracle/gen_cbor_vectors.py", "oracle/gen_cddl_vectors.py",
+  "oracle/gen_cose_vectors.py", "oracle/gen_hash_vectors.py", "oracle/gen_nfc_tables.py",
+  "oracle/hashlayout.py", "oracle/selftest.py",
+  "nix/nim-overlay.nix", "nix/nimble.nix", "nix/nim-derivation.nix", "nix/nimble-deps.nix",
+  "nix/update-nimble-deps.sh", "nix/android.nix", "nix/ios.nix", "nix/test-android.sh",
+  "nix/test-ios.sh",
+]
+
+[daemon]
+take = ["daemon/"]
+drop = []
+
+# X0.5: the daemon under its own directory. -----------------------------------------------------
+
+[[move]]
+from = "src/logos_core/daemon/"
+to = "daemon/src/logos_daemon/"
+
+[[move]]
+from = "src/logos_core/cli/"
+to = "daemon/src/logos_daemon/cli/"
+
+[[move]]
+from = "src/logosd.nim"
+to = "daemon/src/logosd.nim"
+
+[[move]]
+from = "src/logosctl.nim"
+to = "daemon/src/logosctl.nim"
+
+[[move]]
+from = "src/lcn_call.nim"
+to = "daemon/src/lcn_call.nim"
+
+# The key holder: the daemon's side of the remote programs (owner, 2026-11-18; plan §3.5).
+[[move]]
+from = "src/logos_keyholder.nim"
+to = "daemon/src/logos_keyholder.nim"
+
+[[move]]
+from = "tests/test_cli.nim"
+to = "daemon/tests/test_cli.nim"
+
+[[move]]
+from = "tests/test_ctl_module.nim"
+to = "daemon/tests/test_ctl_module.nim"
+
+[[move]]
+from = "tests/test_daemon_config.nim"
+to = "daemon/tests/test_daemon_config.nim"
+
+[[move]]
+from = "tests/test_deployment.nim"
+to = "daemon/tests/test_deployment.nim"
+
+[[move]]
+from = "tests/test_evidence_store.nim"
+to = "daemon/tests/test_evidence_store.nim"
+
+[[move]]
+from = "tests/test_lcn_call.nim"
+to = "daemon/tests/test_lcn_call.nim"
+
+[[move]]
+from = "tests/test_logosd.nim"
+to = "daemon/tests/test_logosd.nim"
+
+[[move]]
+from = "tests/test_logosd_pm.nim"
+to = "daemon/tests/test_logosd_pm.nim"
+
+[[move]]
+from = "tests/test_wipe_cli.nim"
+to = "daemon/tests/test_wipe_cli.nim"
+
+[[move]]
+from = "tests/test_wipe_cli.nims"
+to = "daemon/tests/test_wipe_cli.nims"
+
+# 5-7a's suites of logosd's remote side: its listener record, its signing service and key holder,
+# its trust input. test_remote_tls stays core's (core's TLS end); its one suite of logosd's
+# signing channel is a case of X0.3's.
+[[move]]
+from = "tests/test_remote_lifecycle.nim"
+to = "daemon/tests/test_remote_lifecycle.nim"
+
+[[move]]
+from = "tests/test_remote_rc.nim"
+to = "daemon/tests/test_remote_rc.nim"
+
+[[move]]
+from = "tests/test_remote_signing.nim"
+to = "daemon/tests/test_remote_signing.nim"
+
+[[move]]
+from = "tests/test_remote_signing.nims"
+to = "daemon/tests/test_remote_signing.nims"
+
+[[move]]
+from = "tests/test_remote_trust.nim"
+to = "daemon/tests/test_remote_trust.nim"
+
+[[move]]
+from = "tests/support/clibuild.nim"
+to = "daemon/tests/support/clibuild.nim"
+
+[[move]]
+from = "tests/support/evfixture.nim"
+to = "daemon/tests/support/evfixture.nim"
+
+[[move]]
+from = "tests/support/lcncall_live.nim"
+to = "daemon/tests/support/lcncall_live.nim"
+
+[[move]]
+from = "tests/support/daemonbuild.nim"
+to = "daemon/tests/support/daemonbuild.nim"
+
+[[move]]
+from = "tests/support/daemonproc.nim"
+to = "daemon/tests/support/daemonproc.nim"
+
+# logosd's signing channel, for its remote suites.
+[[move]]
+from = "tests/support/rchannel.nim"
+to = "daemon/tests/support/rchannel.nim"
+
+# The flake check `logosd-no-ssl` (G409), and test_logosd's use of it.
+[[move]]
+from = "tests/support/nossl.nim"
+to = "daemon/tests/support/nossl.nim"
+
+[[move]]
+from = "tests/support/nosslcheck.nim"
+to = "daemon/tests/support/nosslcheck.nim"
+
+[[move]]
+from = "tests/support/sslprobe.nim"
+to = "daemon/tests/support/sslprobe.nim"
+
+[[move]]
+from = "tests/kit/chatter_impl.nim"
+to = "daemon/tests/kit/chatter_impl.nim"
+
+[[move]]
+from = "docs/DAEMON.md"
+to = "daemon/docs/DAEMON.md"
+
+[[move]]
+from = "docs/DEPLOYMENT.md"
+to = "daemon/docs/DEPLOYMENT.md"
+
+[[move]]
+from = "contrib/"
+to = "daemon/contrib/"
+
+[[move]]
+from = "tools/artifact_hash.nim"
+to = "daemon/tools/artifact_hash.nim"

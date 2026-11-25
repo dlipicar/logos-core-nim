@@ -831,6 +831,28 @@
               python3 ${./tools/lint/packaging.py}
               touch $out
             '';
+          # [stepW2-X-plan §4.4] No read leaves its file's package, by the lift's path map
+          # (tools/restructure/liftmap.toml): every finding is allowed, or pending a named step
+          # (tools/lint/xpkg.toml). The whole tree but build outputs, as every file is a target;
+          # xpkg.py reads layers.py beside it, so it runs from the copied tree.
+          lint-xpkg =
+            let
+              tree = lib.cleanSourceWith {
+                src = ./.;
+                filter =
+                  path: _:
+                  let
+                    name = baseNameOf path;
+                  in
+                  !(lib.elem name [ ".git" "build" "nimbledeps" "nimcache" ] || lib.hasPrefix "result" name);
+              };
+            in
+            s.pkgs.runCommand "lint-xpkg" { nativeBuildInputs = [ s.pkgs.python3 ]; } ''
+              cd ${tree}
+              python3 -I tools/lint/xpkg.py --self-test
+              python3 -I tools/lint/xpkg.py
+              touch $out
+            '';
           # [DECISIONS G464-G467] Every C-callable procedure of the SDK, core and the test kit
           # modules registers its thread first, or carries its exemption and reason; no
           # `Entered` value is made without `entered`. The command module repositories run.
