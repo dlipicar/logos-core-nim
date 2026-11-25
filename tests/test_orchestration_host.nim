@@ -23,7 +23,7 @@ import logos_sdk/cbor
 import logos_sdk/iface/outcome
 import ../src/logos_core/orchestration
 import ../src/logos_core/orchestration/[accounting, testhooks]
-import ./support/authfixture except
+import ../src/logos_core/testing/authfixture except
   LogosNSRuntimeModuleInstanceAddress, LogosNSRuntimeModuleInstanceId,
   LogosNSRuntimeModuleName, LogosNSRuntimeModuleProviderAddress,
   LogosNSRuntimeModuleProviderId, LogosNSRuntimeModuleStateAssignmentId,

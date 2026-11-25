@@ -25,7 +25,8 @@ from ../src/logos_core/transport/io/sock import unixStream
 from ../src/logos_core/transport/framing import MinFrameLimit
 import
   logos_sdk/testing/[kitbuild, tunerconfig],
-  ./support/[permfixture, shortdir, slowdown, withoutloader]
+  ./support/[permfixture, withoutloader],
+  ../src/logos_core/testing/[shortdir, slowdown]
 import logos_sdk/testing/fixtures/meter_impl
 
 let work = currentSourcePath().parentDir.parentDir / "build" / "host" / kitVariant

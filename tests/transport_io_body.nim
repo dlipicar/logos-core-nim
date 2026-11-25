@@ -16,9 +16,11 @@ import logos_sdk/iface/[accept, surface]
 import ../src/logos_core/transport/[access, boundary, envelope, framing, session]
 import ../src/logos_core/transport/io/sock
 import
-  ./support/[ctl, peerbuild, peerproc, shortdir, trnowner], logos_sdk/testing/specdata
+  ./support/[ctl, peerbuild, peerproc, trnowner],
+  ../src/logos_core/testing/shortdir,
+  logos_sdk/testing/specdata
 
-# Sockets go under a short private base (plan §5.1; `support/shortdir.nim`).
+# Sockets go under a short private base (plan §5.1; `logos_core/testing/shortdir.nim`).
 let base = makeShortBase("lcnio")
 
 const deviceTarget = defined(android) or defined(ios)

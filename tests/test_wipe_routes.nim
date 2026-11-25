@@ -40,9 +40,17 @@ import ../src/logos_core/authority/scopes except
   LogosNSRuntimeModuleProviderId, LogosNSRuntimeModuleStateAssignmentId,
   LogosNSRuntimeRouteId, LogosNSRuntimeRuntimeInstanceId
 import ../src/logos_core/transport/io/sock
-import ./support/[fakeca, shortdir], logos_sdk/testing/[kitbuild, kitruntime]
-import logos_sdk/testing/fixtures/meter_impl, ./kit/[vault_impl, vault_deferred]
-import logos_sdk/testing/generated/meter_module_calls, ./generated/vault_module_calls
+import
+  ./support/fakeca,
+  ../src/logos_core/testing/[kittree, shortdir],
+  logos_sdk/testing/[kitbuild, kitruntime]
+import
+  logos_sdk/testing/fixtures/meter_impl,
+  ../src/logos_core/testing/kit/vault_impl,
+  ./kit/vault_deferred
+import
+  logos_sdk/testing/generated/meter_module_calls,
+  ../src/logos_core/testing/generated/vault_module_calls
 
 let
   repo = currentSourcePath().parentDir.parentDir
@@ -55,7 +63,7 @@ include ./support/routefixture
 # The vault ------------------------------------------------------------------------
 
 let
-  vaultSet = acceptContractSet(readFile(repo / "tests/kit/vault_module.cddl")).tryGet
+  vaultSet = acceptContractSet(readFile(coreKitDir / "vault_module.cddl")).tryGet
   vaultRoot = vaultSet.primary.root
   vaultSchema = encodeCbor(schemaResponse(vaultSet, vaultRoot).tryGet)
   vaultStatic = checkStaticRegistration("vault", vaultModuleStaticSymbols()).tryGet
@@ -1137,7 +1145,7 @@ when defined(posix):
   from logos_sdk/pins import HashSuiteId
   import logos_sdk/crypto/blake3
   import ../src/logos_core/runtime/hostsup
-  import ./support/[childbuild, modulehostbuild]
+  import ../src/logos_core/testing/[childbuild, modulehostbuild]
   from ./support/trnowner import fastConfig, Ms
   from ../src/logos_core/host/state import ExitWipeAudit
 
@@ -1155,7 +1163,7 @@ when defined(posix):
 
   let
     hostProgram = moduleHostProgram()
-    vaultLib = buildKitLibrary("vault_impl.nim", "wvault")
+    vaultLib = buildKitLibraryIn(coreKitTree(), "vault_impl.nim", "wvault")
     probeLib = buildKitLibrary("probe_impl.nim", "wprobe")
     vaultDigest = digestOf(vaultLib)
     probeDigest = digestOf(probeLib)

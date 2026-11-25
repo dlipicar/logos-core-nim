@@ -1,5 +1,5 @@
 ## A native module written with the lcn-gen kit for `vault_module`
-## (`tests/kit/vault_module.cddl`; Tier 4b step 4b-3b, DECISIONS I92): a
+## (`logos_core/testing/kit/vault_module.cddl`; Tier 4b step 4b-3b, DECISIONS I92): a
 ## contract that marks payloads (INTERFACE §1.2.1). `peek` marks nothing,
 ## `store` its request, `fetch` its response, `exchange` both.
 ##

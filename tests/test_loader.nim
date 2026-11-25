@@ -1,7 +1,7 @@
 ## The Module Loader as a module, through its contract (LOADER §4-§11; Tier 4b
 ## step 4b-1, DECISIONS I89): `loader/provider.nim` over `loader/core.nim`,
 ## called as the Runtime calls it, with a SYSTEM_SERVICE invocation context
-## and the private handoffs in the side table (`support/loaderharness`).
+## and the private handoffs in the side table (`logos_core/testing/loaderharness`).
 ##
 ## Target modules are the kit modules of `tests/kit/` linked into this suite
 ## and small hand-written modules that break one rule each or hold their
@@ -16,7 +16,8 @@ from ../src/logos_core/runtime/callside import nil
 from ../src/logos_core/runtime/config import liveConfigBlobs
 from ../src/logos_core/runtime/plumbing import CallTicket
 import logos_sdk/iface/names
-import ./support/[loaderharness, slowdown], logos_sdk/testing/tunerconfig
+import
+  ../src/logos_core/testing/[loaderharness, slowdown], logos_sdk/testing/tunerconfig
 from logos_sdk/testing/kitbuild import kitVariant
 from logos_sdk/testing/kitruntime import rcBinding, publishOp, publishState
 import logos_sdk/testing/fixtures/[meter_impl, sensor_impl]

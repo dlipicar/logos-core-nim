@@ -18,7 +18,9 @@ sit above it. Nine rules keep that shape:
                       `TLS_...`, `DTLS1_...`, `TLSEXT_...`): logosd may sign with libcrypto, never
                       speak TLS (Q2 (a) of Tier 5 step 5-7a)
   daemon-allowlist    the daemon and the CLI import only the reviewed core modules
-  testing-test-only   only test code imports `logos_sdk/testing`
+  testing-test-only   only test code imports `logos_sdk/testing` or core's `logos_core/testing`
+                      (DECISIONS G459): the test trees, the testing directories themselves and the
+                      recorded `testing_importers`
 
   python3 tools/lint/layers.py [--config tools/lint/layers.toml]
   python3 tools/lint/layers.py --self-test
@@ -372,7 +374,7 @@ def check(root, config):
                 findings.append((path, line, "sdk-closed", f"the SDK imports {target}"))
             if here == "sdk_base" and there in ("sdk_binding", "sdk_testing"):
                 findings.append((path, line, "base-below-binding", f"the base imports {target}"))
-            if (here == "core" or here in sdk) and there == "daemon_cli":
+            if (here in ("core", "core_testing") or here in sdk) and there == "daemon_cli":
                 findings.append((path, line, "core-below-daemon", f"imports {target}"))
             if here == "daemon_cli" and there == "core":
                 if target in allowed:
@@ -382,8 +384,8 @@ def check(root, config):
                         (path, line, "daemon-allowlist", f"{target} is not on the allowlist")
                     )
             if (
-                there == "sdk_testing"
-                and here not in ("tests", "sdk_tests", "sdk_testing")
+                there in ("sdk_testing", "core_testing")
+                and here not in ("tests", "sdk_tests", "sdk_testing", "core_testing")
                 and path not in testing_importers
             ):
                 findings.append((path, line, "testing-test-only", f"imports {target}"))
@@ -464,7 +466,7 @@ def check(root, config):
                 )
 
     if strict:
-        for layer in sorted(sdk):
+        for layer in sorted(sdk | {"core_testing"}):
             if not any(place[p] == layer for p in files):
                 findings.append(("tools/lint/layers.toml", 0, "layers", f"layer {layer} is empty"))
 
@@ -528,6 +530,7 @@ SELF_CONFIG = {
         ],
         "sdk_testing": ["sdk/src/logos_sdk/testing/"],
         "sdk_tests": ["sdk/tests/"],
+        "core_testing": ["src/logos_core/testing/"],
         "daemon_cli": ["src/logos_core/daemon/", "src/logos_core/cli/", "src/logosd.nim"],
     },
 }
@@ -555,7 +558,11 @@ CLEAN_TREE = {
     "src/logos_core/daemon/main.nim": "import ../runtime/host\nimport ../transport/tls/p256\n",
     "src/logos_core/cli/main.nim": "import ../daemon/main\n",
     "src/logosd.nim": "import ./logos_core/daemon/main\n",
-    "tests/test_engine.nim": "import ../src/logos_core/daemon/main\nimport logos_sdk/testing/helper\n",
+    "src/logos_core/testing/childbuild.nim": "import ../runtime/host\nimport logos_sdk/testing/helper\n",
+    "tests/test_engine.nim": (
+        "import ../src/logos_core/daemon/main\nimport logos_sdk/testing/helper\n"
+        "import ../src/logos_core/testing/childbuild\n"
+    ),
     "src/logos_core/pm/engine.nim": "import std/tables\nimport results\nimport ../package/lgx\n",
     "src/logos_core/package/lgx.nim": "import logos_sdk/base/hex\n",
 }
@@ -589,6 +596,10 @@ PLANTS = [
     ("daemon-allowlist", "src/logos_core/cli/bad.nim", "import ../runtime/engine\n"),
     ("testing-test-only", "src/logos_core/runtime/bad.nim", "import logos_sdk/testing/helper\n"),
     ("testing-test-only", "sdk/src/logos_sdk/kit/bad.nim", "import ../testing/helper\n"),
+    ("testing-test-only", "src/logos_core/runtime/bad.nim", "import ../testing/childbuild\n"),
+    ("testing-test-only", "src/logos_core/daemon/main.nim", "import ../testing/childbuild\n"),
+    ("sdk-closed", "sdk/tests/test_bad.nim", "import ../../src/logos_core/testing/childbuild\n"),
+    ("core-below-daemon", "src/logos_core/testing/childbuild.nim", "import ../daemon/main\n"),
     ("unresolved", "src/logos_core/runtime/bad.nim", "import ../no/such/module\n"),
     ("pm-external", "src/logos_core/pm/engine.nim", "import results\nimport libstorage\n"),
     ("pm-external", "src/logos_core/package/lgx.nim", "import pkg/codex/node\n"),

@@ -35,7 +35,9 @@ when defined(posix):
   import ../src/logos_core/transport/session as tsession
   import ../src/logos_core/runtime/host
   from ../src/logos_core/runtime/hostsup import nil # compiles hostspawn.c
-  import ./support/[daemonbuild, daemonproc, shortdir, slowdown, tls_fixtures]
+  import
+    ./support/[daemonbuild, daemonproc, tls_fixtures],
+    ../src/logos_core/testing/[shortdir, slowdown]
 
   type RcOutcome = outcome.Outcome ## (not `choice.Outcome`)
 

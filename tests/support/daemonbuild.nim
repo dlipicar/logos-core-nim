@@ -6,7 +6,7 @@
 ## binaries (`logosd-smoke` only).
 
 import std/os
-import ./childbuild
+import ../../src/logos_core/testing/childbuild
 
 var builtD, builtCtl, builtHolder, builtRemote: string
 
@@ -46,6 +46,6 @@ proc remoteProgram*(): string =
   ## its test hooks (the wedged-loop test's).
   if builtRemote.len == 0:
     builtRemote = buildChild(
-      "src/logos_remote.nim", "logos_remote", "logos_remote", @["lcnTestHooks"]
+      coreSrcDir / "logos_remote.nim", "logos_remote", "logos_remote", @["lcnTestHooks"]
     )
   builtRemote

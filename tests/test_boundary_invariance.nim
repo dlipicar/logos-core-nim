@@ -28,7 +28,8 @@ when defined(posix):
   import logos_sdk/pins
   from ../src/logos_core/transport/io/api import defaultTransportConfig
   import
-    ./support/[invariance, modulehostbuild, shortdir],
+    ./support/invariance,
+    ../src/logos_core/testing/[modulehostbuild, shortdir],
     logos_sdk/testing/[kitbuild, kitruntime]
   import logos_sdk/testing/testdirs
   import logos_sdk/testing/fixtures/meter_impl

@@ -485,3 +485,80 @@ to = "sdk/conformance/inspection/HSH.toml"
 [[move]]
 from = "conformance/requirements/HSH.jsonl"
 to = "sdk/conformance/requirements/HSH.jsonl"
+
+# The extraction's X0.2 (tier5-plans/stepW2-X-plan.md §4): core's test helpers that the daemon's
+# suites share become an installed, test-only directory of core's package, logos_core/testing/.
+
+[[move]]
+from = "tests/support/shortdir.nim"
+to = "src/logos_core/testing/shortdir.nim"
+
+[[move]]
+from = "tests/support/slowdown.nim"
+to = "src/logos_core/testing/slowdown.nim"
+
+[[move]]
+from = "tests/support/childbuild.nim"
+to = "src/logos_core/testing/childbuild.nim"
+
+[[move]]
+from = "tests/support/modulehostbuild.nim"
+to = "src/logos_core/testing/modulehostbuild.nim"
+
+[[move]]
+from = "tests/support/authfixture.nim"
+to = "src/logos_core/testing/authfixture.nim"
+
+[[move]]
+from = "tests/support/loaderharness.nim"
+to = "src/logos_core/testing/loaderharness.nim"
+
+# X0.2: the vault and bulk kits, which the daemon's suites build too, and their generated files.
+
+[[move]]
+from = "tests/kit/vault_impl.nim"
+to = "src/logos_core/testing/kit/vault_impl.nim"
+
+[[move]]
+from = "tests/kit/vault_module.cddl"
+to = "src/logos_core/testing/kit/vault_module.cddl"
+
+[[move]]
+from = "tests/kit/bulk_impl.nim"
+to = "src/logos_core/testing/kit/bulk_impl.nim"
+
+[[move]]
+from = "tests/kit/bulk_module.cddl"
+to = "src/logos_core/testing/kit/bulk_module.cddl"
+
+[[move]]
+from = "tests/generated/vault_module_types.nim"
+to = "src/logos_core/testing/generated/vault_module_types.nim"
+
+[[move]]
+from = "tests/generated/vault_module_kit.nim"
+to = "src/logos_core/testing/generated/vault_module_kit.nim"
+
+[[move]]
+from = "tests/generated/vault_module_calls.nim"
+to = "src/logos_core/testing/generated/vault_module_calls.nim"
+
+[[move]]
+from = "tests/generated/vault_module_types.h"
+to = "src/logos_core/testing/generated/vault_module_types.h"
+
+[[move]]
+from = "tests/generated/vault_module_calls.h"
+to = "src/logos_core/testing/generated/vault_module_calls.h"
+
+[[move]]
+from = "tests/generated/bulk_module_types.nim"
+to = "src/logos_core/testing/generated/bulk_module_types.nim"
+
+[[move]]
+from = "tests/generated/bulk_module_kit.nim"
+to = "src/logos_core/testing/generated/bulk_module_kit.nim"
+
+[[move]]
+from = "tests/generated/bulk_module_calls.nim"
+to = "src/logos_core/testing/generated/bulk_module_calls.nim"

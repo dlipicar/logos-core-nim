@@ -8,7 +8,7 @@
 ## helpers. Module code runs on the engine's workers, so the test modules keep
 ## their state in atomics. Bounds that only limit a wait scale with `Slow`.
 
-import ./[relayfixture, slowdown]
+import ./relayfixture, ../../src/logos_core/testing/slowdown
 
 # The consumer module --------------------------------------------------------------
 
@@ -242,7 +242,7 @@ when declared(transportParity):
   # the Runtime's endpoint for it (G257). A documented difference has its own
   # `when declared(transportParity)` branch.
   import ../../src/logos_core/runtime/routing
-  import ./shortdir
+  import ../../src/logos_core/testing/shortdir
 
   let parityBase = makeShortBase("lcnlt", "/e999/12345678/logos_sensor_module.sock")
     ## removed at the exit (`shortdir`)

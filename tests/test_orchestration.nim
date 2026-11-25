@@ -21,7 +21,7 @@ import ../src/logos_core/orchestration
 import ../src/logos_core/orchestration/[accounting, testhooks]
 import logos_sdk/kit/[rc_arms, rcclient]
 import ../src/logos_core/loader/contract
-import ./support/[coretuner, fakeca, permfixture, slowdown]
+import ./support/[coretuner, fakeca, permfixture], ../src/logos_core/testing/slowdown
 import ./kit/flaky_impl, logos_sdk/testing/fixtures/tuner_impl
 
 let

@@ -70,7 +70,7 @@ daemon_allowlist = [
   "transport/tls/x509",
 ]
 
-# Besides the test trees, what may import logos_sdk/testing.
+# Besides the test trees, what may import logos_sdk/testing or logos_core/testing.
 testing_importers = ["tools/regen_nim.nim", "tools/check_installs.nim"]
 
 # The Package Manager (DECISIONS G406): its sources, and the external packages their import
@@ -94,6 +94,8 @@ sdk_binding = [
 ]
 sdk_testing = ["sdk/src/logos_sdk/testing/"]
 sdk_tests = ["sdk/tests/"]
+# [DECISIONS G459] Core's installed, test-only helpers and kits, which the daemon's suites share.
+core_testing = ["src/logos_core/testing/"]
 daemon_cli = [
   "src/logos_core/daemon/",
   "src/logos_core/cli/",

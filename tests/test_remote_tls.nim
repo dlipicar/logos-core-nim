@@ -13,7 +13,7 @@ import logos_sdk/base/[wipe, wipeaudit]
 import ../src/logos_core/transport/tls/boring
 import ../src/logos_core/daemon/[credential, session, signsvc]
 from ../src/logos_core/durable import ensurePrivateDir
-import ./support/[slowdown, tls_fixtures]
+import ./support/tls_fixtures, ../src/logos_core/testing/slowdown
 from logos_sdk/testing/kitbuild import kitVariant
 when defined(posix):
   # The signing channel's processes and socket pairs (5-7a-1, below).

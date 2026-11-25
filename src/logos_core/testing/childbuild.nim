@@ -3,6 +3,11 @@
 ## child always runs under the suite's sanitizer (`peerbuild.nim`,
 ## `modulehostbuild.nim`; Tier 4b step 4b-3 plan §4.1).
 ##
+## [DECISIONS G459] An installed helper of core's package: the suite's files and
+## the child's output are the suite's repository's, the current directory, as in
+## `kitbuild`; core's own files are found from `coreSrcDir`, never from the
+## current directory.
+##
 ## Test processes running at once share the output and its nimcache: each
 ## builds under an exclusive lock on `build.lock` into its own file, then
 ## renames it over the old one, so no process ever runs a half-written child.
@@ -12,17 +17,21 @@ import logos_sdk/testing/kitbuild
 
 export kitbuild
 
-const repoDir = currentSourcePath().parentDir.parentDir.parentDir
+const coreSrcDir* = currentSourcePath().parentDir.parentDir.parentDir
+  ## [DECISIONS G459] The directory that holds `logos_core/`: `src/` in a
+  ## checkout, the package's directory in an install (or its `src/`, when Nimble
+  ## nests it). Core's own sources, such as its programs, are found from here.
 
 proc buildChild*(
     source, name, subdir: string, defines: seq[string] = @[], mm = kitMm
 ): string =
-  ## `source` (relative to the repository, or absolute) as
-  ## `build/<subdir>/<variant>/<name>`; `mm` another memory manager than the
+  ## `source` (relative to the suite's repository, the current directory, or
+  ## absolute) as `build/<subdir>/<variant>/<name>` under the current directory,
+  ## never inside an installed package; `mm` another memory manager than the
   ## suite's (give it its own `subdir`). A source that no configuration file
   ## covers, in an installed package, gets this build's search paths
   ## (`hostPathArgs`, DECISIONS G435).
-  let dir = repoDir / "build" / subdir / kitVariant
+  let dir = absolutePath("build" / subdir / kitVariant)
   createDir(dir)
   let exe = dir / name
   let fresh = exe & ".tmp-" & $getCurrentProcessId()
@@ -38,7 +47,7 @@ proc buildChild*(
     if source.isAbsolute:
       source
     else:
-      repoDir / source
+      absolutePath(source)
   args.add(hostPathArgs(path))
   args.add(["--nimcache:" & dir / "nimcache", "-o:" & fresh, path])
   let lock =

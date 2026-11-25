@@ -1,5 +1,5 @@
 ## A native module written with the lcn-gen kit for `bulk_module`
-## (`tests/kit/bulk_module.cddl`): `send` publishes `bulk.carried_event` with
+## (`logos_core/testing/kit/bulk_module.cddl`): `send` publishes `bulk.carried_event` with
 ## `size` zero bytes, then answers with the size (step 4b-2c; DECISIONS G165).
 
 {.used.} # imported by the tests for the C symbols it exports

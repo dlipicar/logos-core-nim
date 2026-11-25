@@ -5,7 +5,9 @@ author = "Dario Gabriel Lipicar"
 description = "The Logos Core module specs in Nim"
 license = "MIT OR Apache-2.0"
 srcDir = "src"
-installExt = @["nim", "c", "h", "cddl", "exports", "map"]
+# [DECISIONS G459] `nims`: logos_core/testing/config.nims, the test-hook define of the kits a
+# dependent's suites build from the installed package.
+installExt = @["nim", "nims", "c", "h", "cddl", "exports", "map"]
 installFiles = @["logos_core/crypto/slhdsa/LICENSE", "logos_core/crypto/slhdsa/VERSION"]
 bin = @["lcn_pkg", "logos_module_host"]
 namedBin["lcn_pkg"] = "lcn-pkg"

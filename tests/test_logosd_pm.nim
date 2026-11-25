@@ -36,10 +36,9 @@ when defined(posix):
   from logos_sdk/iface/accept import acceptContractSet, AcceptOptions
   from logos_sdk/contracts/generated/lcn_storage_fetch_root import LcnStorageFetchRoot
   import
-    ./support/[
-      childbuild, clibuild, daemonbuild, daemonproc, modulehostbuild, pmbuild,
-      pmfixture, sanitizerenv, shortdir, signals, slowdown,
-    ],
+    ../src/logos_core/testing/[childbuild, modulehostbuild, shortdir, slowdown],
+    ./support/
+      [clibuild, daemonbuild, daemonproc, pmbuild, pmfixture, sanitizerenv, signals],
     logos_sdk/testing/kitbuild
 
   import std/posix

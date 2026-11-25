@@ -25,7 +25,7 @@ when defined(posix):
   import
     ../src/logos_core/daemon/
       [assemble, ctlmodule, ctlwire, daemon_config_types, logging, session, sessioninit]
-  import logos_sdk/testing/kitbuild, ./support/[shortdir, slowdown]
+  import logos_sdk/testing/kitbuild, ../src/logos_core/testing/[shortdir, slowdown]
 
   import std/posix
 

@@ -27,7 +27,7 @@ when defined(posix):
   from ../src/logos_core/cli/launcher import
     Act, ActKind, Answer, nextAct, answerOf, Launch, LaunchFailure, launch
   import ../src/logos_core/cli/hops
-  import ./support/[shortdir, slowdown]
+  import ../src/logos_core/testing/[shortdir, slowdown]
   import std/posix except Stat
 
   discard signal(SIGPIPE, SIG_IGN) # as the Module Host does

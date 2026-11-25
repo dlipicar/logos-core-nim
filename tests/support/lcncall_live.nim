@@ -29,10 +29,14 @@ import ../../src/logos_core/cli/[cli_types, launcher]
 from ../../src/logos_core/cli/wire import writeRequest, readReply
 from ../../src/logos_core/runtime/authscopes import caRoots, AuthorityModule
 import logos_sdk/testing/testdirs
-import ./[clibuild, modulehostbuild, shortdir, slowdown]
+import
+  ./clibuild,
+  ../../src/logos_core/testing/[kittree, modulehostbuild, shortdir, slowdown]
 
-let liveTree = kitTreeOf(currentSourcePath().parentDir.parentDir / "test_lcn_call.nim")
-  ## [kitbuild] the tests directory's tree, as a suite there would use
+let liveTree =
+  coreKitTreeOf(currentSourcePath().parentDir.parentDir / "test_lcn_call.nim")
+  ## [kitbuild] the tests directory's tree, as a suite there would use, with
+  ## core's vault and bulk kits (DECISIONS G459)
 
 const
   Load = when compileOption("mm", "refc"): 4 else: 1
@@ -140,8 +144,8 @@ let
   bulkLib = buildKitLibraryIn(liveTree, "bulk_impl.nim", "lcbulk")
   meterRoot = rootOf("spec/mirrors/IFC/3.9.1.module.cddl")
   shapesRoot = rootOf(fixtureDir / "shapes_module.cddl")
-  vaultRoot = rootOf("tests/kit/vault_module.cddl")
-  bulkRoot = rootOf("tests/kit/bulk_module.cddl")
+  vaultRoot = rootOf(coreKitDir / "vault_module.cddl")
+  bulkRoot = rootOf(coreKitDir / "bulk_module.cddl")
 
 proc hosted(
     instance, module: string, root: seq[byte], lib: string, state = ""

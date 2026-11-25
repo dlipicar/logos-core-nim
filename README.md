@@ -280,7 +280,7 @@ host (its header says how to run it there).
 Known limits of the test suites:
 
 - **Module Host counts are system-wide.** After each case, a hosted suite checks that no Module Host is
-  left (`hostPids`, `tests/support/modulehostbuild.nim`). It counts every live process of the checkout's
+  left (`hostPids`, `src/logos_core/testing/modulehostbuild.nim`). It counts every live process of the checkout's
   `build/module-host/<variant>/logos-module-host`, whoever started it. So run one hosted suite at a time
   per checkout. Two at once fail each other's checks, and hosts a crashed suite left behind (its
   orphaned logosd respawns them) fail the next suites of that checkout and variant. A per-suite count
@@ -314,7 +314,7 @@ nix run .#lcn-pkg -- verify example.lgx --trust:trust.json
 ```
 
 The generated Nim modules (`sdk/src/logos_sdk/codegen/common_types.nim`,
-`sdk/src/logos_sdk/testing/generated/`, `sdk/tests/generated/`, `tests/generated/`) are committed, and a test fails when they are stale. To rewrite them:
+`sdk/src/logos_sdk/testing/generated/`, `src/logos_core/testing/generated/`, `sdk/tests/generated/`, `tests/generated/`) are committed, and a test fails when they are stale. To rewrite them:
 
 ```bash
 nimble --useSystemNim regen
@@ -401,7 +401,7 @@ requires the SDK by name ([sdk/docs/MODULE-KIT.md](sdk/docs/MODULE-KIT.md) §9).
 | `src/logos_core/transport/` | TRANSPORT: envelope codec, framing, Hello, tickets, sessions, the schema boundary; `io/`, the unix-stream I/O thread. |
 | `src/logos_core/package/`, `src/lcn_pkg.nim` | Package Manager artifacts: manifest, trust input, COSE_Sign1 signing, LGX; catalog and inspection records (`records.nim`) and the sans-I/O dependency resolver (`resolver.nim`); the `lcn-pkg` CLI. |
 | `src/logos_core/crypto/slhdsa.nim`, `sdk/src/logos_sdk/base/nfc.nim` | SLH-DSA-SHA2-192s over slhdsa-c (pure and internal functions only); Unicode NFC for LGX paths. |
-| `sdk/tests/`, `tests/` | unittest2 suites of the SDK and of core; each one runs under `--mm:orc` and `--mm:refc`. `sdk/src/logos_sdk/testing/` holds the helpers, kit fixtures and `lcn-gen` output both use, and `sdk/tests/kit/` the C harness that calls the kit's typed functions directly or through the typed call helpers (`test_calls`). `tests/host/` drives `liblogos_runtime` from C (`test_host_dylib`). |
+| `sdk/tests/`, `tests/` | unittest2 suites of the SDK and of core; each one runs under `--mm:orc` and `--mm:refc`. `sdk/src/logos_sdk/testing/` holds the helpers, kit fixtures and `lcn-gen` output both use, `src/logos_core/testing/` core's helpers and its vault and bulk kits, which the daemon's suites use too (installed and test-only, G459), and `sdk/tests/kit/` the C harness that calls the kit's typed functions directly or through the typed call helpers (`test_calls`). `tests/host/` drives `liblogos_runtime` from C (`test_host_dylib`). |
 | `spec/mirrors/`, `spec/mirrors.toml` | Verbatim copies of the spec blocks the code and tests are built from. |
 | `spec/pins.toml` | Every identifier, root and digest the specs pin, with the section it comes from. |
 | `conformance/`, `sdk/conformance/` | Requirement ledgers and per-section claims of core and of the SDK; see [docs/CONFORMANCE.md](docs/CONFORMANCE.md). |

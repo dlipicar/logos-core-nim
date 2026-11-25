@@ -30,8 +30,8 @@ when defined(posix):
   # fell behind G492's `system` parameter, the pid came back unset and the harness signalled pid -1.
   from ../src/logos_core/runtime/hostsup import lcnHostSpawn
   import
-    ./support/
-      [daemonbuild, daemonproc, rchannel, shortdir, signals, slowdown, tls_fixtures]
+    ./support/[daemonbuild, daemonproc, rchannel, signals, tls_fixtures],
+    ../src/logos_core/testing/[shortdir, slowdown]
 
   var environ {.importc.}: cstringArray
 
