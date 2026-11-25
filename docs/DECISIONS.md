@@ -11984,6 +11984,60 @@ their history.
   another `srcDir` fails.
 - **Status:** built in X0.10.
 
+### G459 — Core's test helpers and kits as `logos_core/testing`; the SDK's spec data as test data
+- **Kind:** IMPL · **Plan:** `tier5-plans/stepW2-X-plan.md` X0.2 (§4, §4.3; spike S-X1; Fable's §3;
+  planning's re-check §1).
+- **Why.** After the lift the daemon's suites, and a module repository's, run against an installed core
+  and SDK. Core's test helpers were under `tests/support/`, which no package installs; `childbuild` found
+  the repository from its own file; the vault and bulk kits were under `tests/`; and `specdata` read
+  `spec/` from the working directory only, so the SDK's mirrors and data pins existed in the monorepo
+  alone.
+- **The helpers.** `shortdir`, `slowdown`, `childbuild`, `modulehostbuild`, `authfixture` and
+  `loaderharness` are `src/logos_core/testing/`, installed with core (`installExt` gains `nims`) and
+  test-only: `layers.toml`'s `core_testing` layer, which only test code imports (`layers.py`'s
+  `testing-test-only` rule, as for `logos_sdk/testing`). The directory's `config.nims` defines
+  `lcnTestHooks` for what is built from it. Their importers were rewritten by
+  `tools/restructure/rewrite_imports.py` (`pathmap.toml`'s two X0.2 blocks).
+- **The helper rule.** A helper resolves the suite's files and its output from the working directory,
+  the suite's repository root (`childbuild`'s `build/<subdir>/<variant>`, and a relative source made
+  absolute), and its own package's files from `coreSrcDir`, the directory holding `logos_core/`:
+  `modulehostbuild` builds `coreSrcDir / "logos_module_host.nim"` and `daemonbuild`
+  `coreSrcDir / "logos_remote.nim"`. In an install that is core's installed source.
+  `LCN_TEST_MODULE_HOST` still overrides.
+- **The kits.** The vault and bulk contracts and implementations are `src/logos_core/testing/kit/`, and
+  their generated kits, calls and headers `testing/generated/`, written by core's half of `genfixtures`.
+  The contracts are byte for byte what they were, so their roots are too. `logos_core/testing/kittree`'s
+  `coreKitTreeOf` (and `coreKitTree`, from the calling suite) put them after the suite's own
+  directories and before the SDK's fixtures, and `coreKitDir` names the contracts.
+  `tests/kit/vault_deferred.nim` stays: one suite of core's builds it.
+- **The spec data.** `logos_sdk/testing/specdata` looks up a mirror by its file and a pin by its name in
+  the suite's repository (`spec/` under the working directory) first, then beside the SDK
+  (`sdkSpecDirs`: the directory holding `logos_sdk/`, or its parent when the sources are under
+  `src/`). The first place that has it wins. So a suite of core's or of the daemon's reads the SDK's
+  mirrors and data pins from the installed SDK, with no copy. Inside the monorepo the SDK's package
+  cannot install `spec/` (`srcDir = "src"`); the lifted one's install list does
+  (`installDirs = @["logos_sdk", "spec"]`), which X0.9's rehearsal tests.
+- **Disjoint sets.** Every mirror and every pin names its package (`package` in `spec/mirrors.toml` and
+  `spec/pins.toml`): the package that reads it, so `trn-max-frame-floor` and `pkg-manifest-max-size` are
+  core's. `spectrace mirror` and `spectrace pins` fail on a mirror or pin with no package, a mirror
+  listed twice, a stray file under `spec/mirrors/`, and a path or name in two packages' sets, within one
+  place or across places (`--base-spec DIR`, for a dependent's tree against the installed SDK's). The
+  first place found wins, so an overlap would let a stale copy shadow the pinned text and a suite pass
+  against the wrong text. Each check has a `--self-test` (8 planted cases), which the flake's
+  `spec-mirrors` and `spec-pins` run first.
+- **The meter contract.** No new pin. The SDK's meter fixture is generated with `lcn-gen`'s existing
+  `documentsAccessor`: its types module exports `meterDocuments()`, the primary, interface and
+  supporting documents it embeds, and `test_nimgen` checks the primary against
+  `mirror("IFC/3.9.1.module.cddl")`. A reader passes it to `acceptContractSet`.
+- **Tests.** `sdk/tests/test_hash.nim`: `specdata`'s order, by file and by name, the suite's repository
+  before the SDK's, and the real mirror and pin through `specPlaces()`. `sdk/tests/test_nimgen.nim`: the
+  meter fixture's documents. `layers.py --self-test`'s four new plants, and spectrace's eight. The
+  cross-package lint (stepW2-X-plan §4.4) finds none of the reads X0.2 removes; over `b823baa`, with
+  the six helpers placed as X0.2 places them, it finds seven (specdata's two, the two kit contracts,
+  and `modulehostbuild`'s and `daemonbuild`'s programs).
+- **Status:** built in X0.2. X0.3 adds its part of the row: the five cuts, the SDK's own regeneration
+  tool, and `MirroredNames` under `testing/`.
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -12296,6 +12350,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G453 | LGX limits and the target platform | IMPL (Q3 (d)) | 9 |
 | G454 | the resolver's incremental search | IMPL | 9 |
 | G455 | the resumable run and slicing | IMPL | 9 |
+| G459 | core's test helpers and kits as `logos_core/testing`; the SDK's spec data as test data, in disjoint sets | IMPL | 12 |
 | G464 | a thread a library's Nim runtime did not start registers before anything else | IMPL | 12 |
 | G465 | `{.lcnModuleThread.}`: a procedure meant for a confined kit's module thread | IMPL | 12 |
 | G466 | fresh threads in tests: the probe, `freshthread`, and the first delivery on a new thread | IMPL | 12 |
