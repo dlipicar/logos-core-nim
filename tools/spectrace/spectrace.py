@@ -501,7 +501,130 @@ def load_toml(path: Path) -> dict:
     return tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
+# [DECISIONS G459] The SDK installs its share of the spec data as test data, and
+# `logos_sdk/testing/specdata` looks a mirror or a pin up in the suite's repository first, then
+# beside the SDK: the first place that has it wins. So no mirror path and no pin name may be in two
+# packages' sets, or a stale or misplaced copy would shadow the pinned one and a suite would pass
+# against the wrong text. Inside the monorepo the sets are the `package` tags of the one spec/
+# directory; after the extraction each repository's spec/ is its own, and `--base-spec` names a
+# base package's (the installed SDK's spec/).
+
+
+def mirror_sets(spec_dir: Path) -> tuple[dict[str, set[str]], list[str]]:
+    """Per package, the mirror paths `spec_dir/mirrors.toml` lists; and its findings: an entry
+    with no package, a path listed twice, and a file under `mirrors/` that no entry lists (a copy
+    `specdata` would still serve)."""
+    sets: dict[str, set[str]] = {}
+    listed: dict[str, str] = {}
+    findings = []
+    for m in load_toml(spec_dir / "mirrors.toml").get("mirror", []):
+        out, package = m["out"], m.get("package")
+        if package not in PINS_NIM:
+            findings.append(f"{spec_dir}/mirrors/{out}: `package` must be one of {sorted(PINS_NIM)}")
+        if out in listed:
+            findings.append(f"{spec_dir}/mirrors/{out}: listed twice, for {listed[out]} and {package}")
+        listed[out] = package
+        sets.setdefault(package, set()).add(out)
+    mirrors = spec_dir / "mirrors"
+    if mirrors.is_dir():
+        for f in sorted(mirrors.rglob("*")):
+            # Not exFAT's AppleDouble `._x`, which is no mirror.
+            if f.is_file() and not f.name.startswith("._") and f.relative_to(mirrors).as_posix() not in listed:
+                findings.append(f"{f}: no entry of mirrors.toml lists it, so no check covers what specdata serves")
+    return sets, findings
+
+
+def pin_sets(spec_dir: Path) -> tuple[dict[str, set[str]], list[str]]:
+    """Per package, the pin names `spec_dir/pins.toml` holds; and its findings: a pin with no
+    package."""
+    sets: dict[str, set[str]] = {}
+    findings = []
+    for name, p in load_toml(spec_dir / "pins.toml").items():
+        if p.get("package") not in PINS_NIM:
+            findings.append(f"pin {name}: `package` must be one of {sorted(PINS_NIM)}")
+        sets.setdefault(p.get("package"), set()).add(name)
+    return sets, findings
+
+
+def overlaps(kind: str, places: list[tuple[str, dict[str, set[str]]]]) -> list[str]:
+    """Each name that is in two packages' sets, within one place or across places."""
+    first: dict[str, tuple[str, str]] = {}
+    findings = []
+    for place, sets in places:
+        for package in sorted(sets, key=str):
+            for name in sorted(sets[package]):
+                if name in first and first[name] != (place, package):
+                    was = first[name]
+                    findings.append(
+                        f"{kind} {name}: in {was[1]}'s set ({was[0]}) and in {package}'s ({place})"
+                    )
+                first.setdefault(name, (place, package))
+    return findings
+
+
+def disjoint_findings(kind: str, spec_dir: Path, bases: list[Path]) -> list[str]:
+    """The disjointness findings for `kind` ("mirror" or "pin") of `spec_dir` and its bases'."""
+    read = mirror_sets if kind == "mirror" else pin_sets
+    findings, places = [], []
+    for place in [spec_dir, *bases]:
+        sets, own = read(place)
+        findings += own
+        places.append((str(place), sets))
+    return findings + overlaps(kind, places)
+
+
+def disjoint_self_test() -> int:
+    """The disjointness rules on planted spec directories."""
+    import tempfile
+
+    def plant(base: Path, name: str, mirrors: list[tuple[str, str]], pins: list[tuple[str, str]], files=None):
+        spec = base / name
+        (spec / "mirrors").mkdir(parents=True)
+        entries = "".join(f'[[mirror]]\nout = "{o}"\npackage = "{p}"\n' for o, p in mirrors)
+        (spec / "mirrors.toml").write_text(entries, encoding="utf-8")
+        for out in files if files is not None else [o for o, _ in mirrors]:
+            (spec / "mirrors" / out).parent.mkdir(parents=True, exist_ok=True)
+            (spec / "mirrors" / out).write_text("x", encoding="utf-8")
+        pinned = "".join(f'[{n}]\nvalue = "1"\n' + (f'package = "{p}"\n' if p else "") for n, p in pins)
+        (spec / "pins.toml").write_text(pinned, encoding="utf-8")
+        return spec
+
+    cases = [
+        # (what, core's mirrors, core's pins, the SDK's mirrors, the SDK's pins, files, kind, fails)
+        ("disjoint sets pass", [("C/c.cddl", "core")], [("c", "core")], [("S/s.cddl", "sdk")], [("s", "sdk")], None, None, False),
+        ("a mirror path in both places", [("S/s.cddl", "core")], [], [("S/s.cddl", "sdk")], [], None, "mirror", True),
+        ("a pin name in both places", [], [("s", "core")], [], [("s", "sdk")], None, "pin", True),
+        ("a mirror listed twice in one place", [("C/c.cddl", "core"), ("C/c.cddl", "sdk")], [], [], [], None, "mirror", True),
+        ("a mirror file no entry lists", [("C/c.cddl", "core")], [], [], [], ["C/c.cddl", "S/stale.cddl"], "mirror", True),
+        ("an AppleDouble file is no mirror", [("C/c.cddl", "core")], [], [], [], ["C/c.cddl", "C/._c.cddl"], "mirror", False),
+        ("a mirror with no package", [("C/c.cddl", "")], [], [], [], None, "mirror", True),
+        ("a pin with no package", [], [("c", "")], [], [], None, "pin", True),
+    ]
+    failures = []
+    for what, cm, cp, sm, sp, files, kind, fails in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            core = plant(Path(tmp), "core", cm, cp, files)
+            sdk = plant(Path(tmp), "sdk", sm, sp)
+            found = []
+            for k in ("mirror", "pin"):
+                if kind is None or k == kind:
+                    found += disjoint_findings(k, core, [sdk])
+            if bool(found) != fails:
+                failures.append(f"{what}: {'no finding' if fails else found}")
+    for f in failures:
+        print("self-test:", f)
+    if failures:
+        return 1
+    print(f"disjointness self-test: {len(cases)} planted cases")
+    return 0
+
+
 def cmd_mirror(args) -> int:
+    if args.self_test:
+        return disjoint_self_test()
+    if not args.specs:
+        print("spectrace mirror: --specs or $SPECTRACE_SPECS is required")
+        return 2
     root, specs = Path(args.root), Path(args.specs)
     cfg = load_toml(root / "spec" / "mirrors.toml")
     if not cfg.get("mirror"):
@@ -509,10 +632,10 @@ def cmd_mirror(args) -> int:
         print(f"spectrace mirror: no mirror in {root / 'spec' / 'mirrors.toml'}: nothing to check")
         return 2
     bad = 0
+    for finding in disjoint_findings("mirror", root / "spec", [Path(b) for b in args.base_spec]):
+        print(finding)
+        bad += 1
     for m in cfg.get("mirror", []):
-        if m.get("package") not in PINS_NIM:
-            print(f"{m['out']}: `package` must be one of {sorted(PINS_NIM)}")
-            bad += 1
         lang = m.get("lang", "cddl")
         source = tables if lang == "table" else fenced_blocks
         blocks = [
@@ -615,15 +738,20 @@ def pins_nim(pins: dict, root: Path, package: str) -> str:
 
 def cmd_pins(args) -> int:
     """Every pinned value must still appear in the section it is pinned from, every
-    pin with a `code` name must say which package consumes it, and both packages'
-    pins.nim must be generated from the current pins."""
+    pin must say which package consumes it, no pin name may be in two packages' sets
+    (DECISIONS G459), and both packages' pins.nim must be generated from the current
+    pins."""
+    if args.self_test:
+        return disjoint_self_test()
+    if not args.specs:
+        print("spectrace pins: --specs or $SPECTRACE_SPECS is required")
+        return 2
     root, specs = Path(args.root), Path(args.specs)
     pins = load_toml(root / "spec" / "pins.toml")
     bad = 0
-    for name, p in pins.items():
-        if "code" in p and p.get("package") not in PINS_NIM:
-            print(f"pin {name}: `package` must be one of {sorted(PINS_NIM)}")
-            bad += 1
+    for finding in disjoint_findings("pin", root / "spec", [Path(b) for b in args.base_spec]):
+        print(finding)
+        bad += 1
     mirrored = {m["out"] for m in load_toml(root / "spec" / "mirrors.toml").get("mirror", [])}
     for name, p in pins.items():
         if "mirror" in p:
@@ -1668,7 +1796,7 @@ def main() -> int:
         p.add_argument(
             "--specs",
             default=env_specs,
-            required=env_specs is None,
+            required=env_specs is None and name not in ("mirror", "pins"),
             help="docs/logos-core/raw of the spec revision (default: $SPECTRACE_SPECS)",
         )
         if name == "sync":
@@ -1680,6 +1808,14 @@ def main() -> int:
             p.add_argument("--quiet", action="store_true")
         if name in ("mirror", "pins"):
             p.add_argument("--write", action="store_true")
+            p.add_argument(
+                "--base-spec",
+                action="append",
+                default=[],
+                metavar="DIR",
+                help="a base package's spec/ directory, whose sets must be disjoint from this root's (DECISIONS G459)",
+            )
+            p.add_argument("--self-test", action="store_true", help="check the disjointness rules on planted sets")
     sub.add_parser("deploydoc", help="check docs/DEPLOYMENT.md against the claims (DECISIONS G309)")
     o = sub.add_parser("owners", help="each unit has one owning package")
     o.add_argument("--self-test", action="store_true", help="check the lint on planted violations")
