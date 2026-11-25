@@ -389,7 +389,7 @@ keeps the SDK's ranges, install lists and versions in step with them (G434, G435
 requires the SDK by name ([sdk/docs/MODULE-KIT.md](sdk/docs/MODULE-KIT.md) §9).
 
 The SDK, core and the daemon go to their own repositories (G458). `tools/restructure/liftmap.toml`
-says which file goes where, and `tools/lint/xpkg.py` (the `lint-xpkg` check; stepW2-X-plan §4.4) finds each read
+says which file goes where, and `tools/lint/xpkg.py` (the `lint-xpkg` check, G506) finds each read
 that leaves its file's package by it: an import, a path, a mirror read by its path, a C include, a
 `staticRead`, installed code reading the working directory or climbing out of its source root, and
 a `config.nims` another package's files read. Each finding is allowed with its reason, or pending

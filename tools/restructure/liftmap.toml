@@ -1,5 +1,5 @@
 # The package each file of the monorepo goes to at the lift (stepW2-X-plan §3, §4.4; DECISIONS
-# G458). tools/lint/xpkg.py reads it: every file is given its package, `sdk`, `core`, `daemon` or
+# G458, G506). tools/lint/xpkg.py reads it: every file is given its package, `sdk`, `core`, `daemon` or
 # `shared`, by X0.5's planned moves first (a move into `daemon/` makes a daemon file), then each
 # package's `take` and `drop` on the moved path. A `take` or `drop` entry ending in `/` (or "")
 # covers a directory; `drop` wins over `take`. A file two packages take is `shared`, as are the

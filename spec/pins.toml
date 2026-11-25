@@ -269,7 +269,7 @@ package = "core"
 [trn-max-frame-floor]
 file = "spec-module-transport.md"
 section = "§2.1"
-package = "core"
+package = "sdk"
 value = "16 MiB"
 
 [pkg-manifest-document]
@@ -352,7 +352,7 @@ package = "core"
 [pkg-manifest-max-size]
 file = "spec-module-package-manager.md"
 section = "§3"
-package = "core"
+package = "sdk"
 value = "4 MiB"
 
 # Tier 4 documents -------------------------------------------------------------

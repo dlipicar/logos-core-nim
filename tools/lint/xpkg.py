@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""No read leaves its file's package: the cross-package lint (stepW2-X-plan §4.4).
+"""No read leaves its file's package: the cross-package lint (DECISIONS G506; stepW2-X-plan §4.4).
 
   python3 -I tools/lint/xpkg.py [--root .] [--map tools/restructure/liftmap.toml]
                                 [--config tools/lint/xpkg.toml] [--tsv FILE]

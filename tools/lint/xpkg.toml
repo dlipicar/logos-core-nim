@@ -1,4 +1,4 @@
-# The cross-package lint's lists (tools/lint/xpkg.py; stepW2-X-plan §4.3, §4.4). Every finding
+# The cross-package lint's lists (tools/lint/xpkg.py; DECISIONS G506; stepW2-X-plan §4.3, §4.4). Every finding
 # is listed here or the lint fails; an entry that matches nothing fails too.
 #
 # - `allow`: a reviewed false positive or an intended read, with its reason.

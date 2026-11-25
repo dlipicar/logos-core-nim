@@ -831,7 +831,7 @@
               python3 ${./tools/lint/packaging.py}
               touch $out
             '';
-          # [stepW2-X-plan §4.4] No read leaves its file's package, by the lift's path map
+          # [DECISIONS G506] No read leaves its file's package, by the lift's path map
           # (tools/restructure/liftmap.toml): every finding is allowed, or pending a named step
           # (tools/lint/xpkg.toml). The whole tree but build outputs, as every file is a target;
           # xpkg.py reads layers.py beside it, so it runs from the copied tree.

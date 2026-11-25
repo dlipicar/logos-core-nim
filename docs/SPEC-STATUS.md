@@ -906,14 +906,14 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   (PKG-0555); a fifth watch's notice and `--for` deadline; the refusal lines limited per caller (G495); PKG-0559
   deferred by name with G504's five conditions.
 
-- 2026-11-25, Tier 5 restructure step X0.2 (G459; stepW2-X-plan §4), from master b823baa:
+- 2026-11-25, Tier 5 restructure step X0.2 (G459, G506, I123; stepW2-X-plan §4), from master b823baa:
   - Core's test helpers are `src/logos_core/testing/`, installed and test-only (`core_testing` in `layers.toml`),
     with the vault and bulk kits under `testing/kit/` and `testing/generated/` and `coreKitTreeOf` in `kittree`. A
     helper finds the suite's files from the working directory and core's own from `coreSrcDir`.
   - `specdata` finds a mirror or a pin in the suite's repository first, then beside the SDK. Every mirror and pin
     names its package; `spectrace mirror` and `pins` check that the packages' sets are disjoint.
   - The SDK's meter fixture exports the documents it was generated from (`meterDocuments()`).
-  - The cross-package lint (`tools/lint/xpkg.py`, the flake check `lint-xpkg`; stepW2-X-plan §4.4) over the lift's
+  - The cross-package lint (`tools/lint/xpkg.py`, the flake check `lint-xpkg`; G506) over the lift's
     path map (`tools/restructure/liftmap.toml`): 361 findings at this step, each allowed or pending a named step
     (`tools/lint/xpkg.toml`), and two known blind cases.
 
