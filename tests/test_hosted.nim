@@ -781,6 +781,28 @@ when defined(posix):
       leftover()
       check noHostLeft()
 
+    test "[IMPL-DECISION G567] a host that ends in order with status 0 logs no line about its exit status":
+      when Sanitized:
+        # A leak report at exit makes an orderly end nonzero under the
+        # sanitizers, and the line is then expected (G567).
+        skip()
+      else:
+        let cfg = hostedConfig()
+        discard cfg.prepare()
+        let e = fixtureEngine(cfg)
+        let before = hostEnds().len
+        discard e.create(probe(), "p").tryGet
+        check e.start("p").tryGet.state == msReady
+        check e.stop("p").tryGet.state == msUnloaded
+        check waitUntil(
+          proc(): bool =
+            hostEnds().len > before
+        )
+        check hostEnds()[^1].exited and hostEnds()[^1].status == 0
+        sleep(100 * Slow) # the end's message reaches the Runtime thread
+        check not e.diagnostics().anyIt("ended after its last message" in it)
+        e.finish()
+
     test "[RUN-0812] [RUN-0813] [TXT-0283] [IMPL-DECISION G268] S-7 a host whose module exits, or that is killed from outside: `error` with `host-terminated`, its routes failed, its record released, intent kept, nothing restarted":
       for how in ["quit", "kill"]:
         let cfg = hostedConfig()

@@ -11490,6 +11490,15 @@ proc hostEnded(st: State, h: Host, e: HostEndNote) =
     if y.hostOf == h:
       x = y
       break
+  if e.orderly and not e.byRuntime and not e.clean:
+    # [IMPL-DECISION G567] An orderly end with a nonzero status is a log line
+    # only: the Loader's answer still decides (R7 (c)), and a completed stop
+    # stays completed (RUNTIME l.576). An end the Runtime caused has its own
+    # line. Under the sanitizers a leak report at exit makes it expected.
+    st.diagnose(
+      (if x.isNil: "a Module Host" else: "the Module Host of " & x.id) &
+        " ended after its last message with " & e.how
+    )
   if x.isNil:
     return # nothing uses the host any more
   let unexpected = not e.orderly and not e.byRuntime
@@ -13526,6 +13535,7 @@ proc hostEndSink(ctx: pointer, h: Host, e: HostEnd) {.nimcall, gcsafe, raises: [
         byRuntime: e.byRuntime,
         lost: e.carrierLost,
         how: (if e.exited: "exit status " else: "signal ") & $e.status,
+        clean: e.exited and e.status == 0,
       ),
     )
   )

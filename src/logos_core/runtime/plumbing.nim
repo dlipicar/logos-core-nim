@@ -1190,6 +1190,7 @@ type
     byRuntime*: bool ## the Runtime ended it
     lost*: string ## why its carrier failed; empty: it did not
     how*: string ## its exit status or signal, for diagnostics
+    clean*: bool ## [IMPL-DECISION G567] it exited, with status 0
 
   Msg* = object
     job*: int

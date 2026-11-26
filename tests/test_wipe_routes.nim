@@ -1805,6 +1805,19 @@ when defined(posix):
           check r.code == ecOk
           wipe(r)
           h.release()
+          # [IMPL-DECISION G567] The graceful end's nonzero status is one log
+          # line, and the stop stays completed.
+          check e.stop(HVault).tryGet.state == msUnloaded
+          check waitUntil(
+            proc(): bool =
+              e.diagnostics().anyIt(
+                "the Module Host of " & HVault &
+                  " ended after its last message with exit status " & $ExitWipeAudit in
+                  it
+              )
+          )
+          check e.diagnostics().countIt("ended after its last message" in it) == 1
+          check e.view(HVault).tryGet.state == msUnloaded
           e.finish()
           check waitUntil(
             proc(): bool =
