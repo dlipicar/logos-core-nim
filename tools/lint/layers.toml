@@ -39,6 +39,9 @@ daemon_allowlist = [
   "orchestration",
   "orchestration/needs",
   "orchestration/settings",
+  # [G399, G443; stepW2-X-plan §4 X0.3] logosd's resolver preset, core's constants beside the
+  # maxima; already in logosd's closure through pm/input
+  "package/resolver",
   "package/trustdoc",
   "permissions",
   # [G491, Tier 5 step 5-6a-1] PM App A from the pinned documents: the composed Package Manager
