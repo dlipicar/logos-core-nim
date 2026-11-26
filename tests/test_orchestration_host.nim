@@ -37,7 +37,7 @@ import ./generated/stopper_module_types
 import ./support/sanitizerenv
 import logos_sdk/crypto/blake3
 import logos_sdk/iface/accept
-import logos_sdk/testing/kitbuild
+import logos_sdk/testing/[kitbuild, specdata]
 import logos_sdk/testing/generated/meter_module_types
 import ../src/logos_core/testing/[modulehostbuild, shortdir]
 
@@ -581,7 +581,7 @@ const
 
 let
   stopperRoot = acceptContractSet(readFile(repo / "tests/kit/stopper_module.cddl")).tryGet.primary.root
-  meterRoot = acceptContractSet(readFile(repo / "spec/mirrors/IFC/3.9.1.module.cddl")).tryGet.primary.root
+  meterRoot = acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet.primary.root
 
 var
   shortBase = "" ## made at the first hosted case

@@ -17,6 +17,7 @@
   "test_logosd",
   "test_logosd_pm",
   "test_module_host",
+  "test_orchestration_host",
   "test_persist",
   "test_pm_hosted",
   "test_pm_module",

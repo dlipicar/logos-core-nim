@@ -265,18 +265,27 @@ proc unpackPreparations*(r: var Reader): Result[seq[Preparation], string] =
     return err("too many entries")
   var s: seq[Preparation]
   for _ in 0 ..< n:
+    let module = ?r.getText()
+    let instance = ?r.getText()
+    let methodName = ?r.getText()
+    let contract = ?r.getBytes()
+    let request = ?r.getBytes()
+    let deadlineMs = ?r.getInt()
     var e = Preparation(
-      module: ?r.getText(),
-      instance: ?r.getText(),
-      methodName: ?r.getText(),
-      contract: ?r.getBytes(),
-      request: ?r.getBytes(),
-      deadlineMs: ?r.getInt(),
+      module: module,
+      instance: instance,
+      methodName: methodName,
+      contract: contract,
+      request: request,
+      deadlineMs: deadlineMs,
     )
     if (?r.getInt()) == 1:
+      let undoMethod = ?r.getText()
+      let undoRequest = ?r.getBytes()
+      let undoDeadline = ?r.getInt()
       e.undo = Opt.some(
         PreparationUndo(
-          methodName: ?r.getText(), request: ?r.getBytes(), deadlineMs: ?r.getInt()
+          methodName: undoMethod, request: undoRequest, deadlineMs: undoDeadline
         )
       )
     s.add(e)
@@ -307,14 +316,16 @@ proc unpackOutcomes*(r: var Reader): Result[seq[PreparationOutcome], string] =
       return err("an unknown outcome")
     let code = errorCode(c).valueOr:
       return err("an unknown code")
+    let note = ?r.getText()
+    let elapsedMs = ?r.getInt()
     s.add(
       PreparationOutcome(
         instance: instance,
         methodName: methodName,
         kind: PreparationOutcomeKind(k),
         code: code,
-        note: ?r.getText(),
-        elapsedMs: ?r.getInt(),
+        note: note,
+        elapsedMs: elapsedMs,
       )
     )
   ok(s)
@@ -341,7 +352,8 @@ proc unpackReport*(
   var planned: seq[(string, string)]
   for _ in 0 ..< n:
     let instance = ?r.getText()
-    planned.add((instance, ?r.getText()))
+    let methodName = ?r.getText()
+    planned.add((instance, methodName))
   let outcomes = ?r.unpackOutcomes()
   if not r.atEnd:
     return err("trailing bytes")
