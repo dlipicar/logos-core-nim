@@ -20,7 +20,7 @@ import logos_sdk/testing/fixtures/ledger_impl
 import
   logos_sdk/testing/generated/
     [ledger_module_types, meter_module_types, meter_module_calls]
-import ./support/fakeprovider
+import logos_sdk/testing/fakeprovider
 
 # The exported symbols, as an ABI caller declares them -------------------------------
 
@@ -1588,10 +1588,10 @@ suite "confined kit: the deferred provider (DECISIONS G338)":
     let ctx = openLedger()
     let fi = deferred(ctx, 0, "wait", request(LedgerWaitRequest(channel: 4)))
     check LedgerWaitResponse.decode(fi.responseOf).get.note == "kept"
-    for b in fi.params.mitems:
-      b = 0xFF
-    for c in fi.methodName.mitems:
-      c = 'x'
+    for i in 0 ..< fi.paramsLen:
+      fi.params[i] = 0xFF
+    for i in 0 .. fi.methodLen: # its NUL too, as when it was an array
+      fi.methodName[i] = 'x'
     fi.context.vtable = nil
     activeContext = addr ctxA
     check probe(ctx, 6)[1].note == $ecNotReady

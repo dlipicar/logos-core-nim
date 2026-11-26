@@ -14,23 +14,48 @@ export atomics, locks, results, checks, types, outcome
 
 # A Runtime stand-in -------------------------------------------------------------------
 
+proc cFputs(s: cstring, f: pointer): cint {.importc: "fputs", header: "<stdio.h>".}
+proc cAbort() {.importc: "abort", header: "<stdlib.h>", noreturn.}
+var cStderr {.importc: "stderr", header: "<stdio.h>".}: pointer
+
+template refuse(what: cstring) =
+  ## [IMPL; N-5d T1, Fable's review of T1 item 2] The stand-in refuses a call:
+  ## one line on stderr naming it, then `abort`. An assertion would raise a Nim
+  ## exception in this image on the library's thread and return to the library
+  ## with garbage; the process must end, by its signal.
+  discard cFputs("kitruntime: the kit called Runtime Control's ", cStderr)
+  discard cFputs(what, cStderr)
+  discard cFputs(", which this stand-in does not serve\n", cStderr)
+  cAbort()
+
 proc unusedOp*() {.cdecl.} =
   bindingEnter()
-  doAssert false, "the kit called a Runtime Control operation it does not use"
+  refuse("operation")
 
 let unusedAddr* = cast[pointer](unusedOp)
   ## Through a runtime pointer: a direct proc-to-proc cast reaches the C
   ## compiler as an incompatible function-pointer assignment (as in test_abi).
 
+template refusing(name: static string): pointer =
+  ## A stub that refuses as `unusedOp` does, naming the field it stands in for.
+  proc op() {.cdecl, gensym.} =
+    bindingEnter()
+    refuse(cstring(name))
+
+  block:
+    let p = cast[pointer](op)
+    p
+
 proc procOnly*[P: proc](p: P) =
   discard
 
 proc armed*[T](v: T): T =
-  ## `v` with every operation set to a stub the kit must not call.
+  ## `v` with every operation set to a stub the kit must not call: one that
+  ## names the operation on stderr and aborts.
   result = v
-  for f in fields(result):
+  for name, f in fieldPairs(result):
     when compiles(procOnly(f)):
-      f = cast[typeof(f)](unusedAddr)
+      f = cast[typeof(f)](refusing(name))
 
 var
   rcVtable* = armed(
