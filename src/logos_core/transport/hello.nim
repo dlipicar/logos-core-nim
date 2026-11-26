@@ -72,7 +72,14 @@ type
     code*: ErrorCode
     reason*: HelloReason
     peer*: bool ## the peer reported it: close without sending ProtocolError
-    msg*: string ## local diagnostic; never the token
+    msg*: string
+      ## its text, which a refusal's ProtocolError carries (one text for every
+      ## NOT_AUTHORISED, §8.1); never the token
+    cause*: string
+      ## [DECISIONS G570] the Runtime's own record of why, never sent: for a
+      ## refused ticket, `malformed`, `unknown` (never issued, consumed,
+      ## revoked, or expired and swept), `expired` or `wrongly bound`; for the
+      ## owner's `check`, its condition. Empty: `msg` says it.
 
   Established* = object
     response*: seq[byte] ## the encoded Hello response to send
@@ -121,6 +128,21 @@ const NotAuthorisedMessage* = "not authorised"
 
 func failure*(code: ErrorCode, reason: HelloReason, msg: string): HelloFailure =
   HelloFailure(code: code, reason: reason, msg: msg)
+
+func causeOf*(f: TicketFailure): string =
+  ## [DECISIONS G570] A ticket store's refusal, as the owner's record names it.
+  case f
+  of tfMalformed: "malformed"
+  of tfUnknown: "unknown"
+  of tfExpired: "expired"
+
+func ticketDenied(reason: HelloReason, cause: string): HelloFailure =
+  ## [SPEC TRANSPORT §8.1 l.993-997; DECISIONS G570] A refused route ticket:
+  ## the same NOT_AUTHORISED and text whatever the cause, which only the
+  ## owner's record keeps.
+  HelloFailure(
+    code: ecNotAuthorised, reason: reason, msg: NotAuthorisedMessage, cause: cause
+  )
 
 func helloFieldCode*(field: string): ErrorCode =
   ## [SPEC TRANSPORT §3.1, §8.3] The outcome of a missing or ill-typed Hello
@@ -237,9 +259,8 @@ proc accept(
   else:
     return err(failure(ecInvalidParams, hrEnvelope, "the first message is not a Hello"))
   let h = first.message.hello
-  let denied = failure(ecNotAuthorised, hrTicket, NotAuthorisedMessage)
   let b = tickets.validate(h.token, now).valueOr:
-    return err(denied)
+    return err(ticketDenied(hrTicket, causeOf(error)))
   # A module other than the ticket's provider, a ticket for another endpoint or
   # provider, a contract this provider does not serve here, or a remote
   # connection from another Runtime: all the same NOT_AUTHORISED (§3.1, §8.1).
@@ -253,7 +274,7 @@ proc accept(
       h.module != b.provider or b.provider != ep.provider or b.endpoint != ep.endpoint or
         b.contract notin ep.contracts or b.sourceRuntime != ep.sourceRuntime
   if mismatch:
-    return err(denied)
+    return err(ticketDenied(hrTicket, "wrongly bound"))
   if not first.schemaOk or h.schema != b.contract:
     return err(
       failure(
@@ -276,7 +297,7 @@ proc accept(
   ).valueOr:
     return err(failure(ecModule, hrSend, $error))
   let redeemed = tickets.redeem(h.token, now).valueOr:
-    return err(failure(ecNotAuthorised, hrRedeem, NotAuthorisedMessage))
+    return err(ticketDenied(hrRedeem, causeOf(error)))
   ok(Established(response: response, binding: redeemed))
 
 proc acceptHello*(

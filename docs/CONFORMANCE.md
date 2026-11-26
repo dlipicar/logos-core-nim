@@ -545,6 +545,10 @@ local leg to the provider's served endpoint, where the Runtime judges it as a lo
 §5.4: LDR-0055, LDR-0056; LDR-0057 by inspection), and the connection closes with the session
 (TRN-0232). TRN-0215, TRN-0229 and TRN-0368 are inspection items: the listener process is the
 provider-side endpoint, not an intermediary. The caller's side (TRN-0209, TRN-0231) is 5-7a-4's.
+Its retained observation (G570) is logosd's diagnostics: each refused Hello names its cause there and
+only there, under the one NOT_AUTHORISED answer (TRN-0166, TRN-0167), and each session's end names its
+own (RUN-0585 to RUN-0591 but RUN-0587, RUN-0594, RUN-0597; `docs/REMOTE.md` "What the Runtime
+records").
 
 Part 5-2d pinned nim-boringssl 0.0.16 and turned on its `BORINGSSL_ZERO_RECORD_BUFFERS` (G327). The re-pin
 to 6cac8335 took the option off again (P4d): the new text forbids marked payloads on `tls-tcp` and `quic`

@@ -1809,6 +1809,17 @@ proc closeRemote(st: State, tokens: seq[string]) =
   if tokens.len > 0 and d.close != nil:
     d.close(d.data, tokens)
 
+func endOfRoute(r: Route): string =
+  ## [SPEC RUNTIME l.3148-3149; G570] A remote session's end by its route's:
+  ## its state and failure code, which tell expiry from revocation and from a
+  ## listener or export disable.
+  let code =
+    if r.failure.isSome:
+      ", " & $r.failure.get
+    else:
+      ""
+  "its route ended (" & $r.state & code & ")"
+
 proc endRemoteSession(st: State, rs: RemoteSession, why: string, close: bool) =
   ## [SPEC TRANSPORT l.1274-1277; G414, G417] A remote provider session ends:
   ## its leg closes if the provider endpoint still has it, its channel
@@ -1855,7 +1866,7 @@ proc endTransported(st: State, r: Route) =
       if rs.route == r.id and rs.leg.isNone:
         waiting.add(rs)
     for rs in waiting:
-      st.endRemoteSession(rs, "its route ended", close = true)
+      st.endRemoteSession(rs, endOfRoute(r), close = true)
   if r.sessions.len == 0:
     return
   let policy = EndPolicies[st.routeEnd(r)]
@@ -6116,6 +6127,7 @@ proc establish(st: State, q: Request, x: Inst) =
   # module record expects the contract, in creation order; readiness is
   # applied after the route decision.
   var candidates: seq[Inst]
+  var unexported = 0
   for y in st.instances.values:
     if y.providerId.len == 0 or not y.expects(root) or st.isLoader(y):
       continue
@@ -6126,8 +6138,16 @@ proc establish(st: State, q: Request, x: Inst) =
     if remote and st.remote.routeListener(y.providerId).isNone:
       # [SPEC RUNTIME l.2755-2766] An unexported provider is no candidate for
       # a forwarded consumer: not disclosed, and no decision is asked for it.
+      inc unexported
       continue
     candidates.add(y)
+  if remote and candidates.len == 0 and unexported > 0:
+    # [SPEC RUNTIME l.3140-3145; G570] Kept for this Runtime's observation
+    # only: the answer below discloses nothing.
+    st.diagnose(
+      "no remote route for " & consumerLabel(st.runtimeId, x.id) & ": " & $unexported &
+        " provider(s) of the contract have no enabled export through an enabled listener"
+    )
   if not all and candidates.len > 1:
     # [SPEC RUNTIME l.1423-1424; re-pin P4c M7, RG-11] `single` never selects
     # a provider that the consumer's route decision hides. Every candidate is
@@ -7465,30 +7485,51 @@ proc remoteRouteHello(st: State, q: Request) =
     return
   var target: ServedEndpoint
   var routeId = ""
+  var judged = ""
+    ## [SPEC RUNTIME l.3151-3154; G570] the route of a ticket that validated
+    ## for this listener and Runtime: only then may a refusal name it
   let check: HelloCheck = proc(b: RouteBinding): Result[void, HelloFailure] =
+    judged = b.route
     let r = st.route(b.route)
     if r != nil:
       st.expireIfDue(r)
-    var ok =
-      r != nil and r.state == rtReady and r.mode == rmRemoteTransport and
-      r.listener == key and r.reauth == raNone and
-      r.consumer.forwardedParts.runtime == q.instance
+    # [G570] Which condition failed, for this Runtime's record only: the
+    # answer is the one NOT_AUTHORISED (TRANSPORT l.993-997).
+    var cause = ""
+    if r == nil or r.mode != rmRemoteTransport or r.listener != key or
+        r.consumer.forwardedParts.runtime != q.instance:
+      cause = "no such route"
+    elif r.state != rtReady:
+      cause =
+        "the route is " & $r.state &
+        (if r.failure.isSome: " (" & $r.failure.get & ")" else: "")
+    elif r.reauth != raNone:
+      cause = "the route awaits reauthorization"
     var l = Opt.none(ListenerEntry)
-    if ok:
+    if cause.len == 0:
       l = st.remote.listener(key)
-      ok = l.isSome and st.remote.usableExport(key, r.provider)
-    if ok:
-      ok = not refusesMarked(profileOf(l.get.record.address), r.access, r.selected)
-    if ok:
+      if l.isNone or not st.remote.enabledListener(key):
+        cause = "the listener is disabled"
+      elif not st.remote.usableExport(key, r.provider):
+        cause = "the provider is not exported"
+    if cause.len == 0 and
+        refusesMarked(profileOf(l.get.record.address), r.access, r.selected):
+      cause = "the route's scope permits a marked method"
+    if cause.len == 0:
       let p = st.instances.getOrDefault(r.providerInstance)
       target = st.sv.endpoints.getOrDefault(r.endpoint.get(0))
-      ok =
+      if not (
         p != nil and p.state == msReady and target != nil and target.state == esServing and
         p.id & "/" & p.current == target.realization
-    if not ok:
+      ):
+        cause = "the provider is not serving"
+    if cause.len > 0:
       return err(
         HelloFailure(
-          code: ecNotAuthorised, reason: HelloReason.hrState, msg: NotAuthorisedMessage
+          code: ecNotAuthorised,
+          reason: HelloReason.hrState,
+          msg: NotAuthorisedMessage,
+          cause: cause,
         )
       )
     routeId = r.id
@@ -7503,11 +7544,16 @@ proc remoteRouteHello(st: State, q: Request) =
     check,
   )
   if est.isErr:
+    # [SPEC RUNTIME l.3140-3154; G417, G570] The cause and the authenticated
+    # source Runtime; the route only once its ticket validated here. Never the
+    # ticket (l.2919). The answer is the failure's own code and text.
+    let e = est.error
     st.diagnose(
-      "a remote session Hello from Runtime " & q.instance & " was refused (" &
-        $est.error.reason & ")"
+      "a remote session Hello from Runtime " & q.instance &
+        (if judged.len > 0: " for route " & judged else: "") & " was refused (" &
+        $e.reason & (if e.cause.len > 0: ": " & e.cause else: "") & ")"
     )
-    q.reply.answerError(est.error.code, est.error.msg)
+    q.reply.answerError(e.code, e.msg)
     return
   inc st.remoteNext
   let token = "rs-" & $st.remoteNext
@@ -13154,8 +13200,14 @@ proc servedClosed(st: State, conn: ConnId) {.gcsafe.} =
     # [SPEC TRANSPORT l.1275; G414] The connection closes with its session:
     # the listener process's relay closes it once it has passed on the leg's
     # last frame (`remote/leg.nim`). A `close_conn` here could overtake that
-    # frame (a ProtocolError) on its way through the leg.
-    st.endRemoteSession(rs, "its local leg closed", close = false)
+    # frame (a ProtocolError) on its way through the leg. [G570] A leg its
+    # route's end closed ends the session for that end.
+    let why =
+      if r != nil and r.state != rtReady:
+        endOfRoute(r)
+      else:
+        "its local leg closed"
+    st.endRemoteSession(rs, why, close = false)
 
 proc endpointFailed(st: State, id: EndpointId, why: string) =
   ## [SPEC RUNTIME l.2516; plan §2.5] The I/O thread could not serve the

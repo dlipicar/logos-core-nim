@@ -283,6 +283,24 @@ How a session ends:
 | The export or the listener is disabled | the route is revoked (`export-disabled`, `listener-disabled`), and its sessions end as above |
 | `renew_route` | the open session keeps its own decision and expiry; the fresh ticket opens another |
 
-logosd's diagnostics record each admission and end with its route and consumer, and each refusal with
-its cause and the authenticated source Runtime; never a ticket or a channel binding (G417; RUNTIME
-l.2919).
+### What the Runtime records (G417, G570)
+
+logosd's diagnostics are the retained observation of these outcomes (RUNTIME l.3140-3156). They never
+hold a ticket or a channel binding (l.2919).
+
+| Outcome | The diagnostic names |
+|---|---|
+| An admission | the session, its route, and its consumer with its Runtime |
+| A refused ticket | `hrTicket` and its cause: `malformed`, `unknown` (never issued, consumed, revoked, or expired and swept), `expired` (found at lookup, then deleted) or `wrongly bound`; the authenticated source Runtime; no route |
+| A refused route state | `hrState` and its condition (the route's state and failure code, the listener disabled, the provider not exported, a marked method, the provider not serving); the source Runtime and the route, whose ticket validated |
+| An end | the session, its route, and its cause: its connection, its local leg, or its route's end with the route's state and failure code |
+| No exported provider | a forwarded `establish_route` that found only unexported providers, and its consumer |
+
+A deny and an evaluation failure of the authority are told apart in the decision records
+(`AuthzOutcome`), which name the forwarded consumer (G413).
+
+**The wire answer is the same for every cause:** `NOT_AUTHORISED` with the text `not authorised`
+(TRANSPORT l.993-997). The cause is kept only in the Runtime's record.
+
+**Not yet recorded:** a failed TLS handshake at the listener (RUN-0587). It comes with the daemon
+commit after X0.5, beside the enrollment-start events (G570).

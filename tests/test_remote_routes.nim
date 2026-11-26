@@ -20,16 +20,20 @@
 ## - marked methods (l.1808, l.2939): INVALID_PARAMS before any ticket;
 ## - the ends (l.2966, l.3313-3315, l.3337-3340): an export or a listener
 ##   disable revokes the route and ends its session, expiry ends both, a
-##   renewal gives a fresh ticket while the open session keeps its own.
+##   renewal gives a fresh ticket while the open session keeps its own;
+## - the retained observation (l.3140-3156; G570): the Runtime's diagnostics
+##   tell each refusal and each end apart, the decision records a deny from an
+##   evaluation failure, and every refused ticket gets the one answer.
 ##
 ## Waits that only bound a test scale with `Slow`.
 
 when defined(posix):
-  import std/[os, posix]
+  import std/[os, posix, sequtils, strutils]
   from std/times import initDuration
   import unittest2
   import logos_sdk/cbor
   import logos_sdk/crypto/blake3
+  import logos_sdk/base/hex
   import logos_sdk/iface/[accept, outcome]
   import logos_sdk/kit/rc_types
   import logos_sdk/pins
@@ -37,7 +41,9 @@ when defined(posix):
   import logos_sdk/testing/fixtures/meter_impl
   import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
   import ../src/logos_core/runtime/[engine, plumbing, remoterc, remotesup]
-  from ../src/logos_core/runtime/authz import PolicyChangedName
+  from ../src/logos_core/runtime/authz import
+    PolicyChangedName, AuthzAction, AuthzAnswer, AuthzOutcome
+  from ../src/logos_core/runtime/forwarded import isForwarded, forwardedParts
   from ../src/logos_core/runtime/remoterecords import addressKey
   from ../src/logos_core/runtime/hostsup import nil # compiles hostspawn.c
   import ../src/logos_core/remote/carrier
@@ -79,8 +85,7 @@ when defined(posix):
     rExe = remoteProgram()
     hostProgram = moduleHostProgram()
     meterLib = buildKitLibrary("meter_impl.nim", "rrmeter")
-    meterSet =
-      acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet
+    meterSet = acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet
     meterRoot = meterSet.primary.root
     meterB = boundary(meterSet, meterRoot).tryGet
     vaultSet = acceptContractSet(readFile(coreKitDir / "vault_module.cddl")).tryGet
@@ -321,6 +326,19 @@ when defined(posix):
     let r = acceptHelloResponse(Hello(module: module, schema: root), f.get.get)
     if r.isOk: ecOk else: r.error.code
 
+  proc refusal(s: TlsStream, hello: seq[byte]): (ErrorCode, string) =
+    ## Sends `hello` and reads the answer: a ProtocolError's code and text,
+    ## else (ecOk, "").
+    if (waitFor s.writeFrame(hello)).isErr:
+      return (ecTransport, "")
+    let f = s.readWithin(AnswerMs)
+    if f.isErr or f.get.isNone:
+      return (ecTransport, "")
+    let m = envelope.decodeMessage(f.get.get)
+    if m.isOk and m.get.kind == mkProtocolError:
+      return (m.get.protocolError.code, m.get.protocolError.message.get(""))
+    (ecOk, "")
+
   type Conn = object
     s: TlsStream
     c: CallerConn
@@ -491,6 +509,17 @@ when defined(posix):
     let r = e.routeOf(route)
     if r.isSome and r.get.failure.isSome: r.get.failure.get.code else: ""
 
+  proc seen(f: Fx, text: string): bool =
+    ## [G570] A line of the Runtime's diagnostics holds `text`.
+    f.e.diagnostics().anyIt(text in it)
+
+  proc logged(f: Fx, text: string): bool =
+    ## `seen`, waiting for an end the Runtime records after the peer saw it.
+    waitUntil(
+      proc(): bool =
+        f.seen(text)
+    )
+
   # Cases ---------------------------------------------------------------------------------
 
   suite "run.remote-routes: establishment and the descriptor (RUNTIME l.2755-2766, l.2879-2904)":
@@ -526,13 +555,17 @@ when defined(posix):
       rc.close()
       f.finish()
 
-    test "[RUN-0514] [DECISIONS G414] a provider with no enabled export is no candidate for a forwarded consumer":
+    test "[RUN-0514] [RUN-0588] [DECISIONS G414] [DECISIONS G570] a provider with no enabled export is no candidate for a forwarded consumer, which the Runtime's record says":
       let f = newFx(exports = @[VaultId])
       var rc = f.rcOpen()
       let (code, routes) = rc.establish("k1")
       check code in {ecNotReady, ecNotAuthorised}
       check routes.len == 0
       check f.e.routes().len == 0
+      check f.seen(
+        "no remote route for " & Consumer & " of Runtime " & a.id &
+          ": 1 provider(s) of the contract have no enabled export"
+      )
       rc.close()
       f.finish()
 
@@ -708,7 +741,7 @@ when defined(posix):
       rc.close()
       f.finish()
 
-    test "[RUN-0539] [TRN-0207] [TRN-0230] the session is bound to its connection's tls-exporter value, one session per connection":
+    test "[RUN-0539] [RUN-0591] [TRN-0207] [TRN-0230] [DECISIONS G570] the session is bound to its connection's tls-exporter value, one session per connection, and its loss is recorded as such":
       let f = newFx()
       var rc = f.rcOpen()
       let (_, routes) = rc.establish("k1")
@@ -727,6 +760,11 @@ when defined(posix):
         proc(): bool =
           f.e.remoteSessionsForTests(route).len == 0
       )
+      # [G570] A connection's loss: the listener's report or the leg's close,
+      # whichever reaches the Runtime first; never a route's end.
+      let ended = " of route " & route & " ended: its "
+      check f.seen(ended & "connection closed") or f.seen(ended & "local leg closed")
+      check not f.seen(ended & "route ended")
       rc.close()
       f.finish()
 
@@ -734,7 +772,7 @@ when defined(posix):
     teardown:
       leftover()
 
-    test "[RUN-0525] [RUN-0619] [RUN-0620] [TRN-0232] [DECISIONS G414] disabling the export revokes the route with export-disabled and ends its session NOT_AUTHORISED":
+    test "[RUN-0525] [RUN-0591] [RUN-0619] [RUN-0620] [TRN-0232] [DECISIONS G414] [DECISIONS G570] disabling the export revokes the route with export-disabled and ends its session NOT_AUTHORISED, for that end":
       let f = newFx()
       var rc = f.rcOpen()
       let (_, routes) = rc.establish("k1")
@@ -749,6 +787,9 @@ when defined(posix):
       check ending.code == Opt.some(ecNotAuthorised)
       check f.e.failureOf(route) == "export-disabled"
       check f.e.remoteSessionsForTests(route).len == 0
+      check f.logged(
+        " of route " & route & " ended: its route ended (revoked, export-disabled)"
+      )
       rc.close()
       f.finish()
 
@@ -765,7 +806,7 @@ when defined(posix):
       rc.close()
       f.finish()
 
-    test "[RUN-0525] [RUN-0550] [RUN-1164] [TRN-0232] at expires_at the route is revoked with authority-expired and its session ends":
+    test "[RUN-0525] [RUN-0550] [RUN-0591] [RUN-1164] [TRN-0232] [DECISIONS G570] at expires_at the route is revoked with authority-expired and its session ends, for that end":
       let f = newFx()
       setScript(allow("establish-route", validMs = 1500 * Slow))
       var rc = f.rcOpen()
@@ -779,6 +820,8 @@ when defined(posix):
       check ending.ended
       check ending.code == Opt.some(ecNotAuthorised)
       check f.e.failureOf(route) == "authority-expired"
+      check f.logged(" of route " & route & " ended: its route ended (")
+      check f.seen("authority-expired)")
       rc.close()
       f.finish()
 
@@ -807,5 +850,108 @@ when defined(posix):
       var k2 = s2
       check k2.read(2).ok
       k2.close()
+      rc.close()
+      f.finish()
+
+  suite "run.remote-routes: the retained observation (RUNTIME l.3140-3156; TRANSPORT l.993-997)":
+    teardown:
+      leftover()
+
+    proc tryHello(f: Fx, ticket: seq[byte], p = a): (ErrorCode, string) =
+      ## A provider session's Hello with `ticket` from party `p`, refused or
+      ## not, then the connection's end.
+      let s = f.dial(p)
+      result = s.refusal(helloRequest(MeterModule, ticket, meterRoot).tryGet)
+      discard s.endOf()
+
+    test "[RUN-0585] [RUN-0586] [RUN-0590] [RUN-0594] [RUN-0597] [TRN-0166] [TRN-0167] [DECISIONS G417] [DECISIONS G570] every refused ticket gets the same NOT_AUTHORISED and text; the Runtime's record names its cause and the authenticated source Runtime, and no route it did not validate":
+      let f = newFx()
+      var rc = f.rcOpen()
+      let (_, routes) = rc.establish("k1")
+      let t = routes[0].ticketOf
+      var answers: seq[(ErrorCode, string)]
+      let refused = "a remote session Hello from Runtime "
+      # Invalid: not 32 bytes. Missing: no such ticket.
+      answers.add(f.tryHello(t[0 .. 30]))
+      check f.seen(refused & a.id & " was refused (hrTicket: malformed)")
+      var junk = newSeq[byte](32)
+      junk[0] = 1
+      answers.add(f.tryHello(junk))
+      check f.seen(refused & a.id & " was refused (hrTicket: unknown)")
+      # Incorrectly bound: another enrolled Runtime presents it. The record
+      # names that Runtime, which the handshake authenticated, and neither the
+      # route nor its consumer, which this attempt did not validate
+      # (l.3150-3154; RUN-0594).
+      answers.add(f.tryHello(t, c))
+      let bound = f.e.diagnostics().filterIt("(hrTicket: wrongly bound)" in it)
+      check bound.len == 1
+      if bound.len == 1:
+        check bound[0] == refused & c.id & " was refused (hrTicket: wrongly bound)"
+        check routes[0].route notin bound[0]
+        check a.id notin bound[0]
+        check (Consumer & " of Runtime") notin bound[0]
+      # Replayed: the first redemption consumed it.
+      let (first, s1) = f.session(t)
+      check first == ecOk
+      let unknownBefore = f.e.diagnostics().countIt(
+          (refused & a.id & " was refused (hrTicket: unknown)") in it
+        )
+      answers.add(f.tryHello(t))
+      check f.e.diagnostics().countIt(
+        (refused & a.id & " was refused (hrTicket: unknown)") in it
+      ) == unknownBefore + 1
+      var k1 = s1
+      k1.close()
+      # Expired: refused as expired when found at lookup, then deleted; as
+      # unknown once the Runtime's sweep took it first.
+      check f.e.setRemoteTicketLifeForTests(200).isOk
+      let (_, short) = rc.establish("k2")
+      check f.e.setRemoteTicketLifeForTests(0).isOk
+      sleep(400 * Slow)
+      answers.add(f.tryHello(short[0].ticketOf))
+      check f.seen(refused & a.id & " was refused (hrTicket: expired)") or
+        f.e.diagnostics().countIt(
+          (refused & a.id & " was refused (hrTicket: unknown)") in it
+        ) == unknownBefore + 2
+      # Revoked: the export's disable revokes the route and deletes its ticket.
+      let (_, more) = rc.establish("k3")
+      check rc.setExport(f.port, MeterId, false) == ecOk
+      check waitUntil(
+        proc(): bool =
+          f.e.failureOf(more[0].route) == "export-disabled"
+      )
+      answers.add(f.tryHello(more[0].ticketOf))
+      check answers.len == 6
+      for x in answers:
+        check x == (ecNotAuthorised, NotAuthorisedMessage)
+      # Never a ticket in the record, and a refusal names a route only past its
+      # ticket's validation.
+      let d = f.e.diagnostics()
+      check not d.anyIt("was refused (hrTicket" in it and " for route " in it)
+      for x in [t, short[0].ticketOf, more[0].ticketOf]:
+        check not d.anyIt(toHex(x) in it.toLowerAscii)
+      rc.close()
+      f.finish()
+
+    test "[RUN-0589] [RUN-0597] [DECISIONS G417] [DECISIONS G570] a forwarded consumer's route decision is kept as a deny or as an evaluation failure, naming that consumer and its Runtime":
+      let f = newFx()
+      setScript(rule(vDeny, "establish-route"))
+      var rc = f.rcOpen()
+      let (denied, _) = rc.establish("k1")
+      check denied == ecNotAuthorised
+      setScript(rule(vError, "establish-route"))
+      changePolicy(1)
+      let (failed, none) = rc.establish("k2")
+      check failed != ecOk
+      check none.len == 0
+      let mine = f.e.answers().filterIt(
+          it.request.consumer.isForwarded and
+            it.request.consumer.forwardedParts.runtime == a.id and
+            it.request.consumer.forwardedParts.instance == Consumer and
+            it.request.action == AuthzAction.aaRoute
+        )
+      check mine.anyIt(it.outcome == AuthzOutcome.azDeny)
+      check mine.anyIt(it.outcome == AuthzOutcome.azEvaluationFailed)
+      check f.e.routes().len == 0
       rc.close()
       f.finish()
