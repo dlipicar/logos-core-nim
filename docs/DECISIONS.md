@@ -4310,6 +4310,9 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   itself, and reverse order is the engine's, from the host configuration's `ordering`.
 - **Status:** decided 2026-11-13 (I94, part 4b-5a); a choice, not reported. At shutdown the module
   cancels what it has in flight and calls nothing (`test_orchestration`).
+- **Note 2026-11-26 (Tier 5 step W3-S; G563):** the module still never requests a shutdown. When a host asks
+  it (P7, `prepareForShutdown`) it calls the deployment's preparation methods first, dependents first, within
+  `prepare_grace_ms`, and quiesces; the host then requests the shutdown itself, whatever the outcomes.
 
 ### G305 — A replacement instance's state: a fresh assignment filled by migration
 - **Kind:** GAP (K31; TF-42 in the Fable session's comments document) · **Specs:** RUNTIME l.94-95 and
@@ -4689,6 +4692,137 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   and the Runtime's verdict never carries one to a host. Extended sessions use the provider's own endpoint: payloads stay
   between the caller and the provider, and the Runtime adds control-path work only.
 - **Status:** decided 2026-11-20 (re-pin P8b).
+
+### G561 — Per-module stop deadlines
+- **Kind:** IMPL, under [SPEC RUNTIME l.3699] · **Plan:** `tier5-plans/stepW3-S-plan.md` draft 3 §3.1, Q2 (a);
+  planning's build go, 2026-11-26.
+- **Why.** RUNTIME l.3699 makes the cleanup deadlines the deployment's, and one `stop_deadline_ms` served every
+  module: storage's drain needs more than a small module's release, and a figure big enough for it lets every
+  hung stop wait as long.
+- **The field.** A top-level host-configuration list `stop_deadlines`, each entry `deadline_ms` (1 to 3,600,000)
+  with exactly one of `module` and `instance`. An instance's figure is the entry naming it, else its module's,
+  else `runtime.stop_deadline_ms`; a module entry covers instances `create_module` makes later. `create` refuses
+  an empty list, an entry naming both or neither, a name twice, an instance not in `modules`, and the Module
+  Loader. Deployment input only: no package, manifest or module names its own.
+- **Where it applies.** Wherever the one deadline applied: an explicit stop, an enforcement stop, the route drains
+  of the stopping instance, the cleanup of a failed instance's routes (the failed side's figure), and the host
+  kill after an expired configuration hook (G269). A route's end with no stopping instance keeps
+  `stop_deadline_ms`.
+- **Not inside a shutdown** (RUNTIME l.3700, l.3723, l.3732). A shutdown's release keeps the intent and sets no
+  deadline, so `shutdown_grace_ms` alone bounds it, and a module late in `ordering` gets what is left (G566). A
+  stop accepted before the shutdown keeps its deadline; an enforcement stop during one gets its own.
+- **Status:** built in W3-S C1 (`691a554`; I171); the daemon's regenerated types in C1d (`dd8079e`).
+
+### G562 — The reference orchestrator as the preparation service
+- **Kind:** IMPL, under [SPEC RUNTIME l.3739-3740] · **Plan:** stepW3-S §3.2, Q1 (a); planning's C3 go,
+  2026-11-26; Fable's checks (`tier5-plans/fable-checks/stepW3-S-plan.md`).
+- **Why.** RUNTIME l.3739 lets a deployment arrange preparation calls before an orderly shutdown, and l.3740
+  makes them advisory: an unavailable service, or one whose calls fail, never holds the shutdown. R l.65 gives
+  orchestration the coordinated shutdown, so the reference orchestrator (core, always running in logosd) is the
+  service.
+- **The entries are deployment input, passed in each request** (planning's question (a)). `Preparation`
+  (`orchestration/prepare.nim`): exactly one of `module` and `instance` (an instance's entry wins), `method`,
+  `contract` (absent: the primary), `request` (one deterministic-CBOR value; absent: the empty map), `deadline_ms`
+  (1 to 600,000), and an optional `undo` (another method, its request and deadline). `config.cddl` is unchanged,
+  so a stored value upgrades as it is. Nothing in a contract marks a preparation method, so this is the only way
+  the orchestrator learns one.
+- **One call**, on the worker thread, each step asynchronous like its lifecycle calls (G173): the instance's
+  record from `list_modules` (not `ready`: `not-ready`, no call; [IMPL] `get_readiness` gives no provider
+  address), `describe_provider`, the projection to the contract (IF l.3905), the method (none: `failed
+  MODULE_ERROR`, "no such method"; a marked one is refused, "the method's payloads are marked, and a preparation
+  request is deployment configuration", IF §1.4.1), `establish_route` (one provider, `single`, that method only,
+  an `lprep-` key), `materialize_route`, the call with the shorter of its deadline and the bound's remainder
+  (IF §2.9), then the call, the handle and the route released. Nothing is kept between requests.
+- **Outcomes:** `prepared`, `failed` with the code, `timed-out`, `not-ready`, `not-applicable`; one line each,
+  "preparation *instance* *method*: *outcome* …". **The answer's payload is released unread**: what a module says
+  about the work it finished is lost at an orchestrated stop, and HOST-CONFIG says to call the method first to
+  see it. Any refusal or error skips that module with its line; nothing holds the stop or shutdown that follows.
+- **Grants** (P5, `preparationNeeds`): on the entry's contract, `discover` (for `describe_provider`, in a rule that
+  names no providers, since the request names none), and `establish_route` and `call` on the module's providers.
+- **Payload placement** (stepW3-S §3.7): the orchestrator is the call's consumer, with its own route and grant,
+  and passes nothing on; the response is released unread. Planning has put this to the owner; C3's merge waits
+  for the answer.
+- **Status:** built in W3-S C3 (`20324cf`; I171).
+
+### G563 — A shutdown's preparation phase
+- **Kind:** IMPL, under [SPEC RUNTIME l.3700, l.3740] · **Plan:** stepW3-S §3.3; planning's C3 go.
+- **Its own bound.** The shutdown deadline starts when the Runtime accepts the request (l.3700), so the phase
+  lies outside it: `prepare_grace_ms` (1 to 600,000; default 30,000), counted from the request, absolute, never
+  extended. Each call's deadline is cut to what is left, so `prepare_grace_ms` must cover the longest chain of
+  preparation deadlines through the ordering. At the bound the calls still running are cancelled, `timed-out`.
+- **Order:** dependents first, through the orchestrator's `ordering` (the direction of l.3718); independent
+  calls together, at most 16; an instance with no entry passes at once.
+- **Quiescing** [IMPL]: from the request no `start_module` or `recover_module`, timers kept, until
+  `endPreparation`, the orchestrator's destroy, or 60 s after the phase's report (a requester that dies does not
+  leave the node without recovery).
+- **A refused shutdown request:** `endPreparation` ends quiescing and calls each `prepared` or `timed-out`
+  instance's `undo`, prerequisites first, within the grace passed.
+- **A second signal:** the shutdown is requested first, then `cancelPreparation`, which never waits on the worker.
+- **Which starts prepare** (the daemon part, G568): the first signal and `logosctl daemon stop`. An early signal,
+  a failed start, the Loader's loss, another consumer's `shutdown_runtime` and a C host's request go straight to
+  the request. The requester shuts down whatever the outcomes, and at once when the service is unavailable.
+- **Amends G292**, whose module "never sequences or requests a shutdown": it still never requests one; it
+  prepares when the host asks.
+- **Status:** built in W3-S C3 (`20324cf`; I171); logosd's paths in W3-S.3.
+
+### G564 — The preparation before an explicit stop
+- **Kind:** IMPL · **Plan:** stepW3-S §3.4; planning's C3 go (undo after timed-out and after an unknown outcome).
+- **The call:** one instance, bounded by its entry's `deadline_ms`; no quiescing. The requester then sends
+  `stop_module` itself, so the stop's origin stays its own (DAEMON.md §7).
+- **The undo.** After a `prepared` or `timed-out` outcome (a timed-out method may have run in part or in full),
+  a stop that was refused, or whose answer was lost, gets `undoPreparation`: the entry's `undo` method over a
+  route, bounded by its own deadline. A stop that was in fact accepted makes it fail harmlessly, as one line.
+  Without an `undo` the module stays prepared, and the line says so. A failed undo is a line, never an error. Any
+  other instance's undo is `not-applicable`, with no call; a requester that dies between the two calls leaves the
+  module prepared.
+- **Status:** built in W3-S C3 (`20324cf`; I171); `module stop` in W3-S.3.
+
+### G565 — P7, the preparation request API
+- **Kind:** IMPL · **Plan:** stepW3-S §3.5; planning's C3 go (P7's bound the caller's timed wait, with a
+  stalled-worker case).
+- **The calls** (`orchestration.nim`): `prepareForStop(runtimeId, module, instance, entries)`,
+  `prepareForShutdown(runtimeId, entries, prepareGraceMs)`, `undoPreparation(…)`, `endPreparation(runtimeId,
+  entries, prepareGraceMs)`, `cancelPreparation(runtimeId)`, each returning a `PreparationReport` (`available`,
+  outcomes).
+- **The registry.** Keyed by the `runtime_instance_id` from `get_self`; a worker registers after its first
+  reconciliation and unregisters in `destroyModule` before it stops (`closeService` waits for the callers it
+  holds). `available: false` at once with no operational orchestrator for the id (none, bring-up, the binding
+  probe, stopping), with entries that break a check, or with every request slot (4) taken.
+- **Each bound is the caller's own timed wait**: the entry's `deadline_ms` for a stop, the `undo`'s for an undo,
+  `prepareGraceMs` for a shutdown phase and for `endPreparation` [IMPL: the plan's longest chain of undo
+  deadlines, simplified to the grace the caller passes], plus 1 s of handoff. Past it the call returns what it
+  has, the rest `timed-out`; a worker that hangs is an unavailable service (l.3740).
+- **Threads** [IMPL]: any thread may call except the orchestrator's own worker; a Runtime-owned thread may too
+  (W3-S.3's ctl instance calls from its handler), since the wait is bounded and nothing in the phase waits on the
+  caller. The plan refused Runtime callbacks as `runtimeWaitForShutdown` does.
+- **A second `prepareForShutdown`** joins the first and gets its report; it does not restart the bound.
+- **Status:** built in W3-S C3 (`20324cf`; I171).
+
+### G566 — The shutdown budget
+- **Kind:** IMPL (owner item F) · **Plan:** stepW3-S §2.6, §3.3; planning's rulings Q3, Q4, G566.
+- **The relation.** `shutdown_grace_ms` ≥ in-flight work (l.3717), plus the longest path through `ordering`
+  weighted by the expected unprepared release times, plus a margin. Stop deadlines do not enter it (G561); a
+  module late in the chain may get less than its own deadline, the trade the owner accepted.
+- **The node's 20,000** is the node profile's figure (`lcn-node` already writes it); core's
+  `DefaultShutdownGrace` and logosd's default stay 10,000. With the delivery set the formula gives 17 s.
+- **No line at start**: a grace below a chain of deadlines is not a fault. HOST-CONFIG and DEPLOYMENT say in one
+  sentence that the grace alone bounds a shutdown and a late module gets what is left of it.
+- **The service manager's stop timeout** ≥ `prepare_grace_ms` + 1 s + 2 × `shutdown_grace_ms` + 5 s, plus the
+  Module Hosts' own exit (the node: 76 s against the units' 90 s).
+- **Status:** the core's sentence in W3-S C1; DEPLOYMENT.md §13 in W3-S.3. G548 (N-5d) gets a note pointing here
+  when both are on master.
+
+### G567 — The orderly-end diagnostic
+- **Kind:** IMPL · **Plan:** stepW3-S §3.6.
+- **The line.** A Module Host that ends after its last message with a nonzero status, or by a signal, when the
+  Runtime did not cause the end (`byRuntime`: a deadline, the Loader's loss), gives one line: "the Module Host of
+  X ended after its last message with exit status N" (or "… with signal N"). `HostEndNote.clean` is exited with
+  status 0.
+- **A log line only.** No state or classification changes; the Loader's answer still decides (R7 (c)), and a
+  completed stop stays completed (l.576).
+- **Under the sanitizers it is expected**: a leak report at exit makes an orderly end nonzero, so the case that
+  asserts no such line is skipped there, naming the reason.
+- **Status:** built in W3-S C2 (`9b562c2`; I171).
 
 ## 7. Capability Authority
 
@@ -12627,6 +12761,13 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G505 | logosd's own instances take a new library (artifact adoption) | IMPL (owner, 2026-11-23 (a)) | 9 |
 | G506 | the cross-package lint, the lift's path map, and the pending-list gate | IMPL | 12 |
 | G560 | `logosctl daemon start` | IMPL (owner, 2026-11-26, G88's third follow-up) | 10 |
+| G561 | per-module stop deadlines: deployment input only, never inside a Runtime shutdown | IMPL | 6 |
+| G562 | the reference orchestrator as the preparation service | IMPL | 6 |
+| G563 | a shutdown's preparation phase: its own bound, dependents first, quiescing | IMPL | 6 |
+| G564 | the preparation before an explicit stop, and its undo | IMPL | 6 |
+| G565 | P7, the preparation request API | IMPL | 6 |
+| G566 | the shutdown budget | IMPL (owner item F) | 6 |
+| G567 | the orderly-end diagnostic | IMPL | 6 |
 
 ---
 
@@ -12783,6 +12924,7 @@ of work follows the tiers in `docs/SPEC-STATUS.md`: most settled areas first.
 | I147 | IMPL | `hostspawn.c`'s spawn has one declaration (Tier 5 step 5-6a-2, found at its merge turn when the Mac froze twice; 2026-11-24) | **The fault.** I141 gave `lcn_host_spawn` a `system` parameter before `pid_out` (G492's fd 6) and updated `runtime/hostsup.nim`'s `importc` only. Three more declarations kept the seven-parameter list: `runtime/remotesup.nim` (the remote listener's spawn), `daemon/remoteside.nim` (the key holder's) and `tests/test_remote_lifecycle.nim` (its `logos_remote` harness). Each Nim `importc` emits its own C prototype in its own translation unit, so nothing failed to compile. The C side took `system` from the slot of the pid pointer and `pid_out` from an unset register: the child started, its pid was written through that garbage pointer, and the caller's `pid` stayed -1. In the harness, `exitOf(-1, ms)` waits on any child and at its deadline sends `kill(-1, SIGKILL)`, which reaches every process the user owns. Under the merge turn's Mac reach this ended the session twice, both times while `test_remote_lifecycle` ran under orc (its binary built 15:19:06 and 15:40:00, the resets 15:28:04 and 15:44:15). In logosd it was undefined behaviour: a write through a garbage pointer, and the supervisor's `kill(Pid(-p.pid), SIGKILL)` aimed at pid 1 while the real listener and key holder were never signalled. Master never had it: the parameter and the stale copies met only on `step5-6a-2`. **The fix.** One declaration, which the C compiler checks. `runtime/hostspawn.h` holds the prototype and `hostspawn.c` includes it; `hostsup`'s private `cHostSpawn` takes it with `header:`, so Nim writes no prototype of its own and a call with the wrong arguments fails to compile (the old seven-argument declaration, compiled against the header in a scratch file: "too few arguments to function call, expected 8, have 7"). `hostsup.lcnHostSpawn*` wraps it and is what every caller imports: `remotesup`, `remoteside` and the test pass `system = -1`, and `tools/lint/layers.toml` lets the daemon import `runtime/hostsup` for it. The wrapper turns a success with no pid above 1 into a failure (`SpawnNoPid`, "the spawn reported no process id"), so nothing waits on or signals such a pid. Every group signal in `hostsup`, `remotesup` and `remoteside` goes through `hostsup.signalGroup`, which refuses a leader of 1 or less and sends nothing (`kill(-leader)`: -0 is the caller's own group, -1 every process the user owns, -(-1) init); `hostsup` writes the refusal to stderr, `remotesup` notes it, `remoteside` logs a warning. The tests signal and wait through `tests/support/signals.nim` (`signalPid`, `signalPidGroup`, `pidGone`, `requirePid`), which fails the test on a pid of 1 or less before anything is sent or waited on: the remote harness (`spawnRemote`, `exitOf`, `gone`, the SIGSTOP case), `daemonproc`, `peerproc`, `hostowner`, and the kills in `test_logosd`, `test_logosd_pm`, `test_hosted`, `test_hosted_routes` and `test_lcn_call`. `tools/lint/cimports.py` (the flake check `lint-cimports`) refuses a second `importc` of a non-static function our C sources define (`src`, `sdk/src` and the test trees): on the tree before the fix it names the three stale copies; on the fix's tree it finds 192 such functions, 108 imported, none twice. So `lcn_host_spawn` is the only function our C sources define that more than one module imported, and the only one moved behind a header. The sweep for `kill(` found no other pid that comes from a spawn: `logosd` and `daemon/supervise` signal `getpid()`, and the SDK suites `test_entry` and `test_kit_dylib` end their children with osproc's `Process.kill()`, whose spawn raises when it fails. **Tests.** `test_module_host`'s "a spawn that reports success with its pid left at -1 ... fails cleanly" (the test hook `failNextSpawnPid`): `spawnProcess` and a host's `spawn` both fail with "the spawn reported no process id", no group signal is sent (`groupSignalsSent`), a group signal to -1, 0 or 1 is refused unsent, and a real group is still signalled. `test_remote_lifecycle`, whose harness cases run the spawn as logosd does. The full I147 diff's reach (`tools/affected_suites --changed`, flake.nix aside: 62 suites, every one inside 5-6a-2's 71); flake.nix's edit only adds `lint-cimports`, and the drvPath diff shows no suite's derivation changed by it. |
 | I148 | IMPL | Tier 5 step 5-6b-3: `logosctl package` and `catalog` through `lcn_call` (step5-6 plan draft 3.1, part 5-6b-3, §5.7, §10.3; G503; the owner's Q14 (a); ruling 4) | **Built.** `cli.cddl`'s `lcn.cli_package_command` (list, inspect, install, remove, update, handoff, watch) and `lcn.cli_catalog_command` (list), regenerated `cli_types.nim`; `logosctl` parses them (`packageOf`) and sends a watch with no deadline. `lcn_call`: `commands.nim`'s package section types each request from the described contract (`pmChecked`), reads every page (`listAll`, at most 3 restarts), counts its own page calls and watches (`PmGate`, 2 and 4, shared by every command; `enter`, `leave`), gives an opaque refusal of a reader's method the text naming its three causes (`readerStop`, `PmRefusal`) and the error arm exit 5 (`packageStop`). An operation with `--progress` and a watch subscribe and call on one route whose access names both (`openSub`, `subCall`), since the Package Manager publishes in the call's own scope; `rpc.callAsync` runs a `Side` tick on the subscription's wake pipe while the call is in flight (`CallResult.ended` when it ends the call). Progress lines on stderr (`present.progressLine`); the watch lists at its start, at each hint, every 30 s and after a loss, and writes a changed list. A watch is a stream (`server.isStream`). logosd adds S13 (the Package Manager publishes its events) and, with `lcn_call`, S14 (`compose.systemRules`, `pmContract`): `discover` in a pattern of its own with no provider, the rest at `package_manager`. `package remove` prints `NAME VERSION is not installed`, since `{}` is the answer whether or not it was installed (PM §15 l.1693-1699; planning, 2026-11-25). DAEMON.md §5 and §7a. G500 now states the 256 KiB page budget's figures, the 1 MiB ones, the oversized record's bound and the one constant (planning, 2026-11-25), and the page job uses `listing.fits`. **Found while building.** S14 first had one pattern naming the provider, which covers no discovery (a discovery names none), so every command was NOT_AUTHORISED; `test_logosd_pm` found it. **Tests.** `test_cli` (the package units), `test_daemon_config` (S13, S14; S1-S14 word for word), `test_logosd_pm` (end to end on S14 alone; a non-reader), `test_pm_queries` (the budget against `limit`). **Claims.** PKG-0554, PKG-0555 and PKG-0573 by test (planning, 2026-11-25): PKG-0555 through the test hook `LCN_TEST_CLI_WATCH`, PKG-0573 in `test_cli` (`classify`) and the non-reader's install. **Limits.** The aggregate query bounds are not visible to `lcn_call`. **Merge follow-up (Fable §17, planning 2026-11-25).** A cancelled page job keeps its place and snapshot until the read-only worker answers it, whose answer is then dropped (G500; PKG-0558): a list-and-cancel loop meets the bound. A lost watch is made again every 1 s for up to 30 s from the loss, `NOT_READY` included, with one notice on stderr per loss, so a stop and start of the Package Manager keeps a watch (G503). A fifth watch writes a notice as it waits, and its `--for` is the gate's deadline (exit 2). The gate's and the watch's waits sleep off POSIX instead of spinning (`waitCancel`). The refusal lines are limited for each caller, per line, 60 s, with counts (G495). **§17.7 (planning and Fable, 2026-11-25).** The limiter (`pm/linelimit.nim`, renamed from `refusals.nim`) is bounded: at 1024 kinds with none past its window, a new kind's line is counted into one overflow kind for all callers, never added. A new kind past the bound sweeps for kinds past their window at most once a window. The lines it covers go through it with a kind apart from the line (method, event, caller): a refused call's, a reader's watch lines (admitted, cancelled, ended), an operation's and a reader's handoff's cancel lines, and the engine's line when a reader's handoff fails, 8 of a kind a minute per caller (a refusal once); the cancel lines name the caller. It does not cover an operation's own lines (at most one end line per operation, its limit and fault lines) or a reader's list's detail line on a store fault, a stated limit (Fable §17.8; G495). The shell holds it, and flushes it as it closes. Every reason reaching `refuse` is fixed text. PKG-0559 has its own claims entry, deferred by name with G504's five conditions. DAEMON.md §7a says a list is collected whole before anything is written. Tests: `test_pm_install` (the cancel and the loop), `test_pm_queries` (the limiter; five more refusals, no line), `test_logosd_pm` (PKG-0555's hook case split in two, a loss with no refresh and a refresh with no loss; a real loss, the stop and start under a watch; the fifth watch). | 2026-11-25 |
 | I170 | IMPL | Tier 5: `logosctl daemon start` (G88's third follow-up, G560; the owner's "Yes, before run 2", 2026-11-26; planning's brief; Fable's review `tier5-plans/fable-checks/daemon-start.md` and planning's rulings on it) | **Built.** `src/logos_core/cli/daemonstart.nim` (which logosd: the one beside logosctl, links resolved, checked as `module_host` is; the log `logs/logosd.log`, three earlier ones kept, rotated under the session lock; the environment: `HOME`, `runtime.module_host_env`'s names read under the lock, the sanitizer settings, never `LOGOSCTL_SESSION_DIR`; the early exit reaped; the log's tail cleaned with `logtext.oneLine` and bounded) over `cli/daemonspawn.c` and its header (one `posix_spawn`: a session of its own, the session directory, the file mask 077, fd 0 `/dev/null`, the log on 1 and 2, every other descriptor close-on-exec first on every system, every signal at its default). `cli/startwait.nim`: the start list's wait, the node launcher's rule in one copy. `runtime/sanitizervars.nim`: the sanitizer settings logosd passes to its remote program and `daemon start` to logosd, one list (`remotesup` now passes `MSAN_OPTIONS` too); `tools/lint/layers.toml` lets the CLI import it. `src/logosctl.nim`: `daemon start [--wait-ready] [--log-level L]`; up when logosd lives, the socket answers `status` and its listener's pid is logosd's (`peerCred`); exits 0, 1 (`not-a-session`, `session-locked`, `logosd-unusable`, `logosd-ended` with 1), 2 (`logosd-ended`, `start-timeout` with its phase) and 4 (`instance-failed`); 120 s by default; a SIGINT or SIGTERM during the wait prints logosd's pid and log; a failed start names the session's deployment; the global `--timeout` takes a duration. `daemon/session.nim`: the layout gains `logs/`; each holder of the session lock records `<pid> <program>` through the lock's descriptor (`privateAccess`, so `durable.nim` is unchanged), parsed strictly (`parseHolder`, `holderOf`). The flake: `logosctl`'s package links its logosd into `bin/` (no store path compiled in, G145); `logosd-smoke` keeps its direct start and adds one through `logosctl daemon start --wait-ready`, stopped with `daemon stop --wait`, its clean stop read from the session's log: it checks the package's link, then starts from a copy of logosd's package with logosctl in its `bin/`, since the build sandbox shows the store as owned by nobody, which the program check refuses. `tests/support/daemonbuild.nim` links the suites' logosd beside their logosctl; `nix/msan-dlopen-suites.json` lists `test_daemon_start`, which loads a library (I77 (8)). **Docs.** DAEMON.md (the quick start; §2 `logs/` and the lock's advisory record; §12 where the log is and the exits; §13 the command, its environment contract and the platform caveats; §14 its wait), README, CONFORMANCE unchanged (no claim moves). **Tests.** `test_daemon_start` (new): the record's strict parse and the tail's cleaning; a start with JSON and text, its session, working directory, file mask (Linux) and the lock's record, `status`, `daemon stop --wait`, the rotation; a second start refused (1) with logosd's pid, its log untouched by inode and content, and with an unnamed holder; logosd's exit 1 (a lost store, G192) as 1 with the log's tail; a timeout under `test_hooks.ctl_command_delay_ms` (2, phase, pid, non-production); `--wait-ready` with a hosted instance ready and one failing its digest (4, logosd running); `--wait-ready` across an unclean end (the restored `error` waited on until recovered) and with an instance the operator stopped (named, not waited for); the environment of logosd and of its Module Host, no inherited descriptor (a pipe's EOF), SIGHUP, SIGINT and SIGCHLD at their defaults under an ignoring shell (Linux `SigIgn`) and a Module Host's end seen; a session path with spaces in a command substitution, `--log-level warn` and the NON-PRODUCTION notice; another logosd answering on a shared socket directory not taken as this start's; stand-ins beside a copy of logosctl (exit 3 as 2 with the escape sequences cleaned, exit 1 as 1, three old logs, the umask, a link resolved to its directory, a group-writable or missing logosd refused); the usage errors and an empty directory left empty for `init`. `tests/support/procinfo.nim`. | 2026-11-26 |
+| I171 | IMPL | Tier 5 wave 3 step W3-S, the core part: per-module stop deadlines, the orderly-end diagnostic and the preparation service (plan `tier5-plans/stepW3-S-plan.md` draft 3, §3.1-§3.7, §4.1; G561-G567; planning's build go and C3 go, 2026-11-26) | **Built.** C1 (`691a554`): the host field `stop_deadlines` (`runtime/host_config.cddl`, regenerated `host_config_types.nim`; `host_config.nim`'s checks; `plumbing.nim`'s lookup; `engine.nim`'s `newStopDeadline`, `stopDeadlineOf`, `drainDeadline`, `applyExpired`), HOST-CONFIG.md's `stop_deadlines` section and the `runtime` rows (G561, G566). C1d (`dd8079e`): `daemon/daemon_config_types.nim` regenerated by `tools/regen_nim.nim`, nothing else (planning's C1d ruling). C2 (`9b562c2`): `HostEndNote.clean` and `hostEnded`'s line (G567). C3 (`20324cf`): `orchestration/prepare.nim` (the entries and their checks, the private thread layout, the schedule, one call's open, prepare and close), the worker's preparation service (`worker.nim`: requests and waiters in shared memory, the registry by `runtime_instance_id`, `closeService` from `destroyModule`, quiescing in `decideOne`, the run with at most 16 calls), P7 in `orchestration.nim`, P5's `preparationNeeds`, the test hooks `stallPreparations` and `setQuiesceLimitForTests`; the fixture `tests/kit/stopper_module.cddl` and `stopper_impl.nim` (direct, per-slot atomics) with its generated kit (`genfixtures_core.nim`); HOST-CONFIG.md's Preparations and P7 (G562-G565). **Found while building.** `get_readiness` answers no provider address (`engine.nim`'s answer leaves `provider` out, while `list_modules`' record carries it), so a call reads the instance's record from `list_modules`; a follow-up for the engine, not changed here. A `discover` rule that names providers covers no discovery (the request names none), as I148 found for S14: P5's text and the capability-authority case grant it in a rule of its own. **Tests.** `test_host` (the `stop_deadlines` checks and lookup), `test_engine`, `test_hosted`, `test_hosted_permissions` (C1); `test_hosted`, `test_wipe_routes` (C2); `test_orchestration` (the checks, `entryFor`, the schedule and the squeeze, the layout's round trip, the line, P7 with no orchestrator) and `test_orchestration_host` (C3, 14 cases, first Fable's open limit: the `direct_static` orchestrator calls a `hosted_dynamic` provider over its own route). **Deviations from the plan.** The entries reach the orchestrator in each P7 request (planning's question (a)): `config.cddl` and `settings.nim` are unchanged. P7 refuses only the orchestrator's own worker, not Runtime threads (W3-S.3's ctl instance calls from its handler; the wait is bounded). `endPreparation`'s bound is the grace passed, not the longest chain of undo deadlines. The quiescing limit has a test hook. No `observe_end` registration: one call per route, closed by the worker. **Limits.** A preparation's answer is released unread (G562). | 2026-11-26 |
 | R6 | SCOPE (revises R1; Tier 5 plan A6) | CI legs from Tier 5 | Linux x86_64, Linux aarch64 and macOS arm64 in the `nix` and `nimble` jobs; Windows x86_64 in the `windows` job, on the Nimble path with its own toolchain, the library suites under orc, blocking since step 5-4c (G123 as revised, G334). Android and iOS join with M12, with G105 and G125. Owner's approval of the Tier 5 plan, batch A (A6), 2026-11-16. | 2026-11-16 |
 | R7 | SCOPE (Tier 5 restructure; plan `tier5-plans/restructure-in-place.md`) | The SDK inside this repository | `sdk/` is the package `logos_sdk`, this implementation's layer 1: the base set (CBOR, cdCDDLe, hashing, commitments, INTERFACE), the generators, the module kit and `logos_sdk/testing`. Core (`src/logos_core/`), the daemon and the CLI are built on it. `tools/lint/layers.py` (the check `lint-layers`, strict) holds the import direction with no recorded exception. Each spec's ledger has one owning package: CDE, CMT and HSH are under `sdk/conformance/`, the rest, IFC included until its claims are split, under `conformance/`; `spectrace owners` holds that a unit has one owner. No behaviour, claim or gate result changed. | 2026-11-18 |
 | R8 | SCOPE (Tier 5 restructure R9 with R10b; plan `tier5-plans/stepW2-X-plan.md` X0.1; amends R7) | Which package claims a unit, and where its evidence is | Each live gated unit is claimed by the package that implements its rule, and its evidence is in that package's own tree: a tagged test in its test tree (`tests/` for core, `sdk/tests/` for the SDK) or an item in its `conformance/inspection/`. `spectrace gate`, `owners` and `deploydoc` count only the owner's tree. `owners` also reports a unit that both packages claim, one that neither claims with different statuses in the two files, and one tested or inspected only outside its owner's tree. A spec's ledger stays with one package (R7); where both packages claim units of a spec, each has a claims file, and each gives the other's units `out-of-scope:<owner>`. INTERFACE's ledger, main claims file and inspection file move to `sdk/conformance/`. Core claims the Runtime's 143 IFC units in `conformance/claims/IFC.toml`, 13 of them through 8 items in `conformance/inspection/IFC.toml`; two shared items are split by unit. The SDK claims 124 RUN units in `sdk/conformance/claims/RUN.toml`, 114 of them §9.2–§9.3's shared types and Runtime Control schema (the header `codegen/hostgen` writes), and the kit's 7 CFG units of §6 and §8 in `sdk/conformance/claims/CFG.toml`. The 11 IFC units the SDK implements whose only evidence was in core's suites gain SDK tests: IFC-0210, IFC-0513, IFC-0516, IFC-0517, IFC-0671, IFC-0717, IFC-0724, IFC-0735, IFC-0736 and IFC-0776 in `test_kit`, `test_kit_confined` and `test_calls`, and IFC-0577 in a new audit-build suite, `sdk/tests/test_wipe_kit.nim` (the ledger fixture's marked `seal` through the typed provider entry, the generated call helpers and the typed `prepareInvoke`, with no Runtime). IFC-0518, a negative checked by inspection, is tested there too, and its item is reworded for the SDK's two handle holders. No unit changes status: the claimed set is unchanged, unit for unit (`tools/restructure/claim_split.py --compare`, 3572 units; `claim_split.tsv` records each unit's owner and where its evidence is). Per package: IFC core 143, SDK 665; RUN core 767, SDK 124; CFG core 119, SDK 7. | 2026-11-22 |
