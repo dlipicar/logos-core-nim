@@ -17,7 +17,7 @@
 ## host of this build is left.
 
 when defined(posix):
-  import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
+  import std/[atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads]
   import std/posix except Time
   import unittest2
   import ./support/sanitizerenv
@@ -953,6 +953,84 @@ when defined(posix):
       live = nil
       check e.close(initDuration(seconds = 10 * Slow))
 
+    test "[IMPL-DECISION G269] [IMPL-DECISION G561] [RUN-1092] a module's stop_deadlines entry ends its host at its own figure, not stop_deadline_ms":
+      var cfg = hostedConfig()
+      cfg.stopDeadline = initDuration(seconds = 30 * Slow)
+      cfg.stopDeadlines.byModule["probe_module"] = PassingStop
+      discard cfg.prepare("block-destroy")
+      let e = fixtureEngine(cfg)
+      let (_, rc) = e.startClient("c")
+      discard e.create(probe(), "p").tryGet
+      check e.start("p").tryGet.state == msReady
+      let began = getMonoTime()
+      let v = e.stop("p").tryGet
+      check v.state == msStopping and v.failureOf == "cleanup-timeout"
+      check e.absentAgain(rc, "p")
+      check getMonoTime() - began < initDuration(seconds = 10 * Slow)
+      check hostEnds()[^1].byRuntime
+      check waitUntil(
+        proc(): bool =
+          e.view("p").tryGet.state == msUnloaded
+      )
+      e.finish()
+
+    test "[IMPL-DECISION G561] [RUN-1198] a stop accepted before the shutdown keeps its own deadline: its host is ended at that figure, not at the grace":
+      var cfg = hostedConfig()
+      cfg.stopDeadline = initDuration(seconds = 30 * Slow)
+      cfg.shutdownGrace = initDuration(seconds = 30 * Slow)
+      cfg.stopDeadlines.byInstance["p"] = initDuration(milliseconds = 1500 * Slow)
+      discard cfg.prepare("block-destroy")
+      let e = fixtureEngine(cfg)
+      discard e.create(probe(), "p").tryGet
+      check e.start("p").tryGet.state == msReady
+      var stopping: Thread[(Engine, string)]
+      proc stopOn(arg: (Engine, string)) {.thread.} =
+        discard arg[0].stop(arg[1])
+
+      let began = getMonoTime()
+      createThread(stopping, stopOn, (e, "p"))
+      check waitUntil(
+        proc(): bool =
+          e.view("p").tryGet.state == msStopping
+      )
+      e.requestShutdown()
+      let r = e.awaitShutdown()
+      joinThread(stopping)
+      # Ended at its own 1.5 s, well inside the 30 s grace: the shutdown's
+      # release set no deadline and cleared none (`keepIntent`).
+      check getMonoTime() - began < initDuration(seconds = 15 * Slow)
+      check hostEnds()[^1].byRuntime
+      check noHostLeft()
+      check waitUntil(
+        proc(): bool =
+          e.view("p").tryGet.state == msUnloaded
+      )
+      discard r
+      live = nil
+      check e.close(initDuration(seconds = 10 * Slow))
+
+    test "[IMPL-DECISION G561] [RUN-0707] [RUN-1200] inside a shutdown no stop deadline applies: a module entry shorter than the grace does not end its host before the grace":
+      var cfg = hostedConfig()
+      cfg.stopDeadlines.byModule["probe_module"] = PassingStop
+      cfg.shutdownGrace = initDuration(milliseconds = 4 * 300 * Slow)
+      discard cfg.prepare("block-destroy")
+      let e = fixtureEngine(cfg)
+      discard e.create(probe(), "p").tryGet
+      check e.start("p").tryGet.state == msReady
+      let began = getMonoTime()
+      e.requestShutdown()
+      let r = e.awaitShutdown()
+      # [SPEC RUNTIME l.3700, l.3723] Forced cleanup only at the one deadline.
+      check getMonoTime() - began >= cfg.shutdownGrace
+      check r.isErr and r.error.code == ecModule and "p" in r.error.message
+      check noHostLeft()
+      check waitUntil(
+        proc(): bool =
+          e.view("p").tryGet.state == msUnloaded
+      )
+      live = nil
+      check e.close(initDuration(seconds = 10 * Slow))
+
   # S-12, S-13 ---------------------------------------------------------------------------
 
   var applyCode: Atomic[int] ## the code of `applyOn`'s call; -2 while it runs
@@ -1028,6 +1106,26 @@ when defined(posix):
       check e.absentAgain(rc, "p")
       check hostEnds()[^1].byRuntime
       check e.view("p").tryGet.failureOf == "configuration-indeterminate"
+      check lines(dir, "destroyed").len == 0
+      e.finish()
+
+    test "[IMPL-DECISION G269] [IMPL-DECISION G561] past the apply deadline, the hook's host is ended at the instance's own stop_deadlines entry":
+      var cfg = hostedConfig()
+      cfg.applyDeadline = PassingStop
+      cfg.stopDeadline = initDuration(seconds = 30 * Slow)
+      cfg.stopDeadlines.byInstance["p"] = PassingStop
+      let dir = cfg.prepare()
+      let (e, rc) = liveStart(cfg)
+      var th: Thread[
+        (ptr LogosRuntimeControlBinding, LogosNSRuntimeModuleInstanceAddress, uint64)
+      ]
+      let began = getMonoTime()
+      rc.applyingIn(e, "block", th)
+      joinThread(th)
+      check applyCode.load == ord(ecModule)
+      check e.absentAgain(rc, "p")
+      check getMonoTime() - began < initDuration(seconds = 10 * Slow)
+      check hostEnds()[^1].byRuntime
       check lines(dir, "destroyed").len == 0
       e.finish()
 

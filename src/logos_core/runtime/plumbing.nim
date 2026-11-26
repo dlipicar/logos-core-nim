@@ -9,7 +9,7 @@
 
 {.push raises: [].}
 
-import std/[atomics, locks, sysrand, times, typedthreads]
+import std/[atomics, locks, sysrand, tables, times, typedthreads]
 import results
 import logos_sdk/abi/types
 import logos_sdk/base/[clock, testhooks]
@@ -495,6 +495,15 @@ type
     instance*: string ## empty: every new instance of `module`
     permissions*: seq[PermissionSetting] ## ascending by name; may be empty
 
+  StopDeadlines* = object
+    ## [IMPL-DECISION G561; SPEC RUNTIME l.3699] The deployment's stop deadline
+    ## figures: the entry naming the instance, else its module's, else
+    ## `EngineConfig.stopDeadline`. They bound explicit and enforcement stops
+    ## and their route drains, never a release inside a Runtime shutdown
+    ## (RUNTIME l.3700, l.3723).
+    byInstance*: Table[string, Duration]
+    byModule*: Table[string, Duration]
+
   EngineConfig* = object
     runtimeInstanceId*: string
       ## [SPEC RUNTIME §9.2 l.2665-2672] this Runtime's identity, assigned by
@@ -547,6 +556,9 @@ type
       ## Loader's start, from the open through its binding checks: above zero
       ## and at most `MaxLoaderStartupDeadline`, or the open is INVALID_PARAMS
     stopDeadline*: Duration
+    stopDeadlines*: StopDeadlines
+      ## [IMPL-DECISION G561] per-instance and per-module figures for explicit
+      ## and enforcement stops; `stopDeadline` where neither names the instance
     shutdownGrace*: Duration
     applyDeadline*: Duration
       ## [G61, fourth deadline; I87] `apply_configuration`, from acceptance
@@ -1397,6 +1409,12 @@ proc newRuntimeInstanceId*(): string =
       result.add('-')
     result.add(hex[int(x shr 4)])
     result.add(hex[int(x and 0x0F)])
+
+func stopDeadlineFor*(c: EngineConfig, instance, module: string): Duration =
+  ## [IMPL-DECISION G561] The stop deadline figure of `instance` of `module`.
+  c.stopDeadlines.byInstance.getOrDefault(
+    instance, c.stopDeadlines.byModule.getOrDefault(module, c.stopDeadline)
+  )
 
 proc defaultConfig*(workDir: string): EngineConfig =
   ## A configuration with a fresh Runtime identity and allow-all policy.

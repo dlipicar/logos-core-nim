@@ -61,6 +61,7 @@ type
     runtimeInstanceId*: string ## [G192 interim (TF-27)] empty: the store's own identity
     startupDeadline*: Duration
     stopDeadline*: Duration
+    stopDeadlines*: StopDeadlines ## [IMPL-DECISION G561] `stop_deadlines`, checked
     shutdownGrace*: Duration
     applyDeadline*: Duration ## [G61, fourth deadline; I87] `apply_configuration`
     maxPayloadDepth*: int
@@ -938,6 +939,50 @@ proc checkProtectedInputs(
     c.protectedInputs.add(ProtectedInput(instance: e.instance, input: e.input))
   ok()
 
+func checkStopDeadlines(
+    c: var HostConfig, entries: Opt[seq[LcnAppStopDeadline]]
+): Result[void, ConfigError] =
+  ## [IMPL-DECISION G561] `stop_deadlines`: exactly one of `module` and
+  ## `instance`, each at most once, an instance listed in `modules`, never the
+  ## Module Loader, and a deadline as every deadline.
+  if entries.isNone:
+    return ok()
+  if entries.get.len == 0:
+    return err(configError("stop_deadlines is present but empty"))
+  for e in entries.get:
+    if e.module.isSome == e.instance.isSome:
+      return err(
+        configError("a stop_deadlines entry names exactly one of module and instance")
+      )
+    let ms = Opt.some(e.deadline_ms)
+    if e.module.isSome:
+      let m = e.module.get
+      if m == LoaderModuleName:
+        return err(configError("stop_deadlines names the reserved Module Loader"))
+      if m in c.stopDeadlines.byModule:
+        return err(configError("stop_deadlines names module " & m & " twice"))
+      c.stopDeadlines.byModule[m] =
+        ?deadline("stop_deadlines module " & m & " deadline_ms", ms, c.stopDeadline)
+    else:
+      let i = e.instance.get
+      if i == LoaderInstanceId:
+        return err(configError("stop_deadlines names the reserved Module Loader"))
+      if i in c.stopDeadlines.byInstance:
+        return err(configError("stop_deadlines names instance " & i & " twice"))
+      var listed = false
+      for m in c.modules:
+        if m.instance == i:
+          listed = true
+      if not listed:
+        return err(
+          configError(
+            "stop_deadlines names instance " & i & ", which is not in modules"
+          )
+        )
+      c.stopDeadlines.byInstance[i] =
+        ?deadline("stop_deadlines instance " & i & " deadline_ms", ms, c.stopDeadline)
+  ok()
+
 proc decodeHostConfig*(
     format: string, data: openArray[byte]
 ): Result[HostConfig, ConfigError] =
@@ -1108,6 +1153,7 @@ proc decodeHostConfig*(
       )
   ?checkPackageManagerMark(c, cfg.package_manager)
   ?checkArtifactAdoption(c, cfg.artifact_adoption)
+  ?checkStopDeadlines(c, cfg.stop_deadlines)
   if cfg.call_audit.isSome:
     ?checkCallAudit(c, cfg.call_audit.get)
   # [I90] Transported routes: the routing rules, the I/O thread's limits and

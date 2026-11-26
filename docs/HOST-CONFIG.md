@@ -41,8 +41,8 @@ from a source only the host's owner can change.
 ;
 ; An array that is present is non-empty, and the checks the schema cannot
 ; express (unique ids, ordering, the orchestration instance, the authority
-; instance, the package manager instance, the artifact adoption list) are
-; applied at logos_runtime_create (runtime/host_config.nim).
+; instance, the package manager instance, the artifact adoption list, the
+; stop deadlines) are applied at logos_runtime_create (runtime/host_config.nim).
 ; lcn.authority_policy is the Capability Authority's policy input,
 ; authority/policy.cddl (docs/AUTHORITY-POLICY.md).
 
@@ -69,6 +69,12 @@ lcn.app_config = {
   ; its state, grants and settings across a new library. logosd lists its own
   ; composed instances (package_manager, lcn_call), never an operator's.
   ? artifact_adoption: [* lcn.app_instance_id],
+  ; [G561] Stop deadlines per module or instance (RUNTIME l.3699): an
+  ; instance's explicit and enforcement stops, and their route drains, take
+  ; the entry naming the instance, else its module's entry, else
+  ; runtime.stop_deadline_ms. A release inside a Runtime shutdown has none:
+  ; shutdown_grace_ms alone bounds it (RUNTIME l.3700, l.3723).
+  ? stop_deadlines: [* lcn.app_stop_deadline],
 }
 
 lcn.app_runtime = {
@@ -269,6 +275,15 @@ lcn.app_ordering = {
   dependent: lcn.app_instance_id,
 }
 
+; One stop deadline (decision G561): exactly one of module and instance, each
+; module and instance at most once, an instance listed in modules, never the
+; Module Loader; deadline_ms 1..3600000.
+lcn.app_stop_deadline = {
+  ? module: tstr .size (1..64),
+  ? instance: lcn.app_instance_id,
+  deadline_ms: uint32,
+}
+
 ; One accepted declaration per module name, for create_module (decision G55;
 ; RUNTIME l.3614-3621): lcn.app_module without instance, state_assignment and
 ; provisioned_configuration (a provisioned value belongs to an instance, never
@@ -315,8 +330,8 @@ one exception is the `permissions` array of a `permissions.initial` entry, which
 | `store_dir` | Optional absolute path of the directory that holds the Runtime's persistent state (below, "Persistent Runtime state"). It must be apart from `work_dir` and `state_root`: neither inside the other nor equal. [IMPL] The comparison is by path text and case-sensitive, so on a case-insensitive filesystem (Windows, and macOS by default) paths that differ only in case are not detected. Without it nothing persists. |
 | `runtime_instance_id` | Optional `runtime_instance_id` for the Runtime, 1 to 128 bytes of text; only with `store_dir`. Without it, the identity is generated when the store is created and kept with it. |
 | `startup_deadline_ms` | How long one module realization may take from authorization to `ready`, including its `_MODULE_init` (RUNTIME §3.4; G61). Default 120000. It does not bound the Module Loader's start, which has its own deadline (below, "The Module Loader"). |
-| `stop_deadline_ms` | How long a stop may take. Past it the instance stays `stopping` and reports `cleanup-timeout` until its cleanup ends, which completes the stop (RUNTIME l.575-577; DECISIONS G180); a Module Host is ended then. Default 10000. |
-| `shutdown_grace_ms` | How long shutdown waits for in-flight work before cleanup is left unresolved (RUNTIME §10.2). Default 10000. |
+| `stop_deadline_ms` | How long a stop may take. Past it the instance stays `stopping` and reports `cleanup-timeout` until its cleanup ends, which completes the stop (RUNTIME l.575-577; DECISIONS G180); a Module Host is ended then. Default 10000. An entry of `stop_deadlines` gives a module or an instance its own figure (below). |
+| `shutdown_grace_ms` | How long shutdown waits for in-flight work before cleanup is left unresolved (RUNTIME §10.2). Default 10000. It alone bounds a shutdown's releases: no stop deadline applies inside a shutdown (`stop_deadlines`, below). Size it as in-flight work, plus the longest path through `ordering` weighted by the expected release times, plus a margin (DECISIONS G566). |
 | `apply_deadline_ms` | How long a live configuration application (`apply_configuration`) may take, from its acceptance to the module's answer (CONFIG §8; DECISIONS G61, I87). When it passes, the outcome is unknown and the instance enters `error` with `configuration-indeterminate` (one already `stopping` stays `stopping`, CONFIG l.328), so the default is long: 120000. |
 | `max_payload_depth` | The Runtime's one payload depth limit (INTERFACE §4.5.1 l.3104; DECISIONS G241, I88): how many arrays and maps may nest on any path of a payload, counted from the payload's own root (the root map is depth 1; byte-string contents are not traversed). It applies to every payload the Runtime decodes or validates: route call requests and responses, asynchronous calls, events, Runtime Control requests and responses, and configuration values (defaults, provisioned and updated). A payload one level deeper is refused before it is dispatched, accepted or delivered, with `LOGOS_ERR_INVALID_PARAMS` and no detail for a request (a provider's too-deep response or event is a `LOGOS_ERR_MODULE` failure or a dropped publication). 128 to 1024; default 1024. A transported route (Tier 4b) gives its frame decoder this limit plus the envelope's own levels. Modules built with lcn-gen's kit check their own inputs at 1024. |
 | `endpoint_dir` | Absolute path of the directory under which the Runtime creates the endpoints of transported routes (TRANSPORT §8.2; DECISIONS G58, I90): one fresh `<8 hex>` directory of mode 0700 per served provider, holding the socket `logos_<module>.sock`. Default `<work_dir>/endpoints`. Used only when a `routing` rule selects `local-transport`: then it is created with mode 0700 at `start` if missing, and it must be a real directory of the Runtime's user that no one else can write to, or a root-owned sticky directory such as `/tmp`. Keep it short: the socket's name is shortened when the path would not fit the platform's `sun_path` (104 bytes on macOS, 108 on Linux, its NUL included), down to `logos_.sock` (DECISIONS G58, amended 2026-11-21); a directory that leaves no room for `<endpoint_dir>/<8 hex>/logos_.sock` cannot hold an endpoint, and `start` fails, as it does for a base that is not such a directory. Directories a crashed Runtime left behind are not removed. |
@@ -652,6 +667,29 @@ contract, `requires`, permission or configuration declaration is refused as for 
 "… this session cannot be upgraded in place (G505)". logosd lists the instances it composes itself,
 `lcn_call` and `package_manager`, and never an operator's ([DAEMON.md](DAEMON.md) §3).
 
+### `stop_deadlines`
+
+Stop deadlines per module or per instance (RUNTIME l.3699; DECISIONS G561). Optional; when present,
+not empty. Each entry has `deadline_ms`, 1 to 3600000, and exactly one of `module` and `instance`.
+An instance's stop deadline is the entry naming the instance, else the entry naming its module, else
+`runtime.stop_deadline_ms`; a module entry also covers instances created later through
+`create_module`. Each module and each instance is named at most once, an `instance` entry names an
+instance in `modules`, and no entry names the Module Loader; otherwise `create` refuses with
+"stop_deadlines is present but empty", "a stop_deadlines entry names exactly one of module and
+instance", "stop_deadlines names module … twice" / "… instance … twice", "stop_deadlines names
+instance …, which is not in modules", "stop_deadlines names the reserved Module Loader", or
+"stop_deadlines module … deadline_ms must be 1 to 3600000 milliseconds".
+
+The figure bounds what `stop_deadline_ms` bounds: an explicit `stop_module`, an enforcement stop
+(a permission replacement, a revoked authority), the route drains of the stopping instance, the
+cleanup of a failed instance's routes, and the host kill after an expired configuration hook. These
+are deployment figures: no package, manifest or module names its own.
+
+**Inside a Runtime shutdown no stop deadline is applied** (RUNTIME l.3700, l.3723, l.3732): the one
+`shutdown_grace_ms` bounds every release, and a module late in `ordering` gets what is left of it, not
+its own figure. Two stops keep theirs: a stop accepted before the shutdown, and an enforcement stop
+during it.
+
 ### `protected_inputs`
 
 Protected construction input for one instance (DECISIONS G400; RUNTIME l.1600-1601): bytes only the
@@ -790,7 +828,9 @@ can apply a new value while it runs) and, optionally, a package `default_value`.
   bootstrap starts it (DECISIONS G191, interim).
 - **Shutdown.** `logos_runtime_request_shutdown` accepts and returns; `logos_runtime_wait_for_shutdown`
   returns `LOGOS_OK`, or `LOGOS_ERR_MODULE` when some realization's cleanup was unresolved or failed
-  (DECISIONS G60). Execution intent is kept (RUNTIME §10.2).
+  (DECISIONS G60). Execution intent is kept (RUNTIME §10.2). `shutdown_grace_ms` alone bounds the
+  releases; a stop deadline applies only to a stop accepted before the shutdown and to an
+  enforcement stop during it (`stop_deadlines`; DECISIONS G561).
 - **Static bindings.** `logos_runtime_register_binding` copies the table, so its memory is the host's
   again when the call returns; the code at those addresses must stay loaded, with the signatures
   INTERFACE requires, until `logos_runtime_destroy` succeeds (RUNTIME l.3908, l.3919-3923).

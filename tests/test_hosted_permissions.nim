@@ -15,7 +15,7 @@
 ## left.
 
 when defined(posix):
-  import std/[algorithm, atomics, monotimes, os, sequtils, strutils, times]
+  import std/[algorithm, atomics, monotimes, os, sequtils, strutils, tables, times]
   import unittest2
   import ./support/sanitizerenv
   import ../src/logos_core/runtime/engine
@@ -509,6 +509,29 @@ when defined(posix):
             @[("p", 2'u64, "pending"), ("p", 3'u64, "pending"), ("p", 3'u64, "applied")]
       )
       discard toResult(rc.vtable.unsubscribe(rc, id))
+      e.finish()
+
+    test "[IMPL-DECISION G285] [IMPL-DECISION G561] [RUN-1092] a hosted reconciliation stop takes its module's stop_deadlines entry, not stop_deadline_ms":
+      var cfg = hconfig()
+      cfg.stopDeadline = initDuration(seconds = 30 * Slow)
+      cfg.stopDeadlines.byModule["probe_module"] = PassingStop
+      let dir = cfg.prepare("block-destroy")
+      let e = fixtureEngine(cfg)
+      let (_, rc) = e.startClient("c")
+      discard e.create(probe(), "p").tryGet
+      check e.start("p").tryGet.state == msReady
+      let began = getMonoTime()
+      check rc.replace(e, "p", 1, @[]).status == "pending"
+      check waitUntil(
+        proc(): bool =
+          let v = e.view("p").tryGet
+          v.state == msStopping and v.failureOf == "cleanup-timeout"
+      )
+      check getMonoTime() - began < initDuration(seconds = 10 * Slow)
+      check rc.statusIs(e, "p", "applied")
+      check noHostLeft()
+      check lines(dir, "destroyed").len == 0 # ended inside destroy
+      check hostEnds()[^1].byRuntime
       e.finish()
 
     test "[IMPL-DECISION G285] [RUN-0479] [RUN-0480] S-25 a hosted reconciliation stop whose release fails while its host lives (`cleanup-failed`): nothing ends the host, so the settings fail, the instance stays stopped":
