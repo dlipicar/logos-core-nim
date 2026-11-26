@@ -22,7 +22,7 @@
 ## manual clean-up. The bases are made and ended on the main thread only.
 
 import std/[exitprocs, os, sequtils, strutils]
-import ../../src/logos_core/transport/io/sock
+import ../transport/io/sock
 when defined(posix):
   import std/posix
 

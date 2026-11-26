@@ -23,7 +23,9 @@ when defined(posix):
   import ../src/logos_core/transport/io/endpoint
   from ../src/logos_core/transport/io/sock import fdClose, socketPair
   from ../src/logos_core/host/state import ExitCarrierLost, ExitNotStartedByLoader
-  import ./support/[childbuild, hostowner, modulehostbuild, shortdir]
+  import
+    ../src/logos_core/testing/[childbuild, modulehostbuild, shortdir],
+    ./support/hostowner
   import ./support/trnowner
 
   let

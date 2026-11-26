@@ -567,3 +567,50 @@ suite "hash: verifier rejections":
     let tchunk =
       firstNode(byName("tstr chunk boundary inside a UTF-8 sequence"), nkTstrChunk)
     check checkValuePayload(dTstrChunk, tchunk.payload).isOk
+
+suite "testing.specdata: the suite's repository first, then the SDK (DECISIONS G459) [IMPL]":
+  # Core's suites and a module repository's read the SDK's mirrors and data pins
+  # from the installed SDK; their own repository's spec data is looked up first.
+  let base = getTempDir() / ("specdata-" & $getCurrentProcessId())
+  let mine = base / "suite" / "spec"
+  let theirs = base / "sdk" / "spec"
+
+  setup:
+    removeDir(base)
+    createDir(mine / "mirrors" / "X")
+    createDir(theirs / "mirrors" / "X")
+    writeFile(mine / "mirrors" / "X" / "own.cddl", "suite")
+    writeFile(mine / "mirrors" / "X" / "both.cddl", "suite")
+    writeFile(theirs / "mirrors" / "X" / "both.cddl", "sdk")
+    writeFile(theirs / "mirrors" / "X" / "sdk.cddl", "sdk")
+    writeFile(
+      mine / "pins.toml", "[own]\nvalue = \"suite\"\n[both]\nvalue = \"suite\"\n"
+    )
+    writeFile(
+      theirs / "pins.toml", "[both]\nvalue = \"sdk\"\n[data]\nvalue = \"sdk\"\n"
+    )
+
+  teardown:
+    removeDir(base)
+
+  test "a mirror: the suite's repository wins, the SDK's is found when the suite has none":
+    let places = [mine, theirs]
+    check readFile(findSpecFile(places, "mirrors/X/own.cddl")) == "suite"
+    check readFile(findSpecFile(places, "mirrors/X/both.cddl")) == "suite"
+    check readFile(findSpecFile(places, "mirrors/X/sdk.cddl")) == "sdk"
+    check findSpecFile(places, "mirrors/X/none.cddl") == ""
+
+  test "a pin, by name in each place's pins.toml":
+    let places = [mine, theirs]
+    check findPin(places, "own", "value") == "suite"
+    check findPin(places, "both", "value") == "suite"
+    check findPin(places, "data", "value") == "sdk"
+    check findPin(places, "none", "value") == ""
+    check findPin([base / "missing"], "own", "value") == ""
+
+  test "the suite's own repository comes first, and the monorepo reads its own":
+    let places = specPlaces()
+    check places[0] == "spec"
+    check places.len == 1 or places[1] in sdkSpecDirs
+    check mirror("IFC/3.9.1.module.cddl").len > 0
+    check pin("cde-app-a-length").len > 0

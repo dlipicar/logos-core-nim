@@ -13,39 +13,42 @@ export fixturegen
 
 const
   coreGeneratedDir = "tests/generated" ## the generated files only core's suites use
+  coreKitSource = "src/logos_core/testing/kit"
+    ## [DECISIONS G459] the kits the daemon's suites build too, installed with core
+  coreKitHome = "src/logos_core/testing/generated" ## their generated files
   coreNimFixtures* = [
     NimFixture(
-      home: coreGeneratedDir,
+      home: coreKitHome,
       module: "vault_module_types.nim",
-      primary: "tests/kit/vault_module.cddl",
+      primary: coreKitSource / "vault_module.cddl",
     ),
     NimFixture(
-      home: coreGeneratedDir,
+      home: coreKitHome,
       module: "vault_module_kit.nim",
-      primary: "tests/kit/vault_module.cddl",
+      primary: coreKitSource / "vault_module.cddl",
       kit: true,
     ),
     NimFixture(
-      home: coreGeneratedDir,
+      home: coreKitHome,
       module: "vault_module_calls.nim",
-      primary: "tests/kit/vault_module.cddl",
+      primary: coreKitSource / "vault_module.cddl",
       calls: true,
     ),
     NimFixture(
-      home: coreGeneratedDir,
+      home: coreKitHome,
       module: "bulk_module_types.nim",
-      primary: "tests/kit/bulk_module.cddl",
+      primary: coreKitSource / "bulk_module.cddl",
     ),
     NimFixture(
-      home: coreGeneratedDir,
+      home: coreKitHome,
       module: "bulk_module_kit.nim",
-      primary: "tests/kit/bulk_module.cddl",
+      primary: coreKitSource / "bulk_module.cddl",
       kit: true,
     ),
     NimFixture(
-      home: coreGeneratedDir,
+      home: coreKitHome,
       module: "bulk_module_calls.nim",
-      primary: "tests/kit/bulk_module.cddl",
+      primary: coreKitSource / "bulk_module.cddl",
       calls: true,
     ),
     NimFixture(
@@ -102,14 +105,14 @@ const
   ]
   coreHeaderFixtures* = [
     HeaderFixture(
-      home: coreGeneratedDir,
+      home: coreKitHome,
       header: "vault_module_types.h",
-      primary: "tests/kit/vault_module.cddl",
+      primary: coreKitSource / "vault_module.cddl",
     ),
     HeaderFixture(
-      home: coreGeneratedDir,
+      home: coreKitHome,
       header: "vault_module_calls.h",
-      primary: "tests/kit/vault_module.cddl",
+      primary: coreKitSource / "vault_module.cddl",
       calls: true,
     ),
   ]

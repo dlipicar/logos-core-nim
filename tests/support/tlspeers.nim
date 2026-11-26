@@ -4,7 +4,7 @@
 
 import std/[os, posix, strutils, tables, tempfiles]
 import chronos
-import ./[peerproc, slowdown]
+import ./peerproc, ../../src/logos_core/testing/slowdown
 
 const PeerScript = currentSourcePath().parentDir / "tlspeer.py"
 

@@ -3,7 +3,7 @@
 ## (the `kitbuild.nim` variant), so the peer always runs under the same
 ## sanitizer as the suite (`childbuild.nim`).
 
-import ./childbuild
+import ../../src/logos_core/testing/childbuild
 
 var built: string
 

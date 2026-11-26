@@ -278,8 +278,8 @@
             '';
           specCheck = specCheckIn specSources;
           specChecks = {
-            spec-mirrors = specCheck "spec-mirrors" "spectrace mirror";
-            spec-pins = specCheck "spec-pins" "spectrace pins";
+            spec-mirrors = specCheck "spec-mirrors" "spectrace mirror --self-test && spectrace mirror";
+            spec-pins = specCheck "spec-pins" "spectrace pins --self-test && spectrace pins";
             spec-ledger = specCheck "spec-ledger" "spectrace check";
             spec-owners = specCheck "spec-owners" "spectrace owners --self-test && spectrace owners";
             spec-gate = specCheck "spec-gate" "spectrace gate --closed-tier 1 --closed-tier 2 --closed-tier 3 --closed-tier 4 --closed-tier 4b";
@@ -829,6 +829,28 @@
               cd ${tree}
               python3 ${./tools/lint/packaging.py} --self-test
               python3 ${./tools/lint/packaging.py}
+              touch $out
+            '';
+          # [DECISIONS G506] No read leaves its file's package, by the lift's path map
+          # (tools/restructure/liftmap.toml): every finding is allowed, or pending a named step
+          # (tools/lint/xpkg.toml). The whole tree but build outputs, as every file is a target;
+          # xpkg.py reads layers.py beside it, so it runs from the copied tree.
+          lint-xpkg =
+            let
+              tree = lib.cleanSourceWith {
+                src = ./.;
+                filter =
+                  path: _:
+                  let
+                    name = baseNameOf path;
+                  in
+                  !(lib.elem name [ ".git" "build" "nimbledeps" "nimcache" ] || lib.hasPrefix "result" name);
+              };
+            in
+            s.pkgs.runCommand "lint-xpkg" { nativeBuildInputs = [ s.pkgs.python3 ]; } ''
+              cd ${tree}
+              python3 -I tools/lint/xpkg.py --self-test
+              python3 -I tools/lint/xpkg.py
               touch $out
             '';
           # [DECISIONS G464-G467] Every C-callable procedure of the SDK, core and the test kit

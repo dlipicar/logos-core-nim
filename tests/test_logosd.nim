@@ -34,10 +34,8 @@ when defined(posix):
   from ../src/logos_core/durable import
     acquire, ensurePrivateDir, release, removeIfPresent, writeAtomic
   import
-    ./support/[
-      clibuild, daemonbuild, daemonproc, evfixture, modulehostbuild, nossl, shortdir,
-      signals, slowdown,
-    ],
+    ./support/[clibuild, daemonbuild, daemonproc, evfixture, nossl, signals],
+    ../src/logos_core/testing/[modulehostbuild, shortdir, slowdown],
     logos_sdk/testing/[kitbuild, testdirs]
 
   import std/posix

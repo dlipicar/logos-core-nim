@@ -52,6 +52,10 @@ type NimFixture* = object
   asyncApi*: bool ## that also exports `_MODULE_async_api` (DECISIONS G338)
   encodedResponses*: seq[string]
     ## the methods whose handlers answer pre-encoded bytes (DECISIONS G494)
+  documents*: string
+    ## the types module's exported accessor for the documents it embeds
+    ## (`documentsAccessor`; DECISIONS G459): a test reads the contract from the
+    ## installed fixture, not from a mirror by path
 
 proc kitOptionsOf(f: NimFixture): Result[KitOptions, string] =
   try:
@@ -129,7 +133,11 @@ proc generated*(f: NimFixture): Result[string, string] =
     callsModule(set, CallsOptions(importPrefix: fixturePrefix), f.system)
   else:
     let (set, _) = ?fixtureSet(f)
-    nimModule(set, NimOptions(importPrefix: fixturePrefix), f.system)
+    nimModule(
+      set,
+      NimOptions(importPrefix: fixturePrefix, documentsAccessor: f.documents),
+      f.system,
+    )
 
 type HeaderFixture* = object
   header*: string ## the file's name

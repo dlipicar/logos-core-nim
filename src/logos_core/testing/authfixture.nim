@@ -4,7 +4,7 @@
 
 import std/[atomics, os]
 import results
-import ../../src/logos_core/authority/[core, policy_types]
+import ../authority/[core, policy_types]
 from logos_sdk/kit/rc_types import
   LogosNSRuntimeControlExecutionSelectionImplementationChoice,
   LogosNSRuntimeControlExecutionSelectionImplementationChoiceKind,

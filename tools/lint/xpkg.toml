@@ -1,0 +1,408 @@
+# The cross-package lint's lists (tools/lint/xpkg.py; DECISIONS G506; stepW2-X-plan §4.3, §4.4). Every finding
+# is listed here or the lint fails; an entry that matches nothing fails too.
+#
+# - `allow`: a reviewed false positive or an intended read, with its reason.
+# - `pending`: a read a later step removes, naming that step. When the step merges it moves its
+#   name to `done`, and any entry still naming it fails: the step left a read it owns.
+# - `blind`: a known read the lint cannot see (its doc comment's blind spots), naming the step
+#   that removes it, and checked the same way. The list is empty when X0.8 merges.
+#
+# An entry matches by `file` and `target` (globs, `*` crossing `/`), `class`, and `edge` when it
+# gives one. Paths are the monorepo's at this commit.
+
+steps = ["X0.3", "X0.4", "X0.5", "X0.6", "X0.7", "X0.8", "X0.9", "lift"]
+done = ["X0.1", "X0.2"]
+
+# -- allow ----------------------------------------------------------------------------------------
+
+[[allow]]
+file = "sdk/src/logos_sdk/testing/specdata.nim"
+class = "cwd"
+target = "spec"
+reason = """[DECISIONS G459] specdata looks in the suite's repository first (the working \
+directory), then beside the installed SDK. `spectrace mirror` and `pins` keep the two sets \
+disjoint, so the first place cannot shadow the second."""
+
+[[allow]]
+file = "sdk/src/logos_sdk/testing/specdata.nim"
+class = "path"
+edge = "sdk->core"
+target = "spec"
+reason = """`sdkSpecDirs`: "spec" joined onto the SDK's own source root, not the repository's \
+spec/. The lint resolves a joined literal from the root, and reads one in a bracketed list as a \
+walk."""
+
+[[allow]]
+file = "sdk/tests/test_lockcheck.nim"
+class = "path"
+target = "src"
+reason = """test_lockcheck's temporary roots: `root / "src"` in a directory the test makes, not \
+the repository's src/ (stepW2-X-plan §4.4: 6 at c6f9ed4)."""
+
+# -- pending: X0.3, the reads between core and the daemon -----------------------------------------
+
+[[pending]]
+file = "tests/support/genfixtures_core.nim"
+class = "path"
+edge = "core->daemon"
+step = "X0.3"
+note = "§4.3: genfixtures_core's daemon half (the daemon's and the CLI's contracts and generated files); the split"
+
+[[pending]]
+file = "tests/test_gen_current.nim"
+class = "path"
+edge = "core->daemon"
+step = "X0.3"
+note = "§4.3: the daemon half's uses in test_gen_current"
+
+[[pending]]
+file = "tools/regen_nim.nim"
+class = "path"
+edge = "core->daemon"
+step = "X0.3"
+note = "§4.3: tools/regen_nim.nim:16-43, the daemon's generated files"
+
+[[pending]]
+file = "tools/regen_nim.nim"
+class = "path"
+edge = "core->sdk"
+step = "X0.3"
+note = "§4.3: tools/regen_nim.nim:8-13 write the SDK's generated files; the SDK's own regeneration tool"
+
+[[pending]]
+file = "tools/regen_nim.nim"
+class = "import"
+edge = "core->sdk"
+target = "sdk/tests/support/genfixtures.nim"
+step = "X0.3"
+note = "§4.3: tools/regen_nim.nim:5 imports the SDK's genfixtures; the SDK's own regeneration tool"
+
+[[pending]]
+file = "tests/test_rmap_system.nim"
+class = "path"
+edge = "core->daemon"
+step = "X0.3"
+note = "§4.3: test_rmap_system.nim:72-79, the seven daemon contracts; a daemon half"
+
+[[pending]]
+file = "tests/test_host_authority.nim"
+class = "import"
+edge = "core->daemon"
+target = "src/logos_core/daemon/evstore.nim"
+step = "X0.3"
+note = "§4.3: test_host_authority.nim:35; the case to test_evidence_store"
+
+[[pending]]
+file = "tests/test_orchestration.nim"
+class = "path"
+edge = "core->daemon"
+target = "src"
+step = "X0.3"
+note = "§4.3: test_orchestration.nim:1302-1304 walks all of src/"
+
+[[pending]]
+file = "tests/test_deployment.nim"
+class = "mirror"
+target = "spec/mirrors"
+step = "X0.3"
+note = "§4.3: test_deployment.nim:499-513, the [BCP-0104] scan walks every mirror; one case per package"
+
+[[pending]]
+file = "tests/test_deployment.nim"
+class = "path"
+edge = "daemon->sdk"
+target = "sdk/src"
+step = "X0.3"
+note = "§4.3: the same scan walks sdk/src"
+
+# New since the spike (5-7a-2): test_remote_tls's suite of logosd's signing channel imports the
+# daemon's credential, session and signing service, and the daemon's test support.
+[[pending]]
+file = "tests/test_remote_tls.nim"
+class = "import"
+edge = "core->daemon"
+step = "X0.3"
+note = "new: the suite 'tls.signing channel: handshakes signed by logosd, its key holder and the test copy' (5-7a-2)"
+
+# New since the spike (5-6b): core's Package Manager suites and pmbuild import the daemon's
+# configuration (`daemon/config`, `daemon_config_types`).
+[[pending]]
+file = "tests/test_pm_driver.nim"
+class = "import"
+edge = "core->daemon"
+target = "src/logos_core/daemon/config.nim"
+step = "X0.3"
+note = "new (5-6b): a core suite reads the daemon's configuration module"
+
+[[pending]]
+file = "tests/test_resolver.nim"
+class = "import"
+edge = "core->daemon"
+target = "src/logos_core/daemon/config.nim"
+step = "X0.3"
+note = "new (5-6b): a core suite reads the daemon's configuration module"
+
+[[pending]]
+file = "tests/support/pmbuild.nim"
+class = "import"
+edge = "core->daemon"
+target = "src/logos_core/daemon/daemon_config_types.nim"
+step = "X0.3"
+note = "new (5-6b): core's PM library build helper reads the daemon's configuration types"
+
+# -- pending: X0.5, the daemon under its own directory ------------------------------------------
+
+[[pending]]
+file = "*"
+class = "import"
+edge = "daemon->core"
+target = "src/*"
+step = "X0.5"
+note = "§4.3: the daemon's relative imports of core become package paths, by rewrite_imports.py (with X0.2's logos_core/testing)"
+
+[[pending]]
+file = "tests/config.nims"
+class = "config"
+edge = "daemon->core"
+step = "X0.5"
+note = "§4.3: core's tests/config.nims under the daemon's test files; the daemon's own"
+
+[[pending]]
+file = "tests/test_daemon_config.nim"
+class = "path"
+edge = "daemon->core"
+target = "src/logos_core/package/trustdoc.cddl"
+step = "X0.5"
+note = "§4.3: test_daemon_config's read of core's trust document; from the installed core, through coreSrcDir"
+
+# New since the spike: the daemon's suites import six of core's test support files, which are
+# not installed. No row of §4.3 has them; X0.5 places them (see the X0.2 report).
+[[pending]]
+file = "*"
+class = "import"
+edge = "daemon->core"
+target = "tests/support/*"
+step = "X0.5"
+note = "new: signals, sanitizerenv, tls_fixtures, pmbuild, pmfixture and genfixtures_core, imported by the daemon's suites"
+
+# -- pending: X0.8, the reads X0.2, X0.3 and X0.5 leave -----------------------------------------
+
+[[pending]]
+file = "tests/support/genfixtures_core.nim"
+class = "mirror"
+edge = "core->sdk"
+step = "X0.8"
+note = "§4.3: by-path reads of the SDK's mirrors (RNT 9.2, 9.3, 9.3.7, CFG 9); mirror() calls"
+
+[[pending]]
+file = "tests/support/routefixture.nim"
+class = "mirror"
+edge = "core->sdk"
+step = "X0.8"
+note = "§4.3: IFC 3.9.1 by path; a mirror() call"
+
+[[pending]]
+file = "tests/test_evidence.nim"
+class = "mirror"
+edge = "core->sdk"
+step = "X0.8"
+note = "§4.3: IFC 3.9.1 by path; a mirror() call"
+
+[[pending]]
+file = "tests/test_pm_module.nim"
+class = "mirror"
+edge = "core->sdk"
+step = "X0.8"
+note = "new (5-6b): CFG 9 by path; a mirror() call"
+
+[[pending]]
+file = "tests/test_pm_queries.nim"
+class = "mirror"
+edge = "core->sdk"
+step = "X0.8"
+note = "new (5-6b): CFG 9 by path; a mirror() call"
+
+[[pending]]
+file = "tests/test_system_binding.nim"
+class = "mirror"
+edge = "core->sdk"
+step = "X0.8"
+note = "new (5-6b): CFG 9 by path; a mirror() call"
+
+[[pending]]
+file = "tests/support/evfixture.nim"
+class = "mirror"
+edge = "daemon->sdk"
+step = "X0.8"
+note = "§4.3: IFC 3.9.1 by path; a mirror() call"
+
+[[pending]]
+file = "tests/support/lcncall_live.nim"
+class = "mirror"
+edge = "daemon->sdk"
+step = "X0.8"
+note = "§4.3: IFC 3.9.1 by path; a mirror() call"
+
+[[pending]]
+file = "tests/test_logosd.nim"
+class = "mirror"
+edge = "daemon->sdk"
+step = "X0.8"
+note = "§4.3: IFC 3.9.1 by path; a mirror() call"
+
+[[pending]]
+file = "tests/test_remote_rc.nim"
+class = "mirror"
+edge = "daemon->sdk"
+step = "X0.8"
+note = "new (5-7a): IFC 3.9.1 by path; a mirror() call"
+
+[[pending]]
+file = "tests/test_daemon_config.nim"
+class = "mirror"
+edge = "daemon->sdk"
+step = "X0.8"
+note = "new: CFG 9 by path; a mirror() call"
+
+[[pending]]
+file = "tests/test_logosd_pm.nim"
+class = "mirror"
+edge = "daemon->sdk"
+step = "X0.8"
+note = "new (5-6b): CFG 9 by path; a mirror() call"
+
+[[pending]]
+file = "tests/test_remote_trust.nim"
+class = "mirror"
+edge = "daemon->sdk"
+step = "X0.8"
+note = "new (5-7a-1): RNT 9.3.7 by path, through genfixtures_core's remoteEnrollmentMirror; a mirror() call"
+
+[[pending]]
+file = "tests/test_host_dylib.nim"
+class = "compile"
+edge = "core->sdk"
+step = "X0.8"
+note = "§4.3: staticRead of the generated meter kit; from the installed SDK's generatedDir"
+
+[[pending]]
+file = "tests/host/*.c"
+class = "c-include"
+edge = "core->sdk"
+step = "X0.8"
+note = "§4.3: host_harness.c and test_orchestrator.c include the generated header by relative path; an -I from generatedDir"
+
+[[pending]]
+file = "tests/test_hosted_routes.nim"
+class = "path"
+edge = "core->sdk"
+step = "X0.8"
+note = "§4.3: a fixture through sdk/src/...; fixtureDir"
+
+[[pending]]
+file = "tests/test_kit_mixed.nim"
+class = "path"
+edge = "core->sdk"
+step = "X0.8"
+note = "§4.3: a fixture through sdk/src/...; fixtureDir"
+
+[[pending]]
+file = "tests/test_storage_fetch.nim"
+class = "path"
+edge = "core->sdk"
+step = "X0.8"
+note = "§4.3: a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
+
+[[pending]]
+file = "tests/test_orchestration.nim"
+class = "path"
+edge = "core->sdk"
+target = "sdk/src/logos_sdk/kit/rcclient.nim"
+step = "X0.8"
+note = "§4.3: test_orchestration.nim:415 reads kit/rcclient.nim; sdkSrcDir"
+
+[[pending]]
+file = "tests/test_package.nim"
+class = "path"
+edge = "core->sdk"
+step = "X0.8"
+note = "§4.3: test_package.nim:1062-1068 walks six SDK source directories; sdkSrcDir"
+
+[[pending]]
+file = "tests/test_transport.nim"
+class = "path"
+edge = "core->sdk"
+target = "sdk/src"
+step = "X0.8"
+note = "§4.3: test_transport.nim:858 walks sdk/src; sdkSrcDir"
+
+[[pending]]
+file = "tests/test_pm_hosted.nim"
+class = "path"
+edge = "core->sdk"
+step = "X0.8"
+note = "new (5-6b): a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
+
+[[pending]]
+file = "tests/test_pm_module.nim"
+class = "path"
+edge = "core->sdk"
+step = "X0.8"
+note = "new (5-6b): a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
+
+[[pending]]
+file = "tests/test_pm_queries.nim"
+class = "path"
+edge = "core->sdk"
+step = "X0.8"
+note = "new (5-6b): a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
+
+[[pending]]
+file = "tests/test_system_binding.nim"
+class = "path"
+edge = "core->sdk"
+step = "X0.8"
+note = "new (5-6b): a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
+
+[[pending]]
+file = "tests/test_logosd_pm.nim"
+class = "path"
+edge = "daemon->sdk"
+step = "X0.8"
+note = "new (5-6b): a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
+
+# -- pending: the lift --------------------------------------------------------------------------
+
+[[pending]]
+file = "sdk/src/logos_sdk/testing/testdirs.nim"
+class = "cwd"
+target = "sdk/tests/*"
+step = "lift"
+note = "§4.3: testdirs.nim:17-19, SDK-only by its own comment; the lift rewrites the paths (spike §1.2)"
+
+[[pending]]
+file = "sdk/src/logos_sdk/testing/fixturegen.nim"
+class = "cwd"
+target = "sdk/tests/generated"
+step = "lift"
+note = "§4.3: fixturegen.nim:19 uses testdirs' sdkGeneratedDir from installed code; the lift rewrites it"
+
+[[pending]]
+file = "sdk/*"
+class = "monorepo"
+step = "lift"
+note = "§4.3: the SDK's reads of its own files by monorepo path (testdirs, genfixtures, test_module_kit_guide, test_nimgen, test_rmap, test_storage_fetch_contract); the lift rewrites them (spike §1.2)"
+
+# -- blind: known reads the lint cannot see -------------------------------------------------------
+
+[[blind]]
+file = "tests/test_rmap_system.nim"
+line = 72
+why = "a read through a proc: daemonConfigDocument() (genfixtures_core.nim:244) reads the daemon's contract"
+step = "X0.3"
+
+[[blind]]
+file = "tests/test_transport.nim"
+line = 856
+why = "a path matched by its end, not resolved: G38's scan lists `daemon/render.nim` under src/"
+step = "X0.3"

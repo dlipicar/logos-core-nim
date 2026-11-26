@@ -41,7 +41,7 @@ when defined(posix):
   import logos_sdk/iface/[accept, outcome, surface]
   import logos_sdk/codegen/common_types
   import logos_sdk/testing/[kitbuild, kitruntime]
-  import ./support/[fakeca, modulehostbuild, shortdir]
+  import ./support/fakeca, ../src/logos_core/testing/[modulehostbuild, shortdir]
   from ./support/trnowner import fastConfig, Ms
   import logos_sdk/testing/fixtures/meter_impl
   import

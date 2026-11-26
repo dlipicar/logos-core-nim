@@ -280,7 +280,7 @@ host (its header says how to run it there).
 Known limits of the test suites:
 
 - **Module Host counts are system-wide.** After each case, a hosted suite checks that no Module Host is
-  left (`hostPids`, `tests/support/modulehostbuild.nim`). It counts every live process of the checkout's
+  left (`hostPids`, `src/logos_core/testing/modulehostbuild.nim`). It counts every live process of the checkout's
   `build/module-host/<variant>/logos-module-host`, whoever started it. So run one hosted suite at a time
   per checkout. Two at once fail each other's checks, and hosts a crashed suite left behind (its
   orphaned logosd respawns them) fail the next suites of that checkout and variant. A per-suite count
@@ -314,7 +314,7 @@ nix run .#lcn-pkg -- verify example.lgx --trust:trust.json
 ```
 
 The generated Nim modules (`sdk/src/logos_sdk/codegen/common_types.nim`,
-`sdk/src/logos_sdk/testing/generated/`, `sdk/tests/generated/`, `tests/generated/`) are committed, and a test fails when they are stale. To rewrite them:
+`sdk/src/logos_sdk/testing/generated/`, `src/logos_core/testing/generated/`, `sdk/tests/generated/`, `tests/generated/`) are committed, and a test fails when they are stale. To rewrite them:
 
 ```bash
 nimble --useSystemNim regen
@@ -388,6 +388,18 @@ its exact pins hold every SDK requirement, and `tools/lint/packaging.py` (the `l
 keeps the SDK's ranges, install lists and versions in step with them (G434, G435). A module repository
 requires the SDK by name ([sdk/docs/MODULE-KIT.md](sdk/docs/MODULE-KIT.md) §9).
 
+The SDK, core and the daemon go to their own repositories (G458). `tools/restructure/liftmap.toml`
+says which file goes where, and `tools/lint/xpkg.py` (the `lint-xpkg` check, G506) finds each read
+that leaves its file's package by it: an import, a path, a mirror read by its path, a C include, a
+`staticRead`, installed code reading the working directory or climbing out of its source root, and
+a `config.nims` another package's files read. Each finding is allowed with its reason, or pending
+the step that removes it, in `tools/lint/xpkg.toml`; its blind spots are in its doc comment. To run
+it by hand, from the repository root:
+
+```bash
+python3 -I tools/lint/xpkg.py --self-test && python3 -I tools/lint/xpkg.py
+```
+
 | Path | What |
 |---|---|
 | `src/logos_core/` | The library, on `logos_sdk`. The slhdsa-c (FIPS 205) C sources are vendored under `crypto/slhdsa/` (`tools/update-slhdsa.sh`), and the BLAKE3 ones under `sdk/src/logos_sdk/crypto/blake3/` (`tools/update-blake3.sh`). |
@@ -401,7 +413,7 @@ requires the SDK by name ([sdk/docs/MODULE-KIT.md](sdk/docs/MODULE-KIT.md) §9).
 | `src/logos_core/transport/` | TRANSPORT: envelope codec, framing, Hello, tickets, sessions, the schema boundary; `io/`, the unix-stream I/O thread. |
 | `src/logos_core/package/`, `src/lcn_pkg.nim` | Package Manager artifacts: manifest, trust input, COSE_Sign1 signing, LGX; catalog and inspection records (`records.nim`) and the sans-I/O dependency resolver (`resolver.nim`); the `lcn-pkg` CLI. |
 | `src/logos_core/crypto/slhdsa.nim`, `sdk/src/logos_sdk/base/nfc.nim` | SLH-DSA-SHA2-192s over slhdsa-c (pure and internal functions only); Unicode NFC for LGX paths. |
-| `sdk/tests/`, `tests/` | unittest2 suites of the SDK and of core; each one runs under `--mm:orc` and `--mm:refc`. `sdk/src/logos_sdk/testing/` holds the helpers, kit fixtures and `lcn-gen` output both use, and `sdk/tests/kit/` the C harness that calls the kit's typed functions directly or through the typed call helpers (`test_calls`). `tests/host/` drives `liblogos_runtime` from C (`test_host_dylib`). |
+| `sdk/tests/`, `tests/` | unittest2 suites of the SDK and of core; each one runs under `--mm:orc` and `--mm:refc`. `sdk/src/logos_sdk/testing/` holds the helpers, kit fixtures and `lcn-gen` output both use, `src/logos_core/testing/` core's helpers and its vault and bulk kits, which the daemon's suites use too (installed and test-only, G459), and `sdk/tests/kit/` the C harness that calls the kit's typed functions directly or through the typed call helpers (`test_calls`). `tests/host/` drives `liblogos_runtime` from C (`test_host_dylib`). |
 | `spec/mirrors/`, `spec/mirrors.toml` | Verbatim copies of the spec blocks the code and tests are built from. |
 | `spec/pins.toml` | Every identifier, root and digest the specs pin, with the section it comes from. |
 | `conformance/`, `sdk/conformance/` | Requirement ledgers and per-section claims of core and of the SDK; see [docs/CONFORMANCE.md](docs/CONFORMANCE.md). |

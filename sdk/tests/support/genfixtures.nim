@@ -34,7 +34,9 @@ const
 
 const nimFixtures* = [
   NimFixture(
-    module: "meter_module_types.nim", primary: "spec/mirrors/IFC/3.9.1.module.cddl"
+    module: "meter_module_types.nim",
+    primary: "spec/mirrors/IFC/3.9.1.module.cddl",
+    documents: "meterDocuments",
   ),
   NimFixture(
     module: "sensor_module_types.nim",

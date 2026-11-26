@@ -175,7 +175,7 @@ suite "lcn.storage_fetch under a test Runtime (G395)":
     e.finish()
 
 when defined(posix):
-  import ./support/[modulehostbuild, shortdir]
+  import ../src/logos_core/testing/[modulehostbuild, shortdir]
   import logos_sdk/crypto/blake3
   from ./support/trnowner import fastConfig, Ms
   from ../src/logos_core/runtime/hostsup import traceMarkers, traced

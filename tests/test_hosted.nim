@@ -37,7 +37,8 @@ when defined(posix):
   import ../src/logos_core/loader/contract
   import logos_sdk/pins
   import
-    ./support/[coretuner, fakeca, modulehostbuild, shortdir, signals, withoutloader],
+    ./support/[coretuner, fakeca, signals, withoutloader],
+    ../src/logos_core/testing/[modulehostbuild, shortdir],
     logos_sdk/testing/[kitbuild, kitruntime]
   import logos_sdk/testing/fixtures/meter_impl
   import logos_sdk/testing/generated/meter_module_calls

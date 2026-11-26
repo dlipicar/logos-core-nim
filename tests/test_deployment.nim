@@ -49,7 +49,7 @@ when defined(posix):
   from ../src/logos_core/daemon/trustfile import TrustFileState, floorTrust
   import
     logos_sdk/testing/kitbuild,
-    ./support/[loaderharness, modulehostbuild, shortdir, slowdown]
+    ../src/logos_core/testing/[loaderharness, modulehostbuild, shortdir, slowdown]
   import logos_sdk/testing/testdirs
 
   import std/posix

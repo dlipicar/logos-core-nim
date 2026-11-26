@@ -33,7 +33,7 @@ import logos_sdk/base/clock
 from ../src/logos_core/durable import release, writeAtomic
 from ../src/logos_core/cli/lcn_call_configuration_types import
   LcnCallSettings, LcnCallSettingsDeploymentChoiceKind, decode
-import ./support/authfixture, logos_sdk/testing/[kitbuild, schemasuite]
+import ../src/logos_core/testing/authfixture, logos_sdk/testing/[kitbuild, schemasuite]
 from ../src/logos_core/transport/tls/trust import TrustSnapshot, newTrustSnapshot
 import ../src/logos_core/remote/carrier_types
 from ../src/logos_core/pm/input import MaxReadDeadlineMs

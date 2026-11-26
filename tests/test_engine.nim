@@ -20,7 +20,10 @@ import logos_sdk/iface/[accept, names, outcome]
 import logos_sdk/crypto/blake3
 import ../src/logos_core/package/manifest
 import logos_sdk/pins
-import logos_sdk/testing/[kitbuild, kitruntime], ./support/[slowdown, withoutloader]
+import
+  logos_sdk/testing/[kitbuild, kitruntime],
+  ../src/logos_core/testing/slowdown,
+  ./support/withoutloader
 import ./support/relayfixture
 import logos_sdk/testing/fixtures/meter_impl
 

@@ -20,7 +20,8 @@ when defined(posix):
   import logos_sdk/pins
   from logos_sdk/abi/host import AppConfigFormat
   import
-    ./support/[modulehostbuild, sanitizerenv, shortdir],
+    ../src/logos_core/testing/[modulehostbuild, shortdir],
+    ./support/sanitizerenv,
     logos_sdk/testing/[kitbuild, kitruntime]
   import logos_sdk/testing/fixtures/meter_impl
   import logos_sdk/testing/generated/meter_module_calls

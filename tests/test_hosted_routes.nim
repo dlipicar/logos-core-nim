@@ -47,11 +47,12 @@ when defined(posix):
     LogosNSRuntimeModuleProviderId, LogosNSRuntimeModuleStateAssignmentId,
     LogosNSRuntimeRouteId, LogosNSRuntimeRuntimeInstanceId
   import
-    ./support/[fakeca, modulehostbuild, shortdir, signals],
+    ./support/[fakeca, signals],
+    ../src/logos_core/testing/[kittree, modulehostbuild, shortdir],
     logos_sdk/testing/[freshthread, kitbuild, kitruntime]
-  import ./kit/bulk_impl, logos_sdk/testing/fixtures/meter_impl
+  import ../src/logos_core/testing/kit/bulk_impl, logos_sdk/testing/fixtures/meter_impl
   import
-    ./generated/[bulk_module_calls, bulk_module_types],
+    ../src/logos_core/testing/generated/[bulk_module_calls, bulk_module_types],
     logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
   import ./support/trnowner except Provider, now, binding, issue, live, release, gate
   from ../src/logos_core/host/selected import
@@ -1122,7 +1123,7 @@ when defined(posix):
   # `bulk_module` publishes an Event of any size (G165), as in `test_transported`.
   let
     bulkStatic = checkStaticRegistration("bulk", bulkModuleStaticSymbols()).tryGet
-    bulkSet = acceptContractSet(readFile(repo / "tests/kit/bulk_module.cddl")).tryGet
+    bulkSet = acceptContractSet(readFile(coreKitDir / "bulk_module.cddl")).tryGet
     bulkRoot = bulkSet.primary.root
     bulkSchema = encodeCbor(schemaResponse(bulkSet, bulkRoot).tryGet)
 

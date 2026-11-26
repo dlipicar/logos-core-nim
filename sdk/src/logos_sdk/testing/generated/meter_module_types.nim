@@ -21,6 +21,11 @@ perThread(
 )
 discard generatedSchema()
 
+template meterDocuments*(): (string, seq[string], seq[string]) =
+  ## The documents this module was generated from: primary, interfaces,
+  ## supporting.
+  (primaryDocument, @interfaceDocuments, @supportingDocuments)
+
 type
   MeterChangedEvent* = object
     value*: uint64

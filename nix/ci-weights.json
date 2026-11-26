@@ -17,6 +17,7 @@
   "lint-nostorage": 0.1,
   "lint-packaging": 0.0,
   "lint-sanitizer-env": 0.0,
+  "lint-xpkg": 0.3,
   "logosd-no-ssl": 0.5,
   "logosd-smoke": 0.0,
   "no-test-hooks": 0.2,
@@ -740,7 +741,7 @@
   "test_wipe_routes-tsan": 10.8
  },
  "groupMeans": {
-  "orc-spec": 6.0,
+  "orc-spec": 5.9,
   "asan": 9.2,
   "tsan": 6.4,
   "msan": 8.9,
@@ -751,6 +752,7 @@
   "kit-toolchains-delivery-0de7b335": "run 1 substituted it; master's estimate (G439), kit-toolchains-delivery's 21.7 x 193/188 on framework.lan",
   "kit-toolchains-isolated": "run 1 substituted it; master's estimate (G439), 1 s on framework.lan",
   "kit-toolchains-storage-2d81a762": "run 1 substituted it; master's estimate (G439), kit-toolchains-storage's 35.5 x 184/179 on framework.lan",
+  "lint-xpkg": "new check (stepW2-X-plan \u00a74.4); its self-test and its run over the tree; lint-layers' 0.1 x 12.3/4.4, its seconds on the Mac over lint-layers'",
   "nph": "run 1 substituted it; master's estimate, lint-layers' 0.1 x 1/3 by its seconds on the Mac",
   "test_codegen-msan": "aarch64 3.1 x 1.68; cut at 0.2 on x86_64",
   "test_ctl_module-msan": "aarch64 9.6 x 1.68",

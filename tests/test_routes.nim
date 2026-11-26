@@ -21,7 +21,7 @@ import logos_sdk/cbor
 import logos_sdk/commitment
 import logos_sdk/iface/[accept, outcome, provider, surface]
 import logos_sdk/codegen/common_types
-import logos_sdk/testing/[kitbuild, kitruntime]
+import logos_sdk/testing/[kitbuild, kitruntime], ../src/logos_core/testing/kittree
 import logos_sdk/testing/fixtures/[meter_impl, sensor_impl]
 import logos_sdk/testing/generated/meter_module_calls
 
@@ -2050,7 +2050,7 @@ suite "run.routes: marked methods on the remote profiles (RUNTIME l.1808, l.2939
   # sessions are made (`runtime/remotemarked.nim`), over the vault contract,
   # which marks `store`'s request, `fetch`'s response and both of `exchange`.
   let
-    vaultSet = acceptContractSet(readFile(repo / "tests/kit/vault_module.cddl")).tryGet
+    vaultSet = acceptContractSet(readFile(coreKitDir / "vault_module.cddl")).tryGet
     vault = selectContract(
       ModuleBinding(module: "vault_module", primary: Opt.some(vaultSet.primary)),
       vaultSet.primary.root,

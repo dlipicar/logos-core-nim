@@ -13,7 +13,8 @@ when defined(posix):
   import ../src/logos_core/remote/carrier
   import ../src/logos_core/transport/tls/[p256, testsigner, trustsnap]
   from ../src/logos_core/durable import ensurePrivateDir
-  import ./support/[daemonbuild, daemonproc, rchannel, slowdown]
+  import
+    ./support/[daemonbuild, daemonproc, rchannel], ../src/logos_core/testing/slowdown
   from logos_sdk/testing/kitbuild import kitVariant
 
   const

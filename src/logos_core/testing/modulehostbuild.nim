@@ -2,7 +2,9 @@
 ## plan §4.1, R20, R21): built once per test process with the suite's memory
 ## manager, mode and sanitizer, and without test hooks (the host has none).
 ## `LCN_TEST_MODULE_HOST` may name a prebuilt one; it is test support only, the
-## Runtime never reads the environment for the host.
+## Runtime never reads the environment for the host. Otherwise it is core's own
+## source, from `coreSrcDir` (DECISIONS G459), so a suite in another repository
+## builds the host from the installed core.
 ##
 ## `hostPids` finds the hosts still running by their executable: a host's
 ## argv is its bare name (plan §2.3), so a match on the command line would
@@ -24,7 +26,9 @@ proc moduleHostProgram*(): string =
     if given.len > 0 and fileExists(given):
       absolutePath(given)
     else:
-      buildChild("src/logos_module_host.nim", "logos-module-host", "module-host")
+      buildChild(
+        coreSrcDir / "logos_module_host.nim", "logos-module-host", "module-host"
+      )
   built
 
 when defined(macosx):
