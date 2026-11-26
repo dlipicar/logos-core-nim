@@ -507,8 +507,15 @@ when defined(posix):
         # [G348 R5] A command whose deadline outlasts what is left of the
         # decision renews the route first, since a renewal does not extend a
         # session. The idle close below then has the whole validity to come
-        # before the decision ends.
-        let long = l.run(meterRead(7), deadlineMs = Timeout)
+        # before the decision ends. A deadline past a whole validity outlasts
+        # what is left of any decision made before the command, on any host:
+        # `Timeout` did not once the validity followed `stackCostMs` (CI run
+        # 45810006495, MemorySanitizer: a validity of 249 s, about 220 s left
+        # and a deadline of 90 s, so no renewal was due). The launcher sends
+        # what is left of its timeout when that is less, so the timeout is the
+        # same.
+        let longMs = max(Timeout, validity + 1_000)
+        let long = l.run(meterRead(7), timeoutMs = longMs, deadlineMs = longMs)
         checkpoint long.said
         check long.exit == 0
         let fresh = l.cliRoutes
