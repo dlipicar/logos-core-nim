@@ -43,6 +43,20 @@ when defined(posix):
 
   import std/posix
 
+  proc pmArtifact(path = pmLibrary()): LcnAppArtifact =
+    ## [G491] The library at `path` as `package_manager.artifact`, with its BLAKE3-256
+    ## hash: a test logosd is built without the packaged library's hash, so it composes
+    ## the Package Manager only from that field.
+    var h: Blake3Hasher
+    h.init()
+    let bytes =
+      try:
+        readFile(path)
+      except IOError as e:
+        raiseAssert path & ": " & e.msg
+    h.update(bytes.toOpenArrayByte(0, bytes.high))
+    LcnAppArtifact(id: "logos_package_manager", local_path: path, hash: @(h.finish()))
+
   const
     ReadyMs = 120_000 * Slow
       ## [IMPL] Only bounds a wait for what comes, as in `test_logosd.nim`.

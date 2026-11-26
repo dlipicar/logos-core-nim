@@ -11,7 +11,6 @@ import logos_sdk/pins
 import logos_sdk/base/hex
 import ../src/logos_core/pins as core_pins
 import ../src/logos_core/package/[errors, resolver]
-import ../src/logos_core/daemon/config
 import ../src/logos_core/pm/input_types as pm_input_types
 import ./support/[pmfixture, pmshapes, pmworld, valueinspection]
 

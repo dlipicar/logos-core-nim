@@ -415,6 +415,20 @@ const
     ## for each limit, documented in `docs/CONFORMANCE.md` ("Resolver limits").
     ## 4,096 names cannot make a path longer than 4,095 edges.
 
+  PresetPartialClosureNames* = 256'u64
+  PresetDependencyDepth* = 32'u64
+  PresetCandidatesPerName* = 256'u64
+  PresetAssignmentAttempts* = 1_024'u64
+    ## [IMPL-DECISION G399, G443] logosd's preset of the resolver limits, for
+    ## a `package_manager` section that names none: four constants, the same
+    ## on every platform and build mode, never computed from the machine (PM
+    ## l.1279-1280), chosen by what honest closures need. A change of them is
+    ## a change of resolution results for an unchanged configuration (PM
+    ## l.1314-1315): a new decision row and a release note. DAEMON.md §3
+    ## states them; docs/CONFORMANCE.md, "Resolver limits", what they cost,
+    ## measured by core's suites, so they are core's constants; logosd's
+    ## `daemon/config` uses and re-exports them (stepW2-X-plan §4 X0.3).
+
 func names*(l: ResolverLimits): int =
   l.names
 

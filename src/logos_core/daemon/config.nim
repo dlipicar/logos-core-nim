@@ -22,6 +22,15 @@ from ../orchestration/settings import OrchestratorModule
 from ../runtime/host_config import checkProgramFile, PackageManagerModule
 from ../cli/callsettings import LcnCallArtifactId
 import ./[daemon_config_types, evkey, session, trustfile]
+# [IMPL-DECISION G399, G443] logosd's preset of the resolver limits: core's constants, beside the
+# maxima, since core's suites measure it (stepW2-X-plan §4 X0.3).
+from ../package/resolver import
+  PresetAssignmentAttempts, PresetCandidatesPerName, PresetDependencyDepth,
+  PresetPartialClosureNames
+
+export
+  PresetAssignmentAttempts, PresetCandidatesPerName, PresetDependencyDepth,
+  PresetPartialClosureNames
 
 export results, daemon_config_types
 
@@ -76,17 +85,6 @@ const
   DefaultStoreQueue* = 4096 ## [U6]
   MinStoreQueue* = 16
   MaxStoreQueue* = 1_048_576
-  PresetPartialClosureNames* = 256'u64
-  PresetDependencyDepth* = 32'u64
-  PresetCandidatesPerName* = 256'u64
-  PresetAssignmentAttempts* = 1_024'u64
-    ## [IMPL-DECISION G399, G443] logosd's preset of the resolver limits, for
-    ## a `package_manager` section that names none: four constants, the same
-    ## on every platform and build mode, never computed from the machine (PM
-    ## l.1279-1280), chosen by what honest closures need. A change of them is
-    ## a change of resolution results for an unchanged configuration (PM
-    ## l.1314-1315): a new decision row and a release note. DAEMON.md §3
-    ## states them; docs/CONFORMANCE.md, "Resolver limits", what they cost.
 
 type
   CtlSettings* = object ## [G296] the logosctl instance's socket

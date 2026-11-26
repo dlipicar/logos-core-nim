@@ -3,68 +3,17 @@
 ## and authenticated streams over loopback TCP (step 5-2b, with the fixture's
 ## check that pins one SPKI per Runtime id, `support/tls_fixtures.nim`); the
 ## trust snapshot and the enrollment checks, alone and through real handshakes
-## (step 5-2a; G324, G325). The one suite that imports the TLS library, so that
-## one test build per variant compiles BoringSSL.
+## (step 5-2a; G324, G325). Core's suite of the TLS library; the handshakes
+## signed through logosd's control channel are the daemon's, in
+## `test_remote_signing` (stepW2-X-plan §4 X0.3). The loopback echo server and
+## its client are `support/tlsecho.nim`.
 
-import std/[os, sequtils, strutils, sysrand]
+import std/[sequtils, strutils, sysrand]
 import unittest2
 import results
 import logos_sdk/base/[wipe, wipeaudit]
 import ../src/logos_core/transport/tls/boring
-import ../src/logos_core/daemon/[credential, session, signsvc]
-from ../src/logos_core/durable import ensurePrivateDir
-import ./support/tls_fixtures, ../src/logos_core/testing/slowdown
-from logos_sdk/testing/kitbuild import kitVariant
-when defined(posix):
-  # The signing channel's processes and socket pairs (5-7a-1, below).
-  import std/posix
-  import ./support/[daemonbuild, daemonproc, rchannel]
-
-proc waitUntil(cond: proc(): bool {.gcsafe, raises: [].}, ms: int): bool =
-  ## Runs the event loop until `cond` holds, at most `ms` × `Slow`.
-  let until = Moment.now() + milliseconds(ms * Slow)
-  while not cond():
-    if Moment.now() > until:
-      return false
-    waitFor sleepAsync(milliseconds(2))
-  true
-
-type Seen = ref object
-  peers: seq[string]
-  bindings: seq[seq[byte]]
-  sni: seq[string]
-  alpn: seq[string]
-  versions: seq[int]
-  readErrors: seq[string]
-  frames: int
-
-proc echoHandler(seen: Seen): StreamHandler =
-  ## Records what the server saw, then echoes frames until the end.
-  result = proc(s: TlsStream): Future[void] {.async: (raises: []), gcsafe.} =
-    seen.peers.add(s.peer.runtime)
-    seen.sni.add(s.engine.serverNameSeen)
-    seen.alpn.add(s.engine.alpnSelected)
-    seen.versions.add(s.engine.version)
-    let b = s.takeChannelBinding()
-    seen.bindings.add(
-      if b.isOk:
-        b.get
-      else:
-        @[]
-    )
-    try:
-      while true:
-        let f = await s.readFrame()
-        if f.isErr:
-          seen.readErrors.add(f.error)
-          return
-        if f.get.isNone:
-          return
-        inc seen.frames
-        if (await s.writeFrame(f.get.get.body)).isErr:
-          return
-    except CancelledError:
-      discard
+import ./support/tlsecho, ../src/logos_core/testing/slowdown
 
 proc delayed(inner: Signer, ms: int): Signer =
   result = proc(
@@ -107,70 +56,6 @@ let
   a = newParty(IdA)
   b = newParty(IdB)
   c = newParty(IdC)
-
-proc listen(
-    server: Party,
-    seen: Seen,
-    known: openArray[Party],
-    signer: Signer = nil,
-    config = fastConfig(),
-    ctx: TlsContext = nil,
-    check: PeerCheck = nil,
-): TlsListener =
-  let sctx =
-    if ctx == nil:
-      serverContext(server)
-    else:
-      ctx
-  let sig =
-    if signer == nil:
-      keySigner(server.key, tlsServer)
-    else:
-      signer
-  let chk =
-    if check == nil:
-      pinnedCheck(known)
-    else:
-      check
-  serve("127.0.0.1", 0, sctx, chk, sig, config, echoHandler(seen)).get
-
-proc addressOf(l: TlsListener, serverName = ""): TlsTcpAddress =
-  TlsTcpAddress(host: "127.0.0.1", port: l.localPort, serverName: serverName)
-
-proc dial(
-    l: TlsListener,
-    client: Party,
-    server: Party,
-    serverName = "",
-    signer: Signer = nil,
-    config = fastConfig(),
-    ctx: TlsContext = nil,
-    registry: StreamRegistry = nil,
-    check: PeerCheck = nil,
-): Result[TlsStream, string] =
-  let cctx =
-    if ctx == nil:
-      clientContext(client)
-    else:
-      ctx
-  let sig =
-    if signer == nil:
-      keySigner(client.key, tlsClient)
-    else:
-      signer
-  let chk =
-    if check == nil:
-      expectCheck(server)
-    else:
-      check
-  waitFor connect(l.addressOf(serverName), cctx, chk, sig, config, registry)
-
-proc roundTrip(s: TlsStream, body: seq[byte]): Result[seq[byte], string] =
-  ?(waitFor s.writeFrame(body))
-  let f = ?(waitFor s.readFrame())
-  if f.isNone:
-    return err("closed")
-  ok(f.get.body)
 
 suite "tls.credentials":
   test "[IMPL-DECISION I99] a P-256 key, its PKCS#8 form, a self-signed certificate and the SPKI an enrollment holds":
@@ -1450,121 +1335,6 @@ suite "tls.erasure":
       disarmWipeAudit()
       wipe(data)
       wipe(marker)
-
-# Step 5-7a-1 (G409, G410): handshakes signed over the control channel --------------------
-
-const
-  IdD = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e05"
-  IdE = "2d3e4f5a-6b7c-4d8e-9fa0-1b2c3d4e5f06"
-  IdF = "3e4f5a6b-7c8d-4e9f-a0b1-2c3d4e5f6a07"
-
-let signWork =
-  currentSourcePath().parentDir.parentDir / "build" / "remote-tls-signing" / kitVariant
-
-proc credentialParty(id, name: string): (Session, Party) =
-  ## A party whose key and certificate are a session's TLS credential
-  ## (`logosctl remote credential new`).
-  let dir = signWork / name
-  removeDir(dir)
-  doAssert ensurePrivateDir(signWork).isOk
-  doAssert ensurePrivateDir(dir).isOk
-  let s = Session(dir: dir)
-  let info = newCredential(s, id).get
-  let key = loadCredentialKey(s.credentialDir).get
-  (s, Party(id: id, key: key, cert: info.certificate, spki: info.spki))
-
-when defined(posix):
-  # logosd, its key holder and their channels are POSIX processes (logosd is a stub on
-  # Windows, G107); the credential code above still builds everywhere.
-  suite "tls.signing channel: handshakes signed by logosd, its key holder and the test copy":
-    teardown:
-      # Before the exit procedures: upstream ISSUES.md 194.
-      killAll()
-
-    test "[IMPL-DECISION G410] the client signs through logosd's service, the server through a key holder logosd relays to":
-      let (sd, d) = credentialParty(IdD, "client")
-      let (se, e) = credentialParty(IdE, "server")
-      let faults = new int
-      # The client process's channel to logosd, whose service holds the key.
-      let svc = newSignService(sd.credentialDir).get
-      let (cp, cl) = socketPair()
-      let clientProc = endOf(cp)
-      let clientLogosd = endOf(cl)
-      let cc = clientProc.clientOn(tlsClient)
-      asyncSpawn clientProc.pumpAnswers(cc, faults)
-      asyncSpawn clientLogosd.serveService(svc, tlsClient)
-      # The server process's channel to logosd, which relays to the key holder.
-      let (ho, ht) = socketPair()
-      let holder = spawnChild(
-        keyholderProgram(),
-        ["--session=" & se.dir, "--parent=" & $getpid()],
-        se.dir,
-        "holder",
-        channel = ht,
-      )
-      discard posix.close(ht)
-      let holderEnd = endOf(ho)
-      let (sp, sl) = socketPair()
-      let serverProc = endOf(sp)
-      let serverLogosd = endOf(sl)
-      let sc = serverProc.clientOn(tlsServer)
-      asyncSpawn serverProc.pumpAnswers(sc, faults)
-      asyncSpawn serverLogosd.serveRelay(holderEnd, tlsServer, new HolderRelay)
-      let seen = Seen()
-      let l = listen(e, seen, [d], signer = sc.signer)
-      let st = l.dial(d, e, signer = cc.signer)
-      check st.isOk
-      if st.isOk:
-        check st.get.roundTrip(@[1'u8, 2, 3]).get == @[1'u8, 2, 3]
-        waitFor st.get.close()
-      check waitUntil(
-        proc(): bool =
-          seen.peers.len == 1,
-        5000,
-      )
-      check seen.peers == @[IdD]
-      check svc.count.signed == 1
-      check faults[] == 0
-      # No key crossed either process's channel: each read answers only.
-      for x in [clientProc, serverProc]:
-        check x.got.len == 1
-        check x.got.allIt(it in {lcn_Rch_signed, lcn_Rch_sign_refused})
-      waitFor l.close()
-      for x in [clientProc, serverProc, holderEnd]:
-        waitFor x.close()
-      check waitExit(holder, 60_000 * Slow) == 0
-      check readHolderCount(se).get.get.signed == 1
-      svc.close()
-      d.free()
-      e.free()
-
-    test "[IMPL-DECISION G410] the test copy: the key on the channel, the process signs with it":
-      let (sf, f) = credentialParty(IdF, "copy")
-      let (p, lo) = socketPair()
-      let process = endOf(p)
-      let logosd = endOf(lo)
-      check waitFor logosd.send(testKeyMessage(sf.credentialDir).get)
-      let m = (waitFor process.receive()).get
-      check m.kind == lcn_Rch_test_key
-      let key = fromPkcs8(m.arm_lcn_Rch_test_key.pkcs8).get
-      let seen = Seen()
-      let l = listen(b, seen, [f])
-      let st = l.dial(f, b, signer = keySigner(key, tlsClient))
-      check st.isOk
-      if st.isOk:
-        check st.get.roundTrip(@[7'u8]).get == @[7'u8]
-        waitFor st.get.close()
-      check waitUntil(
-        proc(): bool =
-          seen.peers.len == 1,
-        5000,
-      )
-      check seen.peers == @[IdF]
-      waitFor l.close()
-      waitFor process.close()
-      waitFor logosd.close()
-      key.free()
-      f.free()
 
 freeContexts()
 for p in [a, b, c]:
