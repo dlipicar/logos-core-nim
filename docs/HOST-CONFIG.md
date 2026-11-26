@@ -830,7 +830,10 @@ can apply a new value while it runs) and, optionally, a package `default_value`.
   returns `LOGOS_OK`, or `LOGOS_ERR_MODULE` when some realization's cleanup was unresolved or failed
   (DECISIONS G60). Execution intent is kept (RUNTIME §10.2). `shutdown_grace_ms` alone bounds the
   releases; a stop deadline applies only to a stop accepted before the shutdown and to an
-  enforcement stop during it (`stop_deadlines`; DECISIONS G561).
+  enforcement stop during it (`stop_deadlines`; DECISIONS G561). With `lcn_orchestrator`, a host that wants modules
+  prepared calls `prepareForShutdown` before its request, and requests the shutdown whatever it
+  answers; that phase is bounded by `prepare_grace_ms`, outside the grace ("The reference
+  orchestration module", Preparations).
 - **Static bindings.** `logos_runtime_register_binding` copies the table, so its memory is the host's
   again when the call returns; the code at those addresses must stay loaded, with the signatures
   INTERFACE requires, until `logos_runtime_destroy` succeeds (RUNTIME l.3908, l.3919-3923).
@@ -1075,9 +1078,88 @@ lcn_orchestrator.override = {
   `state_assignment` the start fails with `LOGOS_ERR_MODULE`. A file that cannot be read fails the
   start too, and is left as it is: the diagnostic names it; removing it starts again with no open
   episode. A file another Runtime instance wrote is discarded.
+- **Preparations** (RUNTIME l.3739-3740; DECISIONS G562-G565). The module is the preparation
+  service a deployment arranges: before a stop or a shutdown the host itself requests, the host asks it
+  (P7, below) to call each module's preparation method, and it answers with one outcome per instance.
+  The host passes the entries in each request (`Preparation`, in `orchestration/prepare.nim`); the
+  module's configuration value holds none, and nothing in a contract marks a preparation method, so
+  this deployment input is the only way the module learns one.
+  - **An entry** names exactly one of `module` and `instance`, each at most once, and never the Module
+    Loader; an instance's entry wins over its module's. `method` is the bare method name (1 to 128
+    bytes); `contract` is the schema root of the contract it belongs to (absent: the instance's
+    primary contract); `request` is one deterministic-CBOR value of at most 65,536 bytes (absent: the
+    empty map); `deadline_ms` (1 to 600,000) is the call's own deadline. `undo`, optional, names
+    another method with its own `request` and `deadline_ms`: the call that restores the module when
+    the stop that followed did not happen. An entry that breaks a check makes the request
+    `available: false` with a line naming the check ("the preparations are invalid: …").
+  - **One call.** On its own thread the module reads the instance's record (`list_modules`; not
+    `ready`: `not-ready`, no call), describes its provider, projects the descriptor to the contract
+    (IF l.3905), and finds the method: a method the projection lacks is `failed MODULE_ERROR`, "no such
+    method"; a method whose payloads are marked is refused with its own text, "the method's payloads
+    are marked, and a preparation request is deployment configuration", since a marked payload obliges
+    every holder to erase its copies (IF §1.4.1). It then establishes a route of its own (one provider,
+    cardinality `single`, access to that method only, a fresh `lprep-` request key), materializes it,
+    calls with the entry's deadline or the time left in the request's bound, whichever is shorter, and
+    closes the route when the call ends. Nothing is kept between requests.
+  - **Outcomes.** `prepared` (the method answered OK); `failed`, with the code (the method failed, the
+    request was invalid, the route or a grant was refused); `timed-out` (cancelled at its deadline or
+    at the bound: the method may have run in part or in full); `not-ready`; `not-applicable` (no entry,
+    or nothing to undo). Each is one diagnostic line: "preparation *instance* *method*: *outcome*
+    [*code*] [(*note*)] in *n* ms", or "undo …". **The answer's payload is released unread**: it is
+    neither kept nor logged, so what a module reports about the work it finished or cancelled is lost
+    at an orchestrated stop. To see it, call the method yourself first (through `logosctl call`); the
+    orchestrated call then answers at once. A wrong entry (a misspelt method, a bad request) shows only
+    at the first stop.
+  - **Only `prepared` means anything was done, and nothing holds what follows.** A refusal, a module
+    not `ready` or any error skips that module with its line; the host stops or shuts down whatever
+    the report says (RUNTIME l.3740).
+  - **Before a shutdown** (`prepareForShutdown`). Every instance with an entry, **dependents first**
+    through the module's `ordering` (an instance's call starts once each dependent's has an outcome;
+    one with no entry passes at once), independent ones together, at most 16 at once. The phase is
+    bounded by `prepare_grace_ms` (1 to 600,000; default 30,000), counted from the request and never
+    extended: each call's deadline is cut to what is left of it, so **`prepare_grace_ms` must cover the
+    longest chain of preparation deadlines through the ordering**, or a prerequisite late in the chain
+    gets less than its own. At the bound every call still running is cancelled and is `timed-out`. The
+    shutdown deadline starts only when the Runtime accepts the request (RUNTIME l.3700), so this phase
+    lies outside `shutdown_grace_ms`. From the request on the module **quiesces**: it makes no
+    `start_module` or `recover_module` (its timers stay armed), until `endPreparation`, its own
+    destroy, or 60 s after the phase's report, so a host that dies mid-phase does not leave the node
+    without recovery. A second `prepareForShutdown` during a phase joins it and gets its report.
+  - **A shutdown that does not follow.** If the host's shutdown request is refused, it calls
+    `endPreparation`: quiescing ends, and each instance whose outcome was `prepared` or `timed-out`
+    gets its `undo`, prerequisites first, within the grace it passes.
+  - **Before an explicit stop** (`prepareForStop`). One instance, bounded by its entry's
+    `deadline_ms`; then the host sends `stop_module` itself, so the stop's origin stays its own. There
+    is no quiescing. If that stop is refused, or its answer is lost, after a `prepared` or `timed-out`
+    outcome, the host calls `undoPreparation`: the entry's `undo` is called, bounded by its own
+    `deadline_ms` (a stop that was in fact accepted makes it fail harmlessly, as one line). Without an
+    `undo` the module stays prepared, and the line says so. A failed undo is a line, never an error of
+    the request. Any other instance's undo is `not-applicable`, with no call; if the host dies between
+    the two calls, nothing undoes the preparation.
+  - **What it needs from the policy** (`preparationNeeds(entries)`), on the contract an entry names
+    (else the instance's primary one): `discover`, for `describe_provider`, in a rule that names no
+    providers (the request names none, CA l.249-256); and `establish_route` and `call` on that
+    module's providers, for the named method and its `undo`. Under `allow-all` nothing
+    more is needed. A grant that is missing gives `failed NOT_AUTHORISED` for that module, its note
+    naming the refused call, and the stop goes on.
+- **P7, the request API** (`orchestration.nim`; DECISIONS G565). `prepareForStop(runtimeId, module,
+  instance, entries)`, `prepareForShutdown(runtimeId, entries, prepareGraceMs)`,
+  `undoPreparation(runtimeId, module, instance, entries)`, `endPreparation(runtimeId, entries,
+  prepareGraceMs)` and `cancelPreparation(runtimeId)`. Each returns a `PreparationReport` (`available`,
+  and the outcomes) and blocks for at most its bound plus 1 s of handoff, **on the caller's own
+  clock**: a module thread that hangs is an unavailable service, and the call returns at the bound,
+  every member without an outcome counted `timed-out`. The bound is the entry's `deadline_ms` for a
+  stop, the `undo`'s for an undo, `prepareGraceMs` for a shutdown phase and for `endPreparation`. Any
+  thread may call except the module's own; a Runtime thread may too, since nothing in the phase waits
+  on the caller. `available: false` comes at once when no operational `lcn_orchestrator` is
+  registered for `runtimeId` (none, still bringing up the authority or probing the binding, or
+  stopping), or when the entries break a check; then the host stops or shuts down at once.
+  `cancelPreparation` is for a second signal, after the shutdown was requested: the waiting
+  `prepareForShutdown` returns at once and the phase's calls are cancelled; it never waits on the
+  module's thread.
 - **What it never does.** It never sequences or requests a shutdown (DECISIONS G292): logosd's signals
   use the Host API, and `shutdown_runtime` is the one defined means. At shutdown it cancels the calls
-  it has in flight and calls nothing more. It never stops an instance except by a `stop` default, and
+  it has in flight and calls nothing more. It calls preparation methods only when a host asks (P7). It never stops an instance except by a `stop` default, and
   has no list of excluded instances.
 - **Diagnostics.** Lines start with `lcn_orchestrator:` and go where the host points them
   (`setOrchestratorDiagnostics` in Nim): each recovery and its attempt, each answer, a refused or
@@ -1086,11 +1168,18 @@ lcn_orchestrator.override = {
 - **What its instance needs from the policy** (`orchestratorNeeds`). `list_modules`,
   `get_readiness` and `recover_module` on every instance, the five events above, and `start_module`
   or `stop_module` with the module as origin for the authority and each default, with those
-  instances' execution. `get_self` needs nothing (RUNTIME l.2483).
+  instances' execution. `get_self` needs nothing (RUNTIME l.2483). Preparations need more (`preparationNeeds`, above).
 - **Limits.**
   | Limit | Value |
   |---|---|
   | lifecycle calls in flight | 16, one per instance |
+  | preparation calls in flight | 16 |
+  | preparation entries per request | 4096 |
+  | a preparation's deadline, an undo's | 1 ms to 600 s |
+  | `prepare_grace_ms` | 1 ms to 600 s; default 30 s |
+  | P7's handoff past its bound | 1 s |
+  | quiescing after a phase's report | 60 s |
+  | P7 requests at once, per Runtime | 4 |
   | hints waiting for the module's thread | 64 events of at most 1 KiB; past either, a full re-read |
   | instances per `list_modules` page | 256 |
   | open episodes | 4096; past it no new one is opened, with a diagnostic |

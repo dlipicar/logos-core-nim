@@ -8,12 +8,16 @@
 ## unclean end is a stored snapshot that still shows instances `ready`, as
 ## `test_persist` writes it (G193).
 ##
+## The preparation cases (Tier 5 wave 3 step W3-S; G562-G565) add `stopper`
+## instances (`tests/kit/stopper_impl.nim`, direct) and, where a case says, a
+## `meter` in a Module Host, and call P7 as a deployment's requester would.
+##
 ## Cases with an external authority use the library's own Capability
 ## Authority with a policy that lets the orchestration module observe and
 ## start the flaky instances; it starts the authority itself under the derived
 ## rules (RUNTIME l.1640-1643, l.1674-1680).
 
-import std/[atomics, locks, monotimes, os, strutils, tables, times]
+import std/[atomics, locks, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
 import ../src/logos_core/runtime/[engine, host, store]
 import ../src/logos_core/runtime/host_config_types except
@@ -28,7 +32,14 @@ import ../src/logos_core/testing/authfixture except
   LogosNSRuntimeModuleName, LogosNSRuntimeModuleProviderAddress,
   LogosNSRuntimeModuleProviderId, LogosNSRuntimeModuleStateAssignmentId,
   LogosNSRuntimeRouteId, LogosNSRuntimeRuntimeInstanceId
-import ./kit/flaky_impl
+import ./kit/[flaky_impl, stopper_impl]
+import ./generated/stopper_module_types
+import ./support/sanitizerenv
+import logos_sdk/crypto/blake3
+import logos_sdk/iface/accept
+import logos_sdk/testing/kitbuild
+import logos_sdk/testing/generated/meter_module_types
+import ../src/logos_core/testing/[modulehostbuild, shortdir]
 
 let
   repo = currentSourcePath().parentDir.parentDir
@@ -560,3 +571,603 @@ suite "orch.host: the reference orchestration module behind the Host Embedding A
     check (
       "```cddl\n" & readFile(repo / "src/logos_core/orchestration/config.cddl") & "```"
     ) in doc
+
+# The preparation service (W3-S) -----------------------------------------------------------
+
+const
+  StopperModule = "stopper_module"
+  MeterModule = "meter_module"
+  HostedMeter = "hm"
+
+let
+  stopperRoot = acceptContractSet(readFile(repo / "tests/kit/stopper_module.cddl")).tryGet.primary.root
+  meterRoot = acceptContractSet(readFile(repo / "spec/mirrors/IFC/3.9.1.module.cddl")).tryGet.primary.root
+
+var
+  shortBase = "" ## made at the first hosted case
+  meterLib = ""
+  bases = 0
+
+proc digestOfFile(path: string): seq[byte] =
+  var h: Blake3Hasher
+  h.init()
+  let bytes = readFile(path)
+  h.update(bytes.toOpenArrayByte(0, bytes.high))
+  @(h.finish())
+
+proc startDefaults(ids: openArray[(string, string)]): Opt[seq[LcnOrchestratorDefault]] =
+  var ds: seq[LcnOrchestratorDefault]
+  for (module, instance) in ids:
+    ds.add(LcnOrchestratorDefault(module: module, instance: instance))
+  Opt.some(ds)
+
+proc order(pairs: openArray[(string, string)]): Opt[seq[LcnOrchestratorOrder]] =
+  ## (dependent, prerequisite) pairs.
+  var os: seq[LcnOrchestratorOrder]
+  for (d, p) in pairs:
+    os.add(LcnOrchestratorOrder(dependent: d, prerequisite: p))
+  Opt.some(os)
+
+proc prepDeployment(
+    dir: string,
+    stoppers: seq[int],
+    flakies: seq[int] = @[],
+    ordering = Opt.none(seq[LcnOrchestratorOrder]),
+    hosted = false,
+    authority = false,
+): LcnAppConfig =
+  ## `stoppers` (and `flakies`, and with `hosted` the meter `hm` in a Module
+  ## Host) started by the orchestrator, with `ordering`.
+  var ids: seq[(string, string)]
+  for s in stoppers:
+    ids.add((StopperModule, stopperInstance(s)))
+  for s in flakies:
+    ids.add((Flaky, flakyInstance(s)))
+  if hosted:
+    ids.add((MeterModule, HostedMeter))
+  var v = value(defaults = startDefaults(ids), authority = authority)
+  v.ordering = ordering
+  result = deployment(dir, Opt.some(v), flakies, authority = authority)
+  for s in stoppers:
+    var m = module(stopperInstance(s), StopperModule, "stopper")
+    m.primary_contract = Opt.some(SchemaCommitment(schema_root: @stopperRoot))
+    result.modules.add(m)
+  if hosted:
+    when defined(posix):
+      if shortBase.len == 0:
+        shortBase = makeShortBase("lcnoh", "/e99/12345678/logos_meter_module.sock")
+        meterLib = buildKitLibrary("meter_impl.nim", "ohmeter")
+      inc bases
+      result.runtime.module_host = Opt.some(moduleHostProgram())
+      result.runtime.module_host_env = Opt.some(@SanitizerEnv)
+      result.runtime.endpoint_dir = Opt.some(shortBase / ("e" & $bases))
+      createDir(dir / "state" / "hm-state")
+      result.modules.add(
+        LcnAppModule(
+          instance: HostedMeter,
+          module: MeterModule,
+          primary_contract: Opt.some(SchemaCommitment(schema_root: @meterRoot)),
+          state_assignment: Opt.some("hm-state"),
+          implementation: LcnAppImplementation(
+            kind: LcnAppImplementationKind.Process_hosted_dynamic,
+            arm_Process_hosted_dynamic: LcnAppImplementationARProcessHostedDynamicMap(
+              artifact: LcnAppArtifact(
+                id: "meter", local_path: meterLib, hash: digestOfFile(meterLib)
+              )
+            ),
+          ),
+        )
+      )
+
+proc bootPrep(c: LcnAppConfig): (ptr LogosRuntimeHandle, Engine) =
+  let rt = create(c)
+  check rt.register(OrchestratorBinding, orchestratorStaticSymbols()) == ecOk
+  check rt.register("flaky", flakyModuleStaticSymbols()) == ecOk
+  check rt.register("stopper", stopperModuleStaticSymbols()) == ecOk
+  live = rt
+  check runtimeStart(rt).ec == ecOk
+  (rt, engineOf(rt))
+
+proc waitService(): bool =
+  ## The orchestrator is operational and registered: a probe of an instance
+  ## with no entry is answered.
+  result = waitUntil(
+    proc(): bool =
+      prepareForStop(RtId, StopperModule, "no-such-instance", []).available
+  )
+  clearDiag()
+
+proc stopperPrep(
+    slot = -1,
+    holdMs = 0,
+    fail = false,
+    deadline = 5000,
+    undo = true,
+    methodName = "prepare",
+    request = Opt.none(seq[byte]),
+): Preparation =
+  ## The stopper's `prepare` for one instance (`slot`), or for its module.
+  var x = StopperPrepareRequest()
+  if holdMs > 0:
+    x.hold_ms = Opt.some(uint32(ms(holdMs)))
+  if fail:
+    x.fail = Opt.some(true)
+  let req = request.get(encode(x).tryGet)
+  result = Preparation(
+    methodName: methodName,
+    request: (if req == @[0xA0'u8]: @[] else: req),
+    deadlineMs: ms(deadline),
+  )
+  if slot >= 0:
+    result.instance = stopperInstance(slot)
+  else:
+    result.module = StopperModule
+  if undo:
+    result.undo =
+      Opt.some(PreparationUndo(methodName: "resume", deadlineMs: ms(deadline)))
+
+proc outcomeOf(r: PreparationReport, instance: string): Opt[PreparationOutcome] =
+  for o in r.outcomes:
+    if o.instance == instance:
+      return Opt.some(o)
+  Opt.none(PreparationOutcome)
+
+proc kindOf(r: PreparationReport, instance: string): Opt[PreparationOutcomeKind] =
+  let o = r.outcomeOf(instance)
+  if o.isSome:
+    Opt.some(o.get.kind)
+  else:
+    Opt.none(PreparationOutcomeKind)
+
+proc noRoutes(e: Engine): bool =
+  ## Every preparation route was closed.
+  waitUntil(
+    proc(): bool =
+      e.routes().len == 0,
+    seconds = 5 * Slow,
+  )
+
+proc msSince(ns: int64): int64 =
+  (getMonoTime().ticks - ns) div 1_000_000
+
+var
+  phaseKind: Atomic[int]
+    ## the threaded phase's outcome for stopper-0: -1 none, -2 unavailable
+  phaseAll: Atomic[int] ## how many outcomes it reported
+  phaseDone: Atomic[bool]
+
+proc phaseThread(arg: (int, int)) {.thread.} =
+  ## `prepareForShutdown` from another thread: stopper-0 holds `arg[0]` ms,
+  ## within a phase of `arg[1]` ms.
+  let r = prepareForShutdown(
+    RtId,
+    [stopperPrep(0, holdMs = arg[0], deadline = 60_000)],
+    prepareGraceMs = ms(arg[1]),
+  )
+  if not r.available:
+    phaseKind.store(-2)
+  else:
+    let k = r.kindOf(stopperInstance(0))
+    phaseKind.store(
+      if k.isSome:
+        ord(k.get)
+      else:
+        -1
+    )
+  phaseAll.store(r.outcomes.len)
+  phaseDone.store(true)
+
+proc startPhase(t: var Thread[(int, int)], holdMs, graceMs: int) =
+  phaseKind.store(-1)
+  phaseAll.store(0)
+  phaseDone.store(false)
+  createThread(t, phaseThread, (holdMs, graceMs))
+
+proc holding(slot: int): bool =
+  waitUntil(
+    proc(): bool =
+      stopper[slot].holding.load > 0
+  )
+
+proc prepPolicy(route: bool): host_config_types.LcnAuthorityPolicy =
+  ## The orchestration module may use Runtime Control, start or stop the
+  ## stoppers and discover their contract (`describe_provider`); with `route`,
+  ## it may also establish routes to that contract and call it, as P5's needs
+  ## say (`preparationNeeds`).
+  var scopes = @[
+    rcPattern(),
+    mePattern(
+      subject(modules = @[StopperModule]),
+      @[
+        policy_types.LcnApModuleExecutionActionsLIChoiceKind.Start,
+        policy_types.LcnApModuleExecutionActionsLIChoiceKind.Stop,
+      ],
+    ),
+  ]
+  for n in preparationNeeds([stopperPrep()]):
+    check n.module == StopperModule and n.methodName == "prepare"
+    # `discover` asks with no provider (CA l.249-256), so its rule names none.
+    scopes.add(
+      paPattern(
+        @[policy_types.LcnApActionKind.Discover],
+        exact = SchemaCommitment(schema_root: @stopperRoot),
+      )
+    )
+    if route:
+      scopes.add(
+        paPattern(
+          @[
+            policy_types.LcnApActionKind.Establish_route,
+            policy_types.LcnApActionKind.Call,
+          ],
+          exact = SchemaCommitment(schema_root: @stopperRoot),
+          providers = Opt.some(subject(modules = @[n.module])),
+        )
+      )
+  let bytes =
+    policyBytes(@[allowRule(subject(modules = @[OrchestratorModule]), scopes)])
+  host_config_types.LcnAuthorityPolicy.fromCbor(decodeCbor(bytes).tryGet).tryGet
+
+suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECISION G563] [IMPL-DECISION G564] [IMPL-DECISION G565]":
+  setup:
+    resetFlaky()
+    resetStopper()
+    clearOrchestratorFaultsForTests()
+    clearDiag()
+
+  teardown:
+    if live != nil:
+      for i in 0 ..< StopperSlots:
+        stopper[i].destroyGate.store(false)
+      openStallForTests()
+      live.finish()
+
+  when defined(posix):
+    test "[IMPL-DECISION G562] the open limit (Fable): the orchestrator, direct_static in the Runtime's process, calls a hosted_dynamic provider over its own route":
+      let (rt, e) = bootPrep(prepDeployment(work / "prep-hosted", @[], hosted = true))
+      check waitUntil(e.isReady(HostedMeter))
+      check waitService()
+      let read = Preparation(
+        instance: HostedMeter,
+        methodName: "read",
+        request: encode(MeterReadRequest(channel: 5)).tryGet,
+        deadlineMs: ms(20_000),
+      )
+      let r = prepareForStop(RtId, MeterModule, HostedMeter, [read])
+      check r.available
+      check r.kindOf(HostedMeter) == Opt.some(poPrepared)
+      check "preparation hm read: prepared" in diagText()
+      check e.noRoutes()
+      check e.state(HostedMeter) == msReady
+      rt.finish()
+
+  test "[IMPL-DECISION G564] prepareForStop: the method runs before the stop's destroy, which sees it; the route is closed":
+    let (rt, e) = bootPrep(prepDeployment(work / "prep-stop", @[0]))
+    check waitUntil(e.isReady(stopperInstance(0)))
+    check waitService()
+    let r = prepareForStop(RtId, StopperModule, stopperInstance(0), [stopperPrep(0)])
+    check r.available
+    check r.kindOf(stopperInstance(0)) == Opt.some(poPrepared)
+    check e.noRoutes()
+    check e.stop(stopperInstance(0)).tryGet.state == msUnloaded
+    check stopper[0].destroySaw.load == 1
+    let t = prepareTimesNs(0)
+    check t.len == 1 and t[0] < stopper[0].destroyNs.load
+    check "preparation stopper-0 prepare: prepared" in diagText()
+    rt.finish()
+
+  test "[IMPL-DECISION G565] unavailable at once: no orchestrator for that Runtime, invalid entries, or the orchestrator stopped; the stop or shutdown that follows completes":
+    let t0 = getMonoTime()
+    check not prepareForShutdown("no-such-runtime", []).available
+    let (rt, e) = bootPrep(prepDeployment(work / "prep-unavailable", @[0]))
+    check waitUntil(e.isReady(stopperInstance(0)))
+    check waitService()
+    var bad = stopperPrep(0)
+    bad.module = StopperModule # both module and instance
+    check not prepareForStop(RtId, StopperModule, stopperInstance(0), [bad]).available
+    check "the preparations are invalid" in diagText()
+    check not prepareForShutdown(RtId, [stopperPrep(0)], prepareGraceMs = 0).available
+    check e.stop(Orch).tryGet.state == msUnloaded
+    check not prepareForShutdown(RtId, [stopperPrep(0)]).available
+    check (getMonoTime() - t0).inMilliseconds < 5_000 * Slow
+    check stopper[0].prepares.load == 0
+    rt.finish()
+
+  test "[IMPL-DECISION G564] a stop refused after `prepared`: undoPreparation calls the undo and the instance stays ready; with no undo the line says it stays prepared; anything else is not-applicable":
+    let (rt, e) = bootPrep(prepDeployment(work / "prep-undo", @[0, 1]))
+    check waitUntil(e.isReady(stopperInstance(0)))
+    check waitUntil(e.isReady(stopperInstance(1)))
+    check waitService()
+    let es = [stopperPrep(0), stopperPrep(1, undo = false)]
+    let s0 = stopperInstance(0)
+    let s1 = stopperInstance(1)
+    check prepareForStop(RtId, StopperModule, s0, es).kindOf(s0) == Opt.some(poPrepared)
+    # The requester's stop was refused: the core sees only its report.
+    let u = undoPreparation(RtId, StopperModule, s0, es)
+    check u.available and u.kindOf(s0) == Opt.some(poPrepared)
+    check stopper[0].resumes.load == 1
+    check e.state(s0) == msReady
+    check "undo stopper-0 resume: prepared" in diagText()
+    let again = undoPreparation(RtId, StopperModule, s0, es)
+    check again.outcomeOf(s0).get.kind == poNotApplicable
+    check again.outcomeOf(s0).get.note == "no preparation to undo"
+    check stopper[0].resumes.load == 1
+    check prepareForStop(RtId, StopperModule, s1, es).kindOf(s1) == Opt.some(poPrepared)
+    let none = undoPreparation(RtId, StopperModule, s1, es)
+    check none.kindOf(s1) == Opt.some(poNotApplicable)
+    check "no undo is configured: the module stays prepared" in diagText()
+    check stopper[1].resumes.load == 0
+    check e.noRoutes()
+    rt.finish()
+
+  test "[IMPL-DECISION G564] the undo after `timed-out`, and after an accepted stop taken as unknown: one line each, nothing else changes":
+    let (rt, e) = bootPrep(prepDeployment(work / "prep-undo-late", @[0]))
+    let s0 = stopperInstance(0)
+    check waitUntil(e.isReady(s0))
+    check waitService()
+    var slow = stopperPrep(0, holdMs = 5_000, deadline = 300)
+    let t0 = getMonoTime()
+    let r = prepareForStop(RtId, StopperModule, s0, [slow])
+    check r.kindOf(s0) == Opt.some(poTimedOut)
+    check (getMonoTime() - t0).inMilliseconds < ms(300) + HandoffMs
+    check waitUntil(
+      proc(): bool =
+        stopper[0].cancelled.load == 1
+    )
+    check undoPreparation(RtId, StopperModule, s0, [slow]).kindOf(s0) ==
+      Opt.some(poPrepared)
+    check stopper[0].resumes.load == 1
+    # A stop accepted whose answer was lost: the undo finds the instance gone.
+    check prepareForStop(RtId, StopperModule, s0, [stopperPrep(0)]).kindOf(s0) ==
+      Opt.some(poPrepared)
+    check e.stop(s0).tryGet.state == msUnloaded
+    let u = undoPreparation(RtId, StopperModule, s0, [stopperPrep(0)])
+    check u.kindOf(s0) == Opt.some(poNotReady)
+    check "undo stopper-0 resume: not-ready" in diagText()
+    check stopper[0].resumes.load == 1
+    check e.noRoutes()
+    rt.finish()
+
+  test "[RUN-1079] [IMPL-DECISION G563] a shutdown phase: dependents first, an independent instance alongside; the shutdown requested after it completes":
+    let (rt, e) = bootPrep(
+      prepDeployment(
+        work / "prep-order",
+        @[0, 1, 2],
+        ordering = order([(stopperInstance(0), stopperInstance(1))]),
+      )
+    )
+    for s in 0 .. 2:
+      check waitUntil(e.isReady(stopperInstance(s)))
+    check waitService()
+    let r =
+      prepareForShutdown(RtId, [stopperPrep(holdMs = 300)], prepareGraceMs = ms(10_000))
+    check r.available and r.outcomes.len == 3
+    for s in 0 .. 2:
+      check r.kindOf(stopperInstance(s)) == Opt.some(poPrepared)
+    let t0 = prepareTimesNs(0)[0]
+    let t1 = prepareTimesNs(1)[0]
+    let t2 = prepareTimesNs(2)[0]
+    check (t1 - t0) div 1_000_000 >= ms(300) - 5 # the prerequisite after its dependent
+    check abs(t2 - t0) div 1_000_000 < ms(300) # the independent one alongside
+    check "quiescing: no start or recovery until the shutdown" in diagText()
+    check e.noRoutes()
+    rt.finish()
+    for s in 0 .. 2:
+      check stopper[s].destroySaw.load == 1
+
+  test "[RUN-1079] [IMPL-DECISION G563] the bound: a preparation past prepare_grace_ms is cancelled and `timed-out`; the shutdown after it completes":
+    let (rt, e) = bootPrep(prepDeployment(work / "prep-bound", @[0]))
+    check waitUntil(e.isReady(stopperInstance(0)))
+    check waitService()
+    let t0 = getMonoTime()
+    let r = prepareForShutdown(
+      RtId,
+      [stopperPrep(0, holdMs = 10_000, deadline = 60_000)],
+      prepareGraceMs = ms(400),
+    )
+    let took = (getMonoTime() - t0).inMilliseconds
+    check r.kindOf(stopperInstance(0)) == Opt.some(poTimedOut)
+    check took >= ms(400) - 5 and took < ms(400) + HandoffMs
+    check waitUntil(
+      proc(): bool =
+        stopper[0].cancelled.load == 1
+    )
+    check e.noRoutes()
+    rt.finish()
+
+  test "[RUN-1079] [IMPL-DECISION G565] a stalled worker: P7 returns at its bound with every outcome `timed-out`, and the shutdown after it completes":
+    let (rt, e) = bootPrep(prepDeployment(work / "prep-stall", @[0, 1]))
+    check waitUntil(e.isReady(stopperInstance(0)))
+    check waitUntil(e.isReady(stopperInstance(1)))
+    check waitService()
+    setOrchestratorFaultsForTests(OrchestratorFaults(stallPreparations: true))
+    let t0 = getMonoTime()
+    let r = prepareForShutdown(RtId, [stopperPrep()], prepareGraceMs = ms(300))
+    let took = (getMonoTime() - t0).inMilliseconds
+    check took >= ms(300) + HandoffMs - 5 and took < ms(300) + HandoffMs + 2_000 * Slow
+    check r.available and r.outcomes.len == 2
+    for o in r.outcomes:
+      check o.kind == poTimedOut
+    check stalledForTests() == 1
+    check stopper[0].prepares.load == 0 and stopper[1].prepares.load == 0
+    openStallForTests()
+    rt.finish()
+
+  test "[IMPL-DECISION G563] cancelPreparation during the phase: the waiting call returns at once, its calls are cancelled, and the shutdown completes":
+    let (rt, e) = bootPrep(prepDeployment(work / "prep-cancel", @[0]))
+    check waitUntil(e.isReady(stopperInstance(0)))
+    check waitService()
+    var t: Thread[(int, int)]
+    startPhase(t, 20_000, 30_000)
+    check holding(0)
+    let t0 = getMonoTime()
+    cancelPreparation(RtId)
+    check waitUntil(
+      proc(): bool =
+        phaseDone.load,
+      seconds = 5 * Slow,
+    )
+    check (getMonoTime() - t0).inMilliseconds < 1_000 * Slow
+    joinThread(t)
+    check phaseKind.load == ord(poTimedOut)
+    check waitUntil(
+      proc(): bool =
+        stopper[0].cancelled.load == 1
+    )
+    check e.noRoutes()
+    rt.finish()
+
+  test "[IMPL-DECISION G565] a second prepareForShutdown joins the first and returns its report; nothing is called twice":
+    let (rt, e) = bootPrep(prepDeployment(work / "prep-join", @[0]))
+    check waitUntil(e.isReady(stopperInstance(0)))
+    check waitService()
+    var t: Thread[(int, int)]
+    startPhase(t, 500, 30_000)
+    check holding(0)
+    let r = prepareForShutdown(RtId, [stopperPrep(0)], prepareGraceMs = ms(30_000))
+    check r.kindOf(stopperInstance(0)) == Opt.some(poPrepared)
+    joinThread(t)
+    check phaseKind.load == ord(poPrepared)
+    check stopper[0].prepares.load == 1
+    rt.finish()
+
+  test "[IMPL-DECISION G562] what is refused or fails is one line and skipped: a marked method with no call, an invalid request, an unknown method, an instance not ready; the stop after it proceeds":
+    let (rt, e) = bootPrep(prepDeployment(work / "prep-refused", @[0, 1]))
+    let s0 = stopperInstance(0)
+    let s1 = stopperInstance(1)
+    check waitUntil(e.isReady(s0))
+    check waitUntil(e.isReady(s1))
+    check waitService()
+    let marked = stopperPrep(
+      0,
+      methodName = "secret",
+      undo = false,
+      request = Opt.some(encode(StopperSecretRequest(key: @[1'u8])).tryGet),
+    )
+    let m = prepareForStop(RtId, StopperModule, s0, [marked]).outcomeOf(s0).get
+    check m.kind == poFailed and m.code == ecModule
+    check m.note ==
+      "the method's payloads are marked, and a preparation request is deployment configuration"
+    check m.note in diagText()
+    let bogus = stopperPrep(
+      0,
+      request = Opt.some(
+        @[0xA1'u8, 0x65, byte('b'), byte('o'), byte('g'), byte('u'), byte('s'), 0x01]
+      ),
+    )
+    let b = prepareForStop(RtId, StopperModule, s0, [bogus]).outcomeOf(s0).get
+    check b.kind == poFailed and b.code == ecInvalidParams
+    let n = prepareForStop(
+        RtId, StopperModule, s0, [stopperPrep(0, methodName = "nope", undo = false)]
+      )
+      .outcomeOf(s0).get
+    check n.kind == poFailed and n.code == ecModule and n.note == "no such method"
+    check stopper[0].prepares.load == 0
+    check e.stop(s1).tryGet.state == msUnloaded
+    let nr = prepareForStop(RtId, StopperModule, s1, [stopperPrep(1)]).outcomeOf(s1).get
+    check nr.kind == poNotReady
+    check "preparation stopper-1 prepare: not-ready" in diagText()
+    check e.stop(s0).tryGet.state == msUnloaded
+    check e.noRoutes()
+    rt.finish()
+
+  test "[IMPL-DECISION G563] quiescing: a module that fails during the phase gets no recovery until the shutdown; with no shutdown, quiescing ends at its limit and it is recovered":
+    var (rt, e) = bootPrep(prepDeployment(work / "prep-quiesce", @[0], flakies = @[0]))
+    check waitUntil(e.isReady(stopperInstance(0)))
+    check waitUntil(e.isReady(flakyInstance(0)))
+    check waitService()
+    var t: Thread[(int, int)]
+    startPhase(t, 600, 30_000)
+    check holding(0)
+    e.reportFailure(flakyInstance(0))
+    check waitUntil(
+      proc(): bool =
+        e.state(flakyInstance(0)) == msError
+    )
+    joinThread(t)
+    check phaseKind.load == ord(poPrepared)
+    sleep(int(ms(500)))
+    check recovers(flakyInstance(0)) == 0
+    rt.finish()
+    check recovers(flakyInstance(0)) == 0
+    # No shutdown follows: quiescing ends at its limit, and the failure is
+    # recovered then.
+    resetFlaky()
+    resetStopper()
+    clearOrchestratorFaultsForTests()
+    setQuiesceLimitForTests(ms(300))
+    (rt, e) =
+      bootPrep(prepDeployment(work / "prep-quiesce-limit", @[0], flakies = @[0]))
+    check waitUntil(e.isReady(stopperInstance(0)))
+    check waitUntil(e.isReady(flakyInstance(0)))
+    check waitService()
+    startPhase(t, 400, 30_000)
+    check holding(0)
+    e.reportFailure(flakyInstance(0))
+    joinThread(t)
+    check recovers(flakyInstance(0)) == 0
+    check waitUntil(
+      proc(): bool =
+        "quiescing ended: no shutdown followed" in diagText()
+    )
+    check waitUntil(
+      proc(): bool =
+        recovers(flakyInstance(0)) >= 1
+    )
+    rt.finish()
+
+  test "[IMPL-DECISION G563] endPreparation after a phase no shutdown followed: quiescing ends, each prepared instance is undone, prerequisites first; a later failure is recovered":
+    let (rt, e) = bootPrep(
+      prepDeployment(
+        work / "prep-end",
+        @[0, 1],
+        flakies = @[0],
+        ordering = order([(stopperInstance(0), stopperInstance(1))]),
+      )
+    )
+    for id in [stopperInstance(0), stopperInstance(1), flakyInstance(0)]:
+      check waitUntil(e.isReady(id))
+    check waitService()
+    let es = [stopperPrep()]
+    let r = prepareForShutdown(RtId, es, prepareGraceMs = ms(10_000))
+    check r.outcomes.len == 2
+    let u = endPreparation(RtId, es, prepareGraceMs = ms(10_000))
+    check u.available and u.outcomes.len == 2
+    check u.kindOf(stopperInstance(0)) == Opt.some(poPrepared)
+    check u.kindOf(stopperInstance(1)) == Opt.some(poPrepared)
+    check resumeTimesNs(1)[0] < resumeTimesNs(0)[0] # the prerequisite first
+    check "quiescing ended: the shutdown was not accepted" in diagText()
+    # Nothing left to end.
+    check endPreparation(RtId, es).outcomes.len == 0
+    e.reportFailure(flakyInstance(0))
+    check waitUntil(
+      proc(): bool =
+        recovers(flakyInstance(0)) >= 1
+    )
+    check e.noRoutes()
+    rt.finish()
+
+  test "[IMPL-DECISION G562] under capability-authority: with P5's route grant the preparation runs; without it `failed NOT_AUTHORISED`, skipped with its line, and nothing else is refused":
+    for route in [true, false]:
+      resetStopper()
+      clearDiag()
+      var c = prepDeployment(work / ("prep-ca-" & $route), @[0], authority = true)
+      c.policy.arm_Capability_authority.policy = prepPolicy(route)
+      let (rt, e) = bootPrep(c)
+      check waitUntil(e.isReady(stopperInstance(0)))
+      check waitService()
+      let r = prepareForStop(RtId, StopperModule, stopperInstance(0), [stopperPrep(0)])
+      let o = r.outcomeOf(stopperInstance(0)).get
+      if route:
+        check o.kind == poPrepared
+        if o.kind != poPrepared:
+          echo "    outcome: ", o.kind, " ", o.code, " ", o.note
+        check stopper[0].prepares.load == 1
+      else:
+        check o.kind == poFailed and o.code == ecNotAuthorised
+        check o.note.startsWith("establish_route: ")
+        check "preparation stopper-0 prepare: failed NOT_AUTHORISED" in diagText()
+        check stopper[0].prepares.load == 0
+      check e.stop(stopperInstance(0)).isOk
+      check e.noRoutes()
+      rt.finish()
