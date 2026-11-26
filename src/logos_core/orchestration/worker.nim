@@ -147,6 +147,10 @@ type
     prepSlots: array[MaxPrepInFlight, Slot] ## the preparation calls'
     requests: array[MaxRequests, Request]
     nextOrder: int64
+    kept: SharedBytes
+      ## [IMPL-DECISION G565] the undo bounds of the stops kept for an undo:
+      ## (instance, the undo's deadline ms) pairs, written by the worker, read
+      ## by `undoPreparation`'s caller for its own wait
     operational: Atomic[bool] ## P7 requests are accepted
     closing: Atomic[bool] ## `closeService` ran: nothing is accepted
     users: int ## P7 callers using the block, under `regLock`
@@ -188,7 +192,16 @@ type
     plan: Table[string, Planned]
     running: Table[string, Running]
     planned: seq[(string, string)] ## instance and method, in plan order
+    chosen: Table[string, Preparation] ## each member's entry, kept after the run
     outcomes: seq[PreparationOutcome]
+
+  Kept = object
+    ## [IMPL-DECISION G565] A `prepared` or `timed-out` member's entry, kept
+    ## until its phase ends: the undo after a refused stop and the end of a
+    ## phase no shutdown followed use it, never an entry passed again.
+    module: string
+    kind: PreparationOutcomeKind
+    entry: Preparation
 
   Worker = object
     sh: ptr Shared
@@ -219,10 +232,12 @@ type
     quiescing: bool
     quiesceUntil: int64 ## 0: none set; else when quiescing ends by itself
     deferred: HashSet[string] ## starts and recoveries quiescing held back
-    lastStop: Table[string, PreparationOutcomeKind]
-      ## each instance's last stop preparation, for `undoPreparation`
-    lastPhase: seq[(string, string, PreparationOutcomeKind)]
-      ## the last shutdown phase's instances, modules and outcomes
+    lastStop: Table[string, Kept]
+      ## each instance's last stop preparation that may need an undo, until
+      ## its undo, its next stop preparation or a shutdown phase
+    lastPhase: seq[(string, Kept)]
+      ## the last shutdown phase's members that may need an undo, until
+      ## `endPreparation` or the next phase
     registered: bool
     closeRoutes: bool ## false while stopping: no Runtime Control call then
 
@@ -351,6 +366,7 @@ proc freeShared*(sh: ptr Shared) =
   for i in 0 ..< MaxRequests:
     free(sh.requests[i].payload)
     free(sh.requests[i].report)
+  free(sh.kept)
   free(sh.config)
   free(sh.stateDir)
   freeBell(sh.bell)
@@ -648,6 +664,8 @@ proc issue(w: var Worker, v: View, d: Decision, memo: var Memo): bool =
     memo.lastProbeAt = Opt.some(called)
   true
 
+proc publishKept(w: var Worker)
+
 proc decideOne(w: var Worker, view: View) =
   ## [SPEC RUNTIME l.3774-3790] One decision on one fresh view, acted on.
   if view.instance in w.inFlight:
@@ -655,6 +673,11 @@ proc decideOne(w: var Worker, view: View) =
   var v = view
   v.prerequisitesReady = w.prerequisitesReady(v.instance)
   w.known[v.instance] = v
+  # [IMPL-DECISION G565; Fable's check §9] A kept stop preparation's phase
+  # ends once its stop is seen: nothing is left to undo.
+  if v.intent == intentStopped and v.instance in w.lastStop:
+    w.lastStop.del(v.instance)
+    w.publishKept()
   var entry =
     if v.instance in w.acc.entries:
       Opt.some(w.acc.entries.getOrDefault(v.instance))
@@ -1131,6 +1154,23 @@ proc publish(w: var Worker) =
     free(r.report)
     r.report = copy
 
+proc publishKept(w: var Worker) =
+  ## [IMPL-DECISION G565] The kept stops' undo bounds, for the callers.
+  var b: seq[byte]
+  var names: seq[string]
+  for k, v in w.lastStop:
+    if v.entry.undo.isSome:
+      names.add(k)
+  names.sort()
+  b.putInt(names.len)
+  for k in names:
+    b.putText(k)
+    b.putInt(w.lastStop.getOrDefault(k).entry.undo.get.deadlineMs)
+  let copy = sharedCopy(b)
+  withLock w.sh.lock:
+    free(w.sh.kept)
+    w.sh.kept = copy
+
 func undoing(w: Worker): bool =
   w.run.kind in {rqUndo, rqEnd}
 
@@ -1198,6 +1238,7 @@ proc planMember(
       )
   w.run.plan[instance] = p
   w.run.planned.add((instance, p.methodName))
+  w.run.chosen[instance] = e
   instance
 
 proc endQuiesce(w: var Worker, why: string) =
@@ -1235,11 +1276,12 @@ proc beginRun(
       undecodable()
     let instance = r.getText().valueOr:
       undecodable()
-    let entries = r.unpackPreparations().valueOr:
-      undecodable()
-    let e = entries.entryFor(module, instance)
     if kind == rqStop:
+      let entries = r.unpackPreparations().valueOr:
+        undecodable()
+      let e = entries.entryFor(module, instance)
       w.lastStop.del(instance)
+      w.publishKept()
       if instance == w.selfId or instance == LoaderInstanceId:
         w.noteOutcome(
           instance, "", poNotApplicable,
@@ -1251,24 +1293,27 @@ proc beginRun(
         w.run.boundAt = requestedAt + e.get.deadlineMs
         members.add(w.planMember(instance, module, e.get, undo = false))
     else:
+      # [IMPL-DECISION G565] The entry the stop's preparation used, kept
+      # since: nothing is passed again.
       let had = instance in w.lastStop
-      let last = w.lastStop.getOrDefault(instance, poNotApplicable)
+      let k = w.lastStop.getOrDefault(instance)
       w.lastStop.del(instance)
-      if not had or last notin {poPrepared, poTimedOut}:
+      w.publishKept()
+      if not had:
         w.noteOutcome(instance, "", poNotApplicable, "no preparation to undo")
-      elif e.isNone or e.get.undo.isNone:
+      elif k.entry.undo.isNone:
         w.noteOutcome(
-          instance,
-          (if e.isSome: e.get.methodName else: ""),
-          poNotApplicable,
+          instance, k.entry.methodName, poNotApplicable,
           "no undo is configured: the module stays prepared",
         )
       else:
-        w.run.boundAt = requestedAt + e.get.undo.get.deadlineMs
-        members.add(w.planMember(instance, module, e.get, undo = true))
+        w.run.boundAt = requestedAt + k.entry.undo.get.deadlineMs
+        members.add(w.planMember(instance, k.module, k.entry, undo = true))
   of rqShutdown, rqEnd:
-    let entries = r.unpackPreparations().valueOr:
-      undecodable()
+    var entries: seq[Preparation]
+    if kind == rqShutdown:
+      entries = r.unpackPreparations().valueOr:
+        undecodable()
     let grace = r.getInt().valueOr:
       undecodable()
     w.run.boundAt = requestedAt + grace
@@ -1278,6 +1323,7 @@ proc beginRun(
       w.quiescing = true
       w.quiesceUntil = 0
       w.lastStop.clear()
+      w.publishKept()
       w.lastPhase = @[]
       var names: seq[string]
       for k in w.known.keys:
@@ -1293,19 +1339,15 @@ proc beginRun(
       edges = w.s.dependents # [IMPL; R l.3718] dependents first
     else:
       w.endQuiesce("the shutdown was not accepted (endPreparation)")
-      for (inst, module, k) in w.lastPhase:
-        if k notin {poPrepared, poTimedOut}:
-          continue
-        let e = entries.entryFor(module, inst)
-        if e.isNone or e.get.undo.isNone:
+      # [IMPL-DECISION G565] The phase's own kept entries.
+      for (inst, k) in w.lastPhase:
+        if k.entry.undo.isNone:
           w.noteOutcome(
-            inst,
-            (if e.isSome: e.get.methodName else: ""),
-            poNotApplicable,
+            inst, k.entry.methodName, poNotApplicable,
             "no undo is configured: the module stays prepared",
           )
         else:
-          members.add(w.planMember(inst, module, e.get, undo = true))
+          members.add(w.planMember(inst, k.module, k.entry, undo = true))
       w.lastPhase = @[]
       edges = w.s.prerequisites # prerequisites first
   w.run.sched = newSchedule(members, edges)
@@ -1392,14 +1434,31 @@ proc cancelAll(w: var Worker, why: string) =
 
 proc finishRun(w: var Worker) =
   ## The request is answered: its outcomes kept for an undo, its callers woken.
+  # [IMPL-DECISION G565] A member that may have run keeps its entry until its
+  # phase ends; the others have nothing to undo.
   case w.run.kind
   of rqStop:
     for o in w.run.outcomes:
-      if o.kind != poNotApplicable:
-        w.lastStop[o.instance] = o.kind
+      if o.kind in {poPrepared, poTimedOut} and o.instance in w.run.chosen:
+        w.lastStop[o.instance] = Kept(
+          module: w.run.plan.getOrDefault(o.instance).module,
+          kind: o.kind,
+          entry: w.run.chosen.getOrDefault(o.instance),
+        )
+    w.publishKept()
   of rqShutdown:
     for o in w.run.outcomes:
-      w.lastPhase.add((o.instance, w.run.plan.getOrDefault(o.instance).module, o.kind))
+      if o.kind in {poPrepared, poTimedOut} and o.instance in w.run.chosen:
+        w.lastPhase.add(
+          (
+            o.instance,
+            Kept(
+              module: w.run.plan.getOrDefault(o.instance).module,
+              kind: o.kind,
+              entry: w.run.chosen.getOrDefault(o.instance),
+            ),
+          )
+        )
     if w.quiescing:
       var limit = QuiesceLimitMs
       when defined(lcnTestHooks):
@@ -1482,7 +1541,12 @@ proc servePreparations(w: var Worker) =
   if w.run.active:
     w.advanceRun()
   if w.quiescing and w.quiesceUntil > 0 and monoMs() >= w.quiesceUntil:
-    w.endQuiesce("no shutdown followed the preparation phase within 60 s")
+    # [IMPL-DECISION G563, G565] The phase ends at quiescing's own limit, and
+    # its entries go with it.
+    w.lastPhase = @[]
+    w.endQuiesce(
+      "no shutdown followed the preparation phase within its limit; its entries are dropped"
+    )
 
 proc requestWaiting(w: Worker): bool =
   withLock w.sh.lock:
@@ -1633,14 +1697,34 @@ proc stopWorker*(sh: ptr Shared) =
 
 # P7's side: the caller's thread -------------------------------------------------------
 
+proc keptBound(kept: SharedBytes, instance: string): int64 =
+  ## [IMPL-DECISION G565] The undo deadline kept for `instance`; 0: none.
+  var r = reader(bytesOf(kept))
+  let n = r.getInt().valueOr:
+    return 0
+  for _ in 0 ..< n:
+    let k = r.getText().valueOr:
+      return 0
+    let d = r.getInt().valueOr:
+      return 0
+    if k == instance:
+      return d
+  0
+
 proc requestPreparation*(
-    runtimeId: string, kind: RequestKind, payload: seq[byte], boundMs: int64
+    runtimeId: string,
+    kind: RequestKind,
+    payload: seq[byte],
+    boundMs: int64,
+    undoOf = "",
 ): PreparationReport =
   ## [IMPL-DECISION G565] P7's one path: the request handed to the worker of
   ## the orchestrator registered for `runtimeId`, then a wait on the caller's
   ## own bell for at most `boundMs` and `HandoffMs` from now, whatever the
   ## worker does. A shutdown request while one is served joins it and keeps
-  ## its bound (as RUNTIME l.3701 does for shutdown). Members with no outcome
+  ## its bound (as RUNTIME l.3701 does for shutdown). With `undoOf`, the
+  ## bound is the undo deadline the worker kept for that instance (`kept`),
+  ## read here under the lock. Members with no outcome
   ## when the wait ends are `timed-out`; a worker that never published its
   ## plan is an unavailable service.
   if onWorker:
@@ -1654,6 +1738,8 @@ proc requestPreparation*(
   var deadlineAt, requestedAt: int64
   withLock sh.lock:
     let now = monoMs()
+    let bound = (if undoOf.len > 0: keptBound(sh.kept, undoOf)
+    else: boundMs)
     var joined = false
     if kind == rqShutdown:
       for i in 0 ..< MaxRequests:
@@ -1677,7 +1763,7 @@ proc requestPreparation*(
             kind: kind,
             order: sh.nextOrder,
             requestedAt: now,
-            deadlineAt: now + max(boundMs, 0) + HandoffMs,
+            deadlineAt: now + max(bound, 0) + HandoffMs,
             payload: sharedCopy(payload),
           )
           r.waiters[0] = bell

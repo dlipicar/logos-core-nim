@@ -1473,7 +1473,7 @@ suite "orch: the preparation service's parts (W3-S) [IMPL-DECISION G562] [IMPL-D
     let t0 = getMonoTime()
     check not prepareForStop("no-such-runtime", "m", "i", [entry(instance = "i")]).available
     check not prepareForShutdown("no-such-runtime", []).available
-    check not undoPreparation("no-such-runtime", "m", "i", []).available
-    check not endPreparation("no-such-runtime", []).available
+    check not undoPreparation("no-such-runtime", "m", "i").available
+    check not endPreparation("no-such-runtime").available
     cancelPreparation("no-such-runtime")
     check (getMonoTime() - t0).inMilliseconds < 1000

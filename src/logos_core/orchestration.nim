@@ -48,6 +48,16 @@ proc orchestratorStaticSymbols*(): seq[(string, pointer)] =
 # (`validatePreparations`, the line naming it), or when the orchestrator is
 # stopping. Only `prepared` means anything was done; the requester stops or
 # shuts down whatever the report says (RUN-1079).
+#
+# [IMPL-DECISION G562; planning's ruling (a), Fable's check §9] The entries
+# are protected input: a requester passes the entries of its composed
+# deployment configuration (logosd: the daemon configuration's, W3-S.3), never
+# anything taken from a command's arguments or a caller's request.
+# `validatePreparations` is the one check, with two callers: the requester when
+# it loads its configuration (so a bad entry shows before the first stop), and
+# P7 again here, which refuses the whole request with the reason, so a phase
+# never runs on part of it. The orchestrator keeps a phase's entries until the
+# phase ends (`undoPreparation`, `endPreparation` take none), never durably.
 
 proc invalid(what: string, e: string): PreparationReport =
   diag(what & ": the preparations are invalid: " & e)
@@ -90,43 +100,29 @@ proc prepareForShutdown*(
   payload.putInt(prepareGraceMs)
   requestPreparation(runtimeId, rqShutdown, payload, prepareGraceMs)
 
-proc undoPreparation*(
-    runtimeId, module, instance: string, preparations: openArray[Preparation]
-): PreparationReport =
-  ## [IMPL-DECISION G564] After a stop that was refused, or whose outcome is
-  ## unknown, following a `prepared` or `timed-out` outcome: the entry's
-  ## `undo` method, bounded by its `deadlineMs`. Any other instance:
+proc undoPreparation*(runtimeId, module, instance: string): PreparationReport =
+  ## [IMPL-DECISION G564, G565] After a stop that was refused, or whose
+  ## outcome is unknown, following a `prepared` or `timed-out` outcome: the
+  ## `undo` of the entry that stop's preparation used, kept by the
+  ## orchestrator since, bounded by its `deadlineMs`. Any other instance:
   ## `not-applicable`, with no call; with no `undo` the line says the module
   ## stays prepared. A failed undo is an outcome and a line, never an error.
-  validatePreparations(preparations).isOkOr:
-    return invalid("undoPreparation", error)
-  let e = preparations.entryFor(module, instance)
   var payload: seq[byte]
   payload.putText(module)
   payload.putText(instance)
-  payload.packPreparations(preparations)
-  requestPreparation(
-    runtimeId,
-    rqUndo,
-    payload,
-    (if e.isSome and e.get.undo.isSome: e.get.undo.get.deadlineMs else: 0),
-  )
+  requestPreparation(runtimeId, rqUndo, payload, 0, undoOf = instance)
 
 proc endPreparation*(
-    runtimeId: string,
-    preparations: openArray[Preparation],
-    prepareGraceMs = DefaultPrepareGraceMs,
+    runtimeId: string, prepareGraceMs = DefaultPrepareGraceMs
 ): PreparationReport =
-  ## [IMPL-DECISION G563] A shutdown phase that no shutdown followed (its
-  ## request was refused): quiescing ends, and each instance of the last phase
-  ## whose outcome was `prepared` or `timed-out` gets its `undo`,
-  ## prerequisites first, within `prepareGraceMs` from this call.
-  validatePreparations(preparations).isOkOr:
-    return invalid("endPreparation", error)
+  ## [IMPL-DECISION G563, G565] A shutdown phase that no shutdown followed (its
+  ## request was refused): quiescing ends, and each member of the last phase
+  ## whose outcome was `prepared` or `timed-out` gets the `undo` of the entry
+  ## the phase used, prerequisites first, within `prepareGraceMs` from this
+  ## call.
   validatePrepareGrace(prepareGraceMs).isOkOr:
     return invalid("endPreparation", error)
   var payload: seq[byte]
-  payload.packPreparations(preparations)
   payload.putInt(prepareGraceMs)
   requestPreparation(runtimeId, rqEnd, payload, prepareGraceMs)
 

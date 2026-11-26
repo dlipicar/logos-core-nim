@@ -1081,9 +1081,14 @@ lcn_orchestrator.override = {
 - **Preparations** (RUNTIME l.3739-3740; DECISIONS G562-G565). The module is the preparation
   service a deployment arranges: before a stop or a shutdown the host itself requests, the host asks it
   (P7, below) to call each module's preparation method, and it answers with one outcome per instance.
-  The host passes the entries in each request (`Preparation`, in `orchestration/prepare.nim`); the
-  module's configuration value holds none, and nothing in a contract marks a preparation method, so
-  this deployment input is the only way the module learns one.
+  The host passes the entries with a stop's or a shutdown's request (`Preparation`, in
+  `orchestration/prepare.nim`); the module's configuration value holds none, so its declaration, and
+  every retained store's binding of it, stays as it was (RUNTIME l.1319-1322). Nothing in a contract
+  marks a preparation method, so this deployment input is the only way the module learns one. **The
+  entries are protected input**: the host passes its composed deployment configuration's, never
+  anything taken from a command's arguments or a caller's request. `validatePreparations` is the one
+  check; a host runs it when it loads its configuration, so a bad entry shows before the first stop,
+  and P7 runs it again, refusing the whole request.
   - **An entry** names exactly one of `module` and `instance`, each at most once, and never the Module
     Loader; an instance's entry wins over its module's. `method` is the bare method name (1 to 128
     bytes); `contract` is the schema root of the contract it belongs to (absent: the instance's
@@ -1127,15 +1132,20 @@ lcn_orchestrator.override = {
     without recovery. A second `prepareForShutdown` during a phase joins it and gets its report.
   - **A shutdown that does not follow.** If the host's shutdown request is refused, it calls
     `endPreparation`: quiescing ends, and each instance whose outcome was `prepared` or `timed-out`
-    gets its `undo`, prerequisites first, within the grace it passes.
+    gets the `undo` of the entry the phase used, prerequisites first, within the grace it passes.
   - **Before an explicit stop** (`prepareForStop`). One instance, bounded by its entry's
     `deadline_ms`; then the host sends `stop_module` itself, so the stop's origin stays its own. There
     is no quiescing. If that stop is refused, or its answer is lost, after a `prepared` or `timed-out`
-    outcome, the host calls `undoPreparation`: the entry's `undo` is called, bounded by its own
-    `deadline_ms` (a stop that was in fact accepted makes it fail harmlessly, as one line). Without an
-    `undo` the module stays prepared, and the line says so. A failed undo is a line, never an error of
-    the request. Any other instance's undo is `not-applicable`, with no call; if the host dies between
-    the two calls, nothing undoes the preparation.
+    outcome, the host calls `undoPreparation`: the `undo` of the entry the stop's preparation used is
+    called, bounded by its own `deadline_ms` (a stop that was in fact accepted makes it fail
+    harmlessly, as one line). Without an `undo` the module stays prepared, and the line says so. A
+    failed undo is a line, never an error of the request. Any other instance's undo is
+    `not-applicable`, with no call; if the host dies between the two calls, nothing undoes the
+    preparation.
+  - **The module keeps a phase's entries until the phase ends**, in memory, never durably: a stop's
+    until its undo, the instance's next stop preparation, a shutdown phase, or the moment the module
+    sees the stop; a shutdown phase's until `endPreparation`, the next phase, or quiescing's limit.
+    So `undoPreparation` and `endPreparation` take no entries.
   - **What it needs from the policy** (`preparationNeeds(entries)`), on the contract an entry names
     (else the instance's primary one): `discover`, for `describe_provider`, in a rule that names no
     providers (the request names none, CA l.249-256); and `establish_route` and `call` on that
@@ -1144,12 +1154,12 @@ lcn_orchestrator.override = {
     naming the refused call, and the stop goes on.
 - **P7, the request API** (`orchestration.nim`; DECISIONS G565). `prepareForStop(runtimeId, module,
   instance, entries)`, `prepareForShutdown(runtimeId, entries, prepareGraceMs)`,
-  `undoPreparation(runtimeId, module, instance, entries)`, `endPreparation(runtimeId, entries,
-  prepareGraceMs)` and `cancelPreparation(runtimeId)`. Each returns a `PreparationReport` (`available`,
+  `undoPreparation(runtimeId, module, instance)`, `endPreparation(runtimeId, prepareGraceMs)` and
+  `cancelPreparation(runtimeId)`. Each returns a `PreparationReport` (`available`,
   and the outcomes) and blocks for at most its bound plus 1 s of handoff, **on the caller's own
   clock**: a module thread that hangs is an unavailable service, and the call returns at the bound,
   every member without an outcome counted `timed-out`. The bound is the entry's `deadline_ms` for a
-  stop, the `undo`'s for an undo, `prepareGraceMs` for a shutdown phase and for `endPreparation`. Any
+  stop, the kept `undo`'s for an undo, `prepareGraceMs` for a shutdown phase and for `endPreparation`. Any
   thread may call except the module's own; a Runtime thread may too, since nothing in the phase waits
   on the caller. `available: false` comes at once when no operational `lcn_orchestrator` is
   registered for `runtimeId` (none, still bringing up the authority or probing the binding, or

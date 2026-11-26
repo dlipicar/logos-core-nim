@@ -823,6 +823,14 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
       live.finish()
 
   when defined(posix):
+    # C3's first test (planning's C3 go). Fable's open limit, that a
+    # `direct_static` consumer in the Runtime's process can hold a transported
+    # route to a hosted provider, was already evidenced by three cases that
+    # route that way (Fable's check §9): P-1 (`test_hosted_routes`, the
+    # Runtime-made provider endpoint), MX-4 (`test_kit_mixed`, prepared calls
+    # to a hosted deferred surface) and W-7 (`test_wipe_routes`, every method,
+    # rejection and Cancel to a hosted provider). This case is the same path
+    # taken by the orchestrator itself, through `openPreparation`.
     test "[IMPL-DECISION G562] the open limit (Fable): the orchestrator, direct_static in the Runtime's process, calls a hosted_dynamic provider over its own route":
       let (rt, e) = bootPrep(prepDeployment(work / "prep-hosted", @[], hosted = true))
       check waitUntil(e.isReady(HostedMeter))
@@ -883,17 +891,17 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     let s1 = stopperInstance(1)
     check prepareForStop(RtId, StopperModule, s0, es).kindOf(s0) == Opt.some(poPrepared)
     # The requester's stop was refused: the core sees only its report.
-    let u = undoPreparation(RtId, StopperModule, s0, es)
+    let u = undoPreparation(RtId, StopperModule, s0)
     check u.available and u.kindOf(s0) == Opt.some(poPrepared)
     check stopper[0].resumes.load == 1
     check e.state(s0) == msReady
     check "undo stopper-0 resume: prepared" in diagText()
-    let again = undoPreparation(RtId, StopperModule, s0, es)
+    let again = undoPreparation(RtId, StopperModule, s0)
     check again.outcomeOf(s0).get.kind == poNotApplicable
     check again.outcomeOf(s0).get.note == "no preparation to undo"
     check stopper[0].resumes.load == 1
     check prepareForStop(RtId, StopperModule, s1, es).kindOf(s1) == Opt.some(poPrepared)
-    let none = undoPreparation(RtId, StopperModule, s1, es)
+    let none = undoPreparation(RtId, StopperModule, s1)
     check none.kindOf(s1) == Opt.some(poNotApplicable)
     check "no undo is configured: the module stays prepared" in diagText()
     check stopper[1].resumes.load == 0
@@ -914,16 +922,54 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
       proc(): bool =
         stopper[0].cancelled.load == 1
     )
-    check undoPreparation(RtId, StopperModule, s0, [slow]).kindOf(s0) ==
-      Opt.some(poPrepared)
+    check undoPreparation(RtId, StopperModule, s0).kindOf(s0) == Opt.some(poPrepared)
     check stopper[0].resumes.load == 1
     # A stop accepted whose answer was lost: the undo finds the instance gone.
     check prepareForStop(RtId, StopperModule, s0, [stopperPrep(0)]).kindOf(s0) ==
       Opt.some(poPrepared)
     check e.stop(s0).tryGet.state == msUnloaded
-    let u = undoPreparation(RtId, StopperModule, s0, [stopperPrep(0)])
-    check u.kindOf(s0) == Opt.some(poNotReady)
-    check "undo stopper-0 resume: not-ready" in diagText()
+    # The worker either has seen the stop, which ends the kept preparation
+    # (Fable's check §9), or not yet, and the undo finds the instance gone.
+    let u = undoPreparation(RtId, StopperModule, s0)
+    let k = u.outcomeOf(s0).get
+    check k.kind == poNotReady or
+      (k.kind == poNotApplicable and k.note == "no preparation to undo")
+    check "undo stopper-0 resume: not-ready" in diagText() or
+      "undo stopper-0 : not-applicable (no preparation to undo)" in diagText()
+    check stopper[0].resumes.load == 1
+    check e.noRoutes()
+    rt.finish()
+
+  test "[IMPL-DECISION G565] a stop's entry is kept until its phase ends: undoPreparation passes none, its wait is the kept undo's deadline, and a shutdown phase ends what a stop kept":
+    let (rt, e) = bootPrep(prepDeployment(work / "prep-kept", @[0]))
+    let s0 = stopperInstance(0)
+    check waitUntil(e.isReady(s0))
+    check waitService()
+    check prepareForStop(RtId, StopperModule, s0, [stopperPrep(0, deadline = 400)])
+      .kindOf(s0) == Opt.some(poPrepared)
+    # A worker that hangs: the caller's own wait is the kept undo's 400 ms.
+    setOrchestratorFaultsForTests(OrchestratorFaults(stallPreparations: true))
+    let t0 = getMonoTime()
+    let u = undoPreparation(RtId, StopperModule, s0)
+    let took = (getMonoTime() - t0).inMilliseconds
+    check took >= ms(400) + HandoffMs - 5 and took < ms(400) + HandoffMs + 2_000 * Slow
+    check u.available and u.kindOf(s0) == Opt.some(poTimedOut)
+    openStallForTests()
+    # The undo began: the entry is no longer kept, and nothing was called.
+    check undoPreparation(RtId, StopperModule, s0).outcomeOf(s0).get.note ==
+      "no preparation to undo"
+    check stopper[0].resumes.load == 0
+    # A shutdown phase ends the stop's: the undo after it has nothing to undo.
+    check prepareForStop(RtId, StopperModule, s0, [stopperPrep(0)]).kindOf(s0) ==
+      Opt.some(poPrepared)
+    check prepareForShutdown(RtId, [stopperPrep(0)], prepareGraceMs = ms(5_000)).kindOf(
+      s0
+    ) == Opt.some(poPrepared)
+    check undoPreparation(RtId, StopperModule, s0).outcomeOf(s0).get.note ==
+      "no preparation to undo"
+    # The phase's own entry undoes it.
+    check endPreparation(RtId, prepareGraceMs = ms(5_000)).kindOf(s0) ==
+      Opt.some(poPrepared)
     check stopper[0].resumes.load == 1
     check e.noRoutes()
     rt.finish()
@@ -1114,6 +1160,9 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
       proc(): bool =
         recovers(flakyInstance(0)) >= 1
     )
+    # The phase ended with its limit: nothing is left to end.
+    check endPreparation(RtId).outcomes.len == 0
+    check stopper[0].resumes.load == 0
     rt.finish()
 
   test "[IMPL-DECISION G563] endPreparation after a phase no shutdown followed: quiescing ends, each prepared instance is undone, prerequisites first; a later failure is recovered":
@@ -1131,14 +1180,14 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     let es = [stopperPrep()]
     let r = prepareForShutdown(RtId, es, prepareGraceMs = ms(10_000))
     check r.outcomes.len == 2
-    let u = endPreparation(RtId, es, prepareGraceMs = ms(10_000))
+    let u = endPreparation(RtId, prepareGraceMs = ms(10_000))
     check u.available and u.outcomes.len == 2
     check u.kindOf(stopperInstance(0)) == Opt.some(poPrepared)
     check u.kindOf(stopperInstance(1)) == Opt.some(poPrepared)
     check resumeTimesNs(1)[0] < resumeTimesNs(0)[0] # the prerequisite first
     check "quiescing ended: the shutdown was not accepted" in diagText()
     # Nothing left to end.
-    check endPreparation(RtId, es).outcomes.len == 0
+    check endPreparation(RtId).outcomes.len == 0
     e.reportFailure(flakyInstance(0))
     check waitUntil(
       proc(): bool =
