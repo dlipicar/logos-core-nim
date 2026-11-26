@@ -977,7 +977,7 @@ when defined(posix):
       check d.stopped == 0
       check hostsGone()
 
-    test "[IMPL-DECISION G503] a fifth watch waits at lcn_call's own bound of 4 with a notice on stderr, and its --for bounds the wait: exit 2, nothing sent; a place given back admits the next":
+    test "[IMPL-DECISION G503] a fifth watch waits at lcn_call's own bound of 4 with a notice on stderr, and its --for bounds the wait: exit 2, nothing sent; a place given back admits the next; a stream ended at its first line (--count 1) exits 0 with that line and gives its place back":
       const watchBound = 4 # lcn_call's `PmWatches`
       let c = newCase()
       check c.initPm(pmConfig()).code == 0
@@ -1036,7 +1036,42 @@ when defined(posix):
         proc(): bool =
           d.watchesAdmitted == watchBound + 1,
       )
-      for w in watches[1 ..^ 1]:
+      # [IMPL] A stream that ends at its first line (G503): exit 0 and its one line, and
+      # nothing checked of its admission, which it may end before. lcn_call's place is
+      # taken and given back regardless, before the stream's exit status is sent: the
+      # watch opened after it takes the fourth place at once, with no wait notice, and
+      # lists; were the place kept, that watch would wait and write nothing. The place
+      # of the watch stopped first may still be taken when `--count 1` starts, so that
+      # run may wait for it, and its stderr is not checked (Fable's run-1 review).
+      discard stopChild(watches[1], StopMs)
+      let once = runOnce(
+        ctlExe,
+        @["--session-dir", c.s.dir, "--json", "package", "watch", "--count", "1"],
+        c.dir,
+        timeoutMs = 120_000 * Slow,
+      )
+      checkpoint("--count 1: exit " & $once.code & ": " & once.stdout & once.stderr)
+      check once.code == 0
+      check once.stdout.linesOf == @[$(%*{"installed": newJArray()})]
+      let after = spawnChild(
+        ctlExe,
+        ["--session-dir", c.s.dir, "--json", "package", "watch"],
+        c.dir,
+        "watch" & $(watchBound + 1),
+      )
+      children.add(after)
+      watches.add(after)
+      check eventually(
+        "the first line of the watch after --count 1",
+        d,
+        proc(): bool =
+          after.outText.linesOf.len == 1,
+      )
+      checkpoint("the watch after --count 1: " & after.outText & after.errText)
+      check "watches open" notin after.errText
+      check after.outText.linesOf == @[$(%*{"installed": newJArray()})]
+      check after.alive
+      for w in watches[2 ..^ 1]:
         discard stopChild(w, StopMs)
       check d.stopped == 0
       check hostsGone()
