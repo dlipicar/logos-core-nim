@@ -10,6 +10,7 @@ import logos_sdk/iface/[accept, surface, outcome, payload]
 import logos_sdk/crypto/blake3
 import logos_sdk/base/hex
 import logos_sdk/testing/specdata
+import ./support/coretree
 
 const Second = 1_000_000_000'i64
 
@@ -851,21 +852,21 @@ suite "trn.dcbor: deterministic CBOR and validation (TRANSPORT §2.3, §8.3)":
     check decodeMessage(rawRequest(0, "exists", allowed, start)).isOk
 
   test "[IMPL-DECISION G38] only COSE_Sign1 and the diagnostic display ask for the generic data model":
-    # The ends of `/`-separated paths; `walkDirRec` gives `\` on Windows. Each one
-    # must match a file, or a skipped file would go unseen.
-    let allowed = ["crypto/cose.nim", "daemon/render.nim", "cbor/decode.nim"]
+    # Core's sources and the SDK's; the daemon's display is its own case
+    # (test_cli). The ends of `/`-separated paths; `walkDirRec` gives `\` on
+    # Windows. Each one must match a file, or a skipped file would go unseen.
+    let allowed = ["crypto/cose.nim", "cbor/decode.nim"]
     var scanned, skipped = 0
-    for root in [repoPath("src"), repoPath("sdk/src")]:
-      for f in walkDirRec(root):
-        if not f.endsWith(".nim"):
-          continue
-        inc scanned
-        let path = f.replace('\\', '/')
-        if allowed.anyIt(path.endsWith("/" & it)):
-          inc skipped
-          continue
-        checkpoint f
-        check "allowExtended" notin readFile(f)
+    for f in coreSources() & toSeq(walkDirRec(repoPath("sdk/src"))):
+      if not f.endsWith(".nim"):
+        continue
+      inc scanned
+      let path = f.replace('\\', '/')
+      if allowed.anyIt(path.endsWith("/" & it)):
+        inc skipped
+        continue
+      checkpoint f
+      check "allowExtended" notin readFile(f)
     check scanned > 100
     check skipped == allowed.len
 
