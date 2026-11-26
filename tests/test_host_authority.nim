@@ -8,7 +8,7 @@
 ## from a policy allow that retains commitments, read and exported as call
 ## evidence through the host (plan case E7).
 
-import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
+import std/[atomics, locks, monotimes, os, sequtils, times, typedthreads]
 import unittest2
 import ../src/logos_core/runtime/[engine, host]
 import ../src/logos_core/runtime/host_config_types except
@@ -32,7 +32,6 @@ import ../src/logos_core/testing/authfixture except
 import logos_sdk/testing/fixtures/meter_impl
 import logos_sdk/testing/generated/meter_module_calls
 import ../src/logos_core/runtime/evidence
-import ../src/logos_core/daemon/evstore
 from ../src/logos_core/permissions import HostAmbient
 from ../src/logos_core/crypto/slhdsa import generateKeyPair
 when not defined(windows):
@@ -377,6 +376,36 @@ proc h5Config(dir, keyFile: string, kid: seq[byte]): LcnAppConfig =
     )
   )
 
+# [IMPL-DECISION G304] A test sink: it copies each record it is handed, as it is handed, into
+# memory no thread's heap owns, so the appending thread may call it under refc too.
+var
+  sinkLock: Lock
+  sunk: array[8, tuple[index: uint64, len: int, data: ptr UncheckedArray[byte]]]
+  sunkCount: int
+  sunkData: pointer
+initLock(sinkLock)
+
+proc recordSink(
+    data: pointer, index: uint64, bytes: openArray[byte]
+) {.nimcall, gcsafe, raises: [].} =
+  {.cast(gcsafe).}:
+    withLock sinkLock:
+      sunkData = data
+      if sunkCount < sunk.len:
+        let p = cast[ptr UncheckedArray[byte]](allocShared0(max(bytes.len, 1)))
+        if bytes.len > 0:
+          copyMem(p, unsafeAddr bytes[0], bytes.len)
+        sunk[sunkCount] = (index, bytes.len, p)
+      inc sunkCount
+
+proc sunkRecords(): seq[(uint64, seq[byte])] =
+  withLock sinkLock:
+    for i in 0 ..< min(sunkCount, sunk.len):
+      var b = newSeq[byte](sunk[i].len)
+      if b.len > 0:
+        copyMem(addr b[0], sunk[i].data, b.len)
+      result.add((sunk[i].index, b))
+
 suite "run.host-api: call records and call evidence (I85; CA §9, §9.1)":
   test "[RUN-0334] [CAP-0205] [CAP-0415] [CAP-0416] [CAP-0417] [CAP-0418] a policy allow that retains commitments leaves call records the host reads, newest kept; the host exports one as call evidence under its configured key with this Runtime as producer, and a record no longer kept is not exported":
     let dir = work / "h5"
@@ -424,7 +453,8 @@ suite "run.host-api: call records and call evidence (I85; CA §9, §9.1)":
     rt.shutDown()
     removeFile(keyFile)
 
-  test "[CAP-0415] [IMPL-DECISION G304] [IMPL-DECISION G301] a call record sink set before start is handed every record as the Runtime retains it: logosd's call-evidence store holds them in index order, as the ring held them; a nil sink is INVALID_PARAMS and one set after start NOT_READY":
+  test "[CAP-0415] [IMPL-DECISION G304] a call record sink set before start is handed every record as the Runtime retains it, with its index and its data pointer, in index order and with the bytes the ring holds; a nil sink is INVALID_PARAMS and one set after start NOT_READY":
+    # logosd's sink, the call-evidence store, is test_evidence_store's (stepW2-X-plan §4 X0.3).
     let dir = work / "h7"
     createDir(dir)
     let keyFile = dir / "evidence.key"
@@ -434,23 +464,13 @@ suite "run.host-api: call records and call evidence (I85; CA §9, §9.1)":
     key.clear()
     when not defined(windows): # [I85] the key's mode is checked on POSIX only
       check chmod(cstring(keyFile), Mode(0o600)) == 0
-    let store = openStore(
-      StoreOptions(
-        dir: dir / "evidence",
-        producer: RtId,
-        kid: newSeq[byte](16),
-        maxRecords: 1_000,
-        maxAgeDays: 30,
-        queue: 64,
-      )
-    ).tryGet
     let rt = create(h5Config(dir, keyFile, kid))
-    check runtimeSetCallRecordSink(rt, nil, store).ec == ecInvalidParams
-    check runtimeSetCallRecordSink(rt, evidenceSink, store).ec == ecOk
+    check runtimeSetCallRecordSink(rt, nil, addr sunkCount).ec == ecInvalidParams
+    check runtimeSetCallRecordSink(rt, recordSink, addr sunkCount).ec == ecOk
     check rt.register("client", clientTable()) == ecOk
     check rt.register("meter", meterModuleStaticSymbols()) == ecOk
     check runtimeStart(rt).ec == ecOk
-    check runtimeSetCallRecordSink(rt, evidenceSink, store).ec == ecNotReady
+    check runtimeSetCallRecordSink(rt, recordSink, addr sunkCount).ec == ecNotReady
     let e = engineOf(rt)
     let orch = latestClient()
     check orch.lifecycle("start_module", "logos_capability_authority", Opt.some(Ca)).code ==
@@ -466,16 +486,15 @@ suite "run.host-api: call records and call evidence (I85; CA §9, §9.1)":
     h.release()
     let kept = rt.auditRecords
     check kept.mapIt(it.index) == @[1'u64, 2]
-    check store.waitWrittenForTests(3, 60_000)
+    let until = getMonoTime() + initDuration(seconds = 60)
+    while sunkRecords().len < 3 and getMonoTime() < until:
+      sleep(2)
     rt.shutDown()
-    closeStore(store)
-    var stored: seq[LcnEvRecord]
-    for (first, name) in segmentNames(dir / "evidence"):
-      for x in parseSegment(first, readSegment(dir / "evidence", name).tryGet).entries:
-        check x.kind == LcnEvEntryKind.lcn_Ev_record
-        stored.add(x.arm_lcn_Ev_record)
-    check stored.mapIt(it.seq) == @[0'u64, 1, 2]
-    check stored[1].record == kept[0].bytes
-    check stored[2].record == kept[1].bytes
-    check AuditRecord.decode(stored[0].record).tryGet.kind == AuditKind.Call_success
+    let got = sunkRecords()
+    check got.mapIt(it[0]) == @[0'u64, 1, 2]
+    check sunkData == addr sunkCount
+    if got.len == 3:
+      check got[1][1] == kept[0].bytes
+      check got[2][1] == kept[1].bytes
+      check AuditRecord.decode(got[0][1]).tryGet.kind == AuditKind.Call_success
     removeFile(keyFile)
