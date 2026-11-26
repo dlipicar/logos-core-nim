@@ -1,49 +1,18 @@
-## Rewrites the committed lcn-gen outputs: `nimble regen`.
+## Rewrites core's committed lcn-gen outputs, from tests/support/genfixtures_core.nim. `nimble
+## regen` runs it after the SDK's (sdk/tools/regen_sdk.nim) and before the daemon's
+## (tools/regen_daemon.nim; stepW2-X-plan §4 X0.3).
 
 import results
 import logos_sdk/codegen/kitgen
-import ../sdk/tests/support/genfixtures, ../tests/support/genfixtures_core
+import ../tests/support/genfixtures_core
 
 proc main() =
-  writeFile(commonTypesPath, generatedCommon().get)
-  echo commonTypesPath
-  writeFile(commonMirrorsPath, generatedCommonMirrors().get)
-  echo commonMirrorsPath
-  writeFile(rcTypesPath, generatedRcTypes().get)
-  echo rcTypesPath
   writeFile(hostConfigTypesPath, generatedHostConfigTypes().get)
   echo hostConfigTypesPath
-  writeFile(daemonConfigTypesPath, generatedDaemonConfigTypes().get)
-  echo daemonConfigTypesPath
-  writeFile(trustTypesPath, generatedTrustTypes().get)
-  echo trustTypesPath
-  writeFile(remoteTrustTypesPath, generatedRemoteTrustTypes().get)
-  echo remoteTrustTypesPath
-  writeFile(remoteExposureTypesPath, generatedRemoteExposureTypes().get)
-  echo remoteExposureTypesPath
   writeFile(trustdocTypesPath, generatedTrustdocTypes().get)
   echo trustdocTypesPath
   writeFile(pmInputTypesPath, generatedPmInputTypes().get)
   echo pmInputTypesPath
-  writeFile(evstoreTypesPath, generatedEvstoreTypes().get)
-  echo evstoreTypesPath
-  writeFile(ctlTypesPath, generatedCtlTypes().get)
-  echo ctlTypesPath
-  writeFile(logosctlTypesPath, generatedLogosctlTypes().get)
-  echo logosctlTypesPath
-  writeFile(logosctlKitPath, generatedLogosctlKit().get)
-  echo logosctlKitPath
-  writeFile(cliTypesPath, generatedCliTypes().get)
-  echo cliTypesPath
-  writeFile(lcnCallTypesPath, generatedLcnCallTypes().get)
-  echo lcnCallTypesPath
-  writeFile(lcnCallConfigTypesPath, generatedLcnCallConfigTypes().get)
-  echo lcnCallConfigTypesPath
-  writeFile(lcnCallKitPath, generatedLcnCallKit().get)
-  echo lcnCallKitPath
-  for kind in ExportListKind:
-    writeFile(lcnCallExportsPath(kind), generatedLcnCallExports(kind).get)
-    echo lcnCallExportsPath(kind)
   writeFile(storeTypesPath, generatedStoreTypes().get)
   echo storeTypesPath
   writeFile(carrierTypesPath, generatedCarrierTypes().get)
@@ -77,22 +46,11 @@ proc main() =
   for kind in ExportListKind:
     writeFile(pmExportsPath(kind), generatedPmExports(kind).get)
     echo pmExportsPath(kind)
-  for f in nimFixtures:
-    writeFile(f.fixturePath, f.generated.get)
-    echo f.fixturePath
   for f in coreNimFixtures:
-    writeFile(f.fixturePath, f.generated.get)
-    echo f.fixturePath
-  for f in headerFixtures:
     writeFile(f.fixturePath, f.generated.get)
     echo f.fixturePath
   for f in coreHeaderFixtures:
     writeFile(f.fixturePath, f.generated.get)
     echo f.fixturePath
-  for f in exportFixtures:
-    writeFile(f.fixturePath, f.generated.get)
-    echo f.fixturePath
-  writeFile(storageFetchRootPath, generatedStorageFetchRoot().get)
-  echo storageFetchRootPath
 
 main()

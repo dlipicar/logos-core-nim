@@ -1,5 +1,6 @@
 ## lcn-gen's output for core's own contracts and formats [D29]: the committed modules are current,
-## and the schemas that repeat another schema's rules still agree with it.
+## and the schemas that repeat another schema's rules still agree with it. The daemon's are in
+## test_daemon_gen_current.nim (stepW2-X-plan §4 X0.3).
 
 import std/strutils
 import unittest2
@@ -17,26 +18,11 @@ proc diag(s: string): seq[byte] =
 suite "core.nim-types: core's generated modules (D29)":
   test "the committed lcn-gen output is current (run `nimble regen` if not)":
     check generatedHostConfigTypes().get == readFile(hostConfigTypesPath)
-    check generatedDaemonConfigTypes().get == readFile(daemonConfigTypesPath)
-    check generatedTrustTypes().get == readFile(trustTypesPath)
-    check generatedRemoteTrustTypes().get == readFile(remoteTrustTypesPath)
     check generatedTrustdocTypes().get == readFile(trustdocTypesPath)
     check generatedPmInputTypes().get == readFile(pmInputTypesPath)
-    check generatedEvstoreTypes().get == readFile(evstoreTypesPath)
-    check generatedCtlTypes().get == readFile(ctlTypesPath)
-    check generatedLogosctlTypes().get == readFile(logosctlTypesPath)
-    check generatedLogosctlKit().get == readFile(logosctlKitPath)
-    check generatedCliTypes().get == readFile(cliTypesPath)
-    check generatedLcnCallTypes().get == readFile(lcnCallTypesPath)
-    check generatedLcnCallConfigTypes().get == readFile(lcnCallConfigTypesPath)
-    check generatedLcnCallKit().get == readFile(lcnCallKitPath)
-    for kind in ExportListKind:
-      checkpoint lcnCallExportsPath(kind)
-      check generatedLcnCallExports(kind).get == readFile(lcnCallExportsPath(kind))
     check generatedStoreTypes().get == readFile(storeTypesPath)
     check generatedCarrierTypes().get == readFile(carrierTypesPath)
     check generatedRemoteCarrierTypes().get == readFile(remoteCarrierTypesPath)
-    check generatedRemoteExposureTypes().get == readFile(remoteExposureTypesPath)
     check generatedCaTypes().get == readFile(caTypesPath)
     check generatedCaKit().get == readFile(caKitPath)
     check generatedLdrTypes().get == readFile(ldrTypesPath)
@@ -68,10 +54,7 @@ suite "core.nim-types: core's generated modules (D29)":
     for path in [
       caTypesPath, caKitPath, ldrTypesPath, ldrKitPath, policyTypesPath, stateTypesPath,
       orchTypesPath, orchConfigTypesPath, orchKitPath, orchStateTypesPath,
-      daemonConfigTypesPath, trustTypesPath, remoteTrustTypesPath,
-      remoteExposureTypesPath, trustdocTypesPath, pmInputTypesPath, evstoreTypesPath,
-      ctlTypesPath, logosctlTypesPath, logosctlKitPath, cliTypesPath, lcnCallTypesPath,
-      lcnCallConfigTypesPath, lcnCallKitPath, pmTypesPath, pmKitPath,
+      trustdocTypesPath, pmInputTypesPath, pmTypesPath, pmKitPath,
     ]:
       checkpoint path
       check stamp in readFile(path)

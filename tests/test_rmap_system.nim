@@ -1,16 +1,16 @@
 ## INTERFACE §3.8: core's own contracts survive the reverse mapping. S -> C -> S′ over the system
 ## contracts, the configuration and state formats, and the fixtures only core's suites use. The
-## SDK's contracts and fixtures are in sdk/tests/test_rmap.nim.
+## SDK's contracts and fixtures are in sdk/tests/test_rmap.nim, the daemon's formats in
+## test_daemon_rmap.nim (stepW2-X-plan §4 X0.3).
 
 import std/sequtils
 import unittest2
 import logos_sdk/iface/[accept, cinput, cmap, rmap]
 import logos_sdk/hash/hashinput
 from ./support/genfixtures_core import
-  caPrimary, caSupporting, carrierPrimary, cliPrimary, coreNimFixtures, ctlPrimary,
-  daemonConfigDocument, evstorePrimary, hostConfigDocument, lcnCallPrimary, ldrPrimary,
-  ldrSupporting, logosctlPrimary, orchPrimary, orchStatePrimary, policyPrimary,
-  statePrimary, storePrimary, trustPrimary, trustdocPrimary
+  caPrimary, caSupporting, carrierPrimary, coreNimFixtures, hostConfigDocument,
+  ldrPrimary, ldrSupporting, orchPrimary, orchStatePrimary, policyPrimary, statePrimary,
+  storePrimary, trustdocPrimary
 
 const deviceTarget = defined(android) or defined(ios)
   ## The contracts are read from the source tree, which a device does not have.
@@ -69,14 +69,7 @@ suite "core.c-reverse: round trips of core's contracts (INTERFACE §3.8; G158)":
         ("Capability Authority", caPrimary(), texts(caSupporting), true),
         ("Loader", ldrPrimary(), texts(ldrSupporting), true),
         ("host configuration", hostConfigDocument(), none, false),
-        ("daemon configuration", daemonConfigDocument(), none, false),
-        ("trust", readFile(trustPrimary), none, false),
         ("package trust", readFile(trustdocPrimary), none, false),
-        ("evidence store", readFile(evstorePrimary), none, false),
-        ("ctl", readFile(ctlPrimary), none, false),
-        ("logosctl", readFile(logosctlPrimary), none, false),
-        ("cli", readFile(cliPrimary), none, false),
-        ("lcn-call", readFile(lcnCallPrimary), none, false),
         ("store", readFile(storePrimary), none, false),
         ("carrier", readFile(carrierPrimary), none, false),
         ("authority policy", readFile(policyPrimary), none, false),
