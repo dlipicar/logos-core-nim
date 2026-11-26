@@ -11,7 +11,8 @@
 ;                      listening, hello_judge, rc_in, conn_closed
 ;   lane 1, signing:   sign (from the remote process) / signed, sign_refused
 ;   the key holder's:  holder_sign (from logosd) / signed, sign_refused
-; Steps 5-7a-3 and 5-7a-4 add the provider session and target-side messages.
+; A provider session (step 5-7a-3; G414) uses the same messages: its
+; hello_admit names the local leg. Step 5-7a-4 adds the target-side messages.
 ; A frame that does not decode to one message, or one a side does not expect,
 ; ends the channel, and the process with it.
 ;
@@ -134,11 +135,13 @@ lcn.rch_listening = {
   kind: "listening",
 }
 
-; [G413] A listener process to logosd: the first frame of connection id (the
-; process's own number) from the peer the TLS handshake authenticated as
-; runtime, under revision, its 32-byte tls-exporter binding, and the frame's
-; body. logosd answers hello_admit or hello_refuse; until then the process
-; reads nothing more from that connection.
+; [G413, G414] A listener process to logosd: the first frame of connection id
+; (the process's own number) from the peer the TLS handshake authenticated as
+; runtime, under revision, its 32-byte tls-exporter binding (RFC 9266), and
+; the frame's body: a Hello for Runtime Control or for a provider session.
+; logosd answers hello_admit or hello_refuse; until then the process reads
+; nothing more from that connection. The binding is never logged or kept past
+; the connection.
 lcn.rch_hello_judge = {
   kind: "hello_judge",
   id: uint64,
@@ -148,12 +151,27 @@ lcn.rch_hello_judge = {
   hello: bstr .size (0..16842752),
 }
 
-; response: the frame body to send (the Hello response). From then on the
-; process relays each frame of the connection as rc_in.
+; Without leg (Runtime Control): response is the frame body to send (the Hello
+; response). From then on the process relays each frame of the connection as
+; rc_in.
+; [G414] With leg (a provider session, its ticket redeemed): the process
+; connects to the provider's local endpoint at path, sends hello there as the
+; first frame, and from then on relays every frame of the connection to the
+; leg and every frame of the leg back to the connection, the leg's answer to
+; hello first; neither reaches logosd. The end of either ends both, and the
+; process reports conn_closed. response is then the ProtocolError to send
+; when the leg cannot be opened. hello carries a one-time local ticket: it is
+; sent only on the leg and never logged.
 lcn.rch_hello_admit = {
   kind: "hello_admit",
   id: uint64,
   response: bstr .size (1..16842752),
+  ? leg: lcn.rch_leg,
+}
+
+lcn.rch_leg = {
+  path: tstr .size (1..1024),
+  hello: bstr .size (1..65536),
 }
 
 ; response: the ProtocolError frame body to send, or empty to send nothing (the
@@ -180,7 +198,8 @@ lcn.rch_rc_out = {
   frame: bstr .size (1..16842752),
 }
 
-; logosd to the process: end connection id (no further frame is sent on it).
+; logosd to the process: end connection id (no further frame is sent on it),
+; and its leg with it.
 lcn.rch_close_conn = {
   kind: "close_conn",
   id: uint64,

@@ -40,6 +40,10 @@ type
       ## the route's end on the issuer's monotonic clock (§8.1 l.987); the
       ## owner turns it into the session's end timer at admission
     validUntil*: Opt[int64] ## the decision's `valid_until`, Unix milliseconds (F12)
+    leg*: string
+      ## [DECISIONS G414] a local leg's: the remote provider session it serves
+      ## (the owner's name for it), which the owner's check finds; empty for
+      ## any other ticket
 
   CalleeEndpoint* = object ## One connection at an ordinary provider endpoint.
     endpoint*: string
@@ -215,20 +219,15 @@ proc readHello*(
   else:
     err(failure(ecInvalidParams, hrEnvelope, "the first message is not a Hello"))
 
-proc acceptHello*(
+proc accept(
     ep: CalleeEndpoint,
+    remote: bool,
     tickets: var TicketStore[RouteBinding],
     frame: openArray[byte],
     now: Nanos,
-    limits = defaultLimits(),
-    check: HelloCheck = nil,
+    limits: TransportLimits,
+    check: HelloCheck,
 ): Result[Established, HelloFailure] =
-  ## [SPEC TRANSPORT §3.1, §8.1, §8.1.1] The callee's Hello checks, in order:
-  ## module, token (validated without consuming), schema, the owner's `check`
-  ## of the current state (E4), then the atomic redemption. A failure sends ProtocolError with `code` and closes; no
-  ## failure consumes a live ticket. Before the Hello, only a Hello or a
-  ## well-formed ProtocolError is accepted (§2.3): any other message fails with
-  ## INVALID_PARAMS, and a ProtocolError closes the connection with no reply.
   let first = ?readFirst(frame, limits.payloadDepth)
   case first.message.kind
   of mkHello:
@@ -244,8 +243,16 @@ proc acceptHello*(
   # A module other than the ticket's provider, a ticket for another endpoint or
   # provider, a contract this provider does not serve here, or a remote
   # connection from another Runtime: all the same NOT_AUTHORISED (§3.1, §8.1).
-  if h.module != b.provider or b.provider != ep.provider or b.endpoint != ep.endpoint or
-      b.contract notin ep.contracts or b.sourceRuntime != ep.sourceRuntime:
+  # [G414] A listener serves every provider exported through it: there the
+  # owner's check judges the provider and its contract.
+  let mismatch =
+    if remote:
+      h.module != b.provider or b.endpoint != ep.endpoint or
+        b.sourceRuntime != ep.sourceRuntime
+    else:
+      h.module != b.provider or b.provider != ep.provider or b.endpoint != ep.endpoint or
+        b.contract notin ep.contracts or b.sourceRuntime != ep.sourceRuntime
+  if mismatch:
     return err(denied)
   if not first.schemaOk or h.schema != b.contract:
     return err(
@@ -271,6 +278,47 @@ proc acceptHello*(
   let redeemed = tickets.redeem(h.token, now).valueOr:
     return err(failure(ecNotAuthorised, hrRedeem, NotAuthorisedMessage))
   ok(Established(response: response, binding: redeemed))
+
+proc acceptHello*(
+    ep: CalleeEndpoint,
+    tickets: var TicketStore[RouteBinding],
+    frame: openArray[byte],
+    now: Nanos,
+    limits = defaultLimits(),
+    check: HelloCheck = nil,
+): Result[Established, HelloFailure] =
+  ## [SPEC TRANSPORT §3.1, §8.1, §8.1.1] The callee's Hello checks, in order:
+  ## module, token (validated without consuming), schema, the owner's `check`
+  ## of the current state (E4), then the atomic redemption. A failure sends ProtocolError with `code` and closes; no
+  ## failure consumes a live ticket. Before the Hello, only a Hello or a
+  ## well-formed ProtocolError is accepted (§2.3): any other message fails with
+  ## INVALID_PARAMS, and a ProtocolError closes the connection with no reply.
+  accept(ep, false, tickets, frame, now, limits, check)
+
+proc acceptRemoteHello*(
+    endpoint, source: string,
+    tickets: var TicketStore[RouteBinding],
+    frame: openArray[byte],
+    now: Nanos,
+    limits = defaultLimits(),
+    check: HelloCheck = nil,
+): Result[Established, HelloFailure] =
+  ## [SPEC TRANSPORT §3.1, §8.1.1 l.1030-1034, §8.4; RUNTIME l.2771-2787;
+  ## DECISIONS G414] A remote provider session's Hello at the provider-side
+  ## listener `endpoint`, from the authenticated source Runtime `source`: the
+  ## order of `acceptHello`. The ticket must be bound to that listener and to
+  ## that source Runtime, the route consumer's (possession alone is not
+  ## enough). The listener serves every provider exported through it, so the
+  ## owner's `check` judges the provider, its contract and the route's state.
+  accept(
+    CalleeEndpoint(endpoint: endpoint, sourceRuntime: Opt.some(source)),
+    true,
+    tickets,
+    frame,
+    now,
+    limits,
+    check,
+  )
 
 proc acceptSystemHello*(
     ep: CalleeEndpoint,

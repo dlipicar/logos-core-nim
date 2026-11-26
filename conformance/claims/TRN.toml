@@ -53,11 +53,9 @@ default = "claimed"
 "§10" = "claimed"
 
 [units]
-# Stay deferred past the re-pin to 6cac8335; work item 5-7a owns them (spec/repin-pending.toml [deferred]).
-"TRN-0398" = "deferred:tier-5"
-# Re-pin P3b (DECISIONS I107): the invocation endpoint's profile (TRN-0397) comes with remote routes, 5-7a;
-# QUIC (TRN-0401 to TRN-0403, §8.4.2) with step 5-12.
-"TRN-0397" = "deferred:tier-5"
+# Re-pin P3b (DECISIONS I107): QUIC (TRN-0401 to TRN-0403, §8.4.2) comes with step 5-12. The
+# invocation endpoint's profile (TRN-0397, P3b) and the marked-method rule (TRN-0398, kept deferred
+# past the re-pin to 6cac8335 for 5-7a) are claimed with step 5-7a-3, below.
 "TRN-0401" = "deferred:tier-5"
 "TRN-0402" = "deferred:tier-5"
 "TRN-0403" = "deferred:tier-5"
@@ -118,6 +116,27 @@ default = "claimed"
 # handshakes are refused from then on.
 "TRN-0206" = "claimed"
 "TRN-0227" = "claimed"
+# Step 5-7a-3 (DECISIONS G414): the target side of remote routes (tests/test_remote_routes.nim). A
+# provider session is admitted at the listener its ticket names, from the route consumer's Runtime,
+# for the route's contract, and bound to its connection's tls-exporter value; the connection closes
+# with the session (TRN-0207, TRN-0208, TRN-0210 to TRN-0214, TRN-0230, TRN-0232). The descriptor's
+# endpoint carries its profile (TRN-0397), and no route that permits a marked method is made, so no
+# session for one is (TRN-0398). TRN-0215, TRN-0229 and TRN-0368 are inspection items. The caller's
+# checks (TRN-0209, TRN-0231) come with the source side, 5-7a-4.
+"TRN-0207" = "claimed"
+"TRN-0208" = "claimed"
+"TRN-0210" = "claimed"
+"TRN-0211" = "claimed"
+"TRN-0212" = "claimed"
+"TRN-0213" = "claimed"
+"TRN-0214" = "claimed"
+"TRN-0215" = "claimed"
+"TRN-0229" = "claimed"
+"TRN-0230" = "claimed"
+"TRN-0232" = "claimed"
+"TRN-0368" = "claimed"
+"TRN-0397" = "claimed"
+"TRN-0398" = "claimed"
 # Step 5-7a-1 (DECISIONS G409): logosctl remote credential makes the one credential and
 # certificate-signature algorithm pair this implementation's tls-tcp offers and accepts (P-256,
 # ecdsa-with-SHA256), so every intended peer supports it.

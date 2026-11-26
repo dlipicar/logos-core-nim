@@ -26,9 +26,13 @@
 ## logosd as `hello_judge`, and nothing more is read from it until
 ## `hello_admit` (its response sent, then every frame relayed as `rc_in`) or
 ## `hello_refuse` (its ProtocolError sent, if any, and the connection closed).
-## `rc_out` frames go back on their connection; `close_conn` ends one; the
-## process reports each end as `conn_closed`. Anything else, or a frame that
-## does not decode, ends the process.
+## [G414; step 5-7a-3] A `hello_admit` that names a local leg admitted a
+## remote provider session: the process opens the leg and relays the
+## connection to it (`leg.nim`), and sends the admit's response only when the
+## leg cannot be opened. Nothing of such a connection goes to logosd but its
+## `conn_closed`. `rc_out` frames go back on their connection; `close_conn`
+## ends one, its leg with it; the process reports each end as `conn_closed`.
+## Anything else, or a frame that does not decode, ends the process.
 
 {.push raises: [].}
 
@@ -40,7 +44,7 @@ import chronos
 import results
 import logos_sdk/base/[parentwatch, testhooks]
 import ../transport/tls/[engine, params, signing, stream, trust, verify]
-import ./carrier
+import ./[carrier, leg]
 
 const TestKey = defined(logosTestSigning) and defined(lcnTestHooks)
 
@@ -72,6 +76,9 @@ type
     verdict: Future[Opt[seq[byte]]].Raising([CancelledError])
       ## some: admitted, with the Hello response; none: refused or stopping
     refusal: seq[byte] ## the ProtocolError to send when refused; empty: none
+    leg: Opt[LcnRchLeg] ## [G414] the local leg an admit named, until opened
+    legConn: StreamTransport ## [G414] the open leg; nil: none
+    ended: bool ## `close_conn` arrived
 
   Remote = ref object
     ctl: StreamTransport
@@ -80,6 +87,7 @@ type
     trust: TrustSnapshot
     client: SignClient
     listener: TlsListener
+    legLimit: uint32 ## [G414] the largest frame a leg may relay: the peer's
     conns: Table[uint64, Conn]
     next: uint64
     when TestKey:
@@ -172,6 +180,27 @@ proc serveConn(r: Remote, s: TlsStream) {.async: (raises: []).} =
         except CancelledError:
           discard
       break serve
+    if c.leg.isSome:
+      # [G414] A remote provider session: the leg answers the Hello.
+      let l = c.leg.get
+      c.leg = Opt.none(LcnRchLeg)
+      var t: Result[StreamTransport, string]
+      try:
+        t = await openLeg(l.path)
+      except CancelledError:
+        break serve
+      if t.isErr:
+        try:
+          discard await s.writeFrame(v.get)
+        except CancelledError:
+          discard
+        break serve
+      if c.ended or s.isClosed:
+        await t.get.closeWait()
+        break serve
+      c.legConn = t.get
+      await relay(s, t.get, l.hello, r.legLimit)
+      break serve
     var sent: Result[void, string]
     try:
       sent = await s.writeFrame(v.get)
@@ -214,6 +243,7 @@ proc listen(r: Remote, m: LcnRchListen) =
     sign = r.client.signer
   let handler = proc(s: TlsStream): Future[void] {.async: (raises: []), gcsafe.} =
     await r.serveConn(s)
+  r.legLimit = cfg.peerFrameLimit
   r.listener = serveAdopted(ListenFd, ctx, anyEnrolled(r.trust), sign, cfg, handler).valueOr:
     lost("listen: " & error)
   r.send(toMessage(LcnRchListening()))
@@ -270,6 +300,7 @@ proc handle(r: Remote, m: LcnRchMessage): bool =
       let a = m.arm_lcn_Rch_hello_admit
       let c = r.conns.getOrDefault(a.id)
       if c != nil and not c.verdict.finished:
+        c.leg = a.leg
         c.verdict.complete(Opt.some(a.response))
     of K.lcn_Rch_hello_refuse:
       let a = m.arm_lcn_Rch_hello_refuse
@@ -285,9 +316,12 @@ proc handle(r: Remote, m: LcnRchMessage): bool =
     of K.lcn_Rch_close_conn:
       let c = r.conns.getOrDefault(m.arm_lcn_Rch_close_conn.id)
       if c != nil:
+        c.ended = true
         if not c.verdict.finished:
           c.verdict.complete(Opt.none(seq[byte]))
         asyncSpawn c.s.close()
+        if c.legConn != nil:
+          asyncSpawn c.legConn.closeWait()
     of K.lcn_Rch_stop:
       return true
     else:

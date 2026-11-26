@@ -12,14 +12,16 @@
 # `hosted_dynamic {process}` (Tier 4b step 4b-3, I91), established by the Runtime's bootstrap and
 # called through its contract. LOADER is claimed for both: the hosted provider endpoint (§5.3) with
 # part 4b-3.2's tests and absence that cleanup cannot establish (LDR-0125) as an inspection item.
-# The trusted transport adapter handoff (§5.4) is not used: the carrier of a hosted module's
-# Runtime Control binding is a further private handoff, not a Transport adapter (K3).
+# The carrier of a hosted module's Runtime Control binding is a further private handoff, not a
+# Transport adapter (K3). The trusted transport adapter handoff (§5.4) is claimed with Tier 5 step
+# 5-7a-3 (DECISIONS G414): a remote provider session's local leg, from the listener process, a
+# Runtime-controlled Transport adapter, to the provider's served endpoint, with a one-time local
+# ticket under the route's binding (tests/test_remote_routes.nim; LDR-0057 by inspection).
 default = "claimed"
 
 [sections]
 "References" = "informative"
 "Copyright" = "informative"
-"§5.4" = "out-of-scope:the §5.4 adapter handoff is not used (K3)"
 
 [units]
 # `force_release` is never advertised (K7; the refusal is tested as LDR-0120 and LDR-0121).

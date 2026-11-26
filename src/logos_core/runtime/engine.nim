@@ -139,9 +139,9 @@ from ../transport/session import PublishErrorKind
 from ../transport/ticket import
   MaxTicketLifetime, RouteTicket, TicketStore, issue, revoke
 from ../transport/hello import
-  acceptHello, HelloCheck, HelloFailure, HelloReason, RouteBinding,
+  acceptHello, acceptRemoteHello, HelloCheck, HelloFailure, HelloReason, RouteBinding,
   NotAuthorisedMessage, acceptSystemHello, SystemBinding, SystemHelloCheck,
-  SystemPurpose
+  SystemPurpose, helloRequest
 from ../pm/contractset import pmContractSet
 from ../transport/io/endpoint import checkEndpointBase
 from ../transport/io/sock import unixStream
@@ -155,8 +155,9 @@ import
   ./[
     asynccall, authbinding, authscopes, bell, bindings, callside, dcache, events,
     execauth, firstfresh, forwarded, hostlock, hostsup, inventory, invoke,
-    loaderbinding, observe, plumbing, rcevents, remoterecords, served, servedroots,
-    sessionauth, settings, sidetable, statexfer, store, subend, sysbind, transported,
+    loaderbinding, observe, plumbing, rcevents, remotemarked, remoterecords,
+    remoteroutes, served, servedroots, sessionauth, settings, sidetable, statexfer,
+    store, subend, sysbind, transported,
   ]
 
 export plumbing
@@ -667,6 +668,9 @@ type
         ## provider never issued
       erasureMissing: set[RouteMode]
         ## [4b-3b plan §2.6] path kinds to treat as without erasure
+      remoteTicketLife: int64
+        ## [5-7a-3] a remote ticket's lifetime in nanoseconds, below the
+        ## store's 60 s; 0: the store's own
       sysRefuseHellos: bool ## [5-6a-2] every Hello on a system endpoint is refused
       sysConnectFault: Opt[ConnectFailure]
         ## [5-6a-2] the next Hello of the engine's client fails with this cause
@@ -734,6 +738,9 @@ type
     remoteConns: Table[string, RemoteConn]
       ## [G413] the admitted remote Runtime Control connections, by token
     remoteNext: uint64 ## [G413] the last token number given
+    remoteSessions: Table[string, RemoteSession]
+      ## [G414] the remote provider sessions, by token ("rs-N"), from their
+      ## ticket's redemption until their connection or leg ends
 
 const
   MaxPasses = 8 ## [IMPL] handler passes per operation; more is an evaluation failure
@@ -1758,6 +1765,12 @@ proc routeEnd(st: State, r: Route): RouteEnd =
     return if p != nil and p.state == msError: reProviderFailure else: reProviderStop
   if r.failure == Opt.some(rfConsumerUnavailable):
     return reConsumerFailure
+  if r.failure in [Opt.some(rfListenerDisabled), Opt.some(rfExportDisabled)]:
+    # [SPEC RUNTIME l.3313-3315; G414] Revoked through the ordinary rules: its
+    # sessions end as at an authority end.
+    return reRevoked
+  if r.consumer.isForwarded:
+    return reCloseRoute # [G414] a forwarded consumer never stops here
   let c = st.instances.getOrDefault(r.consumer)
   if c != nil and c.state in {msLoaded, msReady}: reCloseRoute else: reConsumerStop
 
@@ -1789,6 +1802,39 @@ proc drainDeadline(st: State, r: Route, bound: DrainBound): MonoTime =
     else:
       st.newStopDeadline(x)
 
+proc closeRemote(st: State, tokens: seq[string]) =
+  ## [G413, G414] The listener processes end these connections (a remote
+  ## session's leg with it), through the remote driver; returns at once.
+  let d = st.shared.remote
+  if tokens.len > 0 and d.close != nil:
+    d.close(d.data, tokens)
+
+proc endRemoteSession(st: State, rs: RemoteSession, why: string, close: bool) =
+  ## [SPEC TRANSPORT l.1274-1277; G414, G417] A remote provider session ends:
+  ## its leg closes if the provider endpoint still has it, its channel
+  ## binding is dropped, and with `close` its connection is ordered closed:
+  ## only for a session with no leg, whose connection nothing else closes.
+  ## Logged without its ticket or binding (RUNTIME l.2919).
+  if rs.ended:
+    return
+  rs.ended = true
+  st.remoteSessions.del(rs.token)
+  wipe(rs.channel)
+  if rs.leg.isSome:
+    let s = st.sv.session(ConnId(rs.leg.get))
+    if s != nil and not s.ended:
+      st.sv.close(s)
+  else:
+    # [SPEC TRANSPORT §8.1.1] The leg's unused local ticket goes with it.
+    let token = rs.token
+    discard st.tickets.revoke(
+      proc(b: RouteBinding): bool =
+        b.leg == token
+    )
+  if close:
+    st.closeRemote(@[rs.token])
+  st.diagnose("remote session " & rs.token & " of route " & rs.route & " ended: " & why)
+
 proc endTransported(st: State, r: Route) =
   ## [plan §2.8 steps 1 and 4; owner batch B 7; G260] A transported route
   ## ended: its tickets are revoked, then each of its sessions is ordered as
@@ -1800,6 +1846,16 @@ proc endTransported(st: State, r: Route) =
   ## once. A readiness end drains: no new admission, what was admitted answers
   ## until the bound, then ProtocolError NOT_READY and close (l.977; K13).
   discard st.tickets.revokeRoute(r.id)
+  if r.mode == rmRemoteTransport:
+    # [G414] A remote session with no leg yet has nothing to order: its
+    # connection is closed. One with a leg ends with it, as below, so what
+    # the leg's end sends reaches the peer first.
+    var waiting: seq[RemoteSession]
+    for rs in st.remoteSessions.values:
+      if rs.route == r.id and rs.leg.isNone:
+        waiting.add(rs)
+    for rs in waiting:
+      st.endRemoteSession(rs, "its route ended", close = true)
   if r.sessions.len == 0:
     return
   let policy = EndPolicies[st.routeEnd(r)]
@@ -1874,7 +1930,7 @@ proc endRoute(st: State, r: Route, state: RouteState, failure: Opt[RouteFailureC
         st.endByRoute(a)
   when defined(lcnTestHooks):
     endOrderPause(r.calls.len)
-  if r.mode == rmLocalTransport:
+  if r.mode in {rmLocalTransport, rmRemoteTransport}:
     st.endTransported(r)
   for t in r.calls:
     cast[ptr CallTicket](t).cancelled.store(true)
@@ -4271,7 +4327,13 @@ proc expireRoutes(st: State) =
 
 proc setValidity(st: State, r: Route, a: AuthzAnswer) =
   ## [SPEC RUNTIME l.3157-3166; RUN-0938] A Capability Authority route allow
-  ## sets `expires_at` to its `valid_until`.
+  ## sets `expires_at` to its `valid_until`. [SPEC RUNTIME l.2893-2895; G414]
+  ## A remote route always has one: without the authority's, the decision is
+  ## valid for `RemoteRouteValidityMs` from now [IMPL; plan §3.10], and it
+  ## ends as any other (`authority-expired`). Nothing shortens the
+  ## authority's (l.2894). Only a decision with no validity end reaches the
+  ## default, which a route decision of the Capability Authority, the one
+  ## decider of a forwarded consumer (G415), never is (l.3068, RUN-0566).
   r.decisionId = a.decisionId
   r.grants = a.grants
   r.authority = a.source == psAuthority
@@ -4279,6 +4341,10 @@ proc setValidity(st: State, r: Route, a: AuthzAnswer) =
     r.expiresAt = a.validUntil
     let left = int64(a.validUntil.get) - int64(st.wallNow)
     r.monoDeadline = Opt.some(st.monoNow + max(left, 0) * 1_000_000)
+    st.timed.incl(r.id)
+  elif r.mode == rmRemoteTransport:
+    r.expiresAt = Opt.some(st.wallNow + RemoteRouteValidityMs)
+    r.monoDeadline = Opt.some(st.monoNow + int64(RemoteRouteValidityMs) * 1_000_000)
     st.timed.incl(r.id)
   else:
     r.expiresAt = Opt.none(uint64)
@@ -5957,10 +6023,39 @@ proc issueTicket(
   let t = ?st.tickets.issueFor(r, e.callee.endpoint, e.module, st.monoNow)
   ok((path: e.ep.path, ticket: t))
 
+proc issueRemoteTicket(
+    st: State, r: Route
+): Result[
+    tuple[address: LogosNSRuntimeControlRemoteListenerAddress, ticket: RouteTicket],
+    string,
+] =
+  ## [SPEC TRANSPORT §8.1.1, §8.4; RUNTIME l.2879-2904; G414] A fresh remote
+  ## ticket for `r`: bound to its listener and to the consumer's Runtime,
+  ## which must present it there, with the listener's address. Its endpoint
+  ## must still serve, or no session could follow.
+  let l = st.remote.listener(r.listener)
+  if l.isNone:
+    return err("the route's listener has no record")
+  let e = st.sv.endpoints.getOrDefault(r.endpoint.get(0))
+  if e.isNil or e.state != esServing:
+    return err("the route's endpoint no longer serves")
+  var until = r.monoDeadline.get(high(int64))
+  when defined(lcnTestHooks):
+    if st.remoteTicketLife > 0:
+      until = min(until, st.monoNow + st.remoteTicketLife)
+  let b = remoteBindingOf(r, r.listener, r.consumer.forwardedParts.runtime)
+  let t = ?st.tickets.issue(b, st.monoNow, until)
+  ok((address: l.get.record.address, ticket: t))
+
 proc establish(st: State, q: Request, x: Inst) =
   ## [SPEC RUNTIME §4.2, §9.3 l.3086-3183] Local direct routes for consumer `x`.
+  ## [SPEC RUNTIME l.2755-2766, l.2879-2904, l.2939; G414] For a forwarded
+  ## consumer, remote-transport routes: only to a provider with an enabled
+  ## export through an enabled listener, refused before readiness when the
+  ## narrowed scope permits a marked method, each with a remote ticket.
   const op = "establish_route"
   let req = q.rc.establish
+  let remote = x.id.isForwarded
   # [SPEC RUNTIME l.1626, l.3138] The method itself; no provider access yet.
   st.require(q, AuthzRequest(action: aaRuntimeControl, operation: op, consumer: x.id))
   checkAccessOrder(req.access).isOkOr:
@@ -6027,6 +6122,10 @@ proc establish(st: State, q: Request, x: Inst) =
     if req.provider.isSome and y.providerId != req.provider.get.provider:
       continue
     if shown.isSome and y.providerId notin shown.get:
+      continue
+    if remote and st.remote.routeListener(y.providerId).isNone:
+      # [SPEC RUNTIME l.2755-2766] An unexported provider is no candidate for
+      # a forwarded consumer: not disclosed, and no decision is asked for it.
       continue
     candidates.add(y)
   if not all and candidates.len > 1:
@@ -6095,6 +6194,27 @@ proc establish(st: State, q: Request, x: Inst) =
     if not discoverable:
       q.reply.answerError(ecNotAuthorised, "not authorised")
       return
+  if remote:
+    # [SPEC RUNTIME l.1808, l.2939; TRANSPORT l.1188; G171 row 3] After the
+    # decisions narrowed the scope and before readiness: a scope permitting a
+    # method whose payload is marked is refused before any ticket, without
+    # detail. A provider not ready has no realization to read it from; it
+    # answers NOT_READY below.
+    for (y, rq, ans) in allowed:
+      if not y.routable:
+        continue
+      let sel = selectContract(y.realization.contracts, root, st.ctx)
+      let l = st.remote.routeListener(y.providerId)
+      if sel.isNone or l.isNone:
+        continue
+      var scope = req.access
+      if ans.source == psAuthority:
+        let narrowed = routeAccessOf(ans, st.requestBytes(rq), st.runtimeId)
+        if narrowed.isSome:
+          scope = narrowed.get
+      if refusesMarked(profileOf(l.get.record.address), scope, sel.get):
+        q.reply.answerError(ecInvalidParams, MarkedRemote)
+        return
   st.requireReady(q)
   for (y, rq, ans) in allowed:
     let sel =
@@ -6118,15 +6238,27 @@ proc establish(st: State, q: Request, x: Inst) =
     checkAccessRoots(req.access, sel.get).isOkOr:
       q.reply.answerError(ecInvalidParams, error)
       return
-    # [IMPL-DECISION G254; I90] The mode, once per selected provider.
+    # [IMPL-DECISION G254; I90] The mode, once per selected provider. [G414] A
+    # forwarded consumer's is remote-transport, whatever the rules.
     let ends = RouteEnds(
       consumerModule: x.record.module,
       providerModule: y.record.module,
       consumerHosted: x.hosted,
       providerHosted: y.hosted,
     )
-    let mode = selectMode(st.cfg.routing, ends)
-    if sel.get.sensitive.len > 0 and not st.erases(mode):
+    let mode =
+      if remote:
+        rmRemoteTransport
+      else:
+        selectMode(st.cfg.routing, ends)
+    var listener: seq[byte]
+    if remote:
+      let l = st.remote.routeListener(y.providerId)
+      if l.isNone:
+        omitted = true
+        continue
+      listener = l.get.key
+    if not remote and sel.get.sensitive.len > 0 and not st.erases(mode):
       # [SPEC INTERFACE l.388; DECISIONS G277, re-deciding G244] A contract
       # that marks a payload is routed only on a path kind whose participants
       # the Runtime controls erase it (l.381-386): every local kind does in
@@ -6143,7 +6275,7 @@ proc establish(st: State, q: Request, x: Inst) =
       let narrowed = routeAccessOf(ans, st.requestBytes(rq), st.runtimeId)
       if narrowed.isSome:
         routeAccess = narrowed.get
-    let conflict = hostedConflict(mode, ends)
+    let conflict = (if remote: Opt.none(string) else: hostedConflict(mode, ends))
     if conflict.isSome:
       # [Rev R10; IMPL] A direct rule meeting a Module Host.
       st.diagnose("no route to " & y.providerId & " was made: " & conflict.get)
@@ -6153,7 +6285,9 @@ proc establish(st: State, q: Request, x: Inst) =
       q.reply.answerError(ecNotReady, conflict.get)
       return
     var endpoint = Opt.none(uint64)
-    if mode == rmLocalTransport:
+    if mode in {rmLocalTransport, rmRemoteTransport}:
+      # [LDR §5.4; G414] A remote route's local leg reaches the provider's
+      # served endpoint.
       let ep = st.servedEndpoint(y)
       if ep.isErr:
         # [IMPL; plan §2.5] An internal processing failure: no route.
@@ -6180,6 +6314,7 @@ proc establish(st: State, q: Request, x: Inst) =
           consumerAttempt: x.current,
           endpoint: endpoint,
           answer: answer,
+          listener: listener,
         ),
         ans,
       )
@@ -6211,6 +6346,15 @@ proc establish(st: State, q: Request, x: Inst) =
         if not x.hosted:
           # [plan §2.8; RUN-0174] A hosted consumer's host retains it.
           st.keepMaterial(r, t.get.path, t.get.ticket)
+    elif r.mode == rmRemoteTransport:
+      # [G414] Only the answer carries the ticket; nothing here keeps it (the
+      # consumer's Runtime does, RUNTIME l.2918).
+      let t = st.issueRemoteTicket(r)
+      if t.isErr:
+        st.diagnose("no ticket was issued for route " & r.id & ": " & t.error)
+        issueFailed = true
+      else:
+        response.routes.add(rec.liveRemote(t.get.address, st.runtimeId, t.get.ticket))
     else:
       response.routes.add(rec)
     st.hintRc(InvKind.Routes, recordSubject(r)) # [SPEC RUNTIME l.3417]
@@ -6457,6 +6601,13 @@ proc renew(st: State, q: Request, x: Inst) =
         st.endRoute(r, rtRevoked, Opt.some(rfAuthorityEvaluationFailed))
     q.reply.answerError(ecNotAuthorised, "not authorised")
     return
+  if r.mode == rmRemoteTransport:
+    # [SPEC RUNTIME l.2939; G171 row 3; G414] After the decision, before
+    # readiness and any ticket.
+    let l = st.remote.listener(r.listener)
+    if l.isSome and refusesMarked(profileOf(l.get.record.address), r.access, r.selected):
+      q.reply.answerError(ecInvalidParams, MarkedRemote)
+      return
   st.requireReady(q)
   if r.isTerminal:
     # [SPEC RUNTIME l.3482-3483] Revoked: by its cause (§7.5).
@@ -6484,6 +6635,14 @@ proc renew(st: State, q: Request, x: Inst) =
     if not x.hosted:
       # [plan §2.8; RUN-0174] A hosted consumer's host retains it.
       st.keepMaterial(r, t.path, t.ticket)
+  elif r.mode == rmRemoteTransport:
+    # [SPEC RUNTIME l.3337-3340; G414] A fresh ticket and descriptor; a session
+    # established before keeps its own decision and expiry (its binding).
+    let t = st.issueRemoteTicket(r).valueOr:
+      st.diagnose("no ticket was issued for route " & r.id & ": " & error)
+      q.reply.answerError(ecModule, "a route ticket cannot be issued")
+      return
+    answer = rec.liveRemote(t.address, st.runtimeId, t.ticket)
   let bytes = encode(LogosNSRuntimeControlRenewRouteResponse(route: answer)).valueOr:
     q.reply.answerError(ecModule, "the response cannot be encoded")
     return
@@ -7033,6 +7192,20 @@ func consumerText(st: State, x: Inst): string =
   ## forwarded one with its Runtime (G413).
   consumerLabel(st.runtimeId, x.id)
 
+proc revokeExposed(
+    st: State, key: openArray[byte], provider: string, cause: RouteFailureCode
+) =
+  ## [SPEC RUNTIME l.3313-3315; G414] A disabled listener (`provider` empty)
+  ## or export revokes the ready remote routes that depend on it; their
+  ## sessions end with them.
+  var due: seq[Route]
+  for r in st.routes.values:
+    if r.mode == rmRemoteTransport and not r.isTerminal and r.listener == @key and
+        (provider.len == 0 or r.provider == provider):
+      due.add(r)
+  for r in due:
+    st.endRoute(r, rtRevoked, Opt.some(cause))
+
 proc commitListener(
     st: State, r: LogosNSRuntimeControlRemoteListenerRecord, consumer: string
 ): seq[string] =
@@ -7054,6 +7227,8 @@ proc commitListener(
       if c.key == key and not c.closed:
         c.closed = true
         result.add(token)
+  if not r.enabled:
+    st.revokeExposed(key, "", rfListenerDisabled)
   st.diagnose(
     "remote listener " & addressText(r.address) & ": " & stateText(r) & ", set by " &
       consumer & " through " & $roRc
@@ -7072,6 +7247,8 @@ proc commitExport(
   if cur.isSome and cur.get.record.enabled == r.enabled:
     return
   st.remote.putExport(r, roRc, consumer, owner.moduleOf, owner.id)
+  if not r.enabled:
+    st.revokeExposed(key, r.provider.provider, rfExportDisabled)
   let e = st.remote.exportOf(key, r.provider.provider).get
   st.diagnose(
     "provider export of " & r.provider.provider & " through " & addressText(r.listener) &
@@ -7261,9 +7438,104 @@ proc remoteHello(st: State, q: Request) =
 
 proc remoteClosed(st: State, q: Request) =
   ## [G413] A remote Runtime Control connection ended: its consumer binds
-  ## nothing more.
-  st.remoteConns.del(q.attempt)
+  ## nothing more. [G414] A remote provider session's connection ended: the
+  ## session ends, and its leg with it (TRANSPORT l.1276-1277).
+  let rs = st.remoteSessions.getOrDefault(q.attempt)
+  if rs != nil:
+    st.endRemoteSession(rs, "its connection closed", close = false)
+  else:
+    st.remoteConns.del(q.attempt)
   q.reply.answer(Reply())
+
+proc remoteRouteHello(st: State, q: Request) =
+  ## [SPEC RUNTIME l.2771-2787; TRANSPORT §8.1.1 l.1030-1047, §8.4
+  ## l.1192-1199, l.1270-1274; LDR §5.4; G414, G417] A provider session's
+  ## Hello, relayed by the listener process at `payload` from the Runtime it
+  ## authenticated (`instance`). `acceptRemoteHello` judges it in TRANSPORT
+  ## §3.1's order against the listener and that source Runtime; before the
+  ## ticket is redeemed the route must be ready and usable, all three
+  ## conditions must still hold (the listener enabled, the export enabled, the
+  ## decision), its scope must permit no marked method, and the provider's
+  ## endpoint must serve. The redemption binds the session to the
+  ## connection's channel binding; then a local ticket for the provider's
+  ## endpoint is minted for the leg, under the same decision and expiry.
+  let key = q.payload
+  if st.shuttingDown:
+    q.reply.answerError(ecNotReady, "the Runtime is shutting down")
+    return
+  var target: ServedEndpoint
+  var routeId = ""
+  let check: HelloCheck = proc(b: RouteBinding): Result[void, HelloFailure] =
+    let r = st.route(b.route)
+    if r != nil:
+      st.expireIfDue(r)
+    var ok =
+      r != nil and r.state == rtReady and r.mode == rmRemoteTransport and
+      r.listener == key and r.reauth == raNone and
+      r.consumer.forwardedParts.runtime == q.instance
+    var l = Opt.none(ListenerEntry)
+    if ok:
+      l = st.remote.listener(key)
+      ok = l.isSome and st.remote.usableExport(key, r.provider)
+    if ok:
+      ok = not refusesMarked(profileOf(l.get.record.address), r.access, r.selected)
+    if ok:
+      let p = st.instances.getOrDefault(r.providerInstance)
+      target = st.sv.endpoints.getOrDefault(r.endpoint.get(0))
+      ok =
+        p != nil and p.state == msReady and target != nil and target.state == esServing and
+        p.id & "/" & p.current == target.realization
+    if not ok:
+      return err(
+        HelloFailure(
+          code: ecNotAuthorised, reason: HelloReason.hrState, msg: NotAuthorisedMessage
+        )
+      )
+    routeId = r.id
+    ok()
+  let est = acceptRemoteHello(
+    listenerEndpoint(key),
+    q.instance,
+    st.tickets,
+    q.hello,
+    st.monoNow,
+    st.sv.limits,
+    check,
+  )
+  if est.isErr:
+    st.diagnose(
+      "a remote session Hello from Runtime " & q.instance & " was refused (" &
+        $est.error.reason & ")"
+    )
+    q.reply.answerError(est.error.code, est.error.msg)
+    return
+  inc st.remoteNext
+  let token = "rs-" & $st.remoteNext
+  let b = est.get.binding
+  let leg = legBindingOf(b, target.callee.endpoint, target.module, token)
+  let t = st.tickets.issue(leg, st.monoNow, leg.expires.get(high(int64)))
+  var hello = Opt.none(seq[byte])
+  if t.isOk:
+    let h = helloRequest(target.module, t.get, b.contract)
+    if h.isOk:
+      hello = Opt.some(h.get)
+  if hello.isNone:
+    # [IMPL] The remote ticket is spent: the consumer renews for another.
+    discard st.tickets.revoke(
+      proc(x: RouteBinding): bool =
+        x.leg == token
+    )
+    st.diagnose("no local leg could be made for a session of route " & routeId)
+    q.reply.answerError(ecModule, "the provider's endpoint cannot be reached")
+    return
+  st.remoteSessions[token] = RemoteSession(
+    token: token, route: routeId, key: key, binding: b, channel: q.channel
+  )
+  st.diagnose(
+    "remote session " & token & " of route " & routeId & " admitted for " &
+      consumerLabel(st.runtimeId, b.consumer)
+  )
+  q.reply.answer(Reply(id: token, bytes: hello.get, legPath: target.ep.path))
 
 proc describeProvider(st: State, q: Request, x: Inst) =
   ## [SPEC RUNTIME §2.4 l.448-458; CA l.250-257] The exact call surface
@@ -7989,22 +8261,6 @@ proc rc(st: State, q: Request) =
       # [SPEC RUNTIME l.2491-2496, l.3462-3467] Realization-bound: a remote
       # Runtime's binding gives no association with a local realization.
       q.reply.answerError(ecNotAuthorised, "no authenticated module realization")
-      return
-    of rmEstablishRoute:
-      # [G413 interim, until 5-7a-3] A route for a consumer of another
-      # Runtime is a remote-transport route (RUNTIME l.2879-2890), which this
-      # Runtime does not establish yet; the method's own authority first.
-      st.require(
-        q,
-        AuthzRequest(
-          action: aaRuntimeControl, operation: $rmEstablishRoute, consumer: x.id
-        ),
-      )
-      q.reply.answerError(
-        ecModule,
-        "a route for a consumer of another Runtime needs remote-transport routes, " &
-          "which this Runtime does not establish yet",
-      )
       return
     else:
       discard
@@ -9729,6 +9985,16 @@ proc refusal(st: State, q: Request) =
   )
   q.reply.answer(Reply())
 
+proc consumerLive(st: State, r: Route, attempt: string): bool =
+  ## Whether the consumer of `r` that `attempt` names is live: a local
+  ## instance at that attempt, loaded or ready; [G414] for a forwarded
+  ## consumer, the remote session `attempt` of `r`, not ended.
+  if r.consumer.isForwarded:
+    let rs = st.remoteSessions.getOrDefault(attempt)
+    return rs != nil and rs.route == r.id and not rs.ended
+  let x = st.instances.getOrDefault(r.consumer)
+  x != nil and x.current == attempt and x.state in {msLoaded, msReady}
+
 proc admit(st: State, q: Request) =
   ## [SPEC RUNTIME §4.1, §6.4, §7.5, l.1732] Step 1 of a direct route call
   ## (`bindings.nim`): the method and its scope, then authorization, then
@@ -9776,9 +10042,7 @@ proc admit(st: State, q: Request) =
     discard st.authorizer.issue(callReq, azRefused, psBoundary, "sensitive-retention")
     q.reply.answerError(ecNotAuthorised, "not authorised")
     return
-  let x = st.instances.getOrDefault(r.consumer)
-  if x.isNil or q.attempt != x.current or x.state notin {msLoaded, msReady} or
-      st.shuttingDown:
+  if not st.consumerLive(r, q.attempt) or st.shuttingDown:
     q.reply.answerError(ecNotReady, "the consumer is not live")
     return
   if r.selected.isWellKnown(q.bare):
@@ -9833,7 +10097,8 @@ proc admit(st: State, q: Request) =
         provider: p.id,
         route: r.id,
         ticket: ticket,
-        runtimeId: st.runtimeId,
+        runtimeId: consumerParts(st.runtimeId, r.consumer).runtime,
+        consumer: r.consumer,
         asyncApi: b.asyncApi,
         authority: st.isAuthorityContract(r.selected),
         capture: capture,
@@ -10583,9 +10848,8 @@ proc servedActivate(st: State, q: Request) =
     q.reply.answerError(r.endCode, "the route is " & $r.state)
     return
   let p = st.instances.getOrDefault(r.providerInstance)
-  let c = st.instances.getOrDefault(r.consumer)
-  if p.isNil or p.state != msReady or c.isNil or c.current != s.consumerAttempt or
-      c.state notin {msLoaded, msReady} or st.shuttingDown or s.ended or s.draining:
+  if p.isNil or p.state != msReady or not st.consumerLive(r, s.consumerAttempt) or
+      st.shuttingDown or s.ended or s.draining:
     q.reply.answerError(ecNotReady, "the provider or the consumer is not live")
     return
   s.subs[q.subId] = q.bare
@@ -10656,8 +10920,13 @@ proc deliverConn(st: State, q: Request) =
         r.providerInstance != x.id or r.isTerminal or not r.allowsPublish(name) or
         s.isNil or s.ended or s.draining or not s.subscribed(name):
       skip()
-  let c = st.instances.getOrDefault(r.consumer)
-  if c.isNil or c.state notin {msLoaded, msReady} or not r.allowsSubscribe(name):
+  let live =
+    if r.consumer.isForwarded:
+      s != nil and st.consumerLive(r, s.consumerAttempt)
+    else:
+      let c = st.instances.getOrDefault(r.consumer)
+      c != nil and c.state in {msLoaded, msReady}
+  if not live or not r.allowsSubscribe(name):
     skip()
   let refused = st.routeAuthorized(r)
   if refused.isSome:
@@ -11099,6 +11368,30 @@ when defined(lcnTestHooks):
           x.hostedEndpoint
       let e = st.sv.endpoints.getOrDefault(id)
       q.reply.answer(Reply(id: (if e.isNil: "" else: e.ep.path)))
+    of "ticket-life":
+      # [G414; 5-7a-3] `setRemoteTicketLifeForTests`: remote route tickets
+      # issued from now on live at most `q.generation` ms; 0: the default.
+      st.remoteTicketLife = int64(q.generation) * 1_000_000
+      q.reply.answer(Reply())
+    of "remote-sessions":
+      # [G414; 5-7a-3] `remoteSessionsForTests`: route `q.route`'s live
+      # remote provider sessions' channel bindings, in admission order (the
+      # tokens' numbers).
+      var live: seq[(string, seq[byte])]
+      for t, rs in st.remoteSessions:
+        if rs.route == q.route and not rs.ended:
+          live.add((t, rs.channel))
+      live.sort(
+        proc(a, b: (string, seq[byte])): int =
+          if a[0].len != b[0].len:
+            cmp(a[0].len, b[0].len)
+          else:
+            cmp(a[0], b[0])
+      )
+      var r = Reply(generation: uint64(live.len))
+      for x in live:
+        r.bytes.add(x[1])
+      q.reply.answer(r)
     else:
       q.reply.answerError(ecInvalidParams, "unknown transport hook")
 
@@ -11246,6 +11539,8 @@ proc handle(st: State, q: Request) {.gcsafe.} =
     st.remoteHello(q)
   of rqRemoteClosed:
     st.remoteClosed(q)
+  of rqRemoteRouteHello:
+    st.remoteRouteHello(q)
   of rqMaterialize:
     st.materialize(q)
   of rqLinkCall:
@@ -12534,7 +12829,7 @@ proc sysDispatch(st: State, ev: IoEvent, s: Session) =
   )
   let c = newSessionCall(
     st.shared,
-    fixed(""),
+    "",
     fixed(""),
     fixed(""),
     s.generation,
@@ -12715,15 +13010,22 @@ proc hello(st: State, ev: IoEvent) =
   let check: HelloCheck = proc(b: RouteBinding): Result[void, HelloFailure] =
     let r = st.route(b.route)
     var ok =
-      r != nil and r.state == rtReady and r.mode == rmLocalTransport and
-      r.endpoint == Opt.some(e.id)
+      r != nil and r.state == rtReady and r.mode in {
+        rmLocalTransport, rmRemoteTransport
+      } and r.endpoint == Opt.some(e.id)
     if ok:
       let p = st.instances.getOrDefault(r.providerInstance)
       ok = p != nil and p.state == msReady and p.id & "/" & p.current == e.realization
-    if ok:
+    if ok and r.mode == rmRemoteTransport:
+      # [LDR §5.4; G414] A local leg: its ticket names the remote session it
+      # serves, which has none yet.
+      let rs = st.remoteSessions.getOrDefault(b.leg)
+      ok = rs != nil and rs.route == r.id and not rs.ended and rs.leg.isNone
+    elif ok:
       let x = st.instances.getOrDefault(r.consumer)
       ok =
-        x != nil and x.current == r.consumerAttempt and x.state in {msLoaded, msReady}
+        b.leg.len == 0 and x != nil and x.current == r.consumerAttempt and
+        x.state in {msLoaded, msReady}
     if not ok:
       st.diagnose(
         "a Hello with a live ticket for route " & b.route &
@@ -12734,7 +13036,7 @@ proc hello(st: State, ev: IoEvent) =
           code: ecNotAuthorised, reason: HelloReason.hrState, msg: NotAuthorisedMessage
         )
       )
-    attempt = r.consumerAttempt
+    attempt = (if r.mode == rmRemoteTransport: b.leg else: r.consumerAttempt)
     ok()
   let est = acceptHello(e.callee, st.tickets, ev.frame, st.monoNow, st.sv.limits, check)
   if est.isErr:
@@ -12757,6 +13059,8 @@ proc hello(st: State, ev: IoEvent) =
       )
   discard st.sv.admitted(ev.conn, e, est.get, attempt, earlier)
   r.sessions.add(ev.conn)
+  if r.mode == rmRemoteTransport:
+    st.remoteSessions.getOrDefault(attempt).leg = Opt.some(uint64(ev.conn))
 
 proc schemaBlob(st: State, r: Route): ptr SchemaBlob {.gcsafe.} =
   ## [plan §2.5] The provider's construction input for the route's selected
@@ -12785,7 +13089,7 @@ proc servedDispatch(st: State, ev: IoEvent) =
     return
   let c = newSessionCall(
     st.shared,
-    fixed(s.consumer),
+    s.consumer,
     fixed(s.consumerAttempt),
     fixed(s.route),
     s.generation,
@@ -12845,6 +13149,13 @@ proc servedClosed(st: State, conn: ConnId) {.gcsafe.} =
     if i >= 0:
       r.sessions.del(i)
     st.settle(r)
+  let rs = st.remoteSessions.getOrDefault(s.consumerAttempt)
+  if rs != nil and rs.leg == Opt.some(uint64(conn)):
+    # [SPEC TRANSPORT l.1275; G414] The connection closes with its session:
+    # the listener process's relay closes it once it has passed on the leg's
+    # last frame (`remote/leg.nim`). A `close_conn` here could overtake that
+    # frame (a ProtocolError) on its way through the leg.
+    st.endRemoteSession(rs, "its local leg closed", close = false)
 
 proc endpointFailed(st: State, id: EndpointId, why: string) =
   ## [SPEC RUNTIME l.2516; plan §2.5] The I/O thread could not serve the
@@ -13619,8 +13930,11 @@ proc runtimeLoop(s: ptr Shared) =
       )
       s.finished = true
       return
-  if anyTransported(cfg.routing) or s.hosts != nil:
+  if anyTransported(cfg.routing) or s.hosts != nil or
+      (cfg.remote.isSome and cfg.remote.get.driver.start != nil):
     # [Rev R10] A Module Host may serve or call through local transport.
+    # [G414] A remote route's local leg reaches a direct provider through its
+    # served endpoint.
     let failed = startTransportFor(s, cfg)
     if failed.isSome:
       first.request.reply.answer(Reply(error: failed))
@@ -14026,6 +14340,26 @@ when defined(lcnTestHooks):
     e.call(
       Request(kind: rqTransportHook, reason: "hosted-endpoint", instance: instance)
     ).id
+
+  proc setRemoteTicketLifeForTests*(e: Engine, ms: uint64): Result[void, EngineError] =
+    ## A test hook (G414; 5-7a-3): remote route tickets issued from now on
+    ## live at most `ms` (they still end with their route); 0 restores the
+    ## TRANSPORT §8.1.1 60 s.
+    let r =
+      e.call(Request(kind: rqTransportHook, reason: "ticket-life", generation: ms))
+    if r.error.isSome:
+      return err(r.error.get)
+    ok()
+
+  proc remoteSessionsForTests*(e: Engine, route: string): seq[seq[byte]] =
+    ## A test hook (G414; 5-7a-3): the channel binding of each live remote
+    ## provider session of `route`, in the order the sessions were admitted.
+    let r =
+      e.call(Request(kind: rqTransportHook, reason: "remote-sessions", route: route))
+    for i in 0 ..< int(r.generation):
+      let a = i * ChannelBindingBytes
+      if a + ChannelBindingBytes <= r.bytes.len:
+        result.add(r.bytes[a ..< a + ChannelBindingBytes])
 
   proc setWipeAuditForTests*(e: Engine, patterns: openArray[seq[byte]]) =
     ## A test hook (4b-3b plan §4.1; DECISIONS I92): every Module Host spawned

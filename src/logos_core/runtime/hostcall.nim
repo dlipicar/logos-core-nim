@@ -38,6 +38,7 @@ import logos_sdk/abi/[checks, types]
 import logos_sdk/hash/hashinput
 import logos_sdk/iface/outcome
 import ./[callside, events, hostsup, invoke, plumbing]
+from ./forwarded import isForwarded
 from ./tport import hostedContext
 
 const MaxStepMs = 10 ## [IMPL] the longest wait between looks at the call's state
@@ -99,6 +100,12 @@ proc runHosted*(
     contract: @(blob.root),
     call: Opt.some(call),
     consumer: (if system: Opt.none(string) else: Opt.some($consumer)),
+    consumer_runtime:
+      # [G414] A forwarded consumer's own Runtime, which its caller view names.
+      if not system and adm.consumer.isForwarded:
+        Opt.some(adm.runtimeId)
+      else:
+        Opt.none(string),
     system: (if system: Opt.some(true) else: Opt.none(bool)),
     retain_request: adm.capture.retainRequest,
     retain_response: adm.capture.retainResponse,

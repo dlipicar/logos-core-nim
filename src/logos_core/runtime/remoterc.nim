@@ -24,6 +24,12 @@
 ##   RUN-1124). Every invocation is bound to the connection's consumer.
 ## - **Subscriptions** are refused (MODULE_ERROR) [G413 interim]: Runtime
 ##   Control events are not delivered to a remote consumer until step 5-7b.
+## - **A provider session** (G414; step 5-7a-3): a Hello whose `module` is
+##   not `logos_runtime_control`, from a peer that passes the same snapshot
+##   check, goes to the engine whole with the connection's channel binding
+##   (`remoteRouteAdmit`), which redeems its ticket. Admitted, the process
+##   gets the local leg in `hello_admit` and relays the payload itself:
+##   nothing of the session reaches this side again but its end.
 ## - **Threads.** One session thread owns every connection's state and the
 ##   snapshot: the supervision thread only queues to it (`RemoteInbound`).
 ##   Workers, up to `MaxWorkers`, made as needed, run what calls into the
@@ -58,6 +64,7 @@ type
     ikEnded ## a listener process run ended
     ikClose ## the engine ended these connections
     ikAdmitted ## an admission's answer
+    ikRouteAdmitted ## [G414] a provider session's admission
     ikDone ## an invocation's outcome
     ikStop
 
@@ -68,7 +75,8 @@ type
     body: seq[byte]
     tokens: seq[string]
     token: string
-    code: ErrorCode ## ikAdmitted: ecOk once admitted
+    code: ErrorCode ## ikAdmitted, ikRouteAdmitted: ecOk once admitted
+    path: string ## ikRouteAdmitted: the leg's endpoint (`body`: its Hello)
     ok: bool ## ikDone: `response` holds the result; else `failure`
     response: seq[byte] ## ikDone: the encoded response value
     failure: InvocationFailure ## ikDone
@@ -76,6 +84,7 @@ type
 
   JobKind = enum
     jbAdmit
+    jbRouteAdmit ## [G414] `consumer` is the peer Runtime, `params` the Hello
     jbCall
     jbClosed
     jbStop
@@ -89,11 +98,15 @@ type
     methodName: string
     params: seq[byte] ## jbCall: the Request's params, encoded (no ref crosses)
     commitment: PayloadCommitment
+    channel: seq[byte] ## jbRouteAdmit: the connection's channel binding
 
   ConnKey = (uint64, uint64) ## the process run, its connection number
 
   Conn = object
     key: seq[byte] ## the listener's address bytes
+    route: bool
+      ## [G414] a provider session: its process relays it to the leg; no
+      ## session state here
     consumer: string ## the forwarded consumer (`forwardedId`)
     token: string ## the engine's admission; empty until admitted
     response: seq[byte] ## the Hello response, sent once admitted
@@ -140,7 +153,8 @@ func refusal(code: ErrorCode): HelloFailure =
 proc judge(
     trust: TrustSnapshot, h: LcnRchHelloJudge, limits: TransportLimits
 ): Result[string, HelloFailure] =
-  ## The forwarded consumer the Hello binds, or why it is refused.
+  ## The forwarded consumer the Hello binds, or why it is refused. [G414] An
+  ## empty consumer: a provider session's Hello, which the engine judges.
   # [plan §3.5] The peer again, against this start's snapshot.
   if trust.isNil:
     return err(refusal(ecNotAuthorised))
@@ -150,7 +164,7 @@ proc judge(
   let (hello, schemaOk) = ?readHello(h.hello, limits)
   # [SPEC RUNTIME l.2741-2742; TRANSPORT §3.1] module, token, schema.
   if hello.module != RuntimeControlModule:
-    return err(refusal(ecNotAuthorised))
+    return ok("")
   # [SPEC RUNTIME l.1694-1699] One deterministic value, nothing after it,
   # owned by the authenticated Runtime.
   if hello.token.len == 0:
@@ -243,6 +257,21 @@ proc workerMain(r: RemoteRc) {.thread.} =
           conn: j.conn,
           token: t.get(""),
           code: (if t.isOk: ecOk else: t.error.code),
+        )
+      )
+    of jbRouteAdmit:
+      let a = r.engine.remoteRouteAdmit(j.key, j.consumer, j.channel, j.params)
+      wipe(j.channel)
+      wipe(j.params) # its ticket, spent or refused
+      r.inbox.send(
+        Inbox(
+          kind: ikRouteAdmitted,
+          run: j.run,
+          conn: j.conn,
+          token: (if a.isOk: a.get.token else: ""),
+          path: (if a.isOk: a.get.path else: ""),
+          body: (if a.isOk: a.get.hello else: newSeq[byte]()),
+          code: (if a.isOk: ecOk else: a.error.code),
         )
       )
     of jbClosed:
@@ -359,6 +388,21 @@ proc onFrame(
         ),
       )
       return
+    if consumer.get.len == 0:
+      # [G414] A provider session: the engine redeems its ticket.
+      conns[k] = Conn(key: m.key, route: true)
+      r.queue(
+        Job(
+          kind: jbRouteAdmit,
+          key: m.key,
+          run: m.run,
+          conn: h.id,
+          consumer: h.runtime,
+          params: h.hello,
+          channel: h.binding,
+        )
+      )
+      return
     let response = helloResponse(r.limits)
     if response.isErr:
       r.send(
@@ -373,13 +417,14 @@ proc onFrame(
     let x = msg.arm_lcn_Rch_rc_in
     let k = (m.run, x.id)
     conns.withValue(k, c):
-      if c.admitted and not c.ending:
+      if c.admitted and not c.ending and not c.route:
         r.act(k, c[], c.session.receive(x.frame))
   of K.lcn_Rch_conn_closed:
     let k = (m.run, msg.arm_lcn_Rch_conn_closed.id)
     var c: Conn
     if conns.pop(k, c):
-      c.session.lose()
+      if not c.route:
+        c.session.lose()
       if c.token.len > 0:
         r.queue(Job(kind: jbClosed, token: c.token))
   else:
@@ -439,6 +484,36 @@ proc sessionMain(r: RemoteRc) {.thread.} =
         conns.del(k)
       elif not found and m.code == ecOk:
         # Ended while it was being admitted.
+        r.queue(Job(kind: jbClosed, token: m.token))
+    of ikRouteAdmitted:
+      dec r.busy
+      let k = (m.run, m.conn)
+      var found = false
+      conns.withValue(k, c):
+        found = true
+        if m.code == ecOk:
+          c.token = m.token
+          c.admitted = true
+          # [G414] `response` is what a leg that cannot be opened answers.
+          r.send(
+            k[0],
+            toMessage(
+              LcnRchHelloAdmit(
+                id: k[1],
+                response: protocolError(ecNotReady),
+                leg: Opt.some(LcnRchLeg(path: m.path, hello: m.body)),
+              )
+            ),
+          )
+        else:
+          r.send(
+            k[0],
+            toMessage(LcnRchHelloRefuse(id: k[1], response: protocolError(m.code))),
+          )
+      wipe(m.body) # [G414] the local ticket: the frame holds its copy
+      if found and m.code != ecOk:
+        conns.del(k)
+      elif not found and m.code == ecOk:
         r.queue(Job(kind: jbClosed, token: m.token))
     of ikDone:
       dec r.busy

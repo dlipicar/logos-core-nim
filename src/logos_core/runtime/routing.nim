@@ -30,6 +30,9 @@ type
   RouteMode* = enum
     rmDirect = "direct"
     rmLocalTransport = "local-transport"
+    rmRemoteTransport = "remote-transport"
+      ## [DECISIONS G414] a forwarded consumer's route (`remoteroutes.nim`):
+      ## never selected by a rule, never a routing rule's mode
 
   RoutingRule* = object
     caller*: Opt[string] ## the consumer's module name; none: any consumer

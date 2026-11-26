@@ -214,6 +214,16 @@ func exportedThroughEnabled*(rr: RemoteRecords, provider: string): bool =
       return true
   false
 
+func routeListener*(rr: RemoteRecords, provider: string): Opt[ListenerEntry] =
+  ## [DECISIONS G414] The listener a remote route to `provider` names: of the
+  ## enabled listeners an enabled export of `provider` goes through, the one
+  ## with the lowest address bytes (`listenerOrder`) [IMPL]; none when no
+  ## export of it is usable.
+  for e in rr.listenerOrder:
+    if rr.usableExport(e.key, provider):
+      return Opt.some(e)
+  Opt.none(ListenerEntry)
+
 proc configRecords*(
     runtimeId: string,
     listeners: openArray[LogosNSRuntimeControlRemoteListenerRecord],

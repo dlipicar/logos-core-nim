@@ -306,8 +306,8 @@ host; a refc build of either never carries a marked payload. So:
   erasure (a remote mode, once Tier 5 adds one); no switch turns the refusal off (IFC-0578,
   IFC-0579). The remote profiles `logos.remote.tls-tcp` and `logos.remote.quic` carry no marked payload:
   a route on either whose permitted scope includes a marked method is refused INVALID_PARAMS (RUNTIME
-  l.1808, l.2939; TRANSPORT l.1188-1189; re-pin P4d, `runtime/remotemarked`), a check 5-7a calls where it
-  builds remote routes.
+  l.1808, l.2939; TRANSPORT l.1188-1189; re-pin P4d, `runtime/remotemarked`), a check 5-7a-3 calls at
+  `establish_route`, `renew_route` and each provider session's admission (G414).
 - **Builds** (G277's build condition, IF l.388-389): a participant erases only in an orc or arc
   build, where a channel moves a message's heap parts; under refc a channel deep-copies each message
   and frees the copy unerased. A refc Runtime refuses every marked route, with G244's code, message
@@ -463,7 +463,8 @@ claim as it stands.
   selection with the Package Manager handoff (owner decision 1 (a)).
 - **LOADER** is claimed for `direct_static`, `direct_dynamic` and `hosted_dynamic` with placement
   `process`; `sandbox` and `container` are refused `unsupported-strategy`. Out of scope: force
-  release (LDR-0163, LDR-0164; K7) and the §5.4 adapter handoff (K3).
+  release (LDR-0163, LDR-0164; K7). The §5.4 adapter handoff, unused until then (K3), is claimed with
+  Tier 5 step 5-7a-3: a remote provider session's local leg (G414; below).
 - **CONFIGURATION** is claimed, with the Loader's handoff to hosted modules.
 - **CAPABILITY AUTHORITY** is claimed. Permissions are one definition, `logos-core-nim.host-ambient`,
   enforced by Runtime admission (CAP-0075 to CAP-0082 by inspection, G283; CAP-0292 and CAP-0293 and
@@ -534,6 +535,17 @@ mark (G408), accepted at the start before any connection (TRN-0217), and the Run
 signed through the control channel by logosd's signing service, its key holder or, in tests, the
 process itself (G410), each in `test_remote_tls`.
 
+Part 5-7a-3 runs the carrier for provider sessions (G414; `tests/test_remote_routes.nim`, in process with
+the listener program and the carrier client of `tests/support/tls_fixtures`). A forwarded consumer's
+route is `remote-transport`, with a descriptor naming this Runtime, the provider, the listener with its
+profile and a ticket (TRN-0397). The ticket is redeemed once, by the route consumer's Runtime, at that
+listener, for the route's contract, and the session is bound to the connection's `tls-exporter` value
+(TRN-0207, TRN-0208, TRN-0210 to TRN-0214, TRN-0230). The listener process relays the session over a
+local leg to the provider's served endpoint, where the Runtime judges it as a local session (LOADER
+§5.4: LDR-0055, LDR-0056; LDR-0057 by inspection), and the connection closes with the session
+(TRN-0232). TRN-0215, TRN-0229 and TRN-0368 are inspection items: the listener process is the
+provider-side endpoint, not an intermediary. The caller's side (TRN-0209, TRN-0231) is 5-7a-4's.
+
 Part 5-2d pinned nim-boringssl 0.0.16 and turned on its `BORINGSSL_ZERO_RECORD_BUFFERS` (G327). The re-pin
 to 6cac8335 took the option off again (P4d): the new text forbids marked payloads on `tls-tcp` and `quic`
 whatever the library does (TRANSPORT l.1188-1189; RUNTIME l.1808, l.2939), so the build is upstream's
@@ -545,7 +557,7 @@ sent through two streams; BoringSSL's blocks, all C++, are zeroed and released u
 
 Not claimed: erasure on remote paths. `tls-tcp` gives none and carries no marked payload; a route on it
 or on `quic` whose permitted scope includes a marked method is refused (G277, `runtime/remotemarked`,
-called from 5-7a; RUN-1163 and TRN-0398 are deferred to it).
+called from 5-7a-3, which claims RUN-1163 and TRN-0398).
 
 ### What the re-pin's P8a changes
 

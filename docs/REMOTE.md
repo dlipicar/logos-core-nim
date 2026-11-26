@@ -1,13 +1,13 @@
 # Remote Runtimes: identity, trust, listeners and Runtime Control
 
 This page is for an operator who connects two logosd Runtimes with `logos.remote.tls-tcp` (RUNTIME
-§9.3.7; TRANSPORT §8.4.1). It covers what Tier 5 steps 5-7a-1 and 5-7a-2 built: the Runtime's identity,
+§9.3.7; TRANSPORT §8.4.1). It covers what Tier 5 steps 5-7a-1 to 5-7a-3 built: the Runtime's identity,
 the remote trust input, the TLS credential and who signs with it; the listener processes and how they
-end with logosd; listener and export records; and Runtime Control served to another Runtime's
-consumers. Remote routes (provider sessions to another Runtime) and this Runtime as a source come with
-steps 5-7a-3 and 5-7a-4, and so do their sections here.
+end with logosd; listener and export records; Runtime Control served to another Runtime's consumers;
+and remote routes to this Runtime's providers, with their provider sessions. This Runtime as a source
+(routes to another Runtime's providers) comes with step 5-7a-4, and so does its section here.
 
-The decisions are DECISIONS G407 to G413 and G415. The files and commands are in
+The decisions are DECISIONS G407 to G415 and G417. The files and commands are in
 [DAEMON.md](../daemon/docs/DAEMON.md) §3 (the `remote` section), §6a (the remote trust input), §6b (the TLS
 credential), §6c (durable disables) and §10 (remote surfaces).
 
@@ -204,10 +204,10 @@ Every call on the connection is made as that **forwarded consumer**, which logos
   through an enabled listener, and then only as the consumer's `discover` rules allow (l.2765-2767).
 - Audit records, decisions and grants name the consumer by its own address, its Runtime included.
 
-Until step 5-7a-3, `establish_route` from a forwarded consumer is authorized and then answered
-MODULE_ERROR (no remote route is established yet). Until step 5-7b, which delivers Runtime Control
-events to another Runtime with its reflected state, a subscription to a Runtime Control event is
-refused with MODULE_ERROR.
+`establish_route`, `renew_route` and `close_route` make and end remote routes ("Remote routes to this
+Runtime's providers", below). Until step 5-7b, which delivers Runtime Control events to another
+Runtime with its reflected state, a subscription to a Runtime Control event is refused with
+MODULE_ERROR.
 
 An example rule letting the consumers of Runtime `0b6f3c3e-…` list and change this Runtime's listeners:
 
@@ -221,3 +221,68 @@ An example rule letting the consumers of Runtime `0b6f3c3e-…` list and change 
   }]
 }
 ```
+
+## Remote routes to this Runtime's providers
+
+A forwarded consumer establishes a route to one of this Runtime's providers with `establish_route` on
+its Runtime Control connection, as a local consumer does (RUNTIME l.2755-2766, l.2879-2904; DECISIONS
+G414). What differs:
+
+- **Candidates.** Only a provider with an enabled export through an enabled listener is one. Any other
+  is left out unseen, and no decision is asked for it. A provider exported through several listeners
+  is routed through the lowest-ordered enabled listener address [IMPL].
+- **The decision.** Only the bound capability authority decides for a forwarded consumer (G415); an
+  export authorizes nothing by itself. The `establish-route` decision narrows the scope as for a local
+  consumer. If the narrowed scope still permits a method whose request or response is marked
+  sensitive, the request is INVALID_PARAMS, before readiness and before any ticket (l.2939; TRANSPORT
+  l.1188): no marked payload crosses a remote profile. To route to such a contract, name its unmarked
+  methods in `access`, or have the authority narrow the scope to them.
+- **The route.** Its mode is `remote-transport`. The answer's descriptor names this Runtime, the
+  provider, the listener's address with its `profile` (`logos.remote.tls-tcp`) and a ticket. The route
+  always has `expires_at`, the end of the authority decision's validity, never shortened (l.2893-2896).
+  An allow without one is refused (l.3068), so core's fallback, one hour from the decision [IMPL], is
+  a backstop no route reaches. It has no setting. `list_routes`, audit records and events show the
+  route without its descriptor.
+- **The ticket.** 32 random bytes, kept only as their BLAKE3 digest. It must be redeemed within 60 s,
+  or by the route's expiry if that is sooner, once, by the consumer's own Runtime, at the listener the
+  descriptor names. Any other use is ProtocolError NOT_AUTHORISED, and the connection closes.
+  `renew_route` returns a fresh ticket and descriptor.
+
+### The provider session
+
+The source Runtime opens a new TLS connection to that listener for each provider session. Its first
+Transport Hello names the provider's module and the route's contract, with the ticket as `token`. The
+listener process relays that Hello to logosd, which judges it. All of these must hold:
+
+- the route is ready and its scope still permits no marked method;
+- the listener and the export are still enabled;
+- the provider is ready at its served endpoint;
+- the ticket is valid for the Runtime the connection authenticated.
+
+On success logosd redeems the ticket and binds the session to the connection's RFC 9266 `tls-exporter`
+value (TRANSPORT l.1264-1272). A connection carries one session, which never moves to another route.
+
+Then the listener process opens the session's **local leg** (LOADER §5.4) to the provider's served
+endpoint: a Module Host's listener for a hosted provider, logosd's own endpoint for a direct one. It
+connects as a local caller does, presenting a one-time local ticket that logosd minted for that
+session under the same decision, scope and expiry. The served endpoint asks the Runtime to judge the
+leg's Hello and every call on it, exactly as for a local session. So the route's scope, expiry and
+revocation are enforced in one place, and the provider sees the forwarded consumer, with its own
+Runtime, as its caller. From then on the listener process relays frames both ways and judges nothing.
+No payload passes through logosd, and the Module Host never sees the ticket, the channel binding or
+any key.
+
+How a session ends:
+
+| What happens | The session |
+|---|---|
+| The TLS connection closes | its leg closes, and the session ends |
+| The leg closes (the provider stops, its host ends) | the TLS connection closes |
+| The route is revoked or expires | the served endpoint ends the leg with ProtocolError NOT_AUTHORISED, which reaches the source, then the connection closes |
+| `close_route` | the leg ends as a local session of that route does, then the connection closes |
+| The export or the listener is disabled | the route is revoked (`export-disabled`, `listener-disabled`), and its sessions end as above |
+| `renew_route` | the open session keeps its own decision and expiry; the fresh ticket opens another |
+
+logosd's diagnostics record each admission and end with its route and consumer, and each refusal with
+its cause and the authenticated source Runtime; never a ticket or a channel binding (G417; RUNTIME
+l.2919).

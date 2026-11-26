@@ -121,7 +121,7 @@ The plan's §6, with the owner's decisions so far. *Open* names the decision tha
 | 5-1 | TL-01 (G158) | recognize the common type names we generate; G158 is the limit of IFC-0003, IFC-0004 and the §3.8 units | decided (A10); settled by spec text at 6cac8335 (re-pin P2): the §5.2 listing states the names, and the limit is gone |
 | 5-2 | TS-04 | follow the text: one connection per route, one per consumer for control, a session reused only by the same route (TRANSPORT l.1274; RUNTIME l.1698) | decided (B9) |
 | 5-2 | G86, real Runtimes' TLS credentials | a P-256 key and a self-signed certificate as a direct anchor (G86 as re-decided; 5-2's G324) | decided (B2) |
-| 5-2, 5-7a | marked payloads on remote paths (G277; 5-2's G327) | `tls-tcp` and `quic` carry no marked payload (TRANSPORT l.1188-1189; RUNTIME l.1808, l.2939): re-pin P4d built the refusal (`runtime/remotemarked`), which 5-7a calls, and took 5-2d's opt-in `BORINGSSL_ZERO_RECORD_BUFFERS` off again; the carrier erases its own copies (G276) | decided 2026-11-17 (owner); settled by spec text at 6cac8335 (re-pin P4d) |
+| 5-2, 5-7a | marked payloads on remote paths (G277; 5-2's G327) | `tls-tcp` and `quic` carry no marked payload (TRANSPORT l.1188-1189; RUNTIME l.1808, l.2939): re-pin P4d built the refusal (`runtime/remotemarked`), which 5-7a-3 calls (G414), and took 5-2d's opt-in `BORINGSSL_ZERO_RECORD_BUFFERS` off again; the carrier erases its own copies (G276) | decided 2026-11-17 (owner); settled by spec text at 6cac8335 (re-pin P4d) |
 | 5-3a | the package trust file; provenance continuity | the package trust file v2: anchors with exact names, the development marker and the catalog and provenance selections under one revision, a selection refused until a profile is built; administered offline by `logosctl trust` (G396 to G398) | decided (C2, C3); built in 5-3a-2 (I114) |
 | 5-3a | the `lcn.storage_fetch` contract has no readiness signal (G91, G136) | 5-3a adds one | built (5-3a-1, G395): `fetch_readiness` and `fetch_readiness_changed_event`; N-4 builds the phases |
 | 5-3b | NP-12 | no platform tag in the catalog document | decided (C7); built in 5-3b-1 (I116): the catalog document has no platform field, and a catalog with one package per platform resolves, each candidate judged in order (G401, G405) |
@@ -994,6 +994,25 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
 
   RUN-1079 (RUNTIME l.3738) goes from `out-of-scope:a requirement on deployments` to claimed by the daemon, and core's
   and the SDK's files give it `out-of-scope:daemon` (X0.5's claimant rule): the claimed units go from 3,857 to 3,858.
+
+- 2026-11-26, Tier 5 step 5-7a-3, the core part (I117; G414, G417; G413's `establish_route` interim lifted), from
+  master b2718f4, the target side of remote routes:
+  - A forwarded consumer's `establish_route` and `renew_route` make `remote-transport` routes, only to a provider
+    with an enabled export through an enabled listener, refused INVALID_PARAMS when the narrowed scope permits a
+    marked method. The descriptor names this Runtime, the provider, the listener with its profile and a one-time
+    ticket; `expires_at` is the authority's validity end, with a backstop of one hour that no route reaches.
+  - A provider session's Hello is judged by logosd, which redeems the ticket once, for the consumer's Runtime at
+    its listener, and binds the session to the connection's `tls-exporter` value. The listener process then
+    relays it over a local leg to the provider's served endpoint, where the Runtime judges it as any local
+    session (LOADER §5.4). The provider sees the forwarded consumer, of its own Runtime, as its caller.
+  - Revocation, expiry and listener or export disables end the route's sessions and close their connections.
+  - `docs/REMOTE.md` ("Remote routes to this Runtime's providers"), `HOST-CONFIG.md` (`remote`), `CONFORMANCE.md`.
+
+  Claimed (`tests/test_remote_routes.nim`): 19 RUN units, 14 TRN units and LOADER §5.4 (LDR-0055 to LDR-0057),
+  some by inspection; RUN-1163, TRN-0397 and TRN-0398 leave `spec/repin-pending.toml`; TXT-0362, TXT-0363 and
+  TXT-0365 are re-evidenced with a forwarded consumer (I117 has the lists). The audit outcomes (RUN-0585 to
+  RUN-0591, RUN-0594, RUN-0597) stay deferred until planning answers on RUN-0590 (G417). A daemon commit after
+  X0.5 adds the enrollment-start events and `DAEMON.md` §10.
 
 ## Tiers at f4f83471 (the original plan)
 

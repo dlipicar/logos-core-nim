@@ -1,0 +1,811 @@
+## Remote routes on the target side (Tier 5 step 5-7a-3; DECISIONS G414, G415,
+## G417; 5-7a plan §3.10-§3.12; LDR §5.4). In process: the test is the
+## embedding host of a Runtime whose remote supervision runs `logos_remote`
+## for one tls-tcp listener record, Runtime Control enabled on it, with the
+## test's certificate and signer, and exports of the meter and vault providers
+## through it. The fake Capability Authority is bound: only one decides a
+## consumer of another Runtime (G415). An enrolled source Runtime, played by a
+## carrier client (`support/tls_fixtures`), opens Runtime Control as its
+## consumer `m1`, establishes a remote-transport route, and opens the provider
+## session with the route's ticket on a connection of its own. The listener
+## process relays that session to the provider's served endpoint (the local
+## leg), where the Runtime judges it, and every call on it, as it judges a
+## local session.
+##
+## - the route and its descriptor (RUNTIME l.2755-2766, l.2879-2904);
+## - the provider session (TRANSPORT §8.1.1, §8.4.1): answered through the
+##   leg, the forwarded consumer as the provider's caller, the ticket redeemed
+##   once, by the route consumer's Runtime only, within its window, and the
+##   session bound to the connection's tls-exporter value;
+## - marked methods (l.1808, l.2939): INVALID_PARAMS before any ticket;
+## - the ends (l.2966, l.3313-3315, l.3337-3340): an export or a listener
+##   disable revokes the route and ends its session, expiry ends both, a
+##   renewal gives a fresh ticket while the open session keeps its own.
+##
+## Waits that only bound a test scale with `Slow`.
+
+when defined(posix):
+  import std/[os, posix]
+  from std/times import initDuration
+  import unittest2
+  import logos_sdk/cbor
+  import logos_sdk/crypto/blake3
+  import logos_sdk/iface/[accept, outcome]
+  import logos_sdk/kit/rc_types
+  import logos_sdk/pins
+  import logos_sdk/testing/[kitbuild, specdata]
+  import logos_sdk/testing/fixtures/meter_impl
+  import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
+  import ../src/logos_core/runtime/[engine, plumbing, remoterc, remotesup]
+  from ../src/logos_core/runtime/authz import PolicyChangedName
+  from ../src/logos_core/runtime/remoterecords import addressKey
+  from ../src/logos_core/runtime/hostsup import nil # compiles hostspawn.c
+  import ../src/logos_core/remote/carrier
+  import ../src/logos_core/transport/[boundary, envelope, hello]
+  import ../src/logos_core/transport/session as tsession
+  import
+    ../src/logos_core/testing/kit/vault_impl,
+    ../src/logos_core/testing/generated/vault_module_calls
+  import ./support/[fakeca, sanitizerenv, tls_fixtures]
+  import
+    ../src/logos_core/testing/
+      [kittree, modulehostbuild, remotebuild, shortdir, slowdown]
+
+  type RcOutcome = outcome.Outcome ## (not `choice.Outcome`)
+
+  const
+    AnswerMs = 20_000 * Slow ## a Hello's or a call's answer
+    EndMs = 5_000 * Slow ## a session's end reaches its connection
+    RcModule = "logos_runtime_control"
+    MeterModule = "meter_module"
+    VaultModule = "vault_module"
+    Consumer = "m1" ## the forwarded consumer's instance on the source Runtime
+    MeterId = "meter-1"
+    VaultId = "vault-1"
+    Ca = "ca"
+
+  let
+    repo = currentSourcePath().parentDir.parentDir
+    work = repo / "build" / "remote-routes" / kitVariant
+  removeDir(work)
+  createDir(work)
+
+  let
+    srv = newParty(IdB) # this Runtime
+    a = newParty(IdA) # the source Runtime
+    c = newParty(IdC) # another enrolled Runtime
+    snapshot = snapshotMessage(enrolled([a, c])).encode.get
+    shortBase = makeShortBase("lcnrr", "/c999/12345678/logos_meter_module.sock")
+    rExe = remoteProgram()
+    hostProgram = moduleHostProgram()
+    meterLib = buildKitLibrary("meter_impl.nim", "rrmeter")
+    meterSet =
+      acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet
+    meterRoot = meterSet.primary.root
+    meterB = boundary(meterSet, meterRoot).tryGet
+    vaultSet = acceptContractSet(readFile(coreKitDir / "vault_module.cddl")).tryGet
+    vaultRoot = vaultSet.primary.root
+    meterStatic = checkStaticRegistration("meter", meterModuleStaticSymbols()).tryGet
+    vaultStatic = checkStaticRegistration("vault", vaultModuleStaticSymbols()).tryGet
+
+  proc rcBoundaryOf(): Boundary =
+    let docs = rcDocuments()
+    let set = acceptContractSet(docs[0], docs[1], docs[2], AcceptOptions(system: true))
+      .expect("the Runtime Control contract")
+    boundary(set, set.primary.root).expect("a Runtime Control boundary")
+
+  let
+    rcB = rcBoundaryOf()
+    rcRoot = rcB.selected
+
+  # The host's hooks ----------------------------------------------------------------------
+
+  proc signHook(
+      data: pointer, process: uint64, role: TlsRole, alg: uint16, input: seq[byte]
+  ): SignResult {.nimcall, gcsafe, raises: [].} =
+    ## As a key holder: the server role's CertificateVerify inputs only.
+    if role != tlsServer or checkSignInput(role, alg, input).isErr:
+      return refused()
+    let key {.cursor.} = cast[P256Key](data)
+    let sig = signP256(key, input)
+    if sig.isErr:
+      unavailable()
+    else:
+      signed(sig.get)
+
+  proc noteHook(data: pointer, text: string) {.nimcall, gcsafe, raises: [].} =
+    discard
+
+  let hooks = RemoteHooks(
+    certificate: srv.cert,
+    sign: signHook,
+    signData: cast[pointer](srv.key),
+    note: noteHook,
+  )
+
+  # The Runtime ---------------------------------------------------------------------------
+
+  proc freePort(): uint16 =
+    ## A loopback port nothing listens on now.
+    let fd = socket(posix.AF_INET, posix.SOCK_STREAM, 0)
+    doAssert fd.cint >= 0
+    var sa: Sockaddr_in
+    sa.sin_family = TSa_Family(posix.AF_INET)
+    sa.sin_addr.s_addr = htonl(0x7f000001'u32)
+    doAssert bindSocket(fd, cast[ptr SockAddr](addr sa), SockLen(sizeof(sa))) == 0
+    var len = SockLen(sizeof(sa))
+    doAssert getsockname(fd, cast[ptr SockAddr](addr sa), addr len) == 0
+    result = ntohs(sa.sin_port)
+    discard close(fd)
+
+  func tlsAt(port: uint16): LogosNSRuntimeControlRemoteListenerAddress =
+    LogosNSRuntimeControlRemoteListenerAddress(
+      kind:
+        LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
+      arm_logos_NS_runtime_control_Tls_tcp_runtime_address:
+        LogosNSRuntimeControlTlsTcpRuntimeAddress(host: "127.0.0.1", port: port),
+    )
+
+  func exportOf(
+      port: uint16, provider: string, enabled = true
+  ): LogosNSRuntimeControlProviderExportRecord =
+    LogosNSRuntimeControlProviderExportRecord(
+      listener: tlsAt(port),
+      provider: LogosNSRuntimeModuleProviderAddress(provider: provider),
+      enabled: enabled,
+    )
+
+  type Fx = ref object
+    e: plumbing.Engine
+    sup: RemoteSupervisor
+    rrc: RemoteRc
+    port: uint16
+    other: uint16 ## a second listener exporting nothing; 0: none
+
+  var
+    cases = 0
+    live: Fx ## until `finish`
+
+  proc meterRecord(hosted: bool): ModuleRecord =
+    if hosted:
+      var h: Blake3Hasher
+      h.init()
+      let bytes = readFile(meterLib)
+      h.update(bytes.toOpenArrayByte(0, bytes.high))
+      ModuleRecord(
+        module: MeterModule,
+        strategy: stHostedDynamic,
+        placement: "process",
+        artifact: ArtifactRecord(
+          id: "meter", localPath: meterLib, hash: h.finish(), hashSuite: HashSuiteId
+        ),
+        primaryContract: Opt.some(meterRoot),
+        stateAssignment: Opt.some("m"),
+      )
+    else:
+      ModuleRecord(
+        module: MeterModule,
+        strategy: stDirectStatic,
+        binding: "meter",
+        primaryContract: Opt.some(meterRoot),
+      )
+
+  proc newFx(hosted = false, exports = @[MeterId, VaultId], other = false): Fx =
+    ## A started Runtime: the listener serving, the authority, the meter
+    ## (`hosted`: in a Module Host) and the vault ready; with `other`, a
+    ## second listener, through which nothing is exported.
+    inc cases
+    resetFake()
+    let port = freePort()
+    let port2 = (if other: freePort() else: 0'u16)
+    doAssert port2 != port
+    var cfg = defaultConfig(work / ("c" & $cases))
+    cfg.runtimeInstanceId = srv.id
+    cfg.stopDeadline = initDuration(seconds = 10 * Slow)
+    cfg.statics = @[meterStatic, vaultStatic, fakeCaRegistration()]
+    cfg.authority = Opt.some(
+      AuthorityPolicy(instance: Ca, evaluationDeadline: initDuration(seconds = 60))
+    )
+    cfg.endpointDir = shortBase / ("c" & $cases)
+    if hosted:
+      cfg.stateRoot = Opt.some(cfg.workDir / "state")
+      createDir(cfg.stateRoot.get / "m")
+      cfg.moduleHost = Opt.some(hostProgram)
+      cfg.moduleHostEnv = @SanitizerEnv
+      cfg.shutdownGrace = initDuration(seconds = 10 * Slow)
+    let sup = newRemoteSupervisor(rExe, cfg.workDir, snapshot, hooks)
+    doAssert sup != nil
+    var ex: seq[LogosNSRuntimeControlProviderExportRecord]
+    for p in exports:
+      ex.add(exportOf(port, p))
+    var ls = @[
+      LogosNSRuntimeControlRemoteListenerRecord(
+        address: tlsAt(port), enabled: true, runtime_control_enabled: true
+      )
+    ]
+    if other:
+      ls.add(
+        LogosNSRuntimeControlRemoteListenerRecord(
+          address: tlsAt(port2), enabled: true, runtime_control_enabled: false
+        )
+      )
+    cfg.remote = Opt.some(RemoteSetup(listeners: ls, exports: ex, driver: sup.driver))
+    let e = newEngine(cfg)
+    let rrc = newRemoteRc(e, sup, snapshot)
+    doAssert rrc != nil
+    result = Fx(e: e, sup: sup, rrc: rrc, port: port, other: port2)
+    live = result
+    sup.startListener(addressKey(tlsAt(port)), "127.0.0.1", port).tryGet
+    if other:
+      sup.startListener(addressKey(tlsAt(port2)), "127.0.0.1", port2).tryGet
+    discard e.create(fakeCaRecord(), Ca).tryGet
+    doAssert e.start(Ca).tryGet.state == msReady
+    discard e.create(meterRecord(hosted), MeterId).tryGet
+    doAssert e.start(MeterId).tryGet.state == msReady
+    discard e.create(
+      ModuleRecord(
+        module: VaultModule,
+        strategy: stDirectStatic,
+        binding: "vault",
+        primaryContract: Opt.some(vaultRoot),
+      ),
+      VaultId,
+    ).tryGet
+    doAssert e.start(VaultId).tryGet.state == msReady
+
+  proc finish(f: Fx) =
+    ## As the embedding host ends: the engine's shutdown, the remote
+    ## processes ended and reaped, the inbound side joined, the engine closed.
+    f.e.shutdown()
+    closeRemoteSupervisor(f.sup)
+    closeRemoteRc(f.rrc)
+    check f.e.close(initDuration(seconds = 10 * Slow))
+    if live == f:
+      live = nil
+
+  proc leftover() =
+    if live != nil:
+      live.finish()
+
+  # The source Runtime --------------------------------------------------------------------
+
+  proc readWithin(s: TlsStream, ms: int): Result[Opt[seq[byte]], string] =
+    ## The next frame; none once the connection ended; an error when nothing
+    ## came within `ms`.
+    let f = s.readFrame()
+    if not waitFor f.withTimeout(milliseconds(ms)):
+      f.cancelSoon()
+      return err("no frame within " & $ms & " ms")
+    let r = f.read()
+    if r.isErr or r.get.isNone:
+      return ok(Opt.none(seq[byte]))
+    ok(Opt.some(r.get.get.body))
+
+  type Ending = object
+    ended: bool ## the connection ended within the wait
+    code: Opt[ErrorCode] ## the ProtocolError's, when one came first
+
+  proc endOf(s: TlsStream, ms = EndMs): Ending =
+    ## Reads until the connection ends: a ProtocolError on the way is kept.
+    while true:
+      let f = s.readWithin(ms)
+      if f.isErr:
+        return
+      if f.get.isNone:
+        result.ended = true
+        return
+      let m = envelope.decodeMessage(f.get.get)
+      if m.isOk and m.get.kind == mkProtocolError:
+        result.code = Opt.some(m.get.protocolError.code)
+
+  proc dial(f: Fx, p = a, port = 0'u16): TlsStream =
+    ## A connection from party `p` to the listener at `port` (0: the first).
+    waitFor(
+      connect(
+        TlsTcpAddress(host: "127.0.0.1", port: (if port == 0: f.port else: port)),
+        clientContext(p),
+        pinnedCheck([srv]),
+        keySigner(p.key, tlsClient),
+        tls_fixtures.fastConfig(),
+      )
+    ).tryGet
+
+  proc opened(s: TlsStream, hello: seq[byte], module: string, root: Digest): ErrorCode =
+    ## Sends `hello` and reads the answer: ecOk for a Hello echoing `module`
+    ## and `root` with an empty token, else the ProtocolError's code.
+    if (waitFor s.writeFrame(hello)).isErr:
+      return ecTransport
+    let f = s.readWithin(AnswerMs)
+    if f.isErr or f.get.isNone:
+      return ecTransport
+    let r = acceptHelloResponse(Hello(module: module, schema: root), f.get.get)
+    if r.isOk: ecOk else: r.error.code
+
+  type Conn = object
+    s: TlsStream
+    c: CallerConn
+
+  proc call(k: var Conn, methodName: string, params: CborValue): RcOutcome =
+    let q = k.c.request(methodName, params)
+    doAssert q.isOk, "local: " & q.error.msg
+    let (id, bytes) = q.get
+    if (waitFor k.s.writeFrame(bytes)).isErr:
+      return RcOutcome(ok: false, failure: InvocationFailure(code: ecTransport))
+    while true:
+      let f = k.s.readWithin(AnswerMs)
+      if f.isErr:
+        return RcOutcome(ok: false, failure: InvocationFailure(code: ecTimeout))
+      if f.get.isNone:
+        return RcOutcome(ok: false, failure: InvocationFailure(code: ecTransport))
+      for ev in k.c.receive(f.get.get):
+        if ev.kind == ceResponse and ev.id == id:
+          return ev.outcome
+
+  func code(o: RcOutcome): ErrorCode =
+    if o.ok: ecOk else: o.failure.code
+
+  proc rcOpen(f: Fx, instance = Consumer): Conn =
+    ## Runtime Control as the forwarded consumer `instance` of `a`.
+    let s = f.dial()
+    let token =
+      LogosNSRuntimeModuleInstanceAddress(
+        runtime_instance_id: a.id, module_instance_id: instance
+      ).encode.get
+    doAssert opened(s, helloRequest(RcModule, token, rcRoot).tryGet, RcModule, rcRoot) ==
+      ecOk
+    Conn(s: s, c: callerConn(rcB))
+
+  proc close(k: var Conn) =
+    if k.s != nil:
+      waitFor k.s.close()
+      k.s = nil
+
+  func everything(): LogosNSRuntimeControlRouteAccess =
+    LogosNSRuntimeControlRouteAccess()
+
+  proc establish(
+      rc: var Conn,
+      key: string,
+      root = meterRoot,
+      provider = MeterId,
+      scope = everything(),
+  ): (ErrorCode, seq[LogosNSRuntimeControlRouteRecord]) =
+    let o = rc.call(
+      "establish_route",
+      toCbor(
+        LogosNSRuntimeControlEstablishRouteRequest(
+          request_key: key,
+          contract: SchemaCommitment(schema_root: @root),
+          cardinality: LogosNSRuntimeControlProviderRequirementCardinality(
+            kind: LogosNSRuntimeControlProviderRequirementCardinalityKind.Single
+          ),
+          provider: Opt.some(LogosNSRuntimeModuleProviderAddress(provider: provider)),
+          access: scope,
+        )
+      ),
+    )
+    if not o.ok:
+      return (o.code, @[])
+    let r =
+      LogosNSRuntimeControlEstablishRouteResponse.decode(encodeCbor(o.response)).tryGet
+    (ecOk, r.routes)
+
+  proc renew(
+      rc: var Conn, key, route: string
+  ): (ErrorCode, LogosNSRuntimeControlRouteRecord) =
+    let o = rc.call(
+      "renew_route",
+      toCbor(LogosNSRuntimeControlRenewRouteRequest(request_key: key, route: route)),
+    )
+    if not o.ok:
+      return (o.code, LogosNSRuntimeControlRouteRecord())
+    (
+      ecOk,
+      LogosNSRuntimeControlRenewRouteResponse.decode(encodeCbor(o.response)).tryGet.route,
+    )
+
+  proc setExport(
+      rc: var Conn, port: uint16, provider: string, enabled: bool
+  ): ErrorCode =
+    rc.call(
+      "set_provider_export",
+      toCbor(
+        LogosNSRuntimeControlSetProviderExportRequest(
+          `export`: exportOf(port, provider, enabled)
+        )
+      ),
+    ).code
+
+  proc setListener(rc: var Conn, port: uint16, enabled: bool): ErrorCode =
+    rc.call(
+      "set_remote_listener",
+      toCbor(
+        LogosNSRuntimeControlSetRemoteListenerRequest(
+          listener: LogosNSRuntimeControlRemoteListenerRecord(
+            address: tlsAt(port), enabled: enabled, runtime_control_enabled: true
+          )
+        )
+      ),
+    ).code
+
+  func ticketOf(rec: LogosNSRuntimeControlRouteRecord): seq[byte] =
+    rec.invocation.get.arm_1.ticket
+
+  proc session(
+      f: Fx,
+      ticket: seq[byte],
+      p = a,
+      module = MeterModule,
+      root = meterRoot,
+      port = 0'u16,
+  ): (ErrorCode, Conn) =
+    ## A provider session opened with `ticket` from party `p`, at the
+    ## listener at `port` (0: the first).
+    let s = f.dial(p, port)
+    let code = opened(s, helloRequest(module, ticket, root).tryGet, module, root)
+    (code, Conn(s: s, c: callerConn(meterB)))
+
+  proc read(k: var Conn, channel: uint64): RcOutcome =
+    k.call("read", cborMap((cbor("channel"), cbor(channel))))
+
+  proc reading(o: RcOutcome): MeterReadResponse =
+    MeterReadResponse.decode(encodeCbor(o.response)).tryGet
+
+  proc listRoutes(rc: var Conn): (ErrorCode, seq[LogosNSRuntimeControlRouteRecord]) =
+    let o = rc.call("list_routes", toCbor(LogosNSRuntimeControlListRoutesRequest()))
+    if not o.ok:
+      return (o.code, @[])
+    (
+      ecOk,
+      LogosNSRuntimeControlListRoutesResponse.decode(encodeCbor(o.response)).tryGet.routes,
+    )
+
+  proc narrowing(what: string, alternatives: varargs[RcNarrow]): Rule =
+    Rule(what: what, verdict: vAllow, validMs: Everything, narrowControl: @alternatives)
+
+  proc changePolicy(revision: uint64) =
+    ## A new script takes effect: the cached decisions go.
+    check publish(PolicyChangedName, policyChanged(revision - 1, revision))
+
+  func only(s: varargs[string]): Opt[seq[string]] =
+    Opt.some(@s)
+
+  proc routeOf(
+      e: plumbing.Engine, route: string
+  ): Opt[LogosNSRuntimeControlRouteRecord] =
+    for rec in e.routes():
+      if rec.route == route:
+        return Opt.some(rec)
+    Opt.none(LogosNSRuntimeControlRouteRecord)
+
+  proc waitUntil(cond: proc(): bool {.closure.}, ms = EndMs): bool =
+    var waited = 0
+    while waited < ms:
+      if cond():
+        return true
+      sleep(20)
+      waited += 20
+    cond()
+
+  proc failureOf(e: plumbing.Engine, route: string): string =
+    let r = e.routeOf(route)
+    if r.isSome and r.get.failure.isSome: r.get.failure.get.code else: ""
+
+  # Cases ---------------------------------------------------------------------------------
+
+  suite "run.remote-routes: establishment and the descriptor (RUNTIME l.2755-2766, l.2879-2904)":
+    teardown:
+      leftover()
+
+    test "[RUN-0533] [RUN-0534] [RUN-0537] [RUN-0545] [RUN-1161] [TRN-0397] [DECISIONS G414] a forwarded consumer's route is remote-transport: the descriptor names this Runtime, the provider and the listener with its profile, with a 32-byte ticket, and the route has expires_at":
+      let f = newFx()
+      var rc = f.rcOpen()
+      let (code, routes) = rc.establish("k1")
+      check code == ecOk
+      check routes.len == 1
+      let rec = routes[0]
+      check rec.consumer.runtime_instance_id == a.id
+      check rec.consumer.module_instance_id == Consumer
+      check rec.target_provider.provider == MeterId
+      check rec.expires_at.isSome
+      check rec.invocation.isSome
+      let inv = rec.invocation.get
+      check inv.kind == LogosNSRuntimeControlInvocationDescriptorKind.Case1
+      let d = inv.arm_1
+      check d.kind == "remote-transport"
+      check d.runtime == srv.id
+      check d.provider == MeterId
+      check d.ticket.len == 32
+      let ep = d.endpoint.arm_logos_NS_runtime_control_Tls_tcp_runtime_address
+      check ep.port == f.port
+      check ep.profile == Opt.some("logos.remote.tls-tcp")
+      # [RUN-0545] The engine's records, as list_routes, carry no ticket.
+      let listed = f.e.routeOf(rec.route)
+      check listed.isSome and listed.get.invocation.isNone
+      check listed.get.expires_at == rec.expires_at
+      rc.close()
+      f.finish()
+
+    test "[RUN-0514] [DECISIONS G414] a provider with no enabled export is no candidate for a forwarded consumer":
+      let f = newFx(exports = @[VaultId])
+      var rc = f.rcOpen()
+      let (code, routes) = rc.establish("k1")
+      check code in {ecNotReady, ecNotAuthorised}
+      check routes.len == 0
+      check f.e.routes().len == 0
+      rc.close()
+      f.finish()
+
+    test "[RUN-0515] [DECISIONS G415] an enabled export authorizes no consumer: the authority's denial is NOT_AUTHORISED and makes no route":
+      let f = newFx()
+      setScript(rule(vDeny, "establish-route"))
+      var rc = f.rcOpen()
+      let (code, routes) = rc.establish("k1")
+      check code == ecNotAuthorised
+      check routes.len == 0
+      check f.e.routes().len == 0
+      rc.close()
+      f.finish()
+
+    test "[RUN-1163] [TRN-0398] a route whose scope permits a marked method is INVALID_PARAMS before any ticket; one narrowed to unmarked methods is made":
+      let f = newFx()
+      var rc = f.rcOpen()
+      let (code, routes) = rc.establish("k1", vaultRoot, VaultId)
+      check code == ecInvalidParams
+      check routes.len == 0
+      check f.e.routes().len == 0
+      let m = vaultSet.primary.model
+      let peek = @(declarationRoot(m, m.find("peek").get))
+      let (code2, routes2) = rc.establish(
+        "k2",
+        vaultRoot,
+        VaultId,
+        LogosNSRuntimeControlRouteAccess(methods: Opt.some(@[peek])),
+      )
+      check code2 == ecOk
+      check routes2.len == 1
+      rc.close()
+      f.finish()
+
+  suite "run.remote-routes: observation (CA l.303-306; RUNTIME l.2914-2919) [IMPL-DECISION G226]":
+    teardown:
+      leftover()
+
+    test "[TXT-0362] [TXT-0363] [TXT-0365] [RUN-0545] [DECISIONS G417] a forwarded consumer's list_routes matches its remote route on the route's own facts, never on its consumer, and returns it whole, without its descriptor":
+      let f = newFx()
+      var rc = f.rcOpen()
+      let (_, routes) = rc.establish("k1")
+      let route = routes[0].route
+      proc listed(rc: var Conn): seq[string] =
+        let (code, rs) = rc.listRoutes()
+        check code == ecOk
+        for r in rs:
+          result.add(r.route)
+
+      setScript(narrowing("rc:list_routes", RcNarrow(providers: only(MeterId))))
+      let (code, rs) = rc.listRoutes()
+      check code == ecOk
+      check rs.len == 1
+      if rs.len == 1:
+        check rs[0].route == route
+        check rs[0].consumer.runtime_instance_id == a.id
+        check rs[0].consumer.module_instance_id == Consumer
+        check rs[0].target_provider.provider == MeterId
+        check rs[0].expires_at.isSome
+        check rs[0].invocation.isNone
+      setScript(narrowing("rc:list_routes", RcNarrow(instances: only(MeterId))))
+      changePolicy(1)
+      check rc.listed() == @[route]
+      setScript(narrowing("rc:list_routes", RcNarrow(modules: only(MeterModule))))
+      changePolicy(2)
+      check rc.listed() == @[route]
+      # The consumer is not a fact of the route record.
+      setScript(narrowing("rc:list_routes", RcNarrow(instances: only(Consumer))))
+      changePolicy(3)
+      check rc.listed().len == 0
+      rc.close()
+      f.finish()
+
+  suite "run.remote-routes: the provider session (TRANSPORT §8.1.1, §8.4.1; LDR §5.4)":
+    teardown:
+      leftover()
+
+    for hosted in [false, true]:
+      let where = if hosted: "a hosted provider" else: "a direct provider"
+      test "[RUN-0511] [RUN-0519] [RUN-0520] [RUN-0521] [RUN-0522] [RUN-0525] [TRN-0207] [TRN-0208] [TRN-0213] [LDR-0055] [LDR-0056] [DECISIONS G414] " &
+        where &
+        " answers the session's Hello through the local leg and sees the forwarded consumer, of its own Runtime, as its caller":
+        let f = newFx(hosted = hosted)
+        var rc = f.rcOpen()
+        let (code, routes) = rc.establish("k1")
+        check code == ecOk
+        let (opened, s) = f.session(routes[0].ticketOf)
+        check opened == ecOk
+        var k = s
+        let r = k.read(18)
+        check r.ok
+        if r.ok:
+          let who = r.reading
+          check who.label == Consumer
+          check who.reading.label == Opt.some(a.id)
+        let plain = k.read(5)
+        check plain.ok and plain.reading.reading.value == 50
+        k.close()
+        rc.close()
+        f.finish()
+
+    test "[RUN-0512] [RUN-0552] [TRN-0174] [TRN-0176] [TRN-0177] [TRN-0210] [TRN-0212] [TRN-0214] the ticket is redeemed once, by the route consumer's Runtime with the route's contract; a token that is no live ticket is refused":
+      let f = newFx()
+      var rc = f.rcOpen()
+      let (_, routes) = rc.establish("k1")
+      let t = routes[0].ticketOf
+      # A token that is no live ticket: refused before any dispatch.
+      var junk = newSeq[byte](32)
+      junk[0] = 1
+      let (byJunk, sj) = f.session(junk)
+      check byJunk == ecNotAuthorised
+      var kj = sj
+      check kj.s.endOf().ended
+      # Another enrolled Runtime presenting it, or its consumer with another
+      # contract: refused, and it stays live.
+      let (byC, sc) = f.session(t, c)
+      check byC == ecNotAuthorised
+      var kc = sc
+      check kc.s.endOf().ended
+      let (wrong, sw) = f.session(t, root = vaultRoot)
+      check wrong != ecOk
+      var kw = sw
+      check kw.s.endOf().ended
+      let (first, s1) = f.session(t)
+      check first == ecOk
+      let (again, s2) = f.session(t)
+      check again == ecNotAuthorised
+      var k2 = s2
+      check k2.s.endOf().ended
+      var k1 = s1
+      check k1.read(3).ok
+      k1.close()
+      rc.close()
+      f.finish()
+
+    test "[TRN-0211] [TRN-0213] [RUN-0539] a ticket presented at another listener of this Runtime is refused, and stays live for its own":
+      let f = newFx(other = true)
+      var rc = f.rcOpen()
+      let (_, routes) = rc.establish("k1")
+      let t = routes[0].ticketOf
+      let ep = routes[0].invocation.get.arm_1.endpoint
+      check ep.arm_logos_NS_runtime_control_Tls_tcp_runtime_address.port == f.port
+      let (there, s) = f.session(t, port = f.other)
+      check there == ecNotAuthorised
+      var k = s
+      check k.s.endOf().ended
+      let (here, s2) = f.session(t)
+      check here == ecOk
+      var k2 = s2
+      check k2.read(4).ok
+      k2.close()
+      rc.close()
+      f.finish()
+
+    test "[TRN-0172] [RUN-0625] a ticket past its window is refused; a renewal's fresh ticket opens the session":
+      let f = newFx()
+      var rc = f.rcOpen()
+      check f.e.setRemoteTicketLifeForTests(200).isOk
+      let (_, routes) = rc.establish("k1")
+      sleep(400 * Slow)
+      let (late, s) = f.session(routes[0].ticketOf)
+      check late == ecNotAuthorised
+      var k = s
+      check k.s.endOf().ended
+      check f.e.setRemoteTicketLifeForTests(0).isOk
+      # A renewal's fresh ticket opens the session.
+      let (rcode, renewed) = rc.renew("k2", routes[0].route)
+      check rcode == ecOk
+      let (ok2, s2) = f.session(renewed.ticketOf)
+      check ok2 == ecOk
+      var k2 = s2
+      k2.close()
+      rc.close()
+      f.finish()
+
+    test "[RUN-0539] [TRN-0207] [TRN-0230] the session is bound to its connection's tls-exporter value, one session per connection":
+      let f = newFx()
+      var rc = f.rcOpen()
+      let (_, routes) = rc.establish("k1")
+      let route = routes[0].route
+      let (code, s) = f.session(routes[0].ticketOf)
+      check code == ecOk
+      var k = s
+      let mine = k.s.takeChannelBinding()
+      check mine.isOk
+      let held = f.e.remoteSessionsForTests(route)
+      check held.len == 1
+      if held.len == 1 and mine.isOk:
+        check held[0] == mine.get
+      k.close()
+      check waitUntil(
+        proc(): bool =
+          f.e.remoteSessionsForTests(route).len == 0
+      )
+      rc.close()
+      f.finish()
+
+  suite "run.remote-routes: the route's end (RUNTIME l.2966, l.3313-3315, l.3337-3340)":
+    teardown:
+      leftover()
+
+    test "[RUN-0525] [RUN-0619] [RUN-0620] [TRN-0232] [DECISIONS G414] disabling the export revokes the route with export-disabled and ends its session NOT_AUTHORISED":
+      let f = newFx()
+      var rc = f.rcOpen()
+      let (_, routes) = rc.establish("k1")
+      let route = routes[0].route
+      let (code, s) = f.session(routes[0].ticketOf)
+      check code == ecOk
+      var k = s
+      check k.read(1).ok
+      check rc.setExport(f.port, MeterId, false) == ecOk
+      let ending = k.s.endOf()
+      check ending.ended
+      check ending.code == Opt.some(ecNotAuthorised)
+      check f.e.failureOf(route) == "export-disabled"
+      check f.e.remoteSessionsForTests(route).len == 0
+      rc.close()
+      f.finish()
+
+    test "[RUN-0619] [RUN-0620] [DECISIONS G414] disabling the listener revokes its routes with listener-disabled":
+      let f = newFx()
+      var rc = f.rcOpen()
+      let (_, routes) = rc.establish("k1")
+      let route = routes[0].route
+      discard rc.setListener(f.port, false) # its own connection ends with it
+      check waitUntil(
+        proc(): bool =
+          f.e.failureOf(route) == "listener-disabled"
+      )
+      rc.close()
+      f.finish()
+
+    test "[RUN-0525] [RUN-0550] [RUN-1164] [TRN-0232] at expires_at the route is revoked with authority-expired and its session ends":
+      let f = newFx()
+      setScript(allow("establish-route", validMs = 1500 * Slow))
+      var rc = f.rcOpen()
+      let (_, routes) = rc.establish("k1")
+      let route = routes[0].route
+      let (code, s) = f.session(routes[0].ticketOf)
+      check code == ecOk
+      var k = s
+      check k.read(1).ok
+      let ending = k.s.endOf(1500 * Slow + EndMs)
+      check ending.ended
+      check ending.code == Opt.some(ecNotAuthorised)
+      check f.e.failureOf(route) == "authority-expired"
+      rc.close()
+      f.finish()
+
+    test "[RUN-0625] a renewal gives a fresh ticket and expires_at; the open session keeps its own expiry":
+      let f = newFx()
+      setScript(allow("establish-route", validMs = 2000 * Slow))
+      var rc = f.rcOpen()
+      let (_, routes) = rc.establish("k1")
+      let route = routes[0].route
+      let (code, s) = f.session(routes[0].ticketOf)
+      check code == ecOk
+      var k = s
+      setScript(allow("renew-route", validMs = 600_000))
+      let (rcode, renewed) = rc.renew("k2", route)
+      check rcode == ecOk
+      check renewed.ticketOf != routes[0].ticketOf
+      check renewed.expires_at.get > routes[0].expires_at.get
+      # The first session ends at its own redemption's expiry...
+      let ending = k.s.endOf(2000 * Slow + EndMs)
+      check ending.ended
+      # ...while the route stays ready and the renewed ticket opens another.
+      let rec = f.e.routeOf(route)
+      check rec.isSome and rec.get.failure.isNone
+      let (ok2, s2) = f.session(renewed.ticketOf)
+      check ok2 == ecOk
+      var k2 = s2
+      check k2.read(2).ok
+      k2.close()
+      rc.close()
+      f.finish()
