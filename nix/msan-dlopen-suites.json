@@ -3,6 +3,7 @@
  "suites": [
   "test_boundary_invariance",
   "test_ctl_module",
+  "test_daemon_start",
   "test_deployment",
   "test_engine",
   "test_host",

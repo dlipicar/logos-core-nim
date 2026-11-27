@@ -362,7 +362,7 @@ logosctl init
 ```
 
 ```bash
-logosd
+logosctl daemon start
 ```
 
 ```bash
@@ -370,8 +370,11 @@ logosctl status
 ```
 
 `init` makes the session directory, a Runtime id, the evidence key and the default daemon-config;
-`logosd` logs to stderr and prints a `ready` line once the Runtime has started; `logosctl` prints text
-on a terminal and JSON otherwise. `contrib/` has a systemd user unit and a launchd agent. The
+`daemon start` starts the logosd beside this logosctl, detached, its log in
+`<session>/logs/logosd.log`, and returns once it answers (for a login session's length: a node
+that should outlive a logout runs under a service manager). `logosd` itself runs in the foreground,
+logs to stderr and prints a `ready` line once the Runtime has started, as a service manager runs it;
+`logosctl` prints text on a terminal and JSON otherwise. `contrib/` has a systemd user unit and a launchd agent. The
 session layout, the daemon-config fields, the default policy and every command are in
 [docs/DAEMON.md](docs/DAEMON.md).
 

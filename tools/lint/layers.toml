@@ -61,6 +61,9 @@ daemon_allowlist = [
   # spawn (daemon/remoteside): a copy of its own fell behind G492's parameter
   "runtime/hostsup",
   "runtime/plumbing",
+  # [G560] the sanitizer settings logosd passes on: `logosctl daemon start` passes the same to
+  # logosd
+  "runtime/sanitizervars",
   "runtime/stateadmin",
   "runtime/store",
   "transport/io/peercred",
