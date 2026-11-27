@@ -10755,6 +10755,81 @@ their history.
     than `not_ready`.
 - **Status:** decided 2026-11-27 (N-5d.4; planning). In the README's Readiness section; used by N-5d.7.
 
+### G558 — several instances of libp2p_module in one child, for its three-node cases
+- **Kind:** IMPL (Tier 5 step N-5d.4b; planning's harness ruling, condition 5; Fable's conditions,
+  `tier5-plans/fable-checks/n5d4b-contract-suites.md` §1).
+- **Description:** by path, every case that starts the library runs in a child that leaves by `_exit`
+  (condition 5), as a Module Host holds one instance. Four of libp2p_module's discovery cases need three nodes:
+  advertise and look up, a record that names another peer, an advertisement replaced, and QUIC. Distinct init
+  calls on one binding may run at once, each with an independent context (INTERFACE l.1894-1896).
+- **Decision:** (a). Each of the four cases starts three instances of the library in one child, on loopback
+  (`test_contract_discovery_nodes`). This is an [IMPL] reading of condition 5 for these four cases only.
+  Instances in separate processes are N-5d.7's hosted run. Each case shows four things:
+  - **Distinct nodes:** from `node_info`, different peer ids and listen addresses; and different state
+    directories, each with its own key.
+  - **Each instance its own publish state:** its own user data and callback in its init input, so an event can be
+    told to its node.
+  - **Stops come last:** every instance is stopped at the end, one after another, with no call in flight. Nothing
+    calls the library between the first destroy and the last, since the harness's 72 invocation slots are the
+    process's. Then the child leaves by `_exit`.
+  - **A negative control,** in the first case: a fourth instance with no bootstrap node looks up, finds nothing
+    and has no peers.
+- **Two advertisers on one address:** in the first case, `b` advertises before `c` starts. A registrar that holds
+  an advertisement from an address answers another one from it with a ticket of up to 900 s, and on loopback
+  every node has one address. `b` registers only at the peers it knows when it advertises, and again at its
+  10 min maintenance, so `c`'s own registrar takes `c`'s advertisement. When `b` advertised after `c` had
+  started, the case failed 4 of 4 on the Mac. In the module's README, "One address, one advertiser at a time".
+- **What the instances share in one process:**
+  - **One mutable value: chronicles' log level.** Each `_init` sets it for the whole process from `log.level`
+    (`src/libp2p_module.nim:238`), so the last instance's level applies to all. Every node in a case logs at one
+    level (`warn`), as the suite's header says. Under a host there is one instance per process.
+  - **Values written once at load and only read after:**
+    - lsquic's global init (`quictransport.nim:56`);
+    - chronicles' topic registry;
+    - chronos' per-call-site source locations;
+    - the SIGPIPE disposition G340 records;
+    - BoringSSL's library-wide state.
+  - **The kit's post-gate table:** process-wide and locked, one slot per context
+    (`codegen/confinedrt.nim:1714-1720`).
+  - **Nothing else of the kit:** the delivery bound and the publisher queue are per context, as are the
+    module and publisher threads with their dispatchers. `callrt`'s `liveBlocks` is an atomic counter that tests
+    read, and libp2p_module makes no outbound calls.
+  - **Nothing else of nim-libp2p:** its `libp2p/` has no module-level `var`, mutable `let`, `{.global.}` or
+    `{.threadvar.}`. Peer stores, connection managers and Kademlia tables belong to each switch, and the codec
+    tables are `const`. nim-metrics is compiled out. secp256k1's context and nimcrypto's RNG are threadvars.
+  - **The process:** the library does not use the working directory, since every path is under the absolute
+    state directory. The key is created `O_CREAT | O_EXCL` with mode 0600, so a file mask can only narrow it,
+    and the key cases check the mode. Four instances use a few dozen descriptors.
+- **In the same step (planning's Decision 2):**
+  - **A stop cancels a lookup in flight** (`test_contract_discovery`). As the Runtime does at a provider's stop,
+    the harness cancels a lookup whose deadline is past the stop budget, and the lookup ends `CANCELLED` well
+    inside it. The destroy then ends within G548's 10 s while the lookup's dial still hangs.
+  - **A stop waits for a lookup that ends by its 3 s deadline**, a case of its own.
+  - **G338's guard** (the kit answers `NOT_READY` to a call still pending at destroy) stays in
+    `test_impl_destroy_pending`. That suite links the module's sources, so it is no contract evidence. No host
+    reaches the case, since the release waits for every admitted call first (R13; INTERFACE l.2114).
+- **Status:** decided 2026-11-27 (N-5d.4b; planning, with Fable's conditions). In nim-libp2p `n5d4b-libp2p`
+  `146b6fe`: `test_contract_discovery_nodes`'s header, and the module's README.
+
+### G559 — libp2p_module's strict library, a check-only derivation
+- **Kind:** IMPL (Tier 5 step N-5d.4b; G438; planning's Decision 3, with Fable's conditions).
+- **Description:** the contract suites drive the package's library by path. The package is a deployment build,
+  so it lacks the kit's strict destroy (G438): there, a destroy that leaves anything registered with the module
+  thread's dispatcher is not caught.
+- **Decision:** one derivation function with one boolean builds both libraries.
+  - **`strict = false`** is the package. **`strict = true`** adds `-d:lcnKitStrictDestroy` and nothing else, so
+    the two share sources and flags by construction.
+  - **The strict library is check-only** (`libp2p-module-strict-library`), never a `packages` output.
+  - **The contract suites also run against it,** under orc (`libp2p-module-strict-<suite>-orc`), every case,
+    the multi-instance ones included.
+  - **The merge gate** is the deployment library under orc, refc and orc-release.
+  - **Each suite prints which library it ran,** from the strict-destroy marker in the file, so a strict run
+    cannot be read as the gate.
+  - **Both marker checks can fail.** Neither library may hold `LCN_TEST_HOOKS_BUILD`. The deployment library
+    must not hold `LCN_KIT_STRICT_DESTROY_BUILD`, and the strict one must.
+- **Status:** decided 2026-11-27 (N-5d.4b; planning, with Fable's conditions). In nim-libp2p `n5d4b-libp2p`
+  `146b6fe`: `logos_module/nix/libp2p-module.nix` and the module's README.
+
 ---
 
 ## 12. Platforms, build, CI and tooling
@@ -12816,6 +12891,8 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G555 | the keychain guard on rln_module's macOS suites | IMPL | 11 |
 | G556 | rln_module's provisioning outcomes | IMPL | 11 |
 | G557 | the signal that rln_module's validation works (L14) | IMPL | 11 |
+| G558 | several instances of libp2p_module in one child, for its three-node cases | IMPL | 11 |
+| G559 | libp2p_module's strict library, a check-only derivation | IMPL | 11 |
 | G560 | `logosctl daemon start` | IMPL (owner, 2026-11-26, G88's third follow-up) | 10 |
 
 ---
