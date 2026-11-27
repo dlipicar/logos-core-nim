@@ -24,9 +24,11 @@
   "test_pm_queries",
   "test_protected_input",
   "test_realizer",
+  "test_standin_runtime",
   "test_storage_fetch",
   "test_system_binding",
   "test_testing_bypath",
+  "test_testing_standin",
   "test_windows_profile",
   "test_wipe_cli",
   "test_wipe_routes"
