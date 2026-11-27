@@ -10574,6 +10574,44 @@ their history.
 - **Status:** decided 2026-11-22 (planning); the README's limit and the contract's comments at the three methods
   built in N-5.2 and n5-2b (I126).
 
+### G542 — rln_module's and lez_rln_module's configuration and wallet home
+- **Kind:** FREE (Tier 5 step N-5d; plan §3.6, the modules' D5) · **Specs:** CONFIG l.58 (module configuration
+  MUST NOT contain credentials); PACKAGE MANAGER l.1183 (resource locations come through typed configuration).
+- **Description:** both crates of logos-rln-modules take their wallet home, chain and payer from the environment
+  (`LEE_WALLET_HOME_DIR`, `LEZ_RLN_SEQUENCER`, `LEZ_RLN_NETWORK`, `LEZ_RLN_PAYER`, `LEZ_RLN_PAYER_KEY`; L11). LEZ's
+  wallet, given no `wallet_config.json`, writes one aimed at the public testnet, and writes its keys in plaintext
+  with the process's umask (L15). A module takes one typed configuration record per start.
+- **Decision** (plan §3.6; F8.7, F19, Q7 (a) the owner's):
+  - **lez_rln_module:** `sequencer_url` (http or https), `network` (a lowercase CAIP-2 reference; needs
+    `sequencer_url`) and `log`. Before the wallet's first use `_init` writes `<state_dir>/wallet-home/wallet_config.json`
+    (and `network.json` when `network` is set), so the wallet never writes its testnet default. The home is created
+    0700, the process's file mask is 077 before the wallet opens, and at each `_init` any of the home's files with
+    group or other bits is set to 0600 (L15). `_init` refuses a start while any of the crate's five variables is
+    set to a non-empty value.
+  - **rln_module:** `epoch_size_sec`, `max_epoch_gap`, `registries`, `rate_limit`, and `provision` as a required
+    field (F8.7: the crate's default registers, and spends, on every listed registry). No `auto_unlock` field
+    (Q7 (a)): the crate's default auto-unlock stays and the README says Q7's four things.
+  - **Key files** are created 0600 by the call that creates them, and the wallet home 0700 (F19).
+- **Amended 2026-11-27** (N-5d.3; planning, with Fable's `tier5-plans/fable-checks/n5d3-payer-and-gate.md`):
+  - **No payer key input in v1.** `payer_key_file` is dropped from the schema, from this row and from F19's mode
+    check. The payer is the crate's own derived account: kept in the home's `payer.json` (0600), published by
+    `wallet_status`, and funded by a transfer after the first start (start, read the payer, fund it, then
+    provision). The operator can neither choose the payer nor move it to another node. The README says so, and
+    that a backup of the state directory is a secret that can spend while the recovery phrase is dropped.
+  - **A key input, when one comes, is a credential, not a configuration value** (CONFIG l.58). Its place is the
+    Credential Store. A later way that needs no variable and no crate change, to be spiked first: `_init` opens
+    the home through `wallet_ffi`, imports the key, saves and writes `payer.json` before the crate's first use.
+  - **`wallet_config.json` is the crate's own provisioning shape** (`wallet.rs:1159-1177`) with `gas_limit`
+    10 000 000 [IMPL]. The source is the crate's `GAS_LIMIT` (`wallet.rs:103`): a registration costs about 9.1 M,
+    and the wallet's own default of 2 000 000 refuses one. `test_impl_crate_home` has the crate provision a home
+    itself and holds ours JSON-equal to it. LEZ v0.3.1's sequencer accepts it (the public-send test's step 4b).
+  - **A home is never re-pointed.** A start whose `sequencer_url` or `network` differs from the home's fails with
+    `MODULE_ERROR`, and the home is left as it was: the crate's own rule (`wallet.rs:420-423`), since re-pointing
+    would strand memberships.
+- **Status:** decided 2026-11-26 (plan §3.6), amended 2026-11-27. lez_rln_module's half built in N-5d.3
+  (logos-rln-modules `bc26cf8`, local `logos-core-module`): `test_impl_home`, `test_impl_crate_home`, the contract
+  suite's configuration, re-point and L15 cases, and `live/public-send/`. rln_module's half is N-5d.4's.
+
 ---
 
 ## 12. Platforms, build, CI and tooling
@@ -12626,6 +12664,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G504 | PKG-0559 is recorded as not met | IMPL (owner, 2026-11-23, Q11) | 9 |
 | G505 | logosd's own instances take a new library (artifact adoption) | IMPL (owner, 2026-11-23 (a)) | 9 |
 | G506 | the cross-package lint, the lift's path map, and the pending-list gate | IMPL | 12 |
+| G542 | rln and lez configuration and wallet home; no payer key input in v1 | FREE (amended 2026-11-27) | 11 |
 | G560 | `logosctl daemon start` | IMPL (owner, 2026-11-26, G88's third follow-up) | 10 |
 
 ---
