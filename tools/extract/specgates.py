@@ -106,6 +106,23 @@ def spec_paths(name, tree):
     return paths
 
 
+def src_dir_of(tree):
+    """A package's source directory relative to its own (nix/sdk.nix's `srcDirOf`, X0.7)."""
+    if tree["src"] == tree["dir"]:
+        return "."
+    if tree["dir"] == ".":
+        return tree["src"]
+    if not tree["src"].startswith(tree["dir"] + "/"):
+        raise GateError(f"{tree['src']} is not under {tree['dir']}")
+    return tree["src"][len(tree["dir"]) + 1 :]
+
+
+def declares_src_dir(spectrace):
+    """Whether `spectrace` takes `--src-dir` (G676)."""
+    with open(spectrace) as fh:
+        return "--src-dir" in fh.read()
+
+
 def copy_tree(root, name, tree, out):
     """The package's spec tree: `spec_paths` copied under `out`, relative to the package's directory."""
     base = os.path.normpath(os.path.join(root, tree["dir"]))
@@ -130,6 +147,7 @@ class Side:
 
     def __init__(self, label, roots, trees, work):
         self.label = label
+        self.src_dir = {name: src_dir_of(trees[name]) for name in PACKAGES}
         self.trees = {}
         self.spec = {}
         for name in PACKAGES:
@@ -144,10 +162,15 @@ class Side:
 
     def argv(self, spectrace, name, check, extra):
         a = [sys.executable, "-I", spectrace, "--package", name, "--root", "."]
+        # [DECISIONS G676] Each tree's source directory, declared (X0.7's `srcDirOf`), when this
+        # spectrace takes it; one before G676 finds it by probing.
+        dirs = declares_src_dir(spectrace)
+        if dirs:
+            a += ["--src-dir", self.src_dir[name]]
         if name in ("core", "daemon"):
-            a += ["--sdk-root", self.trees["sdk"]]
+            a += ["--sdk-root", self.trees["sdk"]] + (["--sdk-src-dir", self.src_dir["sdk"]] if dirs else [])
         if name == "daemon":
-            a += ["--core-root", self.trees["core"]]
+            a += ["--core-root", self.trees["core"]] + (["--core-src-dir", self.src_dir["core"]] if dirs else [])
         if self.spec[name]:
             a += ["--spec-dir", self.spec[name]]
         a.append(check)
@@ -241,6 +264,12 @@ check = next(a for a in args if a in ("mirror", "pins", "check", "owners", "gate
 plant = os.environ.get("STUB_PLANT", "")
 own = args[args.index("--package") + 1]
 lifted = os.sep + "lifted" + os.sep in os.getcwd()
+given = lambda flag: args[args.index(flag) + 1] if flag in args else None
+# like spectrace after G676, it takes --src-dir: each declared directory must be there
+for flag, root in (("--src-dir", "."), ("--sdk-src-dir", given("--sdk-root")), ("--core-src-dir", given("--core-root"))):
+    if given(flag) is not None and not os.path.isdir(os.path.join(root, given(flag))):
+        print(f"{flag} {given(flag)}: not a directory")
+        sys.exit(3)
 lines = [f"{own} {check}: ok"]
 if own == "sdk" and check == "check":
     # the SDK's source as each layout spells it, from the tree it runs in
@@ -323,6 +352,14 @@ def synthetic(tmp, check):
         else:
             check("a changed exit status fails", len(failed) == 5 and all(f.startswith("daemon ") for f in failed) and "(rc 0)" in log and "(rc 1)" in log, log)
     os.environ.pop("STUB_PLANT", None)
+    argv = {side.label: side.argv(stub, "daemon", "owners", []) for side in (m, lf)}
+    flag = lambda a, f: a[a.index(f) + 1]  # noqa: E731
+    check(
+        "each tree's declared source directory (G676): src in the monorepo, the lifted SDK's and daemon's root",
+        [flag(argv["monorepo"], f) for f in ("--src-dir", "--sdk-src-dir", "--core-src-dir")] == ["src", "src", "src"]
+        and [flag(argv["lifted"], f) for f in ("--src-dir", "--sdk-src-dir", "--core-src-dir")] == [".", ".", "src"],
+        str(argv),
+    )
     check("the lifted SDK's spec tree is its srcPaths, without spec/", not os.path.exists(os.path.join(lf.trees["sdk"], "spec")) and os.path.isfile(os.path.join(lf.trees["sdk"], "logos_sdk", "a.nim")))
     check("a missing spec tree path is refused", refused(lambda: copy_tree(mono, "core", dict(MONOREPO["core"], tests="nope"), os.path.join(tmp, "x"))))
 
