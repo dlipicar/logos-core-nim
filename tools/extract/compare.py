@@ -436,8 +436,16 @@ class Compare:
             return None
         # lcn-gen's output is copied as it is: a path left in it is a note, as in any copied file
         kept_true = dst_path.endswith(KEPT_TRUE) and not liftlib.lcn_generated(a_text)
+        # a Markdown ```cddl block's lines are a document's, copied as they are (liftlib.CDDL_FENCE)
+        copied = liftlib.cddl_block_lines(sa.lines) if dst_path.endswith(".md") else set()
         respelled = 0
         for i in range(len(sa.lines)):
+            if i in copied:
+                if sa.lines[i] != sb.lines[i]:
+                    self.finding(dst_path, "changed", f"line {i + 1} is in a ```cddl block, copied as it is, and differs: {sb.lines[i].strip()[:120]!r}")
+                else:
+                    self.line(sa, sb, i, i, src_path, dst_path, False, check_unchanged)
+                continue
             respelled += self.line(sa, sb, i, i, src_path, dst_path, kept_true, check_unchanged) or 0
         return respelled
 

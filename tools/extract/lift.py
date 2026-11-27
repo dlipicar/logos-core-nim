@@ -40,8 +40,8 @@ A directory the lift puts at the repository root has no name there: a repository
 naming it is left and reported. So is every path of another package, which xpkg's lists and the
 rehearsal judge; the lift does not change what a file reads, only how it spells it. `.py`, `.sh`,
 `.nix`, `.json`, `.yml` and `.ps1` files are copied unchanged, as are the mirrors, the CDDL documents
-(a contract's bytes, which the generated kits and descriptors embed) and lcn-gen's output (a file
-whose first line says it is; `liftlib.LCN_GEN`).
+(a contract's bytes, which the generated kits and descriptors embed), lcn-gen's output (a file whose
+first line says it is; `liftlib.LCN_GEN`) and a Markdown file's ```cddl blocks (`liftlib.CDDL_FENCE`).
 
 It refuses: an `<out>` that exists and is not empty, or that sits under a checkout or a directory
 holding a `config.nims` or `nimble.paths` (Nim and Nimble read every parent's; stepW2-X-spike §0);
@@ -73,7 +73,8 @@ C = (".c", ".h", ".S")
 # A CDDL document is not among them: its bytes are a contract's, embedded in the generated kits
 # and descriptors, so an edited comment makes those stale (the rehearsal's test_nimgen and
 # test_kit). Its paths are reworded in the monorepo to hold in both layouts instead. For the same
-# reason `rewrite` leaves lcn-gen's output (liftlib.LCN_GEN) as it is.
+# reason `rewrite` leaves lcn-gen's output (liftlib.LCN_GEN) and a Markdown ```cddl block
+# (liftlib.CDDL_FENCE) as they are.
 CITED = (".md", ".toml", ".txt", ".exports", ".map", ".nimble", ".cfg")
 # A path token where it starts: a name, then at least one `/name` (an optional leading `.`, as in
 # `.github/`); not inside a longer path, a URL or a relative path (`../x`).
@@ -398,8 +399,14 @@ class Lifter:
             edits += self.include_edits(path, text)
             edits += self.token_edits(path, text, [(a, b) for a, b, _ in edits])
         elif path.endswith(".md"):
-            edits += self.link_edits(path, text)
-            edits += self.token_edits(path, text, [(a, b) for a, b, _ in edits])
+            # a ```cddl block's lines are a document's, copied as they are (liftlib.CDDL_FENCE)
+            lines = text.splitlines(keepends=True)
+            starts = [0]
+            for line in lines:
+                starts.append(starts[-1] + len(line))
+            blocks = [(starts[i], starts[i + 1]) for i in sorted(liftlib.cddl_block_lines(lines))]
+            edits += [e for e in self.link_edits(path, text) if not any(a <= e[0] < b for a, b in blocks)]
+            edits += self.token_edits(path, text, blocks + [(a, b) for a, b, _ in edits])
         elif path.endswith(CITED):
             edits += self.token_edits(path, text, [])
         else:

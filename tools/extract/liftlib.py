@@ -44,6 +44,11 @@ MIRRORS = "spec/mirrors/"
 # it embeds: a committed kit stays what `nimble regen` writes from the lifted documents (the
 # rehearsal's test_nimgen, where the contracts' kits had their embedded comments respelled).
 LCN_GEN = re.compile(r"\W*[\w.-]+: (?:generated|copied) by lcn-gen\b")
+# A Markdown code block of CDDL (```cddl, its info string perhaps naming a file) shows a document
+# verbatim, and suites check that it does (test_storage_fetch_contract, test_host,
+# test_daemon_config): the lift copies its lines as they are, like the document (the rehearsal's
+# test_storage_fetch_contract, once the documents were).
+CDDL_FENCE = re.compile(r"\s*```cddl(?:\s|$)")
 # The names by which Nim code finds its own source's place (Fable's review of X0.9-tools §1): a
 # moved file that uses one must be a reviewed `[[selflocating]]` entry.
 SELF_LOCATING = {"currentSourcePath", "instantiationInfo", "thisDir", "projectDir", "projectPath", "getProjectPath"}
@@ -202,6 +207,21 @@ def lcn_generated(text):
     if isinstance(text, bytes):
         text = text[:300].decode("utf-8", errors="replace")
     return LCN_GEN.match(text) is not None
+
+
+def cddl_block_lines(lines):
+    """The indices of a Markdown text's lines inside a ```cddl code block (CDDL_FENCE), its fences
+    left out."""
+    inside, found = False, set()
+    for i, line in enumerate(lines):
+        if inside:
+            if line.strip().startswith("```"):
+                inside = False
+            else:
+                found.add(i)
+        elif CDDL_FENCE.match(line):
+            inside = True
+    return found
 
 
 class LiftMap:

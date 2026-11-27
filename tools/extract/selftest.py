@@ -649,8 +649,9 @@ def roots(tmp, repo, c2, L):
 def exemptions(tmp, repo, c2, L):
     """Planning's rulings on Fable's review (2026-11-27): a climb to `src` refused until listed
     (§1); the re-pin's records in the monorepo's form (X0.7); the daemon without the shared Windows
-    script; core's commit 1 with its own overlay; and a CDDL document and lcn-gen's output copied as
-    they are (the rehearsal's findings: a document's bytes are a contract's, which the kits embed)."""
+    script; core's commit 1 with its own overlay; and a CDDL document, lcn-gen's output and a Markdown
+    ```cddl block copied as they are (the rehearsal's findings: a document's bytes are a contract's,
+    which the kits embed and the documentation shows)."""
     base = MAP.replace("@PENDING@", "")
     climb_line = 'const srcDir* = currentSourcePath().parentDir.parentDir.parentDir / "src"'
     form_map = base.replace(
@@ -675,6 +676,11 @@ def exemptions(tmp, repo, c2, L):
             'const primaryDocument* = "; The kit\'s contract, beside sdk/src/logos_sdk/a.nim\\x0Ak = uint\\x0A"\n'
         ),
         "sdk/tests/support/kdoc.nim": '## The kit\'s document, as k_types.nim embeds it.\nconst doc* = "beside sdk/src/logos_sdk/a.nim"\n',
+        # a Markdown ```cddl block shows the document verbatim; the text around it is rewritten
+        "sdk/docs/K.md": (
+            "# The kit\n\nIts code is sdk/src/logos_sdk/a.nim.\n\n```cddl k.cddl\n"
+            "; The kit's contract, beside sdk/src/logos_sdk/a.nim\nk = uint\n```\n\nAgain: sdk/src/logos_sdk/a.nim.\n"
+        ),
         "tools/ci/win.ps1": "# the Windows suites\n",
         "tools/restructure/overlay/core/README.md": "# core\n",
         "tools/restructure/overlay/core1/README.md": "# core, with the daemon still here\n",
@@ -758,6 +764,15 @@ def exemptions(tmp, repo, c2, L):
     edit(f"{d}/tests/generated/k_types.nim", "beside sdk/src/logos_sdk/a.nim", "beside logos_sdk/a.nim")
     rc, log = tool("compare.py", "sdk", v, d, "--src", repo, "--map", M("form"), "--dry-run")
     check("compare fails lcn-gen's output whose path was respelled", rc == 1 and "k_types.nim: changed:" in log, log.strip()[-400:])
+    # a ```cddl block in Markdown is copied as it is; the lines around it are rewritten
+    lifted_has("x-sdk", L("x-sdk"), "docs/K.md", wants=["Its code is logos_sdk/a.nim.", "; The kit's contract, beside sdk/src/logos_sdk/a.nim\n", "Again: logos_sdk/a.nim."])
+    check("compare: a ```cddl block's path is a note", any(r[0] == "docs/K.md" and r[1] == "note stale-copied" for r in rows), str([r for r in rows if r[0] == "docs/K.md"]))
+    check("... and the file has no finding", not any(r[0] == "docs/K.md" and r[1].startswith("FINDING") for r in rows), str([r for r in rows if r[0] == "docs/K.md"]))
+    d = L("x-fence")
+    shutil.copytree(L("x-sdk"), d, symlinks=True)
+    edit(f"{d}/docs/K.md", "; The kit's contract, beside sdk/src/logos_sdk/a.nim", "; The kit's contract, beside logos_sdk/a.nim")
+    rc, log = tool("compare.py", "sdk", v, d, "--src", repo, "--map", M("form"), "--dry-run")
+    check("compare fails a ```cddl block whose path was respelled", rc == 1 and "K.md: changed: line 6 is in a ```cddl block" in log, log.strip()[-400:])
     # The daemon drops the shared Windows script
     rc, log = tool("lift.py", "daemon", v, L("x-daemon"), "--src", repo, "--map", M("shared"))
     check("the daemon drops a shared file", rc == 0 and not os.path.exists(os.path.join(L("x-daemon"), "tools/ci/win.ps1")), log.strip()[-400:])
