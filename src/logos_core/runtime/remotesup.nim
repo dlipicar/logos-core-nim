@@ -38,6 +38,11 @@
 ##   process run it is for, so a restarted process never gets an answer meant
 ##   for its predecessor's connection. Without an inbound side every Hello is
 ##   refused and the connection closed.
+## - **Failed handshakes** (RUN-0587; G571): a listener process's
+##   `handshake_failed` reports, while it listens or stops, each become one
+##   diagnostic of the engine `newRemoteRc` named (`setEngine`): the
+##   listener, the count, the cause and the TLS verifier's step, never a peer.
+##   Nothing else changes. A malformed report ends the process.
 ##
 ## On Windows no supervisor is made (`newRemoteSupervisor` gives nil): logosd
 ## does not start there (TRANSPORT l.1133).
@@ -203,6 +208,7 @@ type
     hooks: RemoteHooks
     inbound: RemoteInbound
     posts: Channel[Post]
+    engine: Engine ## [G571] where failed handshakes are recorded; nil: nowhere
 
   RemoteSupervisor* = ptr RemoteSupervisorObj
 
@@ -232,6 +238,22 @@ func remoteLockDir*(workDir: string): string =
     workDir / "remote"
   else:
     workDir
+
+func failedText*(listener: string, f: HandshakeFailure, count: uint64): string =
+  ## [RUN-0587; G571] The diagnostic of one `handshake_failed` report.
+  result = "remote listener " & listener & ": " & $count
+  if f.cause == fcOverBound:
+    result.add(
+      (if count == 1: " connection" else: " connections") &
+        " closed unread over the handshake or connection bound"
+    )
+  else:
+    result.add(
+      (if count == 1: " TLS handshake" else: " TLS handshakes") & " failed (" & $f.cause
+    )
+    if f.step.isSome:
+      result.add(", step " & $f.step.get)
+    result.add(")")
 
 proc note(s: RemoteSupervisor, text: string) =
   if s.hooks.note != nil:
@@ -455,6 +477,15 @@ when defined(posix):
     of K.lcn_Rch_sign:
       let x = m.arm_lcn_Rch_sign
       s.signJobs.send(SignJob(procId: p.id, id: x.id, alg: x.alg, input: x.input))
+    of K.lcn_Rch_handshake_failed:
+      # [RUN-0587; G571] Recorded, and nothing else: a stopping process
+      # sends what its fold held.
+      if p.state notin {psListening, psStopping}:
+        return false
+      let r = failureOf(m.arm_lcn_Rch_handshake_failed).valueOr:
+        return false
+      if s.engine != nil:
+        s.engine.diagnose(failedText(p.name, r.failure, r.count))
     of K.lcn_Rch_hello_judge, K.lcn_Rch_rc_in, K.lcn_Rch_conn_closed:
       if p.state != psListening:
         return true # stopping: what it still reports is moot
@@ -722,6 +753,12 @@ proc setInbound*(s: RemoteSupervisor, inbound: RemoteInbound) =
   ## [G413] Before the first start.
   if s != nil:
     s.inbound = inbound
+
+proc setEngine*(s: RemoteSupervisor, e: Engine) =
+  ## [RUN-0587; G571] The engine whose diagnostics record the listener
+  ## processes' failed handshakes. Before the first start.
+  if s != nil:
+    s.engine = e
 
 proc post*(s: RemoteSupervisor, run: uint64, msgs: openArray[LcnRchMessage]) =
   ## [G413] Control-channel messages for the process run `run`, sent after

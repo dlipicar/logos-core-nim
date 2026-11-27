@@ -121,7 +121,7 @@ The plan's §6, with the owner's decisions so far. *Open* names the decision tha
 | 5-1 | TL-01 (G158) | recognize the common type names we generate; G158 is the limit of IFC-0003, IFC-0004 and the §3.8 units | decided (A10); settled by spec text at 6cac8335 (re-pin P2): the §5.2 listing states the names, and the limit is gone |
 | 5-2 | TS-04 | follow the text: one connection per route, one per consumer for control, a session reused only by the same route (TRANSPORT l.1274; RUNTIME l.1698) | decided (B9) |
 | 5-2 | G86, real Runtimes' TLS credentials | a P-256 key and a self-signed certificate as a direct anchor (G86 as re-decided; 5-2's G324) | decided (B2) |
-| 5-2, 5-7a | marked payloads on remote paths (G277; 5-2's G327) | `tls-tcp` and `quic` carry no marked payload (TRANSPORT l.1188-1189; RUNTIME l.1808, l.2939): re-pin P4d built the refusal (`runtime/remotemarked`), which 5-7a calls, and took 5-2d's opt-in `BORINGSSL_ZERO_RECORD_BUFFERS` off again; the carrier erases its own copies (G276) | decided 2026-11-17 (owner); settled by spec text at 6cac8335 (re-pin P4d) |
+| 5-2, 5-7a | marked payloads on remote paths (G277; 5-2's G327) | `tls-tcp` and `quic` carry no marked payload (TRANSPORT l.1188-1189; RUNTIME l.1808, l.2939): re-pin P4d built the refusal (`runtime/remotemarked`), which 5-7a-3 calls (G414), and took 5-2d's opt-in `BORINGSSL_ZERO_RECORD_BUFFERS` off again; the carrier erases its own copies (G276) | decided 2026-11-17 (owner); settled by spec text at 6cac8335 (re-pin P4d) |
 | 5-3a | the package trust file; provenance continuity | the package trust file v2: anchors with exact names, the development marker and the catalog and provenance selections under one revision, a selection refused until a profile is built; administered offline by `logosctl trust` (G396 to G398) | decided (C2, C3); built in 5-3a-2 (I114) |
 | 5-3a | the `lcn.storage_fetch` contract has no readiness signal (G91, G136) | 5-3a adds one | built (5-3a-1, G395): `fetch_readiness` and `fetch_readiness_changed_event`; N-4 builds the phases |
 | 5-3b | NP-12 | no platform tag in the catalog document | decided (C7); built in 5-3b-1 (I116): the catalog document has no platform field, and a catalog with one package per platform resolves, each candidate judged in order (G401, G405) |
@@ -994,6 +994,43 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
 
   RUN-1079 (RUNTIME l.3738) goes from `out-of-scope:a requirement on deployments` to claimed by the daemon, and core's
   and the SDK's files give it `out-of-scope:daemon` (X0.5's claimant rule): the claimed units go from 3,857 to 3,858.
+
+- 2026-11-26, Tier 5 step 5-7a-3, the core part (I117; G414, G417, G570, G571; G413's `establish_route` interim lifted), from
+  master b2718f4, rebased onto X0.5 (199fd11), the target side of remote routes:
+  - A forwarded consumer's `establish_route` and `renew_route` make `remote-transport` routes, only to a provider
+    with an enabled export through an enabled listener, refused INVALID_PARAMS when the narrowed scope permits a
+    marked method. The descriptor names this Runtime, the provider, the listener with its profile and a one-time
+    ticket; `expires_at` is the authority's validity end, with a backstop of one hour that no route reaches.
+  - A provider session's Hello is judged by logosd, which redeems the ticket once, for the consumer's Runtime at
+    its listener, and binds the session to the connection's `tls-exporter` value. The listener process then
+    relays it over a local leg to the provider's served endpoint, where the Runtime judges it as any local
+    session (LOADER §5.4). The provider sees the forwarded consumer, of its own Runtime, as its caller.
+  - Revocation, expiry and listener or export disables end the route's sessions and close their connections.
+  - The retained observation (G570): each refused Hello's cause (`malformed`, `unknown`, `expired` or `wrongly
+    bound` for a ticket, the failed condition for the route state), each session's end with its cause, and a
+    forwarded `establish_route` that found no exported provider, all in logosd's diagnostics. The wire answer is
+    the one NOT_AUTHORISED with one text.
+  - Failed handshakes at the listener (G571): the listener process reports each by its cause and the TLS
+    verifier's step, folded per (cause, step) to at most 15 lines a second, and logosd records each report in its
+    diagnostics, naming no peer. A connection closed unread over a bound is recorded apart (`over_bound`).
+  - `docs/REMOTE.md` ("Remote routes to this Runtime's providers"), `HOST-CONFIG.md` (`remote`), `CONFORMANCE.md`.
+
+  Claimed (`tests/test_remote_routes.nim`): 19 RUN units, 14 TRN units and LOADER §5.4 (LDR-0055 to LDR-0057),
+  some by inspection; RUN-1163, TRN-0397 and TRN-0398 leave `spec/repin-pending.toml`; TXT-0362, TXT-0363 and
+  TXT-0365 are re-evidenced with a forwarded consumer (I117 has the lists). With G570's reading of RUN-0590
+  (one kind of ticket failure), RUN-0585, RUN-0586, RUN-0588 to RUN-0591, RUN-0594 and RUN-0597 are claimed;
+  with G571's reading of RUN-0587 (one kind of transport authentication or enrollment failure), RUN-0587 is
+  claimed for a listener (the dial's side comes with 5-7a-4). The daemon commit after X0.5 adds the
+  enrollment-start events (G417), `DAEMON.md` §6a and §10, and `DEPLOYMENT.md` rows 4b (the target side of
+  `logos.remote.tls-tcp`, Supported) and 4c (the source side, Not supported until 5-7a-4), with the facts'
+  `remote_profiles`.
+
+  The claimed units go from 3,858 to 3,903 (RUN 28, TRN 14, LDR 3); the SDK's and the daemon's claims files
+  give each `out-of-scope:core`. RUN-0514, already tagged in `test_remote_routes`, leaves the owners' pending
+  list (at most 32). The other 32 follow with core's own cases in `test_remote_routes` (RUN-0338 and RUN-0598
+  also in `test_authority`; RUN-0344 also by inspection, since core originates no Runtime-to-Runtime
+  coordination), which empties the list (at most 0). `test_remote_rc` drops their tags and keeps
+  its cases as logosd's integration tests; the claimed count is unchanged, and none is pending.
 
 ## Tiers at f4f83471 (the original plan)
 

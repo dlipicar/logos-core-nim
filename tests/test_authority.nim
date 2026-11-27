@@ -3205,7 +3205,7 @@ suite "cap.remote: forwarded consumers [IMPL-DECISION G415]":
     check loadPolicy(encode(sel).get, NoProfile, R1).isOk
     check loadPolicy(withSelectorRuntimes(sel, R2), NoProfile, R1).isErr
 
-  test "[IMPL-DECISION G415] a forwarded consumer is matched only by a subject naming its Runtime, while that Runtime is enrolled":
+  test "[RUN-0338] [RUN-0598] [IMPL-DECISION G415] a forwarded consumer is matched only by a subject naming its Runtime, while that Runtime is enrolled: what a local rule allows is never inferred for it":
     var e = open(
       policyBytes(
         @[

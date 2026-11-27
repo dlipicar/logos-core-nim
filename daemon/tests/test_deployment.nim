@@ -23,6 +23,8 @@ when defined(posix):
     DefaultStartupDeadline, DefaultLoaderStartupDeadline, DefaultStopDeadline,
     DefaultShutdownGrace, DefaultApplyDeadline, MaxDiagnostics
   from logos_core/runtime/routing import RouteMode
+  from logos_core/runtime/rcaddress import RemoteTlsTcp, RemoteQuic
+  from logos_core/runtime/remoteroutes import withProfile
   from logos_core/runtime/realizer import
     LoaderErrorCode, lecUnsupportedStrategy, lecAbiInvalid, ModuleCode, CodeKind,
     codeStatic, probeCode, completeProbe
@@ -444,16 +446,27 @@ when defined(posix):
         if x.response.isOk:
           check x.response.get.errorCode == Opt.some(lecUnsupportedStrategy)
 
-    test "[BCP-0041] the local transport profile is the facts'; no remote profile: routes are direct or local-transport, and a hosted provider's endpoint is a unix-stream socket under run/ep":
+    test "[BCP-0041] the local and the remote transport profile are the facts': routes are direct, local-transport or remote-transport, a remote route's endpoint names logos.remote.tls-tcp, and a hosted provider's endpoint is a unix-stream socket under run/ep":
       let f = facts["transport"]
       check LogosNSRuntimeControlInvocationDescriptorAR0Map().profile ==
         f["local_profile"].getStr
       check LogosNSModuleLoaderProviderEndpoint().profile == f["local_profile"].getStr
-      check f["remote_profiles"].len == 0
+      # [G414] The target side of `logos.remote.tls-tcp`: the one remote
+      # profile a remote route's descriptor names; `quic` is not enabled.
+      check f["remote_profiles"] == %*[RemoteTlsTcp]
+      check RemoteQuic notin f["remote_profiles"].to(seq[string])
+      let listener = LogosNSRuntimeControlRemoteListenerAddress(
+        kind:
+          LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
+        arm_logos_NS_runtime_control_Tls_tcp_runtime_address:
+          LogosNSRuntimeControlTlsTcpRuntimeAddress(host: "127.0.0.1", port: 1),
+      )
+      check withProfile(listener).arm_logos_NS_runtime_control_Tls_tcp_runtime_address.profile ==
+        Opt.some(f["remote_profiles"][0].getStr)
       var modes: seq[RouteMode]
       for m in RouteMode:
         modes.add(m)
-      check modes == @[rmDirect, rmLocalTransport]
+      check modes == @[rmDirect, rmLocalTransport, rmRemoteTransport]
       l = hostedBoot()
       check l.d.prepared.composition.appConfig.runtime.endpoint_dir ==
         Opt.some(l.s.endpointDir)

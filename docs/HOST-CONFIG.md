@@ -713,6 +713,20 @@ and state copies may read while it exists, and which any process of the Runtime'
 replace. Use it for input that must not be changed by a module or a Runtime Control caller, not for
 input that must stay unread.
 
+### `remote`
+
+The remote trust snapshot and the deployment's listener and export records (RUNTIME §9.3.9; DECISIONS
+G408, G412, G414), set only by an embedding host that also sets the remote hooks: logosd's compose
+does ([REMOTE.md](REMOTE.md)). A provider is reachable from another Runtime only through an enabled
+export through an enabled listener, and only for a consumer the capability authority allows (G415).
+
+A remote route (`remote-transport`, step 5-7a-3) has no setting here. Its `expires_at` is the end of its
+authority decision's validity (RUNTIME l.2893-2896), and its ticket must be redeemed within 60 s
+(TRANSPORT l.1023). For a decision with no validity end, core falls back to one hour from the decision
+[IMPL]. The Capability Authority, the one decider of a forwarded consumer, never gives such a decision
+for a route (l.3068), so the fallback is a backstop that no route reaches, and it never shortens the
+authority's end.
+
 ## Module configuration
 
 A module that takes configuration declares it (CONFIG; DECISIONS I87): in `configuration`, a schema

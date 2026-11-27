@@ -31,7 +31,7 @@ when defined(posix):
   from logos_core/runtime/hostsup import lcnHostSpawn
   import
     ./support/[daemonbuild, daemonproc, rchannel],
-    logos_core/testing/[shortdir, signals, slowdown, tls_fixtures]
+    logos_core/testing/[remotebuild, shortdir, signals, slowdown, tls_fixtures]
 
   var environ {.importc.}: cstringArray
 

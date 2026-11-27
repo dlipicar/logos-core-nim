@@ -565,13 +565,12 @@ proc decision(
         a.rc.instances = n.instances
         a.rc.routes = n.routes
         if n.providers.isSome:
+          # The providers of the Runtime the scope controls: a forwarded
+          # consumer's Runtime is another (G413).
           var ps: seq[ProviderAddress]
           for p in n.providers.get:
             ps.add(
-              ProviderAddress(
-                provider: p,
-                runtime_instance_id: Opt.some(req.consumer.runtime_instance_id),
-              )
+              ProviderAddress(provider: p, runtime_instance_id: Opt.some(s.rc.runtime))
             )
           a.rc.providers = Opt.some(ps)
         alts.add(a)

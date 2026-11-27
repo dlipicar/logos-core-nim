@@ -1,0 +1,198 @@
+## A remote provider session's local leg, in the listener process (Tier 5
+## step 5-7a-3; DECISIONS G414; LDR §5.4; 5-7a plan §3.11) [IMPL].
+##
+## Once logosd redeemed a provider session's ticket, it names a local leg in
+## `hello_admit`: the provider's served endpoint (a Module Host's listener, or
+## logosd's own endpoint for a direct provider) and the Hello to open it
+## with, which carries a one-time local ticket. The process connects there,
+## sends that Hello, and from then on relays frames both ways: every frame of
+## the TLS connection to the leg, and every frame of the leg, its answer to
+## the Hello first, back to the connection. It judges nothing: the provider's
+## endpoint asks the Runtime to judge the leg and each call on it, as for any
+## local session, so the route's access, expiry and revocation keep one
+## enforcement point (RUNTIME l.2789-2793). Neither side's frames reach
+## logosd.
+##
+## The leg connects as the local caller does (`transport/io/caller.nim`):
+## exactly the path given, never shortened (G58), a full backlog retried
+## every 10 ms for at most `LegConnectMs`.
+##
+## One leg per connection; the end of either ends both (TRANSPORT
+## l.1274-1277). A frame from the leg over the peer's frame limit ends them
+## too, as a frame over the TLS side's own limit does. Frames are relayed one
+## at a time, each written before the next is read, so neither side's
+## retained output grows past one frame.
+##
+## Like the rest of the process it erases no buffer: the TLS library keeps
+## its decrypted records unerased anyway (G327), no route that permits a
+## marked method reaches a remote profile (G277, `remotemarked`), and the
+## leg's ticket is spent by its one use.
+
+{.push raises: [].}
+
+import chronos
+import results
+import ../transport/framing
+import ../transport/io/sock
+import ../transport/tls/stream
+
+const
+  LegConnectMs* = 10_000
+    ## [IMPL] how long the leg's connect is waited for and a full backlog
+    ## retried: the local caller's Hello deadline (G61)
+  LegRetryMs = 10 ## [IMPL] between attempts at a full backlog, as the caller
+
+when unixStream:
+  proc waitConnected(
+      fd: cint, until: Moment
+  ): Future[bool] {.async: (raises: [CancelledError]).} =
+    ## The outcome of a connect that returned EINPROGRESS.
+    let afd = AsyncFD(fd)
+    if register2(afd).isErr:
+      return false
+    let ready = Future[void].Raising([CancelledError]).init("remote.leg.connect")
+    let onReady = proc(udata: pointer) {.gcsafe, raises: [].} =
+      if not ready.finished:
+        ready.complete()
+    if addWriter2(afd, onReady).isErr:
+      discard unregister2(afd)
+      return false
+    var done = false
+    try:
+      done = await ready.withTimeout(until - Moment.now())
+    finally:
+      discard removeWriter2(afd)
+      discard unregister2(afd)
+    return done and connectResult(fd) == 0
+
+proc openLeg*(
+    path: string
+): Future[Result[StreamTransport, string]] {.async: (raises: [CancelledError]).} =
+  ## [G414] The leg's connection to the provider's endpoint at `path`.
+  when unixStream:
+    if not fitsSunPath(path):
+      return err("the leg's endpoint does not fit sun_path")
+    let until = Moment.fromNow(milliseconds(LegConnectMs))
+    while true:
+      let fd = unixSocket()
+      if fd < 0:
+        return err("socket: " & errText(fd))
+      let r = sockConnect(fd, cstring(path))
+      if r < 0 and -r == EINPROGRESS:
+        var connected = false
+        try:
+          connected = await waitConnected(fd, until)
+        except CancelledError as x:
+          discard fdClose(fd)
+          raise x
+        if not connected:
+          discard fdClose(fd)
+          return err("cannot connect the leg: the connect did not complete")
+      elif r < 0:
+        discard fdClose(fd)
+        if not wouldBlock(r) or Moment.now() >= until:
+          return err("cannot connect the leg: " & errText(r))
+        await sleepAsync(milliseconds(LegRetryMs))
+        continue
+      let t = fromPipe2(AsyncFD(fd))
+      if t.isErr:
+        discard fdClose(fd)
+        return err("the dispatcher refused the leg")
+      return ok(t.get)
+  else:
+    return err("the unix-stream profile is not built on this platform")
+
+proc writeLeg(
+    leg: StreamTransport, body: seq[byte]
+): Future[bool] {.async: (raises: [CancelledError]).} =
+  ## One frame on the leg; false once it cannot be written.
+  var f = newSeqOfCap[byte](4 + body.len)
+  f.add(prefixOf(body.len))
+  f.add(body)
+  try:
+    return (await leg.write(f)) == f.len
+  except TransportError:
+    return false
+
+proc readLeg(
+    leg: StreamTransport, limit: uint32
+): Future[Opt[seq[byte]]] {.async: (raises: [CancelledError]).} =
+  ## The leg's next frame body; none at its end, a failure, or a length over
+  ## `limit` (nothing of such a body is read).
+  var prefix: array[4, byte]
+  try:
+    await leg.readExactly(addr prefix[0], 4)
+  except TransportError:
+    return Opt.none(seq[byte])
+  let n = parsePrefix(prefix, limit).valueOr:
+    return Opt.none(seq[byte])
+  var body = newSeq[byte](int(n))
+  if n > 0:
+    try:
+      await leg.readExactly(addr body[0], int(n))
+    except TransportError:
+      return Opt.none(seq[byte])
+  return Opt.some(body)
+
+proc up(s: TlsStream, leg: StreamTransport) {.async: (raises: []).} =
+  ## The connection's frames to the leg, until either ends.
+  while true:
+    var f: Result[Opt[TlsFrame], string]
+    try:
+      f = await s.readFrame()
+    except CancelledError:
+      break
+    if f.isErr or f.get.isNone:
+      break
+    var sent = false
+    try:
+      sent = await leg.writeLeg(f.get.get.body)
+    except CancelledError:
+      discard
+    if not sent:
+      break
+  await leg.closeWait()
+  await s.close()
+
+proc down(s: TlsStream, leg: StreamTransport, limit: uint32) {.async: (raises: []).} =
+  ## The leg's frames to the connection, its Hello answer first, until either
+  ## ends.
+  while true:
+    var body = Opt.none(seq[byte])
+    try:
+      body = await leg.readLeg(limit)
+    except CancelledError:
+      break
+    if body.isNone:
+      break
+    var sent: Result[void, string]
+    try:
+      sent = await s.writeFrame(body.get)
+    except CancelledError:
+      break
+    if sent.isErr:
+      break
+  await s.close()
+  await leg.closeWait()
+
+proc relay*(
+    s: TlsStream, leg: StreamTransport, hello: seq[byte], limit: uint32
+) {.async: (raises: []).} =
+  ## [G414] Sends `hello` on the leg, then relays both ways until either side
+  ## ends; both are closed when this returns. `limit` bounds a frame read
+  ## from the leg: the peer's frame limit, past which the TLS side could not
+  ## send it.
+  var sent = false
+  try:
+    sent = await leg.writeLeg(hello)
+  except CancelledError:
+    discard
+  if not sent:
+    await leg.closeWait()
+    return
+  let u = up(s, leg)
+  let d = down(s, leg, limit)
+  await u
+  await d
+
+{.pop.}

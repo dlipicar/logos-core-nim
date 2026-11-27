@@ -652,6 +652,9 @@ lcn.carrier_io_stop_serving = {
 ;   system-service session, with no `consumer`: the caller view is
 ;   LOGOS_CALLER_SYSTEM_SERVICE. An admission has `consumer` or `system`,
 ;   never both.
+; - [DECISIONS G414] `consumer_runtime`: the consumer is a forwarded one, of
+;   that Runtime (a remote route's local leg): the caller view names it
+;   instead of the host's `runtime_id`. Only with `consumer`.
 lcn.carrier_admit_verdict = {
   kind: "admit_verdict",
   conn: uint64,
@@ -660,6 +663,7 @@ lcn.carrier_admit_verdict = {
   ? failure: lcn.carrier_failure,
   ? call: uint64,
   ? consumer: tstr .size (1..256),
+  ? consumer_runtime: tstr .size (1..128),
   ? system: true,
   retain_request: bool,
   retain_response: bool,

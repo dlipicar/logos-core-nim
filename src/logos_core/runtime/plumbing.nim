@@ -447,13 +447,15 @@ type
   RemoteClose* =
     proc(data: pointer, tokens: seq[string]) {.nimcall, gcsafe, raises: [].}
     ## [G413] Ends the remote Runtime Control connections the engine admitted
-    ## as `tokens` (`rqRemoteHello`); returns at once.
+    ## as `tokens` (`rqRemoteHello`); returns at once. [G414] Also the remote
+    ## provider sessions it admitted (`rqRemoteRouteHello`), from the Runtime
+    ## thread: it only queues, and takes no lock of the engine's.
 
   RemoteDriver* = object
     ## [G411, G412] The engine's way to remote transport: the remote
     ## supervisor (`remotesup.nim`) and logosd's exposure store. Each
-    ## procedure runs on the Runtime Control call's own thread, never on the
-    ## Runtime thread, with the engine's remote lock held.
+    ## procedure but `close` runs on the Runtime Control call's own thread,
+    ## never on the Runtime thread, with the engine's remote lock held.
     data*: pointer
     start*: RemoteStart ## nil: no remote transport here (G298)
     stop*: RemoteStop
@@ -715,7 +717,15 @@ type
       ## remote judge's checks, for the forwarded consumer `origin` at the
       ## listener whose address bytes are `payload`: admitted (its token in
       ## `Reply.id`) while that listener serves Runtime Control
-    rqRemoteClosed ## [G413] the remote Runtime Control connection `attempt` ended
+    rqRemoteClosed
+      ## [G413] the remote Runtime Control connection `attempt` ended; [G414]
+      ## or the remote provider session `attempt`'s connection
+    rqRemoteRouteHello
+      ## [G414] a provider session's Hello (`hello`) at the listener whose
+      ## address bytes are `payload`, from the Runtime the handshake
+      ## authenticated (`instance`), on a connection whose `tls-exporter`
+      ## value is `channel`: admitted with its leg (`Reply.id`, `bytes`,
+      ## `legPath`), or refused with the Hello's code
     rqSysAdmit
       ## [G492; TRN-0344, RUN-0853] the binding's own worker asks for the
       ## admission of a call on a system-service session (`call`, `bare`)
@@ -872,6 +882,9 @@ type
     route*: string
     ticket*: ptr CallTicket
     runtimeId*: string
+      ## the caller's Runtime: this one, or a forwarded consumer's own (G414)
+    consumer*: string
+      ## [G414] the route's consumer as the engine names it (`forwarded.nim`)
     asyncApi*: ptr LogosAsyncProviderApi
       ## the provider's deferred surface (INTERFACE §2.9.2); nil: synchronous
     authority*: bool
@@ -947,6 +960,9 @@ type
     module*: string ## [plan §2.8] rqMaterialize (hosted): the provider's module
     first*: ErrorCode ## [plan §2.8] rqHostedClosed: the handle's first terminal cause
     remote*: RemoteWork ## [G412] rqRc: the work of a remote record change
+    legPath*: string
+      ## [G414] rqRemoteRouteHello: the provider's endpoint the leg connects
+      ## to; `bytes` is the leg's Hello and `id` the session's token
 
   PublishTarget* = object
     ## [I90; plan §2.7] One transported subscriber connection of an ordinary
@@ -998,6 +1014,9 @@ type
     payload*: seq[byte]
       ## rqAuthorityNotice: the event payload; empty when the publication was
       ## dropped before it was read (a malformed notice)
+    hello*: seq[byte] ## [G414] rqRemoteRouteHello: the Hello frame's body
+    channel*: seq[byte]
+      ## [G414] rqRemoteRouteHello: the connection's channel binding; never logged
     ending*: FailureKind ## rqStopForAuthority: the classification
     gated*: bool
       ## rqRcDeliver: the worker holds the subscription's gate, so an entry

@@ -218,14 +218,29 @@ when defined(posix):
       check initRemoteTrust(s).error.contains("reestablish")
       check s.refused("there is no")
 
-    test "[RUN-0494] [RUN-0495] [IMPL-DECISION G408] the enrollment rules per key: a higher revision replaces, a stale record refuses the whole start, a conflict rejects that identity while the start goes on, an omitted key refuses the start, and revoked supersedes":
+    test "[RUN-0494] [RUN-0495] [IMPL-DECISION G408] [DECISIONS G417] the enrollment rules per key: a higher revision replaces, a stale record refuses the whole start, a conflict rejects that identity while the start goes on, an omitted key refuses the start, and revoked supersedes; each key whose state the start changes is one enrollment-start event":
       let s = newSession()
       check initRemoteTrust(s).isOk
       let anchors = @[a.anchor, b.anchor]
+      proc key(id: string, profile = TlsTcpProfile): string =
+        "Runtime " & id & " (" & profile & ")"
+
       s.put(2, anchors, @[a.active(1), b.active(1)])
-      check s.started.snapshot.record(IdA).get.revision == 1
+      var st = s.started
+      check st.snapshot.record(IdA).get.revision == 1
+      # [G417] Each key the start accepts, in key order.
+      check st.events ==
+        @[
+          "accepted: " & key(IdA) & " at revision 1",
+          "accepted: " & key(IdB) & " at revision 1",
+        ]
+      # A replay moves nothing and says nothing.
+      st = s.started
+      check not st.advance and st.events.len == 0
       s.put(3, anchors, @[a.active(2), b.active(1)])
-      check s.started.snapshot.record(IdA).get.revision == 2
+      st = s.started
+      check st.snapshot.record(IdA).get.revision == 2
+      check st.events == @["accepted: " & key(IdA) & " at revision 2"]
       # Stale: refused as a whole, though B's record is fine.
       s.put(4, anchors, @[a.active(1), b.active(1)])
       check s.refused("stale record")
@@ -233,33 +248,44 @@ when defined(posix):
       # rejected, B stays usable.
       let other = a.active(2, @[a.spki, c3.spki])
       s.put(4, anchors, @[other, b.active(1)])
-      var st = s.started
+      st = s.started
       check st.conflicts.len == 1 and st.conflicts[0].contains("Runtime " & IdA)
+      check st.events ==
+        @[
+          "conflict: " & key(IdA) &
+            " at revision 2, 2 records: that identity is rejected"
+        ]
       check st.snapshot.record(IdA).get.status == rsConflicting
       check c3.spki in st.snapshot.record(IdA).get.spkis
       check st.snapshot.record(IdB).get.status == rsActive
       check readRemoteMark(s).get.get.enrollments.len == 3
       # The conflict holds across a replay and a higher file revision that
-      # carries one of its records.
+      # carries one of its records; neither is a new event.
       check s.started.snapshot.record(IdA).get.status == rsConflicting
       s.put(5, anchors, @[a.active(2), b.active(1)])
-      check s.started.snapshot.record(IdA).get.status == rsConflicting
+      st = s.started
+      check st.advance and st.events.len == 0
+      check st.snapshot.record(IdA).get.status == rsConflicting
       # A higher revision for the key resolves it.
       s.put(6, anchors, @[a.active(3), b.active(1)])
       st = s.started
       check st.conflicts.len == 0 and st.snapshot.record(IdA).get.status == rsActive
+      check st.events == @["accepted: " & key(IdA) & " at revision 3"]
       # A key the mark holds that the file omits refuses the start.
       s.put(7, anchors, @[a.active(3)])
       check s.refused("omits Runtime " & IdB)
       # Revoked supersedes lower revisions and admits no session (l.2655).
       s.put(7, anchors, @[a.active(3), b.revoked(2)])
-      check s.started.snapshot.record(IdB).get.status == rsRevoked
+      st = s.started
+      check st.snapshot.record(IdB).get.status == rsRevoked
+      check st.events == @["revoked: " & key(IdB) & " at revision 2"]
       s.put(8, anchors, @[a.active(3), b.active(1)])
       check s.refused("stale record")
       # Another profile's record is a key of its own; the snapshot has none of it.
       s.put(8, anchors, @[a.active(3), a.active(1, profile = Quic), b.revoked(2)])
       st = s.started
       check st.accepted.keys.len == 3
+      check st.events == @["accepted: " & key(IdA, Quic) & " at revision 1"]
       check st.snapshot.recordCount == 2
 
     test "[RUN-0869] [RUN-0493] [TRN-0217] [IMPL-DECISION G408] only the session's own protected files carry enrollment and trust: a file group or other may access, a link, or a change between a start's two reads is refused":
@@ -621,7 +647,7 @@ when defined(posix):
       # The case's directories: kept if it failed (`shortdir`).
       endCaseBases(testStatusIMPL == TestStatus.FAILED)
 
-    test "[IMPL-DECISION G407] [IMPL-DECISION G408] [RUN-0500] logosd reads no remote input without remote.enabled; with it, a start without a mark is refused until remote trust init, a stale record refuses the start and a conflict is logged while the start goes on":
+    test "[IMPL-DECISION G407] [IMPL-DECISION G408] [DECISIONS G417] [RUN-0500] logosd reads no remote input without remote.enabled; with it, a start without a mark is refused until remote trust init, a stale record refuses the start and a conflict is logged while the start goes on; each key the start accepts, revokes or finds in conflict is logged":
       let c = newCase()
       check c.initRemote(false).code == 0
       var (ok1, log1) = c.runs()
@@ -641,20 +667,34 @@ when defined(posix):
       var (ok2, log3) = c.runs()
       check ok2 and "remote trust: revision 1, 0 anchors, 0 enrollment keys" in log3
       check "enrollment revision 1, signed by logosd" in log3
-      # A conflict: logged, and the start goes on.
+      # [G417] No enrollment key, no enrollment-start event.
+      check "remote enrollment" notin log3
+      # An accepted record is logged.
       c.s.put(2, @[a.anchor], @[a.active(1)])
-      check c.runs()[0]
+      let (okA, logA) = c.runs()
+      check okA
+      check "remote enrollment accepted: Runtime " & IdA & " (" & TlsTcpProfile &
+        ") at revision 1" in logA
+      # A conflict: logged, and the start goes on.
       c.s.put(3, @[a.anchor], @[a.active(1, @[a.spki, b.spki])])
       let (ok3, log4) = c.runs()
       check ok3
       check "remote-trust-report: Runtime " & IdA & " (" & TlsTcpProfile &
         ") has 2 conflicting records" in log4
+      check "remote enrollment conflict: Runtime " & IdA & " (" & TlsTcpProfile &
+        ") at revision 1, 2 records: that identity is rejected" in log4
+      # A revocation at a higher revision resolves it, and is logged.
+      c.s.put(4, @[a.anchor], @[a.revoked(2)])
+      let (okR, logR) = c.runs()
+      check okR
+      check "remote enrollment revoked: Runtime " & IdA & " (" & TlsTcpProfile &
+        ") at revision 2" in logR
       # A stale record refuses the start, naming it.
-      c.s.put(4, @[a.anchor], @[a.active(0)])
+      c.s.put(5, @[a.anchor], @[a.active(0)])
       let (stale, log5) = c.refusedStart()
       check stale and "stale record" in log5
-      if not (ok1 and ok2 and ok3 and stale and noKey):
-        checkpoint(log1 & log2 & logK & log3 & log4 & log5)
+      if not (ok1 and ok2 and okA and ok3 and okR and stale and noKey):
+        checkpoint(log1 & log2 & logK & log3 & logA & log4 & logR & log5)
 
     test "[IMPL-DECISION G408] logosctl remote trust: every change says it applies at the next start and revoke that the restart closes the connections; the writers are refused while logosd runs; show gives the input, the mark and the report":
       let c = newCase()

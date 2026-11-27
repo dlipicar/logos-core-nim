@@ -16,7 +16,14 @@
 ## - the listener and export records over remote Runtime Control, and Q4's
 ##   durable disables across restarts, a SIGKILL, a changed configuration
 ##   entry, `remote exposure reset` and a failing write;
-## - the methods' errors (l.3434-3449) and the interims of G413.
+## - the methods' errors (l.3434-3449), the interim of G413 left (Runtime
+##   Control event subscriptions) and a forwarded `establish_route` (G414).
+##
+## These cases evidenced 33 units of core's remote layer until step 5-7a-3
+## (the owners' pending list, DECISIONS G461): core's own cases in
+## `tests/test_remote_routes.nim` now carry those tags, and these stay as
+## logosd's integration tests, with logosd's own parts (the durable disables
+## across a SIGKILL, `remote exposure reset`, the offline listing).
 
 when defined(posix):
   import std/[json, os, posix, strutils]
@@ -37,7 +44,7 @@ when defined(posix):
   from logos_core/runtime/hostsup import nil # compiles hostspawn.c
   import
     ./support/[daemonbuild, daemonproc],
-    logos_core/testing/[shortdir, slowdown, tls_fixtures]
+    logos_core/testing/[remotebuild, shortdir, slowdown, tls_fixtures]
 
   type RcOutcome = outcome.Outcome ## (not `choice.Outcome`)
 
@@ -678,7 +685,7 @@ when defined(posix):
       # The case's directories: kept if it failed (`shortdir`).
       endCaseBases(testStatusIMPL == TestStatus.FAILED)
 
-    test "[RUN-0340] [RUN-0342] [TRN-0206] [RUN-0343] [RUN-0344] [RUN-0849] [RUN-0508] [RUN-0513] [IMPL-DECISION G413] the token is one deterministic consumer address owned by the authenticated Runtime: missing, empty, malformed, non-deterministic, trailing-byte and mismatched ones are ProtocolError NOT_AUTHORISED with no session and no method run; another module NOT_AUTHORISED, another contract VERSION_MISMATCH; the accepted Hello is answered with the Runtime Control contract and an empty token":
+    test "[RUN-0849] [IMPL-DECISION G413] the token is one deterministic consumer address owned by the authenticated Runtime: missing, empty, malformed, non-deterministic, trailing-byte and mismatched ones are ProtocolError NOT_AUTHORISED with no session and no method run; another module NOT_AUTHORISED, another contract VERSION_MISMATCH; the accepted Hello is answered with the Runtime Control contract and an empty token":
       let c = newCase(@[rcAllow(ListenerMethods)])
       let d = c.up()
       let p1 = c.ports[0]
@@ -719,7 +726,7 @@ when defined(posix):
         check o.closed
         if o.s != nil:
           waitFor o.s.close()
-      # [RUN-0342] No refused Hello ran the change sent behind it.
+      # RUN-0342: no refused Hello ran the change sent behind it.
       check c.serves(p2)
       var r = c.rcOpen(p1)
       let l2 = r.listenerAt(p2)
@@ -732,7 +739,7 @@ when defined(posix):
       r.close()
       c.down(d)
 
-    test "[RUN-0898] [RUN-0340] [RUN-0711] [IMPL-DECISION G413] get_self names the forwarded consumer with its own Runtime, with no policy grant; get_execution_permissions and report_failure are NOT_AUTHORISED for a consumer with no realization here, even when a rule allows them":
+    test "[RUN-0711] [IMPL-DECISION G413] get_self names the forwarded consumer with its own Runtime, with no policy grant; get_execution_permissions and report_failure are NOT_AUTHORISED for a consumer with no realization here, even when a rule allows them":
       let c = newCase(@[rcAllow(["get_execution_permissions", "report_failure"])])
       let d = c.up()
       var r = c.rcOpen(c.ports[0])
@@ -757,7 +764,7 @@ when defined(posix):
       # The case's directories: kept if it failed (`shortdir`).
       endCaseBases(testStatusIMPL == TestStatus.FAILED)
 
-    test "[RUN-1124] [RUN-0338] [IMPL-DECISION G413] a method is authorized before its payload is decoded or validated: refused, a bad payload is NOT_AUTHORISED and the session stays; allowed, the same payload is INVALID_PARAMS, and a commitment for another type closes the session":
+    test "[IMPL-DECISION G413] a method is authorized before its payload is decoded or validated: refused, a bad payload is NOT_AUTHORISED and the session stays; allowed, the same payload is INVALID_PARAMS, and a commitment for another type closes the session":
       let c = newCase(@[rcAllow(["list_provider_exports"])])
       let d = c.up()
       var r = c.rcOpen(c.ports[0])
@@ -788,7 +795,7 @@ when defined(posix):
       r.close()
       c.down(d)
 
-    test "[RUN-0338] [RUN-0598] [IMPL-DECISION G415] O1: an empty subject, a module-only subject and an instances subject naming the forwarded consumer's instance id do not match it; a runtimes subject naming its Runtime does":
+    test "[IMPL-DECISION G415] O1: an empty subject, a module-only subject and an instances subject naming the forwarded consumer's instance id do not match it; a runtimes subject naming its Runtime does":
       let c = newCase(
         @[
           rcAllow(["list_remote_listeners"], LcnApSubject()),
@@ -812,7 +819,7 @@ when defined(posix):
       # The case's directories: kept if it failed (`shortdir`).
       endCaseBases(testStatusIMPL == TestStatus.FAILED)
 
-    test "[RUN-0092] [RUN-0514] [RUN-0516] [RUN-0517] [RUN-0518] [RUN-0622] [RUN-0618] [RUN-0985] [RUN-0510] [IMPL-DECISION G413] a provider is shown to a forwarded consumer only while an enabled export through an enabled listener names it, and a configured provider and an allowed discover export nothing; an export of no listener record or of another Runtime's provider is INVALID_PARAMS, of an unknown provider NOT_AUTHORISED":
+    test "[RUN-0518] [IMPL-DECISION G413] a provider is shown to a forwarded consumer only while an enabled export through an enabled listener names it, and a configured provider and an allowed discover export nothing; an export of no listener record or of another Runtime's provider is INVALID_PARAMS, of an unknown provider NOT_AUTHORISED":
       let c = newCase(
         @[
           rcAllow(@ListenerMethods & @["list_modules", "describe_provider"]),
@@ -861,12 +868,12 @@ when defined(posix):
       check r.setExport(c.ports[2], provider, true).code == ecOk
       check not r.shown
       check r.described == ecNotAuthorised
-      # [RUN-0092] Through an enabled listener: shown.
+      # RUN-0092: through an enabled listener, shown.
       let e = r.setExport(c.ports[1], provider, true)
       check e.code == ecOk
       if e.ok:
         let x = e.decoded(LogosNSRuntimeControlSetProviderExportResponse).`export`
-        check x.provider.runtime_instance_id == Opt.some(c.rid) # [RUN-0510]
+        check x.provider.runtime_instance_id == Opt.some(c.rid) # RUN-0510
       check r.shown
       # Disclosed: past its authorization, it has not been bound, so it has
       # no surface to describe yet.
@@ -884,7 +891,7 @@ when defined(posix):
       # The case's directories: kept if it failed (`shortdir`).
       endCaseBases(testStatusIMPL == TestStatus.FAILED)
 
-    test "[RUN-0509] [RUN-0616] [RUN-0617] [RUN-0595] [RUN-0596] [IMPL-DECISION G412] turning Runtime Control off on a listener ends its Runtime Control sessions and refuses new ones; disabling it stops new connections; both stay off across a SIGKILL right after the answer and a restart; an enable through Runtime Control lifts them":
+    test "[IMPL-DECISION G412] turning Runtime Control off on a listener ends its Runtime Control sessions and refuses new ones; disabling it stops new connections; both stay off across a SIGKILL right after the answer and a restart; an enable through Runtime Control lifts them":
       let c = newCase(@[rcAllow(ListenerMethods)])
       let d = c.up()
       let p2 = c.ports[1]
@@ -931,7 +938,7 @@ when defined(posix):
       r3.close()
       c.down(d3)
 
-    test "[RUN-0613] [RUN-0516] [IMPL-DECISION G412] [IMPL-DECISION G411] an enable through Runtime Control lasts for the run, and a rule allowing it enables nothing: its listener process, started on the supervision thread, serves after the call's session ends; the next start applies the configuration":
+    test "[RUN-0613] [IMPL-DECISION G412] [IMPL-DECISION G411] an enable through Runtime Control lasts for the run, and a rule allowing it enables nothing: its listener process, started on the supervision thread, serves after the call's session ends; the next start applies the configuration":
       let c = newCase(@[rcAllow(ListenerMethods)])
       let p3 = c.ports[2]
       let d = c.up()
@@ -953,7 +960,7 @@ when defined(posix):
       check not c.serves(p3)
       c.down(d2)
 
-    test "[RUN-0615] [IMPL-DECISION G412] a disable stops new connections at the address; the retained disable is listed offline, removed by `remote exposure reset`, and dropped when its configuration entry changes":
+    test "[IMPL-DECISION G412] a disable stops new connections at the address; the retained disable is listed offline, removed by `remote exposure reset`, and dropped when its configuration entry changes":
       let c = newCase(@[rcAllow(ListenerMethods)])
       let p2 = c.ports[1]
       let d = c.up()
@@ -992,7 +999,7 @@ when defined(posix):
       c.down(d3)
       check listenerLine(p2) notin c.exposureText
 
-    test "[RUN-0988] [RUN-0989] [IMPL-DECISION G412] a disable whose record cannot be written: the listener is off for the run and the answer MODULE_ERROR says it was not recorded; once the write succeeds a repeat records it; an enable whose removal fails leaves it off":
+    test "[IMPL-DECISION G412] a disable whose record cannot be written: the listener is off for the run and the answer MODULE_ERROR says it was not recorded; once the write succeeds a repeat records it; an enable whose removal fails leaves it off":
       let c = newCase(@[rcAllow(ListenerMethods)])
       let p2 = c.ports[1]
       let failFile = c.dir / "exposure.fail"
@@ -1004,7 +1011,7 @@ when defined(posix):
       let o = r.setListener(p2, false, true)
       check o.code == ecModule
       check "not recorded" in o.message
-      # [RUN-0989] A failed write is no readiness failure: the Runtime serves on.
+      # RUN-0989: a failed write is no readiness failure, and the Runtime serves on.
       check r.call("get_self", empty()).code == ecOk
       check r2.s.closedWithin(EndMs)
       r2.close()
@@ -1027,7 +1034,7 @@ when defined(posix):
       c.down(d2)
       check listenerLine(p2) notin c.exposureText
 
-    test "[RUN-0502] [RUN-0503] [RUN-0613] [TRN-0206] [RUN-0614] [RUN-0984] [RUN-0986] [RUN-0987] [IMPL-DECISION G412] the methods' errors: an address with path INVALID_PARAMS, with server_name kept; an address contradicting its profile INVALID_PARAMS without detail; a quic record kept disabled and its enable MODULE_ERROR; a bind failure TRANSPORT_ERROR; the state unchanged by each failure":
+    test "[RUN-0613] [RUN-0614] [IMPL-DECISION G412] the methods' errors: an address with path INVALID_PARAMS, with server_name kept; an address contradicting its profile INVALID_PARAMS without detail; a quic record kept disabled and its enable MODULE_ERROR; a bind failure TRANSPORT_ERROR; the state unchanged by each failure":
       let c = newCase(@[rcAllow(ListenerMethods)])
       let d = c.up()
       var r = c.rcOpen(c.ports[0])
@@ -1068,7 +1075,7 @@ when defined(posix):
       check kept.isSome and
         kept.get.address.arm_logos_NS_runtime_control_Tls_tcp_runtime_address.server_name ==
         Opt.some("peer.example")
-      # [RUN-0503] A quic record, disabled: kept. Enabling it: MODULE_ERROR.
+      # RUN-0503: a quic record, disabled, is kept; enabling it is MODULE_ERROR.
       let qport = c.ports[2] + 1
       check r.setRecord(quicAddress(qport), false).code == ecOk
       let qon = r.setRecord(quicAddress(qport), true)
@@ -1096,8 +1103,9 @@ when defined(posix):
       r.close()
       c.down(d)
 
-    test "[IMPL-DECISION G413] the interims: establish_route for a forwarded consumer is MODULE_ERROR once authorized (NOT_AUTHORISED before), and a Runtime Control event subscription MODULE_ERROR":
-      let c = newCase(@[rcAllow(["establish_route"])])
+    test "[IMPL-DECISION G413] [DECISIONS G414] [DECISIONS G570] the interim left is a Runtime Control event subscription, MODULE_ERROR; establish_route for a forwarded consumer makes remote routes (G414): allowed, with the contract's provider not exported, it is NOT_READY and logosd's diagnostics say why; not allowed, NOT_AUTHORISED":
+      let c =
+        newCase(@[rcAllow(["establish_route"]), discoverAllow(meterRoot)], meter = true)
       let d = c.up()
       var r = c.rcOpen(c.ports[0])
       let req = toCbor(
@@ -1111,8 +1119,7 @@ when defined(posix):
         )
       )
       let er = r.call("establish_route", req)
-      check er.code == ecModule
-      check "remote" in er.message
+      check er.code == ecNotReady
       let sub = r.c.subscribe(7, "logos.runtime_control.inventory_changed_event")
       if sub.isErr:
         checkpoint("subscribe: " & $sub.error.code & " " & sub.error.msg)
@@ -1130,6 +1137,8 @@ when defined(posix):
               check m.subscriptionResult.failure.get.code == ecModule
       r.close()
       c.down(d)
+      check "provider(s) of the contract have no enabled export through an enabled listener" in
+        d.errText
       let c2 = newCase(@[rcAllow(["list_modules"])])
       let d2 = c2.up()
       var r2 = c2.rcOpen(c2.ports[0])
@@ -1145,7 +1154,7 @@ when defined(posix):
       # The case's directories: kept if it failed (`shortdir`).
       endCaseBases(testStatusIMPL == TestStatus.FAILED)
 
-    test "[RUN-0621] [IMPL-DECISION G412] a configuration record is refused as Runtime Control refuses the same record: a tls-tcp address naming another profile":
+    test "[IMPL-DECISION G412] a configuration record is refused as Runtime Control refuses the same record: a tls-tcp address naming another profile":
       inc cases
       let dir =
         makeShortBase("lrc" & $cases, deepest = "/s/run/logosctl.sock", perCase = true)

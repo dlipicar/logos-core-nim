@@ -24,3 +24,11 @@ reason = "A rule about reply paths (§5.2 l.819). The only way the callee's owne
 [[item]]
 ids = ["TRN-0400"]
 reason = "A conditional rule (§8.4.1 l.1245: an implementation that does not support the direct-anchor case must refuse to provision an end-entity certificate as an anchor), and its condition does not hold: this carrier supports the case (DECISIONS G324, B2). transport/tls/trust.nim takes each provisioned anchor as a certificate's complete DER, and transport/tls/verify.nim accepts a presented end-entity certificate as the anchor only by equality with that DER (l.1244), with the validity period checked (l.1243). Tested under [TRN-0224] [TRN-0370] [TRN-0374] [TRN-0375] in tests/test_remote_tls.nim ('one certificate, the direct anchor')."
+
+[[item]]
+ids = ["TRN-0215", "TRN-0368"]
+reason = "Negatives over the provider-side endpoint (§8.4 l.1179, l.1202; DECISIONS G411, G414). The listener process (remote/listener.nim) is this Runtime's provider-side endpoint, not an intermediary: the TLS connection, the peer's authentication against the trust snapshot and the channel binding end there, and the Runtime redeems the ticket bound to that value (runtime/engine.nim `remoteRouteHello`). The local leg it then opens (remote/leg.nim) is the Runtime's protected local invocation path (RUNTIME l.2789), behind that authentication, never in place of it. A refused Hello or a binding that cannot be verified ends the connection (tested as [TRN-0214]); nothing selects another profile, TLS version, hash suite or carrier: the carrier offers and accepts TLS 1.3 only (transport/tls/engine.nim) and a listener serves one profile."
+
+[[item]]
+ids = ["TRN-0229"]
+reason = "A negative over where the channel-binding value goes (§8.4.1 l.1264). The listener process takes it once per connection (transport/tls/stream.nim `takeChannelBinding`) and sends it to the Runtime with that connection's Hello; the Runtime keeps it only in the session's in-memory `RemoteSession`, erased when the session ends (runtime/engine.nim `endRemoteSession`), never in the state store, the trust input, a log, audit or event. One session per connection (remote/listener.nim), so no value serves another connection. Tests [TRN-0230] [RUN-0539] in tests/test_remote_routes.nim show the session's value equal to its connection's and gone with it."

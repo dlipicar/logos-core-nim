@@ -136,6 +136,9 @@ type
       ## contract's `logos.schema_response`, built at establishment and held
       ## here, never kept by the provider per entry; empty otherwise
     sessions*: seq[uint64] ## [I90] its sessions at that endpoint, by `ConnId`
+    listener*: seq[byte]
+      ## [G414] a remote-transport route's listener, as its address's bytes:
+      ## the one its descriptor names; empty for any other route
     droppable*: bool ## ended and reachable through nothing: its record may be dropped
     dropped*: bool ## [IMPL] dropped: its id is unknown from then on
 
@@ -353,7 +356,9 @@ func record*(r: Route, runtimeId: string): LogosNSRuntimeControlRouteRecord =
   ## [SPEC RUNTIME §9.3] The route as Runtime Control exposes it. A direct
   ## route never carries `invocation` (l.3469). Internal policy has no
   ## validity end, so no `expires_at` (l.2954-2955); a Capability Authority
-  ## route carries its allow's `valid_until` (l.3157-3166; RUN-0938).
+  ## route carries its allow's `valid_until` (l.3157-3166; RUN-0938). [G414]
+  ## A remote route always has one (l.2895), its decision's or the fixed one
+  ## (`remoteroutes.RemoteRouteValidityMs`).
   result = LogosNSRuntimeControlRouteRecord(
     route: r.id,
     consumer: LogosNSRuntimeModuleInstanceAddress(

@@ -16,11 +16,11 @@
 ## this check, readiness. The caller passes the route access the decision left
 ## (RG-6), so a scope that authority narrowed to unmarked methods passes.
 ##
-## Nothing calls it yet: a route is `direct` or `local-transport`
-## (`routing.RouteMode`), and the engine's `erases` refuses any other kind of
-## path for a contract that marks a payload (G277). Step 5-7a calls it from
-## `establish_route`, `renew_route` and provider session setup, where the
-## remote route kind is built (RUN-1163 and TRN-0398 are deferred to it).
+## [G414; step 5-7a-3] The engine calls it for a `remote-transport` route in
+## `establish_route` and `renew_route`, and again at a remote provider
+## session's admission (RUN-1163, TRN-0398). For such a route it replaces the
+## engine's `erases` check (G277): with no marked method in scope, no marked
+## payload can reach the TLS processes.
 
 {.push raises: [].}
 
@@ -28,6 +28,10 @@ import std/tables
 import results
 import logos_sdk/kit/rc_types
 import ./[rcaddress, routes]
+
+const MarkedRemote* =
+  "the route permits a marked method that the remote profile cannot carry"
+  ## [SPEC RUNTIME l.1808] the message of the INVALID_PARAMS refusal
 
 func withoutMarked*(profile: string): bool =
   ## [SPEC TRANSPORT l.1188-1189] Whether `profile` is a remote profile that

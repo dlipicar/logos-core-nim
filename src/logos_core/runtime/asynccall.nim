@@ -63,7 +63,7 @@ from std/os import sleep
 import results
 import logos_sdk/abi/[checks, types]
 import logos_sdk/iface/[outcome, payload]
-import ./[callside, hostcall, hostsup, invoke, plumbing]
+import ./[callside, forwarded, hostcall, hostsup, invoke, plumbing]
 from ../transport/io/api import
   IoCommand, IoCommandKind, CallOutcome, SubmitResult, wipe
 from ./tport import trySubmit
@@ -96,6 +96,10 @@ type
     cond: Cond
     rc*: bool ## a Runtime Control call; otherwise a route call
     consumer*, attempt*, route*: FixedText
+    source*: FixedText
+      ## [G414] a served invocation's forwarded consumer: its Runtime, with
+      ## `consumer` its instance id (`forwarded.nim`); empty: a consumer of
+      ## this Runtime. The engine's id would not fit a `FixedText`.
     generation*: uint64
     blob: ptr SchemaBlob ## route calls: the selected contract, retained
     methodName: cstring
@@ -730,12 +734,20 @@ proc finishDeferred*(p: pointer): (string, string, ptr CallTicket) =
 
 # The call worker ----------------------------------------------------------------------------
 
+func origin(c: ptr AsyncCall): string =
+  ## The consumer as the engine names it: a forwarded one's id (G414).
+  let source = $c.source
+  if source.len == 0:
+    $c.consumer
+  else:
+    forwardedId(source, $c.consumer)
+
 proc runRoute(c: ptr AsyncCall, bare: string, params: seq[byte]) =
   let e = c.engine
   let reply = e.call(
     Request(
       kind: rqAdmit,
-      origin: moduleOrigin($c.consumer),
+      origin: moduleOrigin(c.origin),
       attempt: $c.attempt,
       route: $c.route,
       bare: bare,
@@ -833,7 +845,7 @@ proc runHostedRoute(c: ptr AsyncCall, bare: string) =
       e.call(
         Request(
           kind: rqAdmit,
-          origin: moduleOrigin($c.consumer),
+          origin: moduleOrigin(c.origin),
           attempt: $c.attempt,
           route: $c.route,
           bare: bare,
@@ -1068,7 +1080,8 @@ proc prepare*(
 
 proc newSessionCall*(
     e: Engine,
-    consumer, attempt, route: FixedText,
+    consumer: string,
+    attempt, route: FixedText,
     generation: uint64,
     blob: ptr SchemaBlob,
     methodName: string,
@@ -1079,14 +1092,20 @@ proc newSessionCall*(
   ## `conn`, submitted at once; the Runtime thread holds its one reference.
   ## `attempt` is the consumer attempt that established the route, which
   ## admission checks; `blob` (retained by the call) is the provider's
-  ## construction input for the selected contract.
+  ## construction input for the selected contract. `consumer` is the
+  ## engine's id: a forwarded consumer's is kept as its two parts (G414).
   discard e.outstanding.fetchAdd(1)
   let c = createShared(AsyncCall)
   c.engine = e
   c.session = true
   c.conn = conn
   c.requestId = requestId
-  c.consumer = consumer
+  if consumer.isForwarded:
+    let parts = consumer.forwardedParts
+    c.source = fixed(parts.runtime)
+    c.consumer = fixed(parts.instance)
+  else:
+    c.consumer = fixed(consumer)
   c.attempt = attempt
   c.route = route
   c.generation = generation

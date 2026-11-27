@@ -37,15 +37,24 @@ default = "claimed"
 # and denied therefore answers INVALID_PARAMS where direct answers NOT_AUTHORISED (l.1257).
 
 [units]
-# Stay deferred past the re-pin to 6cac8335; work item 5-7a owns them (spec/repin-pending.toml [deferred]).
-"RUN-1163" = "deferred:tier-5"
 # Re-pin P4a (DECISIONS I108): Runtime Control served to or forwarded through another Runtime
 # (l.1835) comes with remote Runtime Control, 5-7a. Step 5-7a-2 (DECISIONS G412, G413, G415) claims
 # the target side: the listener and export records, the forwarded consumer and its Hello token,
 # inbound Runtime Control in the order of l.1835 (RUN-1124), forwarded discovery and the methods'
 # errors. Left: the source's use of the connection (RUN-0341) and forwarding (RUN-1125) with the
-# source side, 5-7a-4; Runtime Control and provider traffic on one listener (RUN-0511, RUN-0512) and
-# an export that makes no route (RUN-0515) with remote routes, 5-7a-3.
+# source side, 5-7a-4. Step 5-7a-3 (DECISIONS G414) claims the target side of remote routes
+# (tests/test_remote_routes.nim): Runtime Control and provider traffic on one listener (RUN-0511,
+# RUN-0512), an export that makes no route (RUN-0515), the route's descriptor, expiry and ticket
+# (RUN-0533, RUN-0534, RUN-0537, RUN-0539), the marked-method refusal (RUN-1163, the unit the re-pin
+# to 6cac8335 kept deferred for 5-7a), session admission and its binding to one route (RUN-0519 to
+# RUN-0523, RUN-0525, RUN-0526, RUN-0930; RUN-0523, RUN-0526 and RUN-0930 also by inspection), the
+# Hello's `schema` at the target (RUN-0552) and the disables that revoke (RUN-0619, RUN-0620). With
+# DECISIONS G570 it claims the retained observation of remote enforcement outcomes (RUN-0585,
+# RUN-0586, RUN-0588 to RUN-0591, RUN-0594, RUN-0597), and with G571 the list's first unit,
+# transport authentication or Runtime enrollment failure (RUN-0587), as a listener observes it: each
+# failed handshake recorded by its cause and the TLS verifier's step, naming no peer. A caller's
+# failed authentication of its target (TRANSPORT l.1226-1227) is observed by the dial, which comes
+# with the source side, 5-7a-4, as do the caller's checks (RUN-0532, RUN-0535, RUN-0538).
 "RUN-1125" = "deferred:tier-5"
 # Re-pin P4c (DECISIONS G355, G356): a continuation's resolved route (l.3019) and a facade
 # provider's readiness and mapping (l.3175, l.3193) come with facades and continuations, 5-7b.
@@ -75,7 +84,6 @@ default = "claimed"
 # are claimed with step 4b-2c.
 # RUN-0552 (l.2953): the Hello `schema` field of a remote-transport invocation path (§9.3
 # l.2951-2955); with the remote profiles (Tier 5, I90).
-"RUN-0552" = "deferred:tier-5"
 # Package-backed selection: the Package Manager handoff, the retained manifest binding and exact
 # package/version pins (l.3384-3411, l.3480-3484) come with the Package Manager (Tier 5; owner
 # decision 1 (a), 2026-11-13, area 7). Until then declarations are host-configured (G55, I82) and a
@@ -101,44 +109,20 @@ default = "claimed"
 "RUN-0337" = "deferred:tier-5"
 "RUN-0339" = "deferred:tier-5"
 "RUN-0868" = "deferred:tier-5"
-"RUN-0511" = "deferred:tier-5"
-"RUN-0512" = "deferred:tier-5"
-"RUN-0515" = "deferred:tier-5"
-"RUN-0519" = "deferred:tier-5"
-"RUN-0520" = "deferred:tier-5"
-"RUN-0521" = "deferred:tier-5"
-"RUN-0522" = "deferred:tier-5"
-"RUN-0523" = "deferred:tier-5"
-"RUN-0525" = "deferred:tier-5"
-"RUN-0526" = "deferred:tier-5"
-"RUN-0930" = "deferred:tier-5"
 "RUN-0529" = "deferred:tier-5"
 "RUN-0530" = "deferred:tier-5"
 "RUN-0935" = "deferred:tier-5"
 "RUN-0936" = "deferred:tier-5"
 "RUN-0937" = "deferred:tier-5"
 "RUN-0532" = "deferred:tier-5"
-"RUN-0533" = "deferred:tier-5"
-"RUN-0534" = "deferred:tier-5"
 "RUN-0535" = "deferred:tier-5"
-"RUN-0537" = "deferred:tier-5"
 "RUN-0538" = "deferred:tier-5"
-"RUN-0539" = "deferred:tier-5"
 "RUN-0554" = "deferred:tier-5"
 "RUN-0560" = "deferred:tier-5"
 "RUN-0561" = "deferred:tier-5"
 "RUN-0562" = "deferred:tier-5"
 "RUN-0577" = "deferred:tier-5"
 "RUN-0578" = "deferred:tier-5"
-"RUN-0585" = "deferred:tier-5"
-"RUN-0586" = "deferred:tier-5"
-"RUN-0587" = "deferred:tier-5"
-"RUN-0588" = "deferred:tier-5"
-"RUN-0589" = "deferred:tier-5"
-"RUN-0590" = "deferred:tier-5"
-"RUN-0591" = "deferred:tier-5"
-"RUN-0594" = "deferred:tier-5"
-"RUN-0597" = "deferred:tier-5"
 "RUN-0600" = "deferred:tier-5"
 "RUN-0601" = "deferred:tier-5"
 "RUN-0603" = "deferred:tier-5"
@@ -149,8 +133,6 @@ default = "claimed"
 "RUN-0609" = "deferred:tier-5"
 "RUN-0610" = "deferred:tier-5"
 "RUN-0611" = "deferred:tier-5"
-"RUN-0619" = "deferred:tier-5"
-"RUN-0620" = "deferred:tier-5"
 "RUN-0628" = "deferred:tier-5"
 "RUN-0992" = "deferred:tier-5"
 "RUN-1043" = "deferred:tier-5"

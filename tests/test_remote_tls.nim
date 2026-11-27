@@ -754,11 +754,20 @@ let
 
 proc verdict(
     t: TrustSnapshot, p: Party, role: TlsRole, expected: string, cert: seq[byte] = @[]
-): Result[PeerIdentity, string] =
+): Result[PeerIdentity, PeerFailure] =
   checkPeer(t, @[(if cert.len > 0: cert else: p.cert)], role, expected, clock())
 
-proc reason(r: Result[PeerIdentity, string]): string =
-  if r.isOk: "ok" else: r.error
+proc reason(r: Result[PeerIdentity, PeerFailure]): string =
+  ## The failure's reason; a reason names its step first, and that is the step
+  ## the failure carries (G571).
+  if r.isOk:
+    return "ok"
+  let f = r.error
+  if f.step > 0:
+    doAssert f.reason.startsWith($f.step & " "), f.reason
+  else:
+    doAssert f.reason[0] notin {'0' .. '9'}, f.reason
+  f.reason
 
 suite "tls.trust":
   test "[IMPL-DECISION I99] Runtime ids are lowercase UUIDv4 (RUNTIME l.2670); the snapshot refuses malformed protected input":
@@ -1019,6 +1028,124 @@ suite "tls.enrollment handshakes":
       check seen.peers.len == 0
       check seen.frames == 0
       waitFor l.close()
+
+# G571: what a listener tells of each failed handshake (RUN-0587) --------------------------
+
+type Failures = ref object
+  got: seq[HandshakeFailure]
+
+proc watched(l: TlsListener): Failures =
+  ## The failures `l` reports from now on.
+  let w = Failures()
+  l.onFailure = proc(f: HandshakeFailure) {.gcsafe, raises: [].} =
+    w.got.add(f)
+  w
+
+func failure(cause: FailureCause, step = -1): HandshakeFailure =
+  HandshakeFailure(
+    cause: cause, step: (if step < 0: Opt.none(int) else: Opt.some(step))
+  )
+
+proc tcpTo(l: TlsListener): StreamTransport =
+  waitFor connect(initTAddress("127.0.0.1", Port(l.localPort)))
+
+suite "tls.failure causes [IMPL-DECISION G571]":
+  test "[DECISIONS G571] a refused peer's failure carries the verifier's step: authentication, or enrollment for step 3":
+    let t = enrolled([a, b])
+    let seen = Seen()
+    for (chk, want) in [
+      (anyEnrolled(t, noClock()), failure(fcAuthentication, 1)),
+      (anyEnrolled(enrolled([b]), clock), failure(fcEnrollment, EnrollmentStep)),
+    ]:
+      let l = listen(b, seen, [], check = chk)
+      let w = l.watched()
+      let r = l.dial(a, b, check = expectRuntime(t, IdB, clock))
+      if r.isOk:
+        discard waitFor r.get.readFrame()
+        waitFor r.get.close()
+      check waitUntil(
+        proc(): bool =
+          w.got.len == 1,
+        2000,
+      )
+      check w.got == @[want]
+      waitFor l.close()
+    check seen.peers.len == 0
+
+  test "[DECISIONS G571] a handshake with no answer within handshakeTimeoutMs is a timeout, and one over maxHandshakes is closed unread as over_bound":
+    var cfg = fastConfig(2_000 * Slow)
+    cfg.maxHandshakes = 1
+    let l = listen(b, Seen(), [a], config = cfg)
+    let w = l.watched()
+    let silent = l.tcpTo()
+    check waitUntil(
+      proc(): bool =
+        l.handshakesInProgress == 1,
+      2000,
+    )
+    let over = l.tcpTo()
+    check waitUntil(
+      proc(): bool =
+        w.got.len == 1,
+      2000,
+    )
+    check w.got == @[failure(fcOverBound)]
+    check l.refusedOverBound == 1
+    check waitUntil(
+      proc(): bool =
+        w.got.len == 2,
+      5_000,
+    )
+    check w.got[1] == failure(fcTimeout)
+    waitFor over.closeWait()
+    waitFor silent.closeWait()
+    waitFor l.close()
+
+  test "[DECISIONS G571] the listener's own failure is local: its signer refusing, or a peer check that cannot run; a TLS failure before the check is tls":
+    for (signer, chk, want) in [
+      (refusing(), PeerCheck(nil), failure(fcLocal)),
+      (Signer(nil), anyEnrolled(nil, clock), failure(fcLocal)),
+    ]:
+      let l = listen(b, Seen(), [a], signer = signer, check = chk)
+      let w = l.watched()
+      let r = l.dial(a, b)
+      if r.isOk:
+        discard waitFor r.get.readFrame()
+        waitFor r.get.close()
+      check waitUntil(
+        proc(): bool =
+          w.got.len == 1,
+        2000,
+      )
+      check w.got == @[want]
+      waitFor l.close()
+    let l = listen(b, Seen(), [a])
+    let w = l.watched()
+    let old =
+      newTlsContextForTests(tlsClient, a.cert, maxVersion = TLS1_2_VERSION.uint16).get
+    check l.dial(a, b, ctx = old).isErr
+    old.free()
+    check waitUntil(
+      proc(): bool =
+        w.got.len == 1,
+      2000,
+    )
+    check w.got == @[failure(fcTls)]
+    waitFor l.close()
+
+  test "[DECISIONS G571] a handshake the listener's close ended is not reported":
+    let l = listen(b, Seen(), [a], config = fastConfig(10_000))
+    let w = l.watched()
+    let silent = l.tcpTo()
+    check waitUntil(
+      proc(): bool =
+        l.handshakesInProgress == 1,
+      2000,
+    )
+    waitFor l.close()
+    check l.failedHandshakes == 1
+    check w.got.len == 0
+    waitFor silent.closeWait()
 
 # G128: an independent peer (pyOpenSSL, so OpenSSL against BoringSSL) -----------------------
 

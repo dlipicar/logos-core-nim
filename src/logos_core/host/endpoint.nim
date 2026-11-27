@@ -89,6 +89,9 @@ type
     root: Digest ## the session's selected contract
     retainRequest, retainResponse: bool
     consumer: FixedText
+    consumerRuntime: FixedText
+      ## [G414] a forwarded consumer's Runtime, from the verdict; empty: this
+      ## Runtime's (`sv.runtimeId`)
     system: bool
       ## [G492; RUNTIME l.835] admitted on a system-service session: the
       ## caller view is LOGOS_CALLER_SYSTEM_SERVICE, with no module
@@ -331,7 +334,11 @@ proc callerOp(
     else:
       LogosCallerView(
         kind: CallerModule,
-        runtimeInstanceId: sv.runtimeId.utf8View,
+        runtimeInstanceId:
+          if ($d.consumerRuntime).len > 0:
+            d.consumerRuntime.utf8View
+          else:
+            sv.runtimeId.utf8View,
         moduleInstanceId: d.consumer.utf8View,
       )
   if d.deferred:
@@ -736,6 +743,8 @@ proc verdict(v: LcnCarrierAdmitVerdict) =
   if v.failure.isNone and (v.call.isNone or v.consumer.isSome == v.system.isSome):
     # [G492] A system-service admission names no consumer.
     carrierLost("an admission with no call, or not exactly one of consumer and system")
+  if v.consumer_runtime.isSome and v.consumer.isNone:
+    carrierLost("a consumer Runtime with no consumer") # [G414]
   var d: ptr HostInv
   var answered = false
   withLock sv.lock:
@@ -773,6 +782,8 @@ proc verdict(v: LcnCarrierAdmitVerdict) =
     d.system = true
   else:
     d.consumer = fixed(v.consumer.get)
+    if v.consumer_runtime.isSome:
+      d.consumerRuntime = fixed(v.consumer_runtime.get)
   d.retainRequest = v.retain_request
   d.retainResponse = v.retain_response
   post(Job(inv: cast[int](d)))

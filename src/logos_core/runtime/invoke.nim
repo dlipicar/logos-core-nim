@@ -209,7 +209,7 @@ proc authorityRefusal*(
   discard engine.call(
     Request(
       kind: rqRefusal,
-      origin: moduleOrigin(consumer),
+      origin: moduleOrigin(if adm.consumer.len > 0: adm.consumer else: consumer),
       route: route,
       bare: bare,
       reason: reason,
@@ -847,8 +847,34 @@ proc remoteAdmit*(
   ok(r.id)
 
 proc remoteClosed*(e: Engine, token: string) =
-  ## [G413] The connection `remoteAdmit` gave `token` ended.
+  ## [G413] The connection `remoteAdmit` gave `token` ended; [G414] or the
+  ## remote provider session `remoteRouteAdmit` gave it.
   discard e.call(Request(kind: rqRemoteClosed, attempt: token))
+
+type RouteSessionAdmit* = object ## [G414] An admitted remote provider session.
+  token*: string ## the engine's name for it, which `remoteClosed` takes
+  path*: string ## the provider's local endpoint
+  hello*: seq[byte] ## the leg's Hello frame body, which carries the local ticket
+
+proc remoteRouteAdmit*(
+    e: Engine, listener: seq[byte], runtime: string, channel, hello: seq[byte]
+): Result[RouteSessionAdmit, EngineError] =
+  ## [G414] Judges a provider session's Hello `hello` at the listener whose
+  ## address bytes are `listener`, from the Runtime `runtime` the handshake
+  ## authenticated, on a connection with channel binding `channel`: once the
+  ## ticket is redeemed, the session and its local leg.
+  let r = e.call(
+    Request(
+      kind: rqRemoteRouteHello,
+      payload: listener,
+      instance: runtime,
+      channel: channel,
+      hello: hello,
+    )
+  )
+  if r.error.isSome:
+    return err(r.error.get)
+  ok(RouteSessionAdmit(token: r.id, path: r.legPath, hello: r.bytes))
 
 proc rcAuthorizeMethod*(
     e: Engine, instance, attempt, bare: string

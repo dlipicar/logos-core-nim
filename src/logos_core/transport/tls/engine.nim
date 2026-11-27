@@ -27,9 +27,16 @@ type
     revision*: uint64
     anchor*: string
 
+  PeerFailure* = object
+    ## Why a `PeerCheck` refused the peer: `step`, the step of the verifier's
+    ## order that failed (`verify.nim`, 1 to 9), or 0 when no step ran (the
+    ## check itself could not run); and `reason`, in words.
+    step*: int
+    reason*: string
+
   PeerCheck* = proc(
     chain: seq[seq[byte]], peerRole: TlsRole
-  ): Result[PeerIdentity, string] {.gcsafe, raises: [].}
+  ): Result[PeerIdentity, PeerFailure] {.gcsafe, raises: [].}
     ## Checks the certificates the peer presented (DER, leaf first) for a peer
     ## acting as `peerRole`: who it is, or why it fails. It runs inside the
     ## handshake; a failure ends the handshake with a `bad_certificate` alert.
@@ -63,7 +70,11 @@ type
     role: TlsRole
     check: PeerCheck
     peer: PeerIdentity
-    checkError: string
+    checkFailure: PeerFailure
+    checkFailed: bool
+    checkPassed: bool
+    noCertificate: bool
+    localFailure: bool ## the signer's failure, this side's own
     signAlg: uint16
     signInput: seq[byte]
     signWanted: bool
@@ -122,15 +133,18 @@ proc cbComplete(
     let n = e.answer.signature.len
     if n == 0 or csize_t(n) > maxOut:
       e.failure = "the signer's signature does not fit"
+      e.localFailure = true
       return ssl_private_key_failure
     copyMem(outp, addr e.answer.signature[0], n)
     outLen[] = csize_t(n)
     ssl_private_key_success
   of ssRefused:
     e.failure = "the signer refused the handshake signature"
+    e.localFailure = true
     ssl_private_key_failure
   of ssUnavailable:
     e.failure = "no signer answered"
+    e.localFailure = true
     ssl_private_key_failure
 
 var keyMethod = SSL_PRIVATE_KEY_METHOD(sign: cbSign, decrypt: nil, complete: cbComplete)
@@ -154,15 +168,19 @@ proc cbVerify(
   ## before the handshake completes, so before any Transport Hello.
   let e = engineOf(ssl)
   if e == nil or e.check == nil:
+    if e != nil:
+      e.localFailure = true
     alert[] = AlertInternalError
     return ssl_verify_invalid
   let peerRole = if e.role == tlsClient: tlsServer else: tlsClient
   let r = e.check(peerChain(ssl), peerRole)
   if r.isOk:
     e.peer = r.get
+    e.checkPassed = true
     ssl_verify_ok
   else:
-    e.checkError = r.error
+    e.checkFailure = r.error
+    e.checkFailed = true
     alert[] = AlertBadCertificate
     ssl_verify_invalid
 
@@ -292,12 +310,18 @@ proc fail(e: TlsEngine, what: string, r: cint) =
   if e.failure.len > 0:
     discard sslErrors()
     return
-  if e.checkError.len > 0:
-    e.failure = "peer check failed: " & e.checkError
+  if e.checkFailed:
+    e.failure = "peer check failed: " & e.checkFailure.reason
     discard sslErrors()
     return
   let code = SSL_get_error(e.ssl, r)
-  let detail = sslErrors()
+  var codes: seq[uint32]
+  let detail = sslErrors(codes)
+  for c in codes:
+    # [G571] BoringSSL refuses a client with no certificate before the peer
+    # check (`SSL_VERIFY_FAIL_IF_NO_PEER_CERT`, tls13_both.cc).
+    if c.errLib == ErrLibSsl and c.errReason == SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE:
+      e.noCertificate = true
   e.failure =
     if e.inputEnded and code in [SSL_ERROR_SYSCALL.cint, SSL_ERROR_ZERO_RETURN.cint] and
         detail.len == 0:
@@ -443,6 +467,27 @@ proc established*(e: TlsEngine): bool =
 
 proc failure*(e: TlsEngine): string =
   e.failure
+
+proc failureCause*(e: TlsEngine): HandshakeFailure =
+  ## [G571] Why the handshake failed, once `advance` gave `prFailed`. The
+  ## engine knows the peer check's outcome and the signer's; a timeout, a
+  ## missing engine and the channel binding are the driver's (`stream.nim`).
+  if e.localFailure:
+    HandshakeFailure(cause: fcLocal)
+  elif e.checkFailed:
+    let step = e.checkFailure.step
+    if step == EnrollmentStep:
+      HandshakeFailure(cause: fcEnrollment, step: Opt.some(step))
+    elif step >= 1 and step <= 9:
+      HandshakeFailure(cause: fcAuthentication, step: Opt.some(step))
+    else:
+      HandshakeFailure(cause: fcLocal) # the check could not run
+  elif e.noCertificate:
+    HandshakeFailure(cause: fcAuthentication, step: Opt.some(NoCertificateStep))
+  elif e.checkPassed:
+    HandshakeFailure(cause: fcAuthentication, step: Opt.some(AfterCheckStep))
+  else:
+    HandshakeFailure(cause: fcTls)
 
 proc peer*(e: TlsEngine): PeerIdentity =
   ## Set once the peer check passed.

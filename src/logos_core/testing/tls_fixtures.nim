@@ -58,13 +58,15 @@ proc pinnedCheck*(parties: openArray[Party]): PeerCheck =
     pins[p.spki] = p.id
   result = proc(
       chain: seq[seq[byte]], peerRole: TlsRole
-  ): Result[PeerIdentity, string] {.gcsafe, raises: [].} =
+  ): Result[PeerIdentity, PeerFailure] {.gcsafe, raises: [].} =
     if chain.len != 1:
-      return err("expected one certificate, got " & $chain.len)
-    let spki = ?certificateSpki(chain[0])
+      return
+        err(PeerFailure(step: 2, reason: "expected one certificate, got " & $chain.len))
+    let spki = certificateSpki(chain[0]).valueOr:
+      return err(PeerFailure(step: 2, reason: error))
     let id = pins.getOrDefault(spki, "")
     if id.len == 0:
-      return err("the key is not pinned")
+      return err(PeerFailure(step: EnrollmentStep, reason: "the key is not pinned"))
     ok(PeerIdentity(runtime: id, revision: 1, anchor: "fixture"))
 
 proc expectCheck*(p: Party): PeerCheck =

@@ -14,7 +14,8 @@
 ## - **No payload.** Nothing here carries a module payload: the snapshot, the
 ##   sign exchange, in tests the key, and since 5-7a-2 a listener's control:
 ##   what it serves, the Hello judgments and the Runtime Control frames of its
-##   connections (5-7a plan §3.9, §3.16).
+##   connections (5-7a plan §3.9, §3.16), and since 5-7a-3 the counts of its
+##   failed handshakes, which name no peer (RUN-0587; G571).
 ##
 ## Generated case objects never cross threads: as on the Module Host carrier,
 ## threads hand each other frame bytes and decode their own copy.
@@ -55,6 +56,7 @@ arm(LcnRchRcIn, lcn_Rch_rc_in, arm_lcn_Rch_rc_in)
 arm(LcnRchRcOut, lcn_Rch_rc_out, arm_lcn_Rch_rc_out)
 arm(LcnRchCloseConn, lcn_Rch_close_conn, arm_lcn_Rch_close_conn)
 arm(LcnRchConnClosed, lcn_Rch_conn_closed, arm_lcn_Rch_conn_closed)
+arm(LcnRchHandshakeFailed, lcn_Rch_handshake_failed, arm_lcn_Rch_handshake_failed)
 arm(LcnRchStop, lcn_Rch_stop, arm_lcn_Rch_stop)
 
 proc frameOf*(m: LcnRchMessage): Result[seq[byte], string] =
@@ -263,5 +265,55 @@ func configOf*(l: LcnRchTlsLimits): Result[TlsConfig, string] =
   )
   ?c.check()
   ok(c)
+
+# A listener's failed handshakes (RUN-0587; G571) --------------------------------------
+
+func causeChoice(c: FailureCause): LcnRchHandshakeFailedCauseChoice =
+  type K = LcnRchHandshakeFailedCauseChoiceKind
+  let k =
+    case c
+    of fcAuthentication: K.Authentication
+    of fcEnrollment: K.Enrollment
+    of fcTimeout: K.Timeout
+    of fcTls: K.Tls
+    of fcLocal: K.Local
+    of fcOverBound: K.Over_bound
+  LcnRchHandshakeFailedCauseChoice(kind: k)
+
+func causeOf(c: LcnRchHandshakeFailedCauseChoice): FailureCause =
+  type K = LcnRchHandshakeFailedCauseChoiceKind
+  case c.kind
+  of K.Authentication: fcAuthentication
+  of K.Enrollment: fcEnrollment
+  of K.Timeout: fcTimeout
+  of K.Tls: fcTls
+  of K.Local: fcLocal
+  of K.Over_bound: fcOverBound
+
+func handshakeFailed*(f: HandshakeFailure, count: uint64): LcnRchMessage =
+  ## `count` failures of `f`'s fold key (`failfold.nim`).
+  toMessage(
+    LcnRchHandshakeFailed(
+      cause: causeChoice(f.cause),
+      step: (if f.step.isSome: Opt.some(uint8(f.step.get))
+      else: Opt.none(uint8)),
+      count: count,
+    )
+  )
+
+func failureOf*(
+    m: LcnRchHandshakeFailed
+): Result[tuple[failure: HandshakeFailure, count: uint64], string] =
+  ## The report as logosd records it; a count of 0, or a step its cause does
+  ## not take, lacks or allows (`stepOk`), is malformed.
+  if m.count == 0:
+    return err("a handshake_failed report with a count of 0")
+  let f = HandshakeFailure(
+    cause: causeOf(m.cause),
+    step: (if m.step.isSome: Opt.some(int(m.step.get)) else: Opt.none(int)),
+  )
+  if not f.stepOk:
+    return err("a handshake_failed report whose step does not fit its cause")
+  ok((f, m.count))
 
 {.pop.}

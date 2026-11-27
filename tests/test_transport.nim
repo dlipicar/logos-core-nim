@@ -1093,6 +1093,64 @@ suite "trn.hello: Hello and route tickets (TRANSPORT §3.1, §3.3, §8.1)":
     let v = acceptHello(endpoint, store, helloWith(live, cbor(1'u64)), Second).error
     check toHex(live) notin v.msg.toLowerAscii
 
+  test "[TRN-0157] [TRN-0167] [TRN-0178] [DECISIONS G570] a refused ticket's cause is the owner's alone: malformed, unknown, expired or wrongly bound, under the one answer":
+    var store: TicketStore[RouteBinding]
+    var answers: seq[(ErrorCode, string)]
+    proc causeOf(
+        r: Result[Established, HelloFailure], answers: var seq[(ErrorCode, string)]
+    ): string =
+      check r.isErr
+      if r.isOk:
+        return "admitted"
+      answers.add((r.error.code, r.error.msg))
+      r.error.cause
+
+    let live = store.issue(routeBinding(), 0, 100 * Second).get
+    check acceptHello(endpoint, store, helloWith(live[0 .. 30]), Second).causeOf(
+      answers
+    ) == "malformed"
+    check acceptHello(endpoint, store, helloWith(ticketBytes(5)), Second).causeOf(
+      answers
+    ) == "unknown"
+    # Live, but for another endpoint, or (remote) another source Runtime: it
+    # stays live.
+    let other = store.issue(routeBinding(endpoint = "ep-2"), 0, 100 * Second).get
+    check acceptHello(endpoint, store, helloWith(other), Second).causeOf(answers) ==
+      "wrongly bound"
+    let remote =
+      store.issue(routeBinding(runtime = Opt.some("runtime-a")), 0, 100 * Second).get
+    check acceptRemoteHello("ep-1", "runtime-c", store, helloWith(remote), Second)
+      .causeOf(answers) == "wrongly bound"
+    check store.validate(other, Second).isOk and store.validate(remote, Second).isOk
+    # Consumed: its record is deleted, so a replay is unknown (TRN-0178).
+    check acceptHello(endpoint, store, helloWith(live), Second).isOk
+    check acceptHello(endpoint, store, helloWith(live), Second).causeOf(answers) ==
+      "unknown"
+    # Expired: found past its expiry at lookup, refused as expired and deleted
+    # there; presented again, or swept before it is presented, unknown.
+    let late = store.issue(routeBinding(), 0, 10 * Second).get
+    let held = store.len
+    check acceptHello(endpoint, store, helloWith(late), 10 * Second).causeOf(answers) ==
+      "expired"
+    check store.len == held - 1
+    check acceptHello(endpoint, store, helloWith(late), 10 * Second).causeOf(answers) ==
+      "unknown"
+    let swept = store.issue(routeBinding(), 0, 10 * Second).get
+    store.sweep(10 * Second)
+    check acceptHello(endpoint, store, helloWith(swept), 10 * Second).causeOf(answers) ==
+      "unknown"
+    # Revoked: deleted, so unknown.
+    let gone = store.issue(routeBinding(), 0, 100 * Second).get
+    check store.revoke(
+      proc(b: RouteBinding): bool =
+        b.endpoint == "ep-1" and b.sourceRuntime.isNone
+    ) == 1
+    check acceptHello(endpoint, store, helloWith(gone), 11 * Second).causeOf(answers) ==
+      "unknown"
+    check answers.len == 9
+    for x in answers:
+      check x == (ecNotAuthorised, NotAuthorisedMessage)
+
   test "[TRN-0277] [TRN-0070] the caller checks the module, token and schema of the answer, in that order":
     let sent = Hello(module: "storage_module", token: ticketBytes(1), schema: root)
     proc answer(

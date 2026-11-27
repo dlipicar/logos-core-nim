@@ -918,6 +918,14 @@ between refuses the start), and decides against the mark:
   not process) or that no active record names. Records stay unchanged and fail closed in the verifier;
   `anchor add` refuses (3) up front. A record whose anchor was withdrawn stays in force as data and fails
   every handshake at the anchor check.
+- **The enrollment-start events** (G417): a start that moves the mark logs one line per key whose
+  accepted state it changes, in key order: `remote enrollment accepted: Runtime <id> (<profile>) at
+  revision <r>` (a new key, or a higher revision), `remote enrollment revoked: …` (a `revoked` record
+  accepted) and `remote enrollment conflict: … at revision <r>, <n> records: that identity is
+  rejected`. A key kept as it was, a conflict carried on, and an identical replay log nothing. A stale
+  record and an omitted key are not events: the start is refused, and the refusal names the key and
+  both revisions. A re-established mark is `logosctl remote trust reestablish`'s own output (`the
+  remote trust mark records revision <r>; …`), since it runs offline; the start after it is a replay.
 - **The snapshot** the remote processes take at spawn (`transport/tls/trustsnap.nim`): every anchor by its
   id in lowercase hex at the input's revision, and the current record of each `logos.remote.tls-tcp`
   key. Records of `logos.remote.quic` are held and unused.
@@ -1943,8 +1951,22 @@ included), and a lock another process holds refuses the start, naming the pid wr
 - **Records:** the four methods hold real records (G412): a disabled record for any valid address,
   enabling a `quic` one or any one without `runtime.remote_program` MODULE_ERROR, a bind failure
   TRANSPORT_ERROR. The disables they make last (§6c). `logosctl` calls none of them.
-- **Not yet:** provider sessions to another Runtime (remote routes, step 5-7a-3), and this Runtime as
-  a source (step 5-7a-4).
+- **Provider sessions to another Runtime** (G414, step 5-7a-3): an enabled export through an enabled
+  listener lets a forwarded consumer's `establish_route` or `renew_route` make a `remote-transport`
+  route, with a one-time ticket bound to the listener and the consumer's Runtime; the session comes in
+  on the same listener and reaches the provider through the listener process's local leg, never
+  through logosd ([REMOTE.md](../../docs/REMOTE.md), "Remote routes to this Runtime's providers"). A
+  listener or export disable revokes the routes it carried.
+- **What logosd records** (G417, G570, G571; [REMOTE.md](../../docs/REMOTE.md), "What the Runtime
+  records"): each remote session's admission, each refused Hello with its cause and the authenticated
+  source Runtime, and each end with its cause; a forwarded `establish_route` that found only
+  unexported providers (`no remote route for <consumer>: <n> provider(s) of the contract have no
+  enabled export through an enabled listener`; the consumer's answer discloses none of it); each failed handshake
+  at a listener by its cause and the TLS verifier's step, never the peer (RUN-0587: `remote listener
+  <host:port>: <n> TLS handshake(s) failed (<cause>[, step <s>])`, folded per cause and step); and the
+  enrollment-start events (§6a). No ticket, channel binding or key material is in any of them.
+- **Not yet:** this Runtime as a source, its consumers' routes to another Runtime's providers (step
+  5-7a-4).
 
 ## 11. State protection
 
