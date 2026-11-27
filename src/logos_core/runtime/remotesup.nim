@@ -54,6 +54,7 @@ import ../remote/carrier
 import ../transport/tls/params
 import ./plumbing except Request
 from ./hostsup import nil # compiles hostspawn.c, whose spawn this module calls
+from ./sanitizervars import SanitizerVars # [G442, G560] the one list
 
 when defined(posix):
   import std/posix
@@ -74,7 +75,6 @@ const
   MaxBackoffMs = 30_000
   TestVarPrefix = "LCN_REMOTE_TEST_"
     ## [lcnTestHooks builds] the variables a test passes to the program
-  SanitizerVars = ["ASAN_OPTIONS", "UBSAN_OPTIONS", "TSAN_OPTIONS", "LSAN_OPTIONS"]
 
 const ReplyMessageMax* = 512 ## [IMPL] a start's message is cut there (`cutMessage`)
 
