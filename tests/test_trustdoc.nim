@@ -155,6 +155,50 @@ suite "pkg.trustdoc: the package trust file's schema [IMPL-DECISION G396]":
         LcnPackageTrust(revision: revision, development: development)
     check decodeTrust(LcnTrustFile(revision: 1).encode.get).get == floorTrust()
 
+  test "[PKG-0418] one revision orders the whole file: the profile selection, every anchor's key and exact names and both selections are under the top-level revision, which no part repeats and the file cannot omit":
+    # Core's half (stepW2-X-plan §4.2, X0.4): the format the revision covers. Keeping the
+    # high-water state across starts is logosd's (daemon/trustfile.nim; PKG-0419 to PKG-0421).
+    proc revisions(v: CborValue, path: string, found: var seq[string]) =
+      case v.kind
+      of ckMap:
+        for (k, x) in v.entries:
+          let name = path & "/" & k.getText.get("?")
+          if k.getText == Opt.some("revision"):
+            found.add(name)
+          revisions(x, name, found)
+      of ckArray:
+        for x in v.items:
+          revisions(x, path & "[]", found)
+      else:
+        discard
+
+    var t = full()
+    t.catalog.selected = Opt.some("logos.catalog.example")
+    t.provenance.selected = Opt.some("logos.provenance.example")
+    let v = t.toCbor
+    var found: seq[string]
+    revisions(v, "", found)
+    check found == @["/revision"]
+    check v["revision"].getUint64 == Opt.some(7'u64)
+    for part in ["signing", "catalog", "provenance"]:
+      checkpoint part
+      check v[part].kind == ckMap
+    # A change to any covered field is a different file at the same revision: its bytes differ,
+    # so continuity can tell it from an identical replay (PKG-0420, logosd's).
+    var renamed = full()
+    renamed.signing.anchors[1].packages = @["logos.storage"]
+    var rekeyed = full()
+    rekeyed.signing.anchors[0].public_key[0] = 9
+    for changed in [renamed, rekeyed]:
+      check changed.revision == full().revision
+      check changed.encode.get != full().encode.get
+    let missing = full().toCbor
+    missing.entries.keepItIf(it.key.getText != Opt.some("revision"))
+    check "does not match lcn.package_trust" in decoded(missing).error
+    var zero = full()
+    zero.revision = 0
+    check "below the compiled-in floor" in refusal(zero)
+
 suite "pkg.trustdoc: the rules beyond the schema [IMPL-DECISION G396]":
   test "[PKG-0107] [PKG-0072] [PKG-0434] the canonical form: kids and names strictly ascending, at least one name, 48-byte keys, names of 1 to 128 bytes":
     check refusal(full()) == ""

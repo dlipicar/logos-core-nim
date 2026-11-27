@@ -102,6 +102,51 @@ const
   SpecificKind =
     LogosNSRuntimeControlExecutionSelectionImplementationChoiceKind.Implementation_specific
 
+# A module that waits at a gate inside its initialization, then makes its first
+# contract call (BCP-0088's case): `get_self` through the binding it was given.
+
+var
+  probeEntered: Atomic[bool] ## its initialization has begun
+  probeGate: Atomic[bool] ## true while closed
+  probeCode: Atomic[int] ## what its first contract call answered; -1 before it
+
+proc probeName(): cstring {.cdecl.} =
+  "probe_module"
+
+proc probeInit(
+    input: ptr LogosModuleInitInput, outContext: ptr ptr LogosModuleContext
+): LogosResult {.cdecl.} =
+  probeEntered.store(true)
+  while probeGate.load:
+    sleep(1)
+  {.cast(gcsafe).}:
+    probeCode.store(ord(rcCall(input.runtimeControl, "get_self", [0xA0'u8]).code))
+  outContext[] = cast[ptr LogosModuleContext](allocShared0(16))
+
+proc probeDestroy(module: ptr LogosModuleContext) {.cdecl.} =
+  deallocShared(module)
+
+proc probeTable(): seq[(string, pointer)] =
+  @[
+    ("logos_probe_module_MODULE_name", cast[pointer](probeName)),
+    ("logos_probe_module_MODULE_init", cast[pointer](probeInit)),
+    ("logos_probe_module_MODULE_destroy", cast[pointer](probeDestroy)),
+  ]
+
+func probe(): ModuleRecord =
+  ModuleRecord(module: "probe_module", strategy: stDirectStatic, binding: "probe")
+
+var startReply: Atomic[int] ## the state `startOn` got, or -1; -2 while it waits
+
+proc startOn(arg: (Engine, string)) {.thread.} =
+  let r = arg[0].start(arg[1])
+  startReply.store(
+    if r.isOk:
+      ord(r.get.state)
+    else:
+      -1
+  )
+
 # The instance ---------------------------------------------------------------------------
 
 suite "run.loader: the Loader instance (LOADER §1-§2; RUNTIME l.1635-1650) [IMPL-DECISION G246]":
@@ -280,6 +325,38 @@ suite "run.loader: realization through the bound Loader (RUNTIME l.1641; BOOTSTR
     # no id of an earlier Loader reaches a later one (LDR-0162).
     check ids.len == 4 and ids.deduplicate.len == 4
 
+  test "[BCP-0088] an instance is realized through the bound Loader before its code invokes a contract: its realize is served first, and its first call goes through the binding that realize handed it":
+    probeGate.store(true)
+    probeEntered.store(false)
+    probeCode.store(-1)
+    startReply.store(-2)
+    let e = fixtureEngine(
+      config(extra = @[checkStaticRegistration("probe", probeTable()).tryGet])
+    )
+    check e.create(probe(), "p").tryGet.state == msUnloaded
+    check e.journal(lmRealize).len == 0 and not probeEntered.load
+    var t: Thread[(Engine, string)]
+    createThread(t, startOn, (e, "p"))
+    check waitUntil(
+      proc(): bool =
+        probeEntered.load
+    )
+    # Its code runs, inside the Loader's realize, and has invoked nothing yet.
+    let realizes = e.journal(lmRealize)
+    check realizes.len == 1
+    check realizes[0].instance == "p" and realizes[0].module == "probe_module"
+    check realizes[0].strategy == "direct_static" and realizes[0].source == "probe"
+    let loader = e.loaderOf()
+    check loader.state == msReady and loader.provider
+    check loader.primaryContract == Opt.some(loaderRoot)
+    check probeCode.load == -1 and startReply.load == -2
+    probeGate.store(false)
+    joinThread(t)
+    check probeCode.load == ord(ecOk)
+    check startReply.load == ord(msReady)
+    check e.journal(lmRealize).len == 1
+    e.finish()
+
   test "[LDR-0023] [LDR-0028] the realize request carries the accepted record's descriptor and nothing else":
     # What `realizeThroughLoader` sends: `realizeBytes` of the attempt's
     # request, whose descriptor is the accepted record's (`descriptor`).
@@ -436,17 +513,6 @@ suite "run.loader: lifecycle and routes of the Loader instance (RUNTIME l.3563-3
     e.finish()
 
 # Injected faults --------------------------------------------------------------------
-
-var startReply: Atomic[int] ## the state `startOn` got, or -1; -2 while it waits
-
-proc startOn(arg: (Engine, string)) {.thread.} =
-  let r = arg[0].start(arg[1])
-  startReply.store(
-    if r.isOk:
-      ord(r.get.state)
-    else:
-      -1
-  )
 
 proc faults(e: Engine, f: LoaderFaults) =
   check e.setLoaderFaultsForTests(f).isOk
