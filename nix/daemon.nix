@@ -78,6 +78,9 @@ let
       # The CLI module's library (Tier 5 step N-2b; DECISIONS G343, G340, G341): an orc
       # release library with its own NimMain prefix, no signal handlers and its export
       # list. Its own derivation, so the file logosd's digest is taken of is final.
+      # [IMPL] On macOS the link names its install name, `@rpath/<file>`: without one ld64
+      # records the output path, the builder's directory, a leaked build path that differs
+      # each build (pre-lift survey 2, B). `logosd-install-names` checks it.
       lcnCallLib = nimDerivation {
         pname = "liblcn_call";
         version = daemonVersion;
@@ -88,6 +91,7 @@ let
             --nimMainPrefix:liblcn_call ${
               if pkgs.stdenv.hostPlatform.isDarwin then
                 "--passL:-Wl,-exported_symbols_list,${tree.src}/logos_daemon/cli/lcn_call_kit.exports"
+                + " --passL:-Wl,-install_name,@rpath/liblcn_call${sharedLib}"
               else
                 "--passL:-Wl,--version-script=${tree.src}/logos_daemon/cli/lcn_call_kit.map"
             } -o:build/lib/liblcn_call${sharedLib} ${tree.src}/lcn_call.nim
@@ -102,6 +106,7 @@ let
       # G341): as liblcn_call, and its kit is confined, so it imports hostsignals first
       # (G340, P5). logosd composes it as the reserved instance `package_manager`, so logosd's
       # package builds it, from core's sources (as `pmbuild` does for the daemon's suites).
+      # [IMPL] Its macOS install name is `@rpath/<file>`, as liblcn_call's.
       pmLib = nimDerivation {
         pname = "liblogos_package_manager";
         version = daemonVersion;
@@ -113,6 +118,7 @@ let
             --nimMainPrefix:liblogos_package_manager ${
               if pkgs.stdenv.hostPlatform.isDarwin then
                 "--passL:-Wl,-exported_symbols_list,${core.tree.src}/logos_core/pm/logos_package_manager_kit.exports"
+                + " --passL:-Wl,-install_name,@rpath/liblogos_package_manager${sharedLib}"
               else
                 "--passL:-Wl,--version-script=${core.tree.src}/logos_core/pm/logos_package_manager_kit.map"
             } -o:build/lib/liblogos_package_manager${sharedLib} ${core.tree.src}/logos_package_manager.nim
@@ -313,6 +319,22 @@ let
         '';
       };
 
+      # [IMPL] The install names of the libraries logosd's package ships (pre-lift survey 2,
+      # B): on macOS each is `@rpath/<its file name>`, so none records a build path. Read
+      # with otool from the files logosd's digests are of. An ELF library records no name of its
+      # own unless its link gives one, so the check is macOS's alone.
+      logosdInstallNames = pkgs.runCommandCC "logosd-install-names" { } ''
+        set -eu
+        for f in liblcn_call liblogos_package_manager; do
+          p=${logosd}/lib/logos-core/$f${sharedLib}
+          id=$(otool -D "$p" | sed -n 2p)
+          if [ "$id" != "@rpath/$f${sharedLib}" ]; then
+            echo "$p: install name '$id', not @rpath/$f${sharedLib}"; exit 1
+          fi
+        done
+        touch $out
+      '';
+
       # [stepW2-X-plan §3.3, §8] logos-module-host re-exported from core, so a module
       # repository needs only the SDK and the daemon as inputs.
       packages = {
@@ -361,6 +383,9 @@ let
           );
           # [DECISIONS G675] The re-pin's list over all three trees.
           spec-pending = t.specCheck specTree "spec-pending" (daemonSpec "pending");
+        }
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          logosd-install-names = logosdInstallNames;
         };
     in
     {

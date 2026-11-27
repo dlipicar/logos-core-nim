@@ -135,14 +135,30 @@ task build_runtime_lib,
   checkInstalls()
   let dir = "build/lib/orc" & (if defined(release): "-release" else: "")
   mkDir(dir)
+  let lib =
+    when defined(macosx):
+      "liblogos_runtime.dylib"
+    elif defined(windows):
+      "logos_runtime.dll"
+    else:
+      "liblogos_runtime.so"
+  # [IMPL] On macOS the link names the install name `@rpath/liblogos_runtime.dylib`, as
+  # tests/support/hostbuild.nim does: without one ld64 records the output path, which a program
+  # linked against the library then looks for, so it would not run off this machine (pre-lift
+  # survey 2, B). Checked with otool after the link.
+  let installName =
+    when defined(macosx):
+      " --passL:-Wl,-install_name,@rpath/" & lib
+    else:
+      ""
   # -d:noSignalHandler: loading the library leaves the host's signal handlers (DECISIONS G340).
   exec "nim c --hints:off --mm:orc --app:lib --nimMainPrefix:liblogos_runtime -d:noSignalHandler" &
-    (if defined(release): " -d:release" else: "") & " --nimcache:" & dir &
-    "/nimcache-logos_runtime -o:" & dir & "/" & (
-    when defined(macosx): "liblogos_runtime.dylib"
-    elif defined(windows): "logos_runtime.dll"
-    else: "liblogos_runtime.so"
-  ) & " src/liblogos_runtime.nim"
+    (if defined(release): " -d:release" else: "") & installName & " --nimcache:" & dir &
+    "/nimcache-logos_runtime -o:" & dir & "/" & lib & " src/liblogos_runtime.nim"
+  when defined(macosx):
+    let (ids, code) = gorgeEx("otool -D " & quoteShell(thisDir() / dir / lib))
+    if code != 0 or ids.strip.splitLines[^1] != "@rpath/" & lib:
+      quit "build_runtime_lib: the install name is not @rpath/" & lib & ":\n" & ids
   exec "nim r --hints:off --outdir:build/tools sdk/src/lcn_gen.nim logos-runtime --out:" &
     dir
 
