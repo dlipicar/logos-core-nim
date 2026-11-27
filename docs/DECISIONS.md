@@ -4897,7 +4897,7 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   retained logosd store. W3-S.3 names the three static instances beside DEPLOYMENT.md's upgrade paragraph (BCP
   l.371 makes stating the upgrade policy a duty). A digest test at the first tag is restructure's.
 - **Status:** recorded in W3-S C4b; W3-S.3 writes the sentence beside DEPLOYMENT.md's "Upgrading logosd"
-  (I172); the replacement path is not built.
+  (I172); the pins are built in X0.9-tools (G685); the replacement path is not built.
 
 ## 7. Capability Authority
 
@@ -13135,6 +13135,67 @@ their history.
   Mutations that drop either rule are caught.
 - **Status:** built in X0.7.
 
+### G685 — G569's pins: each package's system declaration facts, in a table only its own suite writes
+- **Kind:** IMPL · **Plan:** `tier5-plans/stepW2-X-plan.md` §4 row X0.9 and §11 step 3 (planning, 2026-11-26);
+  Fable's check `tier5-plans/fable-checks/stepX0-9-tools-plan.md` §4 (change 7) · **Decisions:** G569, G505.
+- **Core** (`tests/test_system_facts.nim`, table `tests/facts/core.tsv`) pins two things:
+  - **the encoding:** `factBytes` of a record with every field set and of one with none of the optional
+    fields, for each strategy, and `adoptionBytes` of the dynamic ones. A change in how core encodes a record
+    changes the facts of every retained instance with no declaration touched. Core's own suite sees it
+    before a release, not the daemon's next pin (Fable §4);
+  - **the inputs core owns:** the orchestrator's module, binding and configuration digest; the Capability
+    Authority's module and binding; and the Package Manager's module and primary contract (PM App A).
+- **The daemon** (`daemon/tests/test_daemon_facts.nim`, table `daemon/tests/facts/daemon.tsv`) pins logosd's
+  five system records, as compose builds them and the host configuration accepts them:
+  - the `factBytes` of the three `direct_static` ones (the orchestrator, `logosctl`, the authority), which a
+    registration must match (RUNTIME l.1319-1322);
+  - the `adoptionBytes` of the two in `artifact_adoption` (`lcn_call`, `package_manager`).
+  The table is written under `capability-authority`, with both dynamic instances composed.
+- **The configurations** (Fable's first condition). In compose, four choices feed a fact:
+  - the policy's kind (the authority is composed only under `capability-authority`);
+  - whether an `lcn_call` artifact is known;
+  - whether there is a `package_manager` section;
+  - that section's `state`, the one operator value inside a system record's facts.
+  The suite checks three things: allow-all gives the same four other records; another `state` changes only the
+  Package Manager's row, and only its `state_assignment`; and none of nine other settings changes a row. The nine are
+  `lcn_call`'s settings, each library's path and hash, the catalog, the runtime's deadlines, the authority's
+  settings, the orchestrator's value, another operator module and the session directory. DEPLOYMENT.md's
+  "Upgrading logosd" says that `package_manager.state` cannot change under an existing session.
+- **The table.** A row holds a name, a kind, the BLAKE3-256 of the bytes and the bytes. The kinds are `facts`,
+  `adoption` and `input`.
+  - The suite compares the rows one by one, naming each CBOR key that changed. Then it compares the whole
+    text with what `--write` writes.
+  - A failure says what a retained store does with the change. It also says that rewriting the table is a
+    decision, whose commit says what happens to retained sessions and cites G569 (Fable's second condition).
+  - A table is written only by its own suite's `--write` (`nim c -r <suite> --write`), never by
+    `nimble regen`. The shared code is `src/logos_core/testing/factpins.nim`, an installed helper (G459).
+- **Two fields cannot change the bytes**, and core's suite says so:
+  - the hosted placement: the record keeps the selection, and `process` is the only one realized;
+  - the artifact's hash suite: the persisted form writes the one suite `lcn.rs_artifact` allows,
+    `checkRecord` refuses any other, and the engine compares the suite on its own.
+- **When a table changes** (§11 step 3):
+  - until the tags, a branch that changes a fact runs `--write` in the same package's commit;
+  - a core change that alters a daemon fact gets the daemon's table in its own commit, straight after;
+  - at each tag, the table is rewritten on the commit to be tagged;
+  - after `v0.1.0`, a table changes only by a deliberate update, with a G569 note.
+- **The lift.** The daemon suite's table path is a reviewed `[[selflocating]]` site (`sound`: `facts/`
+  moves with `tests/`). Core's `tests/` does not move.
+- **Tests.**
+  - **Core's six cases:**
+    - the rows are exact;
+    - the fixed records are well formed;
+    - `local_path` and a permission's `reason` are not facts, and the hash is not an adoption fact;
+    - every other field is a fact (the negative control);
+    - a changed pin's message;
+    - a missing row, an extra row, a forged digest and a reordered table each fail.
+  - **The daemon's five cases:** the rows; three static records and two adopted ones; allow-all; `state`; and
+    the nine settings.
+  - **Sabotage, not committed:**
+    - renaming the orchestrator's binding and keeping permission reasons in `factBytes` fails core's table,
+      on six named rows;
+    - renaming the orchestrator's state assignment fails the daemon's.
+- **Status:** built in X0.9-tools.
+
 ### G690 — Reads across packages that hold in both layouts; the daemon's source root, the one probe
 - **Kind:** IMPL · **Plan:** `tier5-plans/stepW2-X-plan.md` §4 X0.8 and §4.3, option (c) (§3.1);
   planning's number of 2026-11-27.
@@ -13547,6 +13608,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G675 | `pending`, the re-pin's list, in core's run and the daemon's | IMPL | 12 |
 | G676 | lifted layouts: each package's declared source directory, and `--base-spec` as the base set | IMPL | 12 |
 | G677 | every path the re-pin's list and the owners' pending list name is a file | IMPL | 12 |
+| G685 | G569's pins: each package's system declaration facts, in a table only its own suite writes | IMPL | 12 |
 | G690 | reads across packages that hold in both layouts: §4.3's constants, `sdkContractDir`, the daemon's source root as the one probe | IMPL | 12 |
 
 ---
