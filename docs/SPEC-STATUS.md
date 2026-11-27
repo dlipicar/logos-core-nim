@@ -1043,6 +1043,18 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
 
   No unit changes status.
 
+- 2026-11-27, Tier 5 restructure step X0.7 (G670-G673, I123; stepW2-X-plan §4), from master b45b124: spectrace
+  across the three package roots, so that each repository can gate its own claims after the lift.
+  - Each package's run (`--package`, with `--sdk-root` and `--core-root` for its upstreams) checks its own ledgers,
+    spec data, claims and evidence. The daemon's `implementation` gate covers all three trees, and the monorepo's
+    `gate` is that gate.
+  - The SDK carries an extract of core's ledgers, the 136 units of BCP, CFG and RUN it claims or cites, which core's
+    gate holds against core's ledgers.
+  - `sdk/conformance/every-package.toml` lists BCP-0104, and each package's gate requires its own runnable case.
+  - `deploydoc` is the daemon's.
+
+  No unit changes status: the claimed units stay 3,903.
+
 ## Tiers at f4f83471 (the original plan)
 
 | Tier | Area | Verdict |

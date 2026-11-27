@@ -8,8 +8,9 @@ of its units. `tools/spectrace/spectrace.py` does the bookkeeping. In the dev sh
 ## Requirement ledger
 
 Each spec's ledger sits under the conformance tree of the package that owns it: `sdk/conformance/` for the
-SDK (CDE, CMT, HSH and IFC) and `conformance/` for core (the rest). `<tree>/requirements/<PFX>.jsonl` holds one line per unit. The first line records the spec file,
-the spec revision and the next free ID.
+SDK (CDE, CMT, HSH and IFC) and `conformance/` for core (the rest); the daemon owns none. `<tree>/requirements/<PFX>.jsonl` holds one line per unit. The first line records the spec file,
+the spec revision and the next free ID. The SDK also carries an extract of core's lines for the units it
+claims or cites (G671; "One gate per package" below).
 
 | Prefix | Spec | Prefix | Spec |
 |---|---|---|---|
@@ -1956,17 +1957,93 @@ ids = ["HSH-0004"]
 reason = "Statement about what a profile document must contain; satisfied by HASH itself."
 ```
 
-A unit's evidence counts only in its owner's trees: a test under `tests/` for core or `sdk/tests/` for the
-SDK, or an item in that package's `conformance/inspection/` (R8).
+A unit's evidence counts only in its owner's trees: a test under `tests/` for core, `sdk/tests/` for the
+SDK or `daemon/tests/` for the daemon, or an item in that package's `conformance/inspection/` (R8, G461).
 
 `spectrace gate` (a flake check) fails when a claimed unit has no test or inspection item there, when a
 test names an unknown or retired ID, when a claims file has an invalid status, when an inspection item
 names a unit that is not claimed (inspection stands for a test, so it covers claimed units only), or,
-with `--closed-tier N`, when any status defers to tier N. It prints the deferred units per label.
+with `--closed-tier N`, when any status defers to tier N. It prints the deferred units per label. In the
+monorepo it is the implementation gate over all three packages; each package also has its own (below).
+
+## One gate per package
+
+Each package gates its own claims from its own root, so that each repository can after the lift (G670).
+`--package` names the package and `--root` its root; `--sdk-root` and `--core-root` name its upstreams'
+roots, which it reads and never writes. A command that reads the upstreams requires them, and an option
+naming a root that is not the package's upstream is refused. Without `--package` every command sees the
+monorepo's three packages, at `sdk`, `.` and `daemon`, as before.
+
+| Package | Root in the monorepo | Upstream roots | Ledgers it holds |
+|---|---|---|---|
+| `sdk` | `sdk` | none | CDE, CMT, HSH, IFC, and its extract of BCP, CFG and RUN |
+| `core` | `.` | `--sdk-root sdk` | BCP, CAP, CFG, LDR, PKG, RUN, SEC, TRN |
+| `daemon` | `daemon` | `--sdk-root sdk --core-root .` | none |
+
+Inside the monorepo the spec data stays at its root, so a package's run passes `--spec-dir spec`; the
+lift map plans no move now, so it needs no `--lift-map`. For example:
+
+```bash
+spectrace --package core --root . --sdk-root sdk --spec-dir spec gate
+spectrace --package daemon --root daemon --sdk-root sdk --core-root . --spec-dir spec implementation
+```
+
+- `sync` and `check` act on the package's own ledgers. The SDK's `check` also holds each line of its
+  extract against its own fingerprint and the pinned spec text.
+- `mirror` and `pins` act on the entries tagged with the package and on its own generated modules
+  (`src/logos_<package>/…`, or for the SDK after the lift `logos_sdk/…` at its root). Core's run holds its
+  sets against the SDK's (G459): the SDK's own `spec/` under `--sdk-root` once the two are apart, the SDK's
+  tags in the shared `spec/` before. A core run that sees the SDK's set nowhere fails.
+- `owners` holds X0.4's and X0.5's rules over the packages it sees. The pending list is core's; the daemon
+  suite each entry names is checked where the daemon's tree is seen.
+- `gate` checks the package's own claims, with evidence from its own tree only. Its tests and inspection
+  items may name units only of the specs it can see: its own ledgers, its upstreams' and, for the SDK, its
+  extract. Its ledgers, its extract and its upstreams' ledgers name one spec revision. Its own tree has a
+  runnable case (a test in a suite, not skipped, not under `when false`) of each unit listed in
+  `sdk/conformance/every-package.toml`, today BCP-0104: the SDK claims it, and each package checks its
+  own names (G672). Core's gate also checks the SDK's extract.
+- `implementation` is the daemon's (G672): every package's gate over all three trees, each read from its
+  own root; the owners and pending rules in full; the SDK's extract; and the every-package units in all
+  three trees.
+- `deploydoc` is the daemon's (G673): `docs/DEPLOYMENT.md` under its root, with the ledgers, claims and
+  evidence of all three packages.
+- `extract` runs from core with `--sdk-root`, or in the monorepo: it checks the SDK's extract against
+  core's ledgers, and `--write` rewrites it.
+- `pending`, the re-pin's list, stays the monorepo's.
+
+**What a package's own gate cannot see.** A package may mark a unit as another's: the SDK gives 143 IFC
+units to core, and core gives 54 units to the daemon. Whether the package below takes such a unit up is
+checked in that package's run, and finally by `implementation`. After the lift a package can pass its own
+gate with a unit no package has taken up, until the next package bumps it. So the claim that every unit
+is accounted for is made by a daemon revision with its locks, and by nothing smaller.
+
+**The SDK's extract** (G671). The SDK depends on no package, yet it claims units of three specs whose
+ledger is core's: RUN's Runtime Control units, CFG's kit units and BCP-0104. It carries
+`sdk/conformance/extract/<PFX>.jsonl`: a header `{"spec", "rev", "extract": "core"}`, then core's ledger
+lines, verbatim, for each unit the SDK claims or cites in a test or an inspection item (136 at X0.7).
+- **Core's gate and `extract`** fail when a line is missing, extra or different, or the revision
+  differs.
+- **The SDK's gate** reads the extract where it cannot see core's ledger, so it checks its own claims and
+  tags alone. A name the SDK's `[units]` claims with no line fails there.
+- **The SDK's other `[units]` names,** the statuses it records only for the owners rules, are checked by
+  the runs that hold core's ledger. Those runs check every claims file they see for a ledger they hold.
+- **The cost:** a re-pin that changes a unit the SDK cites also needs an SDK commit.
+
+**A re-pin across the repositories.** Unit ids are assigned by core's `sync` from core's previous ledger,
+so the SDK cannot write its extract alone. After the lift a re-pin runs in this order:
+1. Core's working tree syncs its ledgers to the new revision.
+2. `spectrace --package core --root . --sdk-root <SDK checkout> extract --write` writes the extract into
+   an SDK checkout.
+3. The SDK commits its own re-pin, with its ledgers, the extract, and its mirrors and pins.
+4. Core commits with the new SDK pin.
+5. Then the daemon.
+
+It is the one place where the bottom package waits for the middle one.
 
 ## Mirrors and pins
 
 `spectrace mirror` checks every file in `spec/mirrors/` against its block in the spec (see
 `spec/mirrors.toml`); `--write` refreshes them. `spectrace pins` checks that every value in
-`spec/pins.toml` still appears in the section it is pinned from. The tests recompute those values from
+`spec/pins.toml` still appears in the section it is pinned from. With `--package`, each acts on the
+entries tagged with that package (see "One gate per package"). The tests recompute those values from
 the mirrors. `oracle/selftest.py` cross-checks the vectors with an independent implementation.

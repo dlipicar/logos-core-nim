@@ -5,6 +5,8 @@
 # package, is its one claimant), and gives every other unit core's status, with `claimed` there as
 # `out-of-scope:core` here. `spectrace owners` checks that the files agree and that each claimed unit's
 # evidence is in its owner's tree. The status vocabulary and the longest-match rule are as in core's file.
+# The SDK's gate reads the lines of the units it claims or cites from its extract of core's ledger,
+# ../extract/BCP.jsonl (DECISIONS G671); core's gate checks the extract and this file's other names.
 
 default = "out-of-scope:core"
 

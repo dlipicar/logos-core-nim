@@ -32,11 +32,11 @@ CONFORMANCE and `conformance/`.
 - **The label rule** (DECISIONS G309): a §5.4 unit is claimed by inspection when this document
   answers every part of its item truthfully, *none* included; its inspection reason lists the *none*
   and *not supported* parts and the tier that changes them. The Verdict does not decide a label.
-- **Kept honest.** `spectrace deploydoc` (flake check `spec-deploydoc`) checks that every gated §5.4
-  unit is in a row, that each row's units are claimed with their evidence, that a `None` or `Not
-  supported` row's units carry that tier in their inspection reason, that every Section link resolves,
-  and that the facts block parses. `daemon/tests/test_deployment.nim` (suite `bcp.deployment`) compares the
-  facts block with the running code.
+- **Kept honest.** `spectrace deploydoc` (flake check `spec-deploydoc`, the daemon's: DECISIONS G673)
+  checks that every gated §5.4 unit is in a row, that each row's units are claimed with their evidence,
+  that a `None` or `Not supported` row's units carry that tier in their inspection reason, that every
+  Section link resolves, and that the facts block parses. `daemon/tests/test_deployment.nim` (suite
+  `bcp.deployment`) compares the facts block with the running code.
 
 ### The item table
 
