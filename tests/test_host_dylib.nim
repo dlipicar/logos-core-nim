@@ -17,10 +17,14 @@ import logos_sdk/abi/host
 import logos_sdk/crypto/blake3
 import logos_sdk/iface/outcome
 import ../src/logos_core/runtime/[host_config_types, store_types]
-import ./support/[hostbuild, withoutloader], logos_sdk/testing/[kitbuild, tunerconfig]
+import
+  ./support/[hostbuild, withoutloader],
+  logos_sdk/testing/[kitbuild, testdirs, tunerconfig]
 when defined(posix):
   from std/posix import Sigaction, SIGINT, SIGPIPE, SIGSEGV, sigemptyset
 
+# The C files include the generated `logos_runtime.h` from the installed SDK's `generatedDir`.
+{.passc: "-I" & generatedDir.}
 {.compile: "host/host_harness.c".}
 {.compile: "host/test_orchestrator.c".}
 
@@ -138,7 +142,7 @@ else:
 const meterSymbols = block:
   ## Every symbol the meter kit library exports, as its generated kit names them.
   var names: seq[string]
-  let kit = staticRead("../sdk/src/logos_sdk/testing/generated/meter_module_kit.nim")
+  let kit = staticRead(generatedDir / "meter_module_kit.nim")
   var at = 0
   while true:
     let i = kit.find("exportc: \"", at)

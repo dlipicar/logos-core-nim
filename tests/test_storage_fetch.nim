@@ -17,7 +17,7 @@ import logos_sdk/commitment
 import logos_sdk/iface/[accept, outcome, provider, surface]
 import logos_sdk/codegen/common_types
 import logos_sdk/pins
-import logos_sdk/testing/[kitbuild, kitruntime, storagefetch]
+import logos_sdk/testing/[kitbuild, kitruntime, storagefetch, testdirs]
 import logos_sdk/testing/fixtures/[meter_impl, fetch_fake_impl]
 import logos_sdk/testing/generated/meter_module_calls
 import logos_sdk/contracts/generated/lcn_storage_fetch_root
@@ -34,12 +34,11 @@ createDir(work)
 include ./support/routefixture
 
 let
-  contractDoc = readFile(repo / "sdk/src/logos_sdk/contracts/lcn_storage_fetch.cddl")
+  contractDoc = readFile(sdkContractDir / "lcn_storage_fetch.cddl")
   fetchSet = acceptContractSet(contractDoc).tryGet
   fetchSchema = encodeCbor(schemaResponse(fetchSet, LcnStorageFetchRoot).tryGet)
   fakeSet = acceptContractSet(
-    readFile(repo / "sdk/src/logos_sdk/testing/fixtures/fetch_fake_module.cddl"),
-    [contractDoc],
+    readFile(fixtureDir / "fetch_fake_module.cddl"), [contractDoc]
   ).tryGet
   fakeRoot = fakeSet.primary.root
   fakeSchema = encodeCbor(schemaResponse(fakeSet, fakeRoot).tryGet)

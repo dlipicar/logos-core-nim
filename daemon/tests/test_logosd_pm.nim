@@ -39,7 +39,7 @@ when defined(posix):
     logos_core/testing/[childbuild, modulehostbuild, shortdir, slowdown],
     ./support/[clibuild, daemonbuild, daemonproc],
     logos_core/testing/[pmbuild, pmfixture, sanitizerenv, signals],
-    logos_sdk/testing/[kitbuild, specdata]
+    logos_sdk/testing/[kitbuild, specdata, testdirs]
 
   import std/posix
 
@@ -97,8 +97,8 @@ when defined(posix):
     pmLib = pmLibrary()
     fakeRoot = @(
       acceptContractSet(
-        readFile("sdk/src/logos_sdk/testing/fixtures/fetch_fake_module.cddl"),
-        [readFile("sdk/src/logos_sdk/contracts/lcn_storage_fetch.cddl")],
+        readFile(fixtureDir / "fetch_fake_module.cddl"),
+        [readFile(sdkContractDir / "lcn_storage_fetch.cddl")],
       )
       .expect("the fetch_fake_module contract set").primary.root
     )

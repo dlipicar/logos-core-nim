@@ -9,7 +9,7 @@ import logos_sdk/[cbor, hash, commitment], ../src/logos_core/transport
 import logos_sdk/iface/[accept, surface, outcome, payload]
 import logos_sdk/crypto/blake3
 import logos_sdk/base/hex
-import logos_sdk/testing/specdata
+import logos_sdk/testing/[specdata, testdirs]
 import ./support/coretree
 
 const Second = 1_000_000_000'i64
@@ -857,7 +857,7 @@ suite "trn.dcbor: deterministic CBOR and validation (TRANSPORT §2.3, §8.3)":
     # Windows. Each one must match a file, or a skipped file would go unseen.
     let allowed = ["crypto/cose.nim", "cbor/decode.nim"]
     var scanned, skipped = 0
-    for f in coreSources() & toSeq(walkDirRec(repoPath("sdk/src"))):
+    for f in coreSources() & toSeq(walkDirRec(sdkSrcDir)):
       if not f.endsWith(".nim"):
         continue
       inc scanned

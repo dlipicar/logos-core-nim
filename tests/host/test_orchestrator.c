@@ -24,7 +24,7 @@
 #include <time.h>
 #endif
 
-#include "../../sdk/src/logos_sdk/testing/generated/logos_runtime.h"
+#include "logos_runtime.h" /* the SDK's generatedDir, on the include path */
 
 enum { TOR_PLAIN = 0, TOR_SHUTDOWN = 1, TOR_WAIT_PROBE = 2, TOR_AUTOSTART = 3 };
 
