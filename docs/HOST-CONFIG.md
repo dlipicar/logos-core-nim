@@ -41,8 +41,8 @@ from a source only the host's owner can change.
 ;
 ; An array that is present is non-empty, and the checks the schema cannot
 ; express (unique ids, ordering, the orchestration instance, the authority
-; instance, the package manager instance, the artifact adoption list) are
-; applied at logos_runtime_create (runtime/host_config.nim).
+; instance, the package manager instance, the artifact adoption list, the
+; stop deadlines) are applied at logos_runtime_create (runtime/host_config.nim).
 ; lcn.authority_policy is the Capability Authority's policy input,
 ; authority/policy.cddl (docs/AUTHORITY-POLICY.md).
 
@@ -69,6 +69,12 @@ lcn.app_config = {
   ; its state, grants and settings across a new library. logosd lists its own
   ; composed instances (package_manager, lcn_call), never an operator's.
   ? artifact_adoption: [* lcn.app_instance_id],
+  ; [G561] Stop deadlines per module or instance (RUNTIME l.3699): an
+  ; instance's explicit and enforcement stops, and their route drains, take
+  ; the entry naming the instance, else its module's entry, else
+  ; runtime.stop_deadline_ms. A release inside a Runtime shutdown has none:
+  ; shutdown_grace_ms alone bounds it (RUNTIME l.3700, l.3723).
+  ? stop_deadlines: [* lcn.app_stop_deadline],
 }
 
 lcn.app_runtime = {
@@ -269,6 +275,15 @@ lcn.app_ordering = {
   dependent: lcn.app_instance_id,
 }
 
+; One stop deadline (decision G561): exactly one of module and instance, each
+; module and instance at most once, an instance listed in modules, never the
+; Module Loader; deadline_ms 1..3600000.
+lcn.app_stop_deadline = {
+  ? module: tstr .size (1..64),
+  ? instance: lcn.app_instance_id,
+  deadline_ms: uint32,
+}
+
 ; One accepted declaration per module name, for create_module (decision G55;
 ; RUNTIME l.3614-3621): lcn.app_module without instance, state_assignment and
 ; provisioned_configuration (a provisioned value belongs to an instance, never
@@ -315,8 +330,8 @@ one exception is the `permissions` array of a `permissions.initial` entry, which
 | `store_dir` | Optional absolute path of the directory that holds the Runtime's persistent state (below, "Persistent Runtime state"). It must be apart from `work_dir` and `state_root`: neither inside the other nor equal. [IMPL] The comparison is by path text and case-sensitive, so on a case-insensitive filesystem (Windows, and macOS by default) paths that differ only in case are not detected. Without it nothing persists. |
 | `runtime_instance_id` | Optional `runtime_instance_id` for the Runtime, 1 to 128 bytes of text; only with `store_dir`. Without it, the identity is generated when the store is created and kept with it. |
 | `startup_deadline_ms` | How long one module realization may take from authorization to `ready`, including its `_MODULE_init` (RUNTIME §3.4; G61). Default 120000. It does not bound the Module Loader's start, which has its own deadline (below, "The Module Loader"). |
-| `stop_deadline_ms` | How long a stop may take. Past it the instance stays `stopping` and reports `cleanup-timeout` until its cleanup ends, which completes the stop (RUNTIME l.575-577; DECISIONS G180); a Module Host is ended then. Default 10000. |
-| `shutdown_grace_ms` | How long shutdown waits for in-flight work before cleanup is left unresolved (RUNTIME §10.2). Default 10000. |
+| `stop_deadline_ms` | How long a stop may take. Past it the instance stays `stopping` and reports `cleanup-timeout` until its cleanup ends, which completes the stop (RUNTIME l.575-577; DECISIONS G180); a Module Host is ended then. Default 10000. An entry of `stop_deadlines` gives a module or an instance its own figure (below). |
+| `shutdown_grace_ms` | How long shutdown waits for in-flight work before cleanup is left unresolved (RUNTIME §10.2). Default 10000. It alone bounds a shutdown's releases: no stop deadline applies inside a shutdown (`stop_deadlines`, below). Size it as in-flight work, plus the longest path through `ordering` weighted by the expected release times, plus a margin (DECISIONS G566). |
 | `apply_deadline_ms` | How long a live configuration application (`apply_configuration`) may take, from its acceptance to the module's answer (CONFIG §8; DECISIONS G61, I87). When it passes, the outcome is unknown and the instance enters `error` with `configuration-indeterminate` (one already `stopping` stays `stopping`, CONFIG l.328), so the default is long: 120000. |
 | `max_payload_depth` | The Runtime's one payload depth limit (INTERFACE §4.5.1 l.3104; DECISIONS G241, I88): how many arrays and maps may nest on any path of a payload, counted from the payload's own root (the root map is depth 1; byte-string contents are not traversed). It applies to every payload the Runtime decodes or validates: route call requests and responses, asynchronous calls, events, Runtime Control requests and responses, and configuration values (defaults, provisioned and updated). A payload one level deeper is refused before it is dispatched, accepted or delivered, with `LOGOS_ERR_INVALID_PARAMS` and no detail for a request (a provider's too-deep response or event is a `LOGOS_ERR_MODULE` failure or a dropped publication). 128 to 1024; default 1024. A transported route (Tier 4b) gives its frame decoder this limit plus the envelope's own levels. Modules built with lcn-gen's kit check their own inputs at 1024. |
 | `endpoint_dir` | Absolute path of the directory under which the Runtime creates the endpoints of transported routes (TRANSPORT §8.2; DECISIONS G58, I90): one fresh `<8 hex>` directory of mode 0700 per served provider, holding the socket `logos_<module>.sock`. Default `<work_dir>/endpoints`. Used only when a `routing` rule selects `local-transport`: then it is created with mode 0700 at `start` if missing, and it must be a real directory of the Runtime's user that no one else can write to, or a root-owned sticky directory such as `/tmp`. Keep it short: the socket's name is shortened when the path would not fit the platform's `sun_path` (104 bytes on macOS, 108 on Linux, its NUL included), down to `logos_.sock` (DECISIONS G58, amended 2026-11-21); a directory that leaves no room for `<endpoint_dir>/<8 hex>/logos_.sock` cannot hold an endpoint, and `start` fails, as it does for a base that is not such a directory. Directories a crashed Runtime left behind are not removed. |
@@ -652,6 +667,29 @@ contract, `requires`, permission or configuration declaration is refused as for 
 "… this session cannot be upgraded in place (G505)". logosd lists the instances it composes itself,
 `lcn_call` and `package_manager`, and never an operator's ([DAEMON.md](DAEMON.md) §3).
 
+### `stop_deadlines`
+
+Stop deadlines per module or per instance (RUNTIME l.3699; DECISIONS G561). Optional; when present,
+not empty. Each entry has `deadline_ms`, 1 to 3600000, and exactly one of `module` and `instance`.
+An instance's stop deadline is the entry naming the instance, else the entry naming its module, else
+`runtime.stop_deadline_ms`; a module entry also covers instances created later through
+`create_module`. Each module and each instance is named at most once, an `instance` entry names an
+instance in `modules`, and no entry names the Module Loader; otherwise `create` refuses with
+"stop_deadlines is present but empty", "a stop_deadlines entry names exactly one of module and
+instance", "stop_deadlines names module … twice" / "… instance … twice", "stop_deadlines names
+instance …, which is not in modules", "stop_deadlines names the reserved Module Loader", or
+"stop_deadlines module … deadline_ms must be 1 to 3600000 milliseconds".
+
+The figure bounds what `stop_deadline_ms` bounds: an explicit `stop_module`, an enforcement stop
+(a permission replacement, a revoked authority), the route drains of the stopping instance, the
+cleanup of a failed instance's routes, and the host kill after an expired configuration hook. These
+are deployment figures: no package, manifest or module names its own.
+
+**Inside a Runtime shutdown no stop deadline is applied** (RUNTIME l.3700, l.3723, l.3732): the one
+`shutdown_grace_ms` bounds every release, and a module late in `ordering` gets what is left of it, not
+its own figure. Two stops keep theirs: a stop accepted before the shutdown, and an enforcement stop
+during it.
+
 ### `protected_inputs`
 
 Protected construction input for one instance (DECISIONS G400; RUNTIME l.1600-1601): bytes only the
@@ -790,7 +828,12 @@ can apply a new value while it runs) and, optionally, a package `default_value`.
   bootstrap starts it (DECISIONS G191, interim).
 - **Shutdown.** `logos_runtime_request_shutdown` accepts and returns; `logos_runtime_wait_for_shutdown`
   returns `LOGOS_OK`, or `LOGOS_ERR_MODULE` when some realization's cleanup was unresolved or failed
-  (DECISIONS G60). Execution intent is kept (RUNTIME §10.2).
+  (DECISIONS G60). Execution intent is kept (RUNTIME §10.2). `shutdown_grace_ms` alone bounds the
+  releases; a stop deadline applies only to a stop accepted before the shutdown and to an
+  enforcement stop during it (`stop_deadlines`; DECISIONS G561). With `lcn_orchestrator`, a host that wants modules
+  prepared calls `prepareForShutdown` before its request, and requests the shutdown whatever it
+  answers; that phase is bounded by `prepare_grace_ms`, outside the grace ("The reference
+  orchestration module", Preparations).
 - **Static bindings.** `logos_runtime_register_binding` copies the table, so its memory is the host's
   again when the call returns; the code at those addresses must stay loaded, with the signatures
   INTERFACE requires, until `logos_runtime_destroy` succeeds (RUNTIME l.3908, l.3919-3923).
@@ -1035,9 +1078,100 @@ lcn_orchestrator.override = {
   `state_assignment` the start fails with `LOGOS_ERR_MODULE`. A file that cannot be read fails the
   start too, and is left as it is: the diagnostic names it; removing it starts again with no open
   episode. A file another Runtime instance wrote is discarded.
+- **Preparations** (RUNTIME l.3739-3740; DECISIONS G562-G565). The module is the preparation
+  service a deployment arranges: before a stop or a shutdown the host itself requests, the host asks it
+  (P7, below) to call each module's preparation method, and it answers with one outcome per instance.
+  The host passes the entries with a stop's or a shutdown's request (`Preparation`, in
+  `orchestration/prepare.nim`); the module's configuration value holds none, so its declaration, and
+  every retained store's binding of it, stays as it was (RUNTIME l.1319-1322). Nothing in a contract
+  marks a preparation method, so this deployment input is the only way the module learns one. **The
+  entries are protected input**: the host passes its composed deployment configuration's, never
+  anything taken from a command's arguments or a caller's request. `validatePreparations` is the one
+  check; a host runs it when it loads its configuration, so a bad entry shows before the first stop,
+  and P7 runs it again, refusing the whole request.
+  - **An entry** names exactly one of `module` and `instance`, each at most once, and never the Module
+    Loader; an instance's entry wins over its module's. `method` is the bare method name (1 to 128
+    bytes); `contract` is the schema root of the contract it belongs to (absent: the instance's
+    primary contract); `request` is one deterministic-CBOR value of at most 65,536 bytes (absent: the
+    empty map); `deadline_ms` (1 to 600,000) is the call's own deadline. `undo`, optional, names
+    another method with its own `request` and `deadline_ms`: the call that restores the module when
+    the stop that followed did not happen. An entry that breaks a check makes the request
+    `available: false` with a line naming the check ("the preparations are invalid: …").
+  - **One call.** On its own thread the module reads the instance's record (`list_modules`; not
+    `ready`: `not-ready`, no call), describes its provider, projects the descriptor to the contract
+    (IF l.3905), and finds the method: a method the projection lacks is `failed MODULE_ERROR`, "no such
+    method"; a method whose payloads are marked is refused with its own text, "the method's payloads
+    are marked, and a preparation request is deployment configuration", since a marked payload obliges
+    every holder to erase its copies (IF §1.4.1). In a refc build a contract that marks any payload is
+    never routed (G277), so `establish_route` refuses every preparation of such a module, `failed
+    MODULE_ERROR`, "marked payloads are not supported on this path". It then establishes a route of its own (one provider,
+    cardinality `single`, access to that method only, a fresh `lprep-` request key), materializes it,
+    calls with the entry's deadline or the time left in the request's bound, whichever is shorter, and
+    closes the route when the call ends. Nothing is kept between requests.
+  - **Outcomes.** `prepared` (the method answered OK); `failed`, with the code (the method failed, the
+    request was invalid, the route or a grant was refused); `timed-out` (cancelled at its deadline or
+    at the bound: the method may have run in part or in full); `not-ready`; `not-applicable` (no entry,
+    or nothing to undo). Each is one diagnostic line: "preparation *instance* *method*: *outcome*
+    [*code*] [(*note*)] in *n* ms", or "undo …". **The answer's payload is released unread**: it is
+    neither kept nor logged, so what a module reports about the work it finished or cancelled is lost
+    at an orchestrated stop. To see it, call the method yourself first (through `logosctl call`); the
+    orchestrated call then answers at once. A wrong entry (a misspelt method, a bad request) shows only
+    at the first stop.
+  - **Only `prepared` means anything was done, and nothing holds what follows.** A refusal, a module
+    not `ready` or any error skips that module with its line; the host stops or shuts down whatever
+    the report says (RUNTIME l.3740).
+  - **Before a shutdown** (`prepareForShutdown`). Every instance with an entry, **dependents first**
+    through the module's `ordering` (an instance's call starts once each dependent's has an outcome;
+    one with no entry passes at once), independent ones together, at most 16 at once. The phase is
+    bounded by `prepare_grace_ms` (1 to 600,000; default 30,000), counted from the request and never
+    extended: each call's deadline is cut to what is left of it, so **`prepare_grace_ms` must cover the
+    longest chain of preparation deadlines through the ordering**, or a prerequisite late in the chain
+    gets less than its own. At the bound every call still running is cancelled and is `timed-out`. The
+    shutdown deadline starts only when the Runtime accepts the request (RUNTIME l.3700), so this phase
+    lies outside `shutdown_grace_ms`. From the request on the module **quiesces**: it makes no
+    `start_module` or `recover_module` (its timers stay armed), until `endPreparation`, its own
+    destroy, or 60 s after the phase's report, so a host that dies mid-phase does not leave the node
+    without recovery. A second `prepareForShutdown` during a phase joins it and gets its report.
+  - **A shutdown that does not follow.** If the host's shutdown request is refused, it calls
+    `endPreparation`: quiescing ends, and each instance whose outcome was `prepared` or `timed-out`
+    gets the `undo` of the entry the phase used, prerequisites first, within the grace it passes.
+  - **Before an explicit stop** (`prepareForStop`). One instance, bounded by its entry's
+    `deadline_ms`; then the host sends `stop_module` itself, so the stop's origin stays its own. There
+    is no quiescing. If that stop is refused, or its answer is lost, after a `prepared` or `timed-out`
+    outcome, the host calls `undoPreparation`: the `undo` of the entry the stop's preparation used is
+    called, bounded by its own `deadline_ms` (a stop that was in fact accepted makes it fail
+    harmlessly, as one line). Without an `undo` the module stays prepared, and the line says so. A
+    failed undo is a line, never an error of the request. Any other instance's undo is
+    `not-applicable`, with no call; if the host dies between the two calls, nothing undoes the
+    preparation.
+  - **The module keeps a phase's entries until the phase ends**, in memory, never durably: a stop's
+    until its undo, the instance's next stop preparation, a shutdown phase, or the moment the module
+    sees the stop; a shutdown phase's until `endPreparation`, the next phase, or quiescing's limit.
+    So `undoPreparation` and `endPreparation` take no entries.
+  - **What it needs from the policy** (`preparationNeeds(entries)`), on the contract an entry names
+    (else the instance's primary one): `discover`, for `describe_provider`, in a rule that names no
+    providers (the request names none, CA l.249-256); and `establish_route` and `call` on that
+    module's providers, for the named method and its `undo`. Under `allow-all` nothing
+    more is needed. A grant that is missing gives `failed NOT_AUTHORISED` for that module, its note
+    naming the refused call, and the stop goes on.
+- **P7, the request API** (`orchestration.nim`; DECISIONS G565). `prepareForStop(runtimeId, module,
+  instance, entries)`, `prepareForShutdown(runtimeId, entries, prepareGraceMs)`,
+  `undoPreparation(runtimeId, module, instance)`, `endPreparation(runtimeId, prepareGraceMs)` and
+  `cancelPreparation(runtimeId)`. Each returns a `PreparationReport` (`available`,
+  and the outcomes) and blocks for at most its bound plus 1 s of handoff, **on the caller's own
+  clock**: a module thread that hangs is an unavailable service, and the call returns at the bound,
+  every member without an outcome counted `timed-out`. The bound is the entry's `deadline_ms` for a
+  stop, the kept `undo`'s for an undo, `prepareGraceMs` for a shutdown phase and for `endPreparation`. Any
+  thread may call except the module's own; a Runtime thread may too, since nothing in the phase waits
+  on the caller. `available: false` comes at once when no operational `lcn_orchestrator` is
+  registered for `runtimeId` (none, still bringing up the authority or probing the binding, or
+  stopping), or when the entries break a check; then the host stops or shuts down at once.
+  `cancelPreparation` is for a second signal, after the shutdown was requested: the waiting
+  `prepareForShutdown` returns at once and the phase's calls are cancelled; it never waits on the
+  module's thread.
 - **What it never does.** It never sequences or requests a shutdown (DECISIONS G292): logosd's signals
   use the Host API, and `shutdown_runtime` is the one defined means. At shutdown it cancels the calls
-  it has in flight and calls nothing more. It never stops an instance except by a `stop` default, and
+  it has in flight and calls nothing more. It calls preparation methods only when a host asks (P7). It never stops an instance except by a `stop` default, and
   has no list of excluded instances.
 - **Diagnostics.** Lines start with `lcn_orchestrator:` and go where the host points them
   (`setOrchestratorDiagnostics` in Nim): each recovery and its attempt, each answer, a refused or
@@ -1046,11 +1180,18 @@ lcn_orchestrator.override = {
 - **What its instance needs from the policy** (`orchestratorNeeds`). `list_modules`,
   `get_readiness` and `recover_module` on every instance, the five events above, and `start_module`
   or `stop_module` with the module as origin for the authority and each default, with those
-  instances' execution. `get_self` needs nothing (RUNTIME l.2483).
+  instances' execution. `get_self` needs nothing (RUNTIME l.2483). Preparations need more (`preparationNeeds`, above).
 - **Limits.**
   | Limit | Value |
   |---|---|
   | lifecycle calls in flight | 16, one per instance |
+  | preparation calls in flight | 16 |
+  | preparation entries per request | 4096 |
+  | a preparation's deadline, an undo's | 1 ms to 600 s |
+  | `prepare_grace_ms` | 1 ms to 600 s; default 30 s |
+  | P7's handoff past its bound | 1 s |
+  | quiescing after a phase's report | 60 s |
+  | P7 requests at once, per Runtime | 4 |
   | hints waiting for the module's thread | 64 events of at most 1 KiB; past either, a full re-read |
   | instances per `list_modules` page | 256 |
   | open episodes | 4096; past it no new one is opened, with a diagnostic |

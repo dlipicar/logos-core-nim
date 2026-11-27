@@ -11,7 +11,7 @@
 ## running. Module code runs on the engine's worker threads, so the test
 ## module keeps its state in atomics.
 
-import std/[atomics, monotimes, os, strutils, times, typedthreads]
+import std/[atomics, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
 import ../src/logos_core/runtime/engine
 import ../src/logos_core/loader/contract
@@ -420,6 +420,43 @@ suite "run.engine: start and stop (RUNTIME §3.4, §9.1, §9.3)":
     check e.view("g").tryGet.failure.isNone
     # And a start is accepted again.
     check e.start("g").tryGet.state == msReady
+    e.finish()
+
+  test "[RUN-1092] [IMPL-DECISION G561] a stop takes its instance's stop_deadlines entry, else its module's, else stop_deadline_ms":
+    var cfg = config()
+    cfg.stopDeadline = initDuration(seconds = 30)
+    cfg.stopDeadlines.byModule["gated_consumer"] = initDuration(milliseconds = 100)
+    cfg.stopDeadlines.byInstance["g2"] = initDuration(seconds = 30)
+    let e = newEngine(cfg)
+    for id in ["g1", "g2", "g3"]:
+      discard e.create(gated(), id).tryGet
+      discard e.start(id).tryGet
+    destroyGate.store(true)
+    # The module's entry: both of its instances answer at about 100 ms, not
+    # at the default's 30 s.
+    let t0 = getMonoTime()
+    check e.stop("g1").tryGet.failureOf == "cleanup-timeout"
+    check e.stop("g3").tryGet.failureOf == "cleanup-timeout"
+    check getMonoTime() - t0 < initDuration(seconds = 10)
+    # The instance's own entry beats its module's: still waiting after 1 s.
+    var t: Thread[(Engine, string)]
+    stopped.store(-2)
+    createThread(t, stopOn, (e, "g2"))
+    check waitUntil(
+      proc(): bool =
+        e.view("g2").tryGet.state == msStopping
+    )
+    sleep(1000)
+    check stopped.load == -2
+    check e.view("g2").tryGet.failureOf == ""
+    destroyGate.store(false)
+    joinThread(t)
+    check stopped.load == ord(msUnloaded)
+    check waitUntil(
+      proc(): bool =
+        e.view("g1").tryGet.state == msUnloaded and
+          e.view("g3").tryGet.state == msUnloaded
+    )
     e.finish()
 
   test "[RUN-0791] [RUN-0793] [RUN-1092] [IMPL-DECISION G180] a stop ordered while stopping past its deadline joins it: no second destruction, and its end completes the stop":

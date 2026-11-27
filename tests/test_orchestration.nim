@@ -18,8 +18,10 @@ import unittest2
 import ../src/logos_core/runtime/[configcheck, engine]
 from ../src/logos_core/runtime/rcevents import setRcDrainDelayForTests
 import ../src/logos_core/orchestration
-import ../src/logos_core/orchestration/[accounting, testhooks]
+import ../src/logos_core/orchestration/[accounting, prepare, testhooks]
 import logos_sdk/kit/[rc_arms, rcclient]
+import logos_sdk/hash/hashinput
+import logos_sdk/iface/accept
 import ../src/logos_core/loader/contract
 import
   ./support/[coretree, coretuner, fakeca, permfixture],
@@ -1320,3 +1322,191 @@ suite "orch: resumption when permissions become available (RUNTIME l.3801-3804) 
         ("logos_core/runtime/engine.nim", "classify"),
         ("logos_core/runtime/store.nim", "classificationOf"),
       ]
+
+suite "orch: the preparation service's parts (W3-S) [IMPL-DECISION G562] [IMPL-DECISION G563] [IMPL-DECISION G565]":
+  proc entry(
+      module = "", instance = "", methodName = "prepare", deadline = 1000'i64
+  ): Preparation =
+    Preparation(
+      module: module, instance: instance, methodName: methodName, deadlineMs: deadline
+    )
+
+  test "[IMPL-DECISION G562] the checks: exactly one of module and instance, each once; the Loader refused; method, contract, request and deadline bounds; an undo with its own method":
+    check validatePreparations([entry(module = "m"), entry(instance = "i")]).isOk
+    check validatePreparations([]).isOk
+    var both = entry(module = "m")
+    both.instance = "i"
+    check validatePreparations([both]).error ==
+      "a preparation names exactly one of module and instance"
+    check validatePreparations([entry()]).error ==
+      "a preparation names exactly one of module and instance"
+    check validatePreparations([entry(module = "m"), entry(module = "m")]).error ==
+      "preparations name module m twice"
+    check validatePreparations([entry(instance = "i"), entry(instance = "i")]).error ==
+      "preparations name instance i twice"
+    check validatePreparations([entry(module = LoaderModuleName)]).error ==
+      "preparations name the reserved Module Loader"
+    check validatePreparations([entry(instance = LoaderInstanceId)]).error ==
+      "preparations name the reserved Module Loader"
+    check validatePreparations([entry(module = "m".repeat(65))]).error ==
+      "a preparation's module must be 1 to 64 bytes"
+    check validatePreparations([entry(instance = "i", methodName = "")]).error ==
+      "the preparation of instance i: method must be 1 to 128 bytes"
+    check validatePreparations([entry(instance = "i", methodName = "x".repeat(129))]).isErr
+    check validatePreparations([entry(instance = "i", deadline = 0)]).error ==
+      "the preparation of instance i: deadline_ms must be 1 to 600000 milliseconds"
+    check validatePreparations([entry(instance = "i", deadline = 600_001)]).isErr
+    check validatePreparations([entry(instance = "i", deadline = 600_000)]).isOk
+    var c = entry(instance = "i")
+    c.contract = @[1'u8, 2, 3]
+    check validatePreparations([c]).error ==
+      "the preparation of instance i: contract must be a 32-byte schema root"
+    c.contract = newSeq[byte](32)
+    check validatePreparations([c]).isOk
+    var r = entry(module = "m")
+    r.request = @[0xA1'u8, 0x61, byte('b'), 0x01]
+    check validatePreparations([r]).isOk
+    r.request = @[0xA1'u8, 0x61, byte('b'), 0x18, 0x01] # not the shortest form
+    check validatePreparations([r]).error ==
+      "the preparation of module m: request is not one deterministic CBOR value"
+    r.request = @[0xA0'u8, 0xA0] # two values
+    check validatePreparations([r]).isErr
+    r.request = newSeq[byte](65537)
+    check validatePreparations([r]).error ==
+      "the preparation of module m: request is longer than 65536 bytes"
+    var u = entry(module = "m")
+    u.undo = Opt.some(PreparationUndo(methodName: "prepare", deadlineMs: 10))
+    check validatePreparations([u]).error ==
+      "the preparation of module m: undo names the preparation's own method"
+    u.undo = Opt.some(PreparationUndo(methodName: "resume", deadlineMs: 0))
+    check validatePreparations([u]).error ==
+      "the preparation of module m: undo deadline_ms must be 1 to 600000 milliseconds"
+    u.undo = Opt.some(
+      PreparationUndo(methodName: "resume", request: @[0xFF'u8], deadlineMs: 10)
+    )
+    check validatePreparations([u]).isErr
+    u.undo = Opt.some(PreparationUndo(methodName: "resume", deadlineMs: 10))
+    check validatePreparations([u]).isOk
+    check validatePrepareGrace(0).error ==
+      "prepare_grace_ms must be 1 to 600000 milliseconds"
+    check validatePrepareGrace(DefaultPrepareGraceMs).isOk
+    check validatePrepareGrace(600_001).isErr
+
+  test "[IMPL-DECISION G562] the method: a marked one is refused before any route, and an unknown one; an unmarked one gives its declaration root":
+    # A contract of this case's own. A refc build refuses every route to a
+    # contract that marks a payload (DECISIONS G277), so the stopper fixture
+    # marks none, and the refusal is checked here, where no Runtime is involved.
+    const marked = """
+_module = "stopper_marked"
+_sensitive = ["stopper_marked.secret_request"]
+
+stopper_marked.prepare_request = {}
+
+stopper_marked.prepare_response = {
+  calls: uint32,
+}
+
+stopper_marked.secret_request = {
+  key: bstr .size (1..64),
+}
+
+stopper_marked.secret_response = {
+  calls: uint32,
+}
+"""
+    let set = acceptContractSet(marked).tryGet
+    check methodRoot(set, "secret").error == MarkedText
+    check MarkedText ==
+      "the method's payloads are marked, and a preparation request is deployment configuration"
+    check methodRoot(set, "nope").error == "no such method"
+    let root = methodRoot(set, "prepare").tryGet
+    check root != default(Digest)
+    check root == methodRoot(acceptContractSet(marked).tryGet, "prepare").tryGet
+
+  test "[IMPL-DECISION G562] the instance's entry wins over its module's; P5 lists each entry's methods":
+    let es =
+      [entry(module = "m", methodName = "a"), entry(instance = "m-1", methodName = "b")]
+    check es.entryFor("m", "m-1").get.methodName == "b"
+    check es.entryFor("m", "m-2").get.methodName == "a"
+    check es.entryFor("n", "n-1").isNone
+    var u = es[0]
+    u.undo = Opt.some(PreparationUndo(methodName: "resume", deadlineMs: 5))
+    let needs = preparationNeeds([u, es[1]])
+    check needs.len == 2
+    check needs[0].module == "m" and needs[0].instance == "" and
+      needs[0].methodName == "a" and needs[0].undoMethod == "resume"
+    check needs[1].instance == "m-1" and needs[1].undoMethod == ""
+
+  test "[IMPL-DECISION G563] the order: dependents first, through instances with no preparation; independents together; at most what room allows; the bound squeezes":
+    # c depends on b, b on a; d is independent; x (no preparation) sits
+    # between e and a: e depends on x, x on a.
+    var dependents = initTable[string, seq[string]]()
+    dependents["a"] = @["b", "x"]
+    dependents["b"] = @["c"]
+    dependents["x"] = @["e"]
+    var s = newSchedule(["a", "b", "c", "d", "e"], dependents)
+    check s.waitsFor("a") == @["b", "e"]
+    check s.waitsFor("b") == @["c"]
+    check s.waitsFor("c").len == 0
+    check s.startable(16) == @["c", "d", "e"]
+    check s.startable(2) == @["c", "d"]
+    for m in ["c", "d", "e"]:
+      s.markStarted(m)
+    check s.startable(16).len == 0
+    s.markSettled("c")
+    check s.startable(16) == @["b"]
+    s.markSettled("b")
+    check s.startable(16).len == 0 # e is still running
+    s.markSettled("e")
+    check s.startable(16) == @["a"]
+    check not s.finished
+    check s.unstarted == @["a"]
+    s.markSettled("a")
+    s.markSettled("d")
+    check s.finished
+    # The undo of a phase: prerequisites first.
+    var prerequisites = initTable[string, seq[string]]()
+    prerequisites["b"] = @["a"]
+    var u = newSchedule(["a", "b"], prerequisites)
+    check u.startable(16) == @["a"]
+    check newSchedule([], prerequisites).finished
+    check squeeze(30_000, 1_000, 21_000) == 20_000
+    check squeeze(5_000, 1_000, 21_000) == 5_000
+    check squeeze(5_000, 21_000, 21_000) == 0
+
+  test "[IMPL-DECISION G565] a request's entries and a phase's report cross threads as bytes, and come back whole":
+    var e = entry(instance = "i", methodName = "prepare", deadline = 77)
+    e.contract = newSeq[byte](32)
+    e.request = @[0xA0'u8]
+    e.undo = Opt.some(
+      PreparationUndo(methodName: "resume", request: @[0xA0'u8], deadlineMs: 9)
+    )
+    var b: seq[byte]
+    b.packPreparations([e, entry(module = "m")])
+    var r = reader(b)
+    let back = r.unpackPreparations().tryGet
+    check r.atEnd
+    check back.len == 2 and back[0] == e and back[1] == entry(module = "m")
+    let o = PreparationOutcome(
+      instance: "i",
+      methodName: "prepare",
+      kind: poFailed,
+      code: ecNotAuthorised,
+      note: "n",
+      elapsedMs: 12,
+    )
+    let (planned, outcomes) = unpackReport(packReport([("i", "prepare")], [o])).tryGet
+    check planned == @[("i", "prepare")]
+    check outcomes == @[o]
+    check unpackReport(@[1'u8]).isErr
+    check o.line == "preparation i prepare: failed NOT_AUTHORISED (n) in 12 ms"
+    check o.line(undo = true).startsWith("undo i prepare: failed")
+
+  test "[IMPL-DECISION G565] P7 with no orchestrator registered for the Runtime is unavailable at once":
+    let t0 = getMonoTime()
+    check not prepareForStop("no-such-runtime", "m", "i", [entry(instance = "i")]).available
+    check not prepareForShutdown("no-such-runtime", []).available
+    check not undoPreparation("no-such-runtime", "m", "i").available
+    check not endPreparation("no-such-runtime").available
+    cancelPreparation("no-such-runtime")
+    check (getMonoTime() - t0).inMilliseconds < 1000

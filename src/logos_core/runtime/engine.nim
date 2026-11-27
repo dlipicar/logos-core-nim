@@ -1723,19 +1723,23 @@ proc endRegsGone(st: State, consumer: string, n: int) =
     st.endRegs.del(consumer)
   st.endRegsTotal = max(st.endRegsTotal - n, 0)
 
-proc newStopDeadline(st: State): MonoTime =
-  ## [G61, revised by A18] The stop deadline of a stop that starts now.
-  getMonoTime() + st.cfg.stopDeadline
+proc newStopDeadline(st: State, x: Inst): MonoTime =
+  ## [G61, revised by A18; IMPL-DECISION G561] The stop deadline of a stop of
+  ## `x` that starts now: its instance's figure, else its module's, else
+  ## `stop_deadline_ms`.
+  getMonoTime() + st.cfg.stopDeadlineFor(x.id, x.record.module)
 
 proc stopDeadlineOf(st: State, instance: string): MonoTime =
   ## The stop deadline of `instance`. The route's end runs inside the commit
   ## that made it `stopping`, before `stopInstance` sets the deadline, so the
   ## deadline is the one it is about to get.
   let x = st.instances.getOrDefault(instance)
-  if x != nil and x.stopDeadline.isSome:
+  if x == nil:
+    getMonoTime() + st.cfg.stopDeadline
+  elif x.stopDeadline.isSome:
     x.stopDeadline.get
   else:
-    st.newStopDeadline()
+    st.newStopDeadline(x)
 
 proc routeEnd(st: State, r: Route): RouteEnd =
   ## [G260] Which row of `ports.EndPolicies` the end of `r` is. Called inside
@@ -1769,8 +1773,21 @@ proc drainDeadline(st: State, r: Route, bound: DrainBound): MonoTime =
     st.stopDeadlineOf(r.consumer)
   of dbShutdownGrace:
     st.shutdownDeadline
-  of dbFromEnd, dbCleanup:
-    st.newStopDeadline()
+  of dbFromEnd:
+    # [IMPL] No instance stops: `stop_deadline_ms` from the end.
+    getMonoTime() + st.cfg.stopDeadline
+  of dbCleanup:
+    # [IMPL-DECISION G561] The failed instance's cleanup: its own figure.
+    let failed =
+      if r.failure == Opt.some(rfConsumerUnavailable):
+        r.consumer
+      else:
+        r.providerInstance
+    let x = st.instances.getOrDefault(failed)
+    if x == nil:
+      getMonoTime() + st.cfg.stopDeadline
+    else:
+      st.newStopDeadline(x)
 
 proc endTransported(st: State, r: Route) =
   ## [plan §2.8 steps 1 and 4; owner batch B 7; G260] A transported route
@@ -4925,8 +4942,9 @@ proc stopInstance(
     return
   if not keepIntent or enforcement:
     # [G61, revised by A18] The drain deadline of an explicit stop starts
-    # when the instance enters `stopping`; shutdown has its own grace.
-    x.stopDeadline = Opt.some(st.newStopDeadline())
+    # when the instance enters `stopping`; shutdown has its own grace. Its
+    # figure is the instance's own (IMPL-DECISION G561).
+    x.stopDeadline = Opt.some(st.newStopDeadline(x))
   if reply != nil:
     x.stopWaiters.add(StopWaiter(reply: reply, origin: origin))
 
@@ -7841,8 +7859,9 @@ proc applyExpired(st: State, x: Inst) =
   run.expired = true
   if x.hostOf != nil:
     # [G269; plan R9; CONFIG l.272] The hook may run on: the release waits for
-    # it, for a stop deadline from now; then the Runtime ends the host.
-    run.hostKill = Opt.some(st.newStopDeadline())
+    # it, for a stop deadline from now; then the Runtime ends the host. The
+    # deadline is the instance's own figure (IMPL-DECISION G561).
+    run.hostKill = Opt.some(st.newStopDeadline(x))
   x.config.adopt(x.config.withoutAttempt)
   run.reply.answerError(
     ecModule, "the configuration was not applied in time: its outcome is unknown"
@@ -11471,6 +11490,15 @@ proc hostEnded(st: State, h: Host, e: HostEndNote) =
     if y.hostOf == h:
       x = y
       break
+  if e.orderly and not e.byRuntime and not e.clean:
+    # [IMPL-DECISION G567] An orderly end with a nonzero status is a log line
+    # only: the Loader's answer still decides (R7 (c)), and a completed stop
+    # stays completed (RUNTIME l.576). An end the Runtime caused has its own
+    # line. Under the sanitizers a leak report at exit makes it expected.
+    st.diagnose(
+      (if x.isNil: "a Module Host" else: "the Module Host of " & x.id) &
+        " ended after its last message with " & e.how
+    )
   if x.isNil:
     return # nothing uses the host any more
   let unexpected = not e.orderly and not e.byRuntime
@@ -13507,6 +13535,7 @@ proc hostEndSink(ctx: pointer, h: Host, e: HostEnd) {.nimcall, gcsafe, raises: [
         byRuntime: e.byRuntime,
         lost: e.carrierLost,
         how: (if e.exited: "exit status " else: "signal ") & $e.status,
+        clean: e.exited and e.status == 0,
       ),
     )
   )

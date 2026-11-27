@@ -63,6 +63,19 @@ const
       primary: "tests/kit/flaky_module.cddl",
       kit: true,
     ),
+    # [IMPL-DECISION G562] The preparation service's provider (Tier 5 wave 3
+    # step W3-S): methods the orchestrator calls before a stop or a shutdown.
+    NimFixture(
+      home: coreGeneratedDir,
+      module: "stopper_module_types.nim",
+      primary: "tests/kit/stopper_module.cddl",
+    ),
+    NimFixture(
+      home: coreGeneratedDir,
+      module: "stopper_module_kit.nim",
+      primary: "tests/kit/stopper_module.cddl",
+      kit: true,
+    ),
     # [DECISIONS G405] The Package Manager's shell under a test name (Tier 5
     # step 5-3b, F5): a confined kit, since the shell runs on its module thread.
     # [G449; Fable's 5-5-4 stop check] With the asynchronous provider API (G338),

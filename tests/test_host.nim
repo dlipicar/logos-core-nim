@@ -4,7 +4,8 @@
 ## orchestration instance's `ready` (RUNTIME l.3838), shutdown, waiting and destruction,
 ## and Runtime Control `get_readiness`.
 
-import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads, unicode]
+import
+  std/[atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads, unicode]
 import unittest2
 import logos_sdk/cbor
 import logos_sdk/abi/[host, types]
@@ -17,7 +18,8 @@ import
 from ../src/logos_core/runtime/authscopes import AuthorityModule, caRoots
 from ../src/logos_core/loader/contract import LoaderInstanceId, LoaderModuleName
 from ../src/logos_core/runtime/plumbing import
-  LoaderFaults, StateTransfer, TransferMode, MaxTransferBytes
+  LoaderFaults, StateTransfer, TransferMode, MaxTransferBytes, EngineConfig,
+  stopDeadlineFor
 import ../src/logos_core/permissions
 from ../src/logos_core/crypto/slhdsa import Seed, keyPairFromSeeds
 from std/posix import Mode, chmod
@@ -1190,6 +1192,83 @@ suite "run.host-config: logos-core-nim.app-config.v1 (RUNTIME §13.3; G76)":
       check c.decoded.rejects(
         "artifact_adoption names meter-1, which is not a dynamic instance"
       )
+
+  test "[IMPL-DECISION G561] stop_deadlines: the instance's entry, else its module's, else stop_deadline_ms; refused when empty, ambiguous, repeated, unlisted, the Loader's, or out of range":
+    proc entry(
+        ms: uint32, module = Opt.none(string), instance = Opt.none(string)
+    ): LcnAppStopDeadline =
+      LcnAppStopDeadline(deadline_ms: ms, module: module, instance: instance)
+
+    var c = baseConfig()
+    c.runtime.stop_deadline_ms = Opt.some(4000'u32)
+    c.modules.add(staticModule("meter-2", "meter_module", "meter"))
+    check c.decoded.isOk
+    if c.decoded.isOk:
+      check c.decoded.get.stopDeadlines.byInstance.len == 0
+      check c.decoded.get.stopDeadlines.byModule.len == 0
+    c.stop_deadlines = Opt.some(
+      @[
+        entry(15000, module = Opt.some("meter_module")),
+        entry(300, instance = Opt.some("meter-2")),
+      ]
+    )
+    let listed = c.decoded
+    check listed.isOk
+    if listed.isOk:
+      var e = EngineConfig(
+        stopDeadline: listed.get.stopDeadline, stopDeadlines: listed.get.stopDeadlines
+      )
+      check e.stopDeadlineFor("meter-2", "meter_module") ==
+        initDuration(milliseconds = 300)
+      check e.stopDeadlineFor("meter-1", "meter_module") ==
+        initDuration(milliseconds = 15000)
+      check e.stopDeadlineFor("meter-9", "meter_module") ==
+        initDuration(milliseconds = 15000) # created later: its module's entry
+      check e.stopDeadlineFor("orch", "test_orchestrator") ==
+        initDuration(milliseconds = 4000)
+    c.stop_deadlines = Opt.some(newSeq[LcnAppStopDeadline]())
+    check c.decoded.rejects("stop_deadlines is present but empty")
+    c.stop_deadlines = Opt.some(@[entry(10)])
+    check c.decoded.rejects(
+      "a stop_deadlines entry names exactly one of module and instance"
+    )
+    c.stop_deadlines = Opt.some(
+      @[entry(10, module = Opt.some("meter_module"), instance = Opt.some("meter-1"))]
+    )
+    check c.decoded.rejects(
+      "a stop_deadlines entry names exactly one of module and instance"
+    )
+    c.stop_deadlines = Opt.some(
+      @[
+        entry(10, module = Opt.some("meter_module")),
+        entry(20, module = Opt.some("meter_module")),
+      ]
+    )
+    check c.decoded.rejects("stop_deadlines names module meter_module twice")
+    c.stop_deadlines = Opt.some(
+      @[
+        entry(10, instance = Opt.some("meter-1")),
+        entry(20, instance = Opt.some("meter-1")),
+      ]
+    )
+    check c.decoded.rejects("stop_deadlines names instance meter-1 twice")
+    c.stop_deadlines = Opt.some(@[entry(10, instance = Opt.some("nowhere"))])
+    check c.decoded.rejects(
+      "stop_deadlines names instance nowhere, which is not in modules"
+    )
+    c.stop_deadlines = Opt.some(@[entry(10, module = Opt.some("logos_module_loader"))])
+    check c.decoded.rejects("stop_deadlines names the reserved Module Loader")
+    c.stop_deadlines =
+      Opt.some(@[entry(10, instance = Opt.some("logos_module_loader"))])
+    check c.decoded.rejects("stop_deadlines names the reserved Module Loader")
+    c.stop_deadlines = Opt.some(@[entry(0, module = Opt.some("meter_module"))])
+    check c.decoded.rejects(
+      "stop_deadlines module meter_module deadline_ms must be 1 to 3600000 milliseconds"
+    )
+    c.stop_deadlines = Opt.some(@[entry(3_600_001, instance = Opt.some("meter-1"))])
+    check c.decoded.rejects(
+      "stop_deadlines instance meter-1 deadline_ms must be 1 to 3600000 milliseconds"
+    )
 
   test "[RUN-0284] a hosted_dynamic implementation is an artifact in a placement, never a static binding":
     var c = baseConfig()

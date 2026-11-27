@@ -508,6 +508,7 @@ proc launch(h: ptr HostRuntime): LogosResult =
     loaderStartupDeadline: DefaultLoaderStartupDeadline,
       # [IMPL-DECISION G61, amended 2026-11-14] not in `lcn.app_config`
     stopDeadline: c.stopDeadline,
+    stopDeadlines: c.stopDeadlines,
     shutdownGrace: c.shutdownGrace,
     applyDeadline: c.applyDeadline,
     maxPayloadDepth: c.maxPayloadDepth,

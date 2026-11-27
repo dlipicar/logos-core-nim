@@ -7,6 +7,8 @@
 ## Control call: the orchestration start answers at `ready` (RUNTIME l.3838) and never
 ## waits for the module. `destroyModule` ends the worker, which leaves nothing
 ## armed and makes no call afterwards, then releases the lock (RUNTIME l.3806).
+## Before that, `closeService` takes the preparation service out of the
+## registry and waits until no P7 caller uses it (G565).
 
 {.push raises: [], gcsafe.}
 
@@ -45,6 +47,7 @@ proc initModule(
   ok(OrchestratorInstance(sh: sh, lock: lock))
 
 proc destroyModule(m: OrchestratorInstance) =
+  closeService(m.sh) # [G565] no P7 caller uses the block once it returns
   stopWorker(m.sh)
   freeShared(m.sh)
   m.sh = nil

@@ -946,6 +946,25 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   RUN-0337 and RUN-0339 return from claimed to `deferred:tier-5`, beside RUN-0341, for 5-7a-4's source side: the
   claimed units go from 3,859 to 3,857.
 
+- 2026-11-26, Tier 5 wave 3 step W3-S, the core part (I171; G561-G567, G569; stepW3-S-plan draft 3), from master
+  b2718f4, rebased onto 4e022fc (X0.4):
+  - Per-module stop deadlines: the host field `stop_deadlines` (G561), an explicit or enforcement stop's figure and
+    its route drains; inside a Runtime shutdown `shutdown_grace_ms` alone bounds the releases (RUNTIME l.3700,
+    l.3723), and HOST-CONFIG.md states the budget's relation (G566).
+  - The orderly-end diagnostic: a Module Host that ends after its last message with a nonzero status, the Runtime
+    not having caused it, gives one line (G567).
+  - The preparation service (RUNTIME l.3739-3740): `lcn_orchestrator` calls the deployment's preparation methods
+    over routes of its own before a stop (`prepareForStop`, with `undoPreparation` after a refused stop) and before
+    a shutdown (`prepareForShutdown`, dependents first, within `prepare_grace_ms`, quiescing; `endPreparation`,
+    `cancelPreparation`), the entries passed with each stop's or shutdown's P7 request and kept until the phase
+    ends, each bound the caller's own wait (G562-G565). logosd's paths are W3-S.3, after X0.5.
+  - A finding recorded: a static system instance's declaration cannot change under a retained store (RUNTIME
+    l.1319-1322; G569), with an end-list item for a replacement path before L3.
+  - Cases in `test_host`, `test_engine`, `test_hosted`, `test_hosted_permissions`, `test_wipe_routes`,
+    `test_orchestration` and `test_orchestration_host`.
+
+  No unit changes status: RUN-1079 is the daemon's, claimed in W3-S.3.
+
 ## Tiers at f4f83471 (the original plan)
 
 | Tier | Area | Verdict |

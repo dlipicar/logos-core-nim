@@ -13,6 +13,11 @@
 ## - `suppressHints`: event handlers drop what they receive.
 ## - `pauseBeforeRequest`: the worker waits between a read and the guarded
 ##   request it decided on, while the gate is set.
+## - `stallPreparations` (W3-S, G565): the worker waits once it has accepted a
+##   preparation request and published its plan, before any call, while the
+##   gate is set: a worker that hangs, for P7's own timed wait.
+## - `setQuiesceLimitForTests(ms)`: quiescing ends that long after a phase's
+##   report, instead of 60 s (G563); 0 restores it.
 ##
 ## Calls are counted per method and target instance, so a test shows which
 ## calls were made, when, and that none targets the Module Loader.
@@ -31,6 +36,7 @@ when defined(lcnTestHooks):
     failWrites*: bool
     suppressHints*: bool
     pauseBeforeRequest*: bool
+    stallPreparations*: bool
 
   const
     MaxRecorded = 4096
@@ -50,6 +56,9 @@ when defined(lcnTestHooks):
     suppressHints: Atomic[bool]
     pauseGate: Atomic[bool]
     pausedCount: Atomic[int]
+    stallGate: Atomic[bool]
+    stalledCount: Atomic[int]
+    quiesceLimit: Atomic[int64]
     halted: Atomic[int]
     recordLock: Lock
     recorded: ptr array[MaxRecorded, Recorded]
@@ -65,17 +74,34 @@ when defined(lcnTestHooks):
     failWrites.store(f.failWrites)
     suppressHints.store(f.suppressHints)
     pauseGate.store(f.pauseBeforeRequest)
+    stallGate.store(f.stallPreparations)
 
   proc clearOrchestratorFaultsForTests*() =
     ## Every fault off, the counters and the call record emptied.
     setOrchestratorFaultsForTests(OrchestratorFaults())
     pausedCount.store(0)
+    stalledCount.store(0)
+    quiesceLimit.store(0)
     halted.store(0)
     withLock recordLock:
       recordedLen = 0
 
   proc openPauseGateForTests*() =
     pauseGate.store(false)
+
+  proc setQuiesceLimitForTests*(ms: int64) =
+    quiesceLimit.store(ms)
+
+  proc quiesceLimitForTests*(): int64 =
+    ## 0: the module's own limit.
+    quiesceLimit.load
+
+  proc openStallForTests*() =
+    stallGate.store(false)
+
+  proc stalledForTests*(): int =
+    ## How many preparation requests the worker has stalled on.
+    stalledCount.load
 
   proc pausedForTests*(): int =
     ## How many times the worker has waited at the gate.
@@ -143,5 +169,11 @@ when defined(lcnTestHooks):
 
   proc notePaused*() =
     pausedCount += 1
+
+  proc stallGateSet*(): bool =
+    stallGate.load
+
+  proc noteStalled*() =
+    stalledCount += 1
 
 {.pop.}

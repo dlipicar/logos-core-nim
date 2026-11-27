@@ -4,8 +4,8 @@
 ;
 ; An array that is present is non-empty, and the checks the schema cannot
 ; express (unique ids, ordering, the orchestration instance, the authority
-; instance, the package manager instance, the artifact adoption list) are
-; applied at logos_runtime_create (runtime/host_config.nim).
+; instance, the package manager instance, the artifact adoption list, the
+; stop deadlines) are applied at logos_runtime_create (runtime/host_config.nim).
 ; lcn.authority_policy is the Capability Authority's policy input,
 ; authority/policy.cddl (docs/AUTHORITY-POLICY.md).
 
@@ -32,6 +32,12 @@ lcn.app_config = {
   ; its state, grants and settings across a new library. logosd lists its own
   ; composed instances (package_manager, lcn_call), never an operator's.
   ? artifact_adoption: [* lcn.app_instance_id],
+  ; [G561] Stop deadlines per module or instance (RUNTIME l.3699): an
+  ; instance's explicit and enforcement stops, and their route drains, take
+  ; the entry naming the instance, else its module's entry, else
+  ; runtime.stop_deadline_ms. A release inside a Runtime shutdown has none:
+  ; shutdown_grace_ms alone bounds it (RUNTIME l.3700, l.3723).
+  ? stop_deadlines: [* lcn.app_stop_deadline],
 }
 
 lcn.app_runtime = {
@@ -230,6 +236,15 @@ lcn.app_permission = {
 lcn.app_ordering = {
   prerequisite: lcn.app_instance_id,
   dependent: lcn.app_instance_id,
+}
+
+; One stop deadline (decision G561): exactly one of module and instance, each
+; module and instance at most once, an instance listed in modules, never the
+; Module Loader; deadline_ms 1..3600000.
+lcn.app_stop_deadline = {
+  ? module: tstr .size (1..64),
+  ? instance: lcn.app_instance_id,
+  deadline_ms: uint32,
 }
 
 ; One accepted declaration per module name, for create_module (decision G55;
