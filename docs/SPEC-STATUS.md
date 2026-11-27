@@ -996,7 +996,7 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   and the SDK's files give it `out-of-scope:daemon` (X0.5's claimant rule): the claimed units go from 3,857 to 3,858.
 
 - 2026-11-26, Tier 5 step 5-7a-3, the core part (I117; G414, G417, G570, G571; G413's `establish_route` interim lifted), from
-  master b2718f4, the target side of remote routes:
+  master b2718f4, rebased onto X0.5 (199fd11), the target side of remote routes:
   - A forwarded consumer's `establish_route` and `renew_route` make `remote-transport` routes, only to a provider
     with an enabled export through an enabled listener, refused INVALID_PARAMS when the narrowed scope permits a
     marked method. The descriptor names this Runtime, the provider, the listener with its profile and a one-time
@@ -1022,6 +1022,10 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   with G571's reading of RUN-0587 (one kind of transport authentication or enrollment failure), RUN-0587 is
   claimed for a listener (the dial's side comes with 5-7a-4). The daemon commit after X0.5 adds the
   enrollment-start events and `DAEMON.md` §10.
+
+  The claimed units go from 3,858 to 3,903 (RUN 28, TRN 14, LDR 3); the SDK's and the daemon's claims files
+  give each `out-of-scope:core`. RUN-0514, already tagged in `test_remote_routes`, leaves the owners' pending
+  list (at most 32).
 
 ## Tiers at f4f83471 (the original plan)
 

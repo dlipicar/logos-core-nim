@@ -16,7 +16,7 @@
 # - when core's cases land (5-7a-3's merge), its daemon commit drops these units' tags from test_remote_rc; the
 #   cases stay as the daemon's integration tests.
 
-maximum = 33
+maximum = 32
 
 [[pending]]
 unit = "RUN-0092"
@@ -102,14 +102,6 @@ evidence = "daemon/tests/test_remote_rc.nim"
 cases = ["l.681"]
 suite = "tests/test_remote_routes.nim"
 step = "5-7a-3's core part"
-
-[[pending]]
-unit = "RUN-0514"
-evidence = "daemon/tests/test_remote_rc.nim"
-cases = ["l.815"]
-suite = "tests/test_remote_routes.nim"
-step = "5-7a-3's core part"
-note = "Already tagged on 5-7a-3's branch, not on master; the entry leaves at that merge."
 
 [[pending]]
 unit = "RUN-0516"

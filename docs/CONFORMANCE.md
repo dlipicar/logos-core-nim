@@ -536,7 +536,7 @@ signed through the control channel by logosd's signing service, its key holder o
 process itself (G410), each in `test_remote_tls`.
 
 Part 5-7a-3 runs the carrier for provider sessions (G414; `tests/test_remote_routes.nim`, in process with
-the listener program and the carrier client of `tests/support/tls_fixtures`). A forwarded consumer's
+the listener program and the carrier client of `logos_core/testing/tls_fixtures`). A forwarded consumer's
 route is `remote-transport`, with a descriptor naming this Runtime, the provider, the listener with its
 profile and a ticket (TRN-0397). The ticket is redeemed once, by the route consumer's Runtime, at that
 listener, for the route's contract, and the session is bound to the connection's `tls-exporter` value

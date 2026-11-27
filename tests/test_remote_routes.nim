@@ -5,7 +5,7 @@
 ## test's certificate and signer, and exports of the meter and vault providers
 ## through it. The fake Capability Authority is bound: only one decides a
 ## consumer of another Runtime (G415). An enrolled source Runtime, played by a
-## carrier client (`support/tls_fixtures`), opens Runtime Control as its
+## carrier client (`logos_core/testing/tls_fixtures`), opens Runtime Control as its
 ## consumer `m1`, establishes a remote-transport route, and opens the provider
 ## session with the route's ticket on a connection of its own. The listener
 ## process relays that session to the provider's served endpoint (the local
@@ -56,10 +56,12 @@ when defined(posix):
   import
     ../src/logos_core/testing/kit/vault_impl,
     ../src/logos_core/testing/generated/vault_module_calls
-  import ./support/[fakeca, sanitizerenv, tls_fixtures]
+  import ./support/fakeca
   import
-    ../src/logos_core/testing/
-      [kittree, modulehostbuild, remotebuild, shortdir, slowdown]
+    ../src/logos_core/testing/[
+      kittree, modulehostbuild, remotebuild, sanitizerenv, shortdir, slowdown,
+      tls_fixtures,
+    ]
 
   type RcOutcome = outcome.Outcome ## (not `choice.Outcome`)
 
