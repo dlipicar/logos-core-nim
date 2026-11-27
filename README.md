@@ -304,6 +304,11 @@ Known limits of the test suites:
   slot still holds an earlier client's binding, which may be freed, or nil. A call through it crashes
   the suite instead of failing the case. The fix is to fail and stop the case there, as `liveHostOf`
   does in `tests/test_hosted.nim`.
+- **test_logosd's G409 case fails on the Mac in a worktree.** With `nimbledeps` a symlink to the main
+  checkout's, the dependencies' nimcache object names no longer hold `@pboringssl@s`, which `nossl`'s
+  `isBoringObject` matches (`daemon/tests/support/nossl.nim`), so the case finds no BoringSSL objects.
+  It passes in the main checkout and on Linux. The fix, on the end list: match the mangled name by its
+  last path parts.
 
 ```bash
 nix develop
