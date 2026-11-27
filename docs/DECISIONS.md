@@ -10862,6 +10862,109 @@ their history.
   `logos_module/src/module/config.nim`, `src/libp2p_module.nim`, the schema's comment, the README and the
   nodes suite) and `f3bdf53` (the Linux-only note in the nodes suite's header and the README).
 
+### G652 — lez_rln_module sends one registration at a time
+- **Kind:** IMPL (Tier 5 step N-5d.7a; planning's ruling (a) with Fable's changes, 2026-11-27,
+  `tier5-plans/fable-checks/n5d7a-nonce.md`; upstream draft 242).
+- **Description:** the crate reads a payer's nonce from confirmed state, and its send lock covers the submission
+  only (`wallet.rs:335-347` at `d9f8b3d5`). Two `register_member` calls for different identities from one payer,
+  inside one settlement window, both answer `pending`, and the sequencer drops one with "Nonce mismatch". Nothing
+  tells the caller. 7a.4 saw it on both hosts. rln_module reaches it in its own pass with two registries on one
+  chain: it provisions them in turn from lez's one payer, without waiting for inclusion.
+- **Decision:** the module queues `register_member`, one in flight at a time (`src/module/payers.nim`; the key,
+  G654).
+  - **The wait holds no thread.** A call waits for its turn as an await on the module thread, before any lane is
+    entered, so every other method is served meanwhile.
+  - **The hold.** The payer is held from before the dispatch until one of three things happens:
+    1. the registration is on the chain: `get_membership` answers `registered: true`, read every 2 s;
+    2. a reply shows nothing was sent (G653);
+    3. 300 s pass since the payer's last send. That is the crate's own figure: its in-flight entry and its
+       watcher both end there (`lib.rs:84`).
+  - **The bound answers the waiter and never frees the payer.** A call still waiting after 150 s is answered
+    `failed`, with the detail "an earlier registration from this payer is not confirmed after 150 s; this one
+    waited and nothing was sent". 150 s is inside rln_module's 190 s deadline (`provider.rs:46`).
+  - **At most four registrations wait.** The next one is answered `failed`, with the detail "4 registrations
+    already wait; nothing was sent".
+  - **One identity shares a turn.** A call for the identity whose send is out shares that send's answer. A call
+    for the identity holding the payer is sent at once, and the crate answers it with its own in-flight reply or
+    `already_registered`. A call for an identity already waiting joins that waiter.
+  - **A caller that has gone never sends.** A waiter with no caller left is dropped, and that is checked again
+    just before the dispatch.
+  - **The records.** The contract's comment says that registrations are serialized, since every one's fee is paid
+    by the module's own payer, and that a call may wait up to 150 s for an earlier one. It is a comment, so the
+    root is unchanged; the kit embeds the document's text, so generated/ changes, and rln_module's derivations
+    move because `lezroute.nim:30` reads lez's CDDL. The README's Limits section states:
+    - the queue;
+    - what it cannot cover: a transaction slower than 300 s (draft 242), the queue held in memory across a
+      restart, and one payer per instance;
+    - that the poll doubles the chain reads for a registration in flight.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built in logos-rln-modules `n5d7a`, at `84a5b41`.
+
+### G653 — what a `register_member` reply says was sent; the queue owns the send
+- **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 2; G652).
+- **Description:** the hold (G652) needs to know whether a reply means a transaction went out. A caller
+  cancelled just after the dispatch has very likely sent one, and today its reply is dropped.
+- **Decision:**
+  - **`sentOf`** (`src/module/replies.nim`) reads the reply (`lib.rs:940-1031` at `d9f8b3d5`):
+    - **sent:** `{"pending":true,…}`;
+    - **nothing sent:** a refusal object, `already_registered`, the crate's empty answer, the SDK's rejection, or
+      no such method. Every path to the empty answer returns before the submission, or after a failed submission
+      whose in-flight entry the crate removes;
+    - **anything else** (an unreadable or over-long reply, `pending` absent or false) is held as sent;
+    - **a `wallet_ffi` error at the submission** is answered `pending:true` too, with `"success":false` in
+      `tx_result` (`wallet.rs:1355-1365`), and the crate keeps its in-flight entry. Whether the sequencer saw the
+      transaction is not known, so it is held as sent: the safe side.
+  - **The payer's task owns the dispatch and its reply.** The caller awaits the task. A caller cancelled after the
+    dispatch gets CANCELLED, and the task still reads the reply and holds or frees the payer by it.
+  - **A repeat for the holder's identity** that the crate answers with the holder's own reply sent nothing, so it
+    does not extend the hold.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`.
+
+### G654 — the queue's key: the fee payer, so one queue per instance
+- **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 5, changed by the review of the build; G652).
+- **Description:** Fable's condition 5 keyed the queue by the payer the request names, resolved as the crate
+  resolves it. The build's review found that the race is not on that account alone. Every registration's fee is
+  paid by `fee_payer_hex()` (`lib.rs:426-432`, `617` at `d9f8b3d5`): `LEZ_RLN_PAYER`, which the module refuses at
+  the start (L11), or else the wallet's own payer. 7a.4's dropped transaction failed in the fee step ("fee
+  classification: … Nonce mismatch"). So two registrations naming two payers, or one payer spelled two ways, still
+  share the fee payer's nonce. In v1 the wallet holds no other key, so the request's payer is that account anyway.
+- **Decision:**
+  - **One queue per instance,** keyed by the fee payer: every `register_member` goes through it, whatever payer it
+    names. That is the strongest form of condition 5: every spelling, and every payer, reaches the one queue.
+  - **The module's payer is never read for the key.** The review found two faults in reading it through
+    `wallet_status`, and both go away. A caller cancelled during that read was not seen as gone, since the read
+    swallowed the cancellation. And a key read while the wallet named no payer could race the wallet's bring-up.
+  - **An identity** is its registry's account and its commitment, read as the crate reads them. The account is
+    64 hex characters with or without `0x`, any case, or base58 under the crate's own rules: alphabet, leading
+    `1`s, at most 32 bytes (`resolve_account_id`, `lib.rs:193-199`; `base58::decode32`, `wallet.rs:1208`). The
+    commitment is hex, `0x` or not, any case (`hex_to_bytes32`). The suite pins the crate's own vector
+    (`base58.rs:91-92`).
+- **Status:** decided 2026-11-27 (N-5d.7a; the change to condition 5 reported to planning). Built at `84a5b41`.
+
+### G655 — lez_rln_module's `_destroy` stops the registration queue first
+- **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 3; G338, G438, G554).
+- **Description:** the queue's tasks (a send's wait for its reply, the poll, and their timers) are the module's
+  own work on the module thread. The kit cancels the outstanding handlers before `destroyModule` (G338), but not
+  the module's own tasks.
+- **Decision:**
+  - **`destroyModule` is asynchronous.** It sets the module stopping, then cancels and awaits every payer's task.
+    A call still waiting is answered `stopping`. Only after that do the lanes close (`lcn_provider_shutdown`, 200
+    ms, G554). The queue's calls hold the module, so `destroyModule` drops the queue after its stop, ending that
+    cycle there rather than at the cycle collector.
+  - **A send cancelled there** leaves the crate's handler running, as any cancelled call does. Its reply is
+    dropped.
+  - **Two checks, for two things.**
+    - **Descriptors:** `lez-rln-module-test_contract_lez_rln-strict` runs the contract suite once more, against
+      the stub-wallet library built with `-d:lcnKitStrictDestroy` (`strictStubPackage`). That library is a
+      check-only derivation: no package output. Its case has two registrations, one on its lane and one waiting,
+      both cancelled, then destroy. The strict build must hold G438's marker, and the deployment builds must not.
+    - **Tasks and timers:** the strict kit sees only descriptors left registered with the module thread's
+      dispatcher. So `test_impl_payers` checks that the queue's task and every answer its callers await are
+      finished after `stop` (`tasksLeft`).
+    - **A chronos limit, harmless here:** a cleared timer stays in the dispatcher's heap until its time, and
+      `withTimeout`'s cancel path leaves its timer set when the watched future had just finished. Such a timer
+      only finds its future done.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`.
+
 ---
 
 ## 12. Platforms, build, CI and tooling
@@ -12927,6 +13030,10 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G559 | libp2p_module's strict library, a check-only derivation | IMPL | 11 |
 | G560 | `logosctl daemon start` | IMPL (owner, 2026-11-26, G88's third follow-up) | 10 |
 | G650 | libp2p_module's unset connection limits are nim-libp2p's own | IMPL | 11 |
+| G652 | lez_rln_module sends one registration at a time | IMPL | 11 |
+| G653 | what a `register_member` reply says was sent; the queue owns the send | IMPL | 11 |
+| G654 | the queue's key: the fee payer, so one queue per instance | IMPL | 11 |
+| G655 | lez_rln_module's `_destroy` stops the registration queue first | IMPL | 11 |
 
 ---
 
