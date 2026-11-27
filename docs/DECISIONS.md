@@ -9580,6 +9580,24 @@ their history.
   to another Runtime with reflected state (planning, 2026-11-22: R l.3184, in RUN-0600's paragraph; the
   claimed RUN-0676 and RUN-0677 extended to such a subscriber there); `logos.schema` on the endpoint is
   answered from the Runtime Control contract.
+- **RUN-0338's forwarding check** (5-7a-3's core cases; planning's ruling of 2026-11-27, which Fable
+  confirmed in `fable-checks/step5-7a-3-run0338.md`): the forwarding permission (l.1687-1689) is the
+  Runtime's active enrollment, the one authority-policy fact about it (l.1678-1683; G415).
+  - **It is checked twice.** At the handshake, an unenrolled Runtime is refused at TLS step 3. At the
+    Hello (l.1695-1696), the judge looks the peer up again in this start's snapshot: anything but an
+    active record at the revision presented is ProtocolError NOT_AUTHORISED, with no session and no
+    Request run.
+  - **Each method is still decided** for the forwarded consumer, under a subject naming its Runtime,
+    because enrollment authorizes no method.
+  - **The evidence** is in `test_remote_routes`:
+    - the token's ownership: another enrolled Runtime's consumer, or this Runtime's own;
+    - an unenrolled Runtime refused at step 3;
+    - the Hello's check of the snapshot: no record, a revoked one, or another revision;
+    - each method decided for the consumer of its Runtime.
+
+    `test_authority`'s G415 case also evidences it.
+  - **Superseded:** the 5-7a-3 plan's line that a policy refusal is a Hello ProtocolError
+    NOT_AUTHORISED.
 - **Status:** decided 2026-11-21 with the 5-7a plan; built in 5-7a-2. `test_remote_rc`. The
   `establish_route` interim lifted by 5-7a-3: since its daemon commit after X0.5, `test_remote_rc`
   checks that an allowed forwarded `establish_route` whose provider is not exported is NOT_READY, with
