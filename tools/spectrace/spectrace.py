@@ -6,7 +6,8 @@ stable IDs, keeps those IDs across spec revisions, mirrors the CDDL the code is
 built from, checks pinned values, and gates test coverage per claimed section.
 
 Each spec's files sit under the conformance tree of the package that owns them: `conformance/`
-for core, `sdk/conformance/` for the SDK.
+for core, `sdk/conformance/` for the SDK. Claims and inspection items are also per package, and the
+daemon has its own (`daemon/conformance/`, X0.4; DECISIONS G461).
 
 Ledger: <tree>/requirements/<PFX>.jsonl, one JSON object per unit:
   id, kind, section, heading, line, fingerprint, text[, rule][, lang][, retired]
@@ -291,7 +292,7 @@ BASELINE_SHA256 = "3a1e52f94e36f1406d097f1f67f3ff45a0b2693a8a3fe123cb89f579a8d71
 TEXT_ID_RE = re.compile(r"TXT-\d{4}")
 READING_KINDS = {"reword", "removed", "informative", "holds"}
 WORK_ITEMS = {"5-3a", "5-5", "5-6a", "5-6b", "5-7a", "5-7b", "5-8", "5-10", "5-12"}  # the work items that may own a unit after the re-pin
-SITE_ROOTS = ("src/", "sdk/src/", "tests/", "sdk/tests/", "docs/")
+SITE_ROOTS = ("src/", "sdk/src/", "tests/", "sdk/tests/", "docs/", "daemon/src/", "daemon/tests/", "daemon/docs/")
 TEST_TEMPLATES = "test|ltTest|peerTest|sceneTest"
 # Conditions a test may sit under and still run somewhere: platforms, and the one build switch the suites use.
 LIVE_CONDITION = re.compile(r"defined\((?:posix|windows|linux|macosx|android|ios)\)|declared\(caParity\)")
@@ -300,7 +301,8 @@ LIVE_CONDITION = re.compile(r"defined\((?:posix|windows|linux|macosx|android|ios
 # Ledger -------------------------------------------------------------------------
 
 
-CONFORMANCE_TREES = (Path("conformance"), Path("sdk") / "conformance")  # core's and the SDK's
+# Core's, the SDK's and the daemon's (stepW2-X-plan §3.3, §4 X0.4: the daemon claims what it implements).
+CONFORMANCE_TREES = (Path("conformance"), Path("sdk") / "conformance", Path("daemon") / "conformance")
 
 
 def ledger_path(root: Path, prefix: str) -> Path:
@@ -322,7 +324,7 @@ def ledger_files(root: Path) -> list[Path]:
 
 
 def inspection_files(root: Path) -> list[Path]:
-    """Every inspection file of both packages, by name."""
+    """Every inspection file of every package, by name."""
     files = [f for tree in CONFORMANCE_TREES for f in visible((root / tree / "inspection").glob("*.toml"))]
     return sorted(files, key=lambda f: (f.name, str(f)))
 
@@ -854,12 +856,45 @@ def cmd_pins(args) -> int:
 # Coverage gate -------------------------------------------------------------------
 
 TEST_ID_RE = re.compile(r"\[([A-Z]{3}-\d{4})\]")
-TEST_TREES = ("tests", "sdk/tests")  # core's suites and the SDK's
+TEST_TREES = ("tests", "sdk/tests", "daemon/tests")  # core's suites, the SDK's and the daemon's
 # `lc` units stay in the ledger, so tests may still cite them, but no claim
 # needs them covered: lowercase forms keep their ordinary meaning (G117, B1).
 GATED_KINDS = {"kw", "cddl", "block"}
 # Each package: its name, its conformance tree and its test tree, in CONFORMANCE_TREES' order.
-PACKAGES = (("core", CONFORMANCE_TREES[0], TEST_TREES[0]), ("sdk", CONFORMANCE_TREES[1], TEST_TREES[1]))
+PACKAGES = (
+    ("core", CONFORMANCE_TREES[0], TEST_TREES[0]),
+    ("sdk", CONFORMANCE_TREES[1], TEST_TREES[1]),
+    ("daemon", CONFORMANCE_TREES[2], TEST_TREES[2]),
+)
+# [IMPL] The lift map's planned moves (stepW2-X-plan §4.4, X0.4): until X0.5 moves the daemon's suites under
+# `daemon/tests/`, a test file the map moves there is the daemon's evidence, not core's. Absent, as in a
+# package's own repository after the lift, every file is its tree's.
+LIFT_MAP = Path("tools") / "restructure" / "liftmap.toml"
+
+
+def lift_moved(moves: list[dict], path: str) -> str:
+    """Where the lift map's first matching `[[move]]` puts `path` (tools/lint/xpkg.py's `moved`)."""
+    for m in moves:
+        source, target = m["from"], m["to"]
+        if source.endswith("/") and path.startswith(source):
+            return target + path[len(source) :]
+        if path == source:
+            return target
+    return path
+
+
+def package_tests(root: Path) -> dict[str, list[Path]]:
+    """Each package's test files: the `.nim` files under its test tree, where a file the lift map moves
+    into another package's test tree counts as that package's."""
+    moves = load_toml(root / LIFT_MAP).get("move", []) if (root / LIFT_MAP).exists() else []
+    trees = sorted(((tests, package) for package, _, tests in PACKAGES), key=lambda t: -len(t[0]))
+    out: dict[str, list[Path]] = {package: [] for package, _, _ in PACKAGES}
+    for package, _, tests in PACKAGES:
+        for test in visible((root / tests).rglob("*.nim")):
+            dest = lift_moved(moves, test.relative_to(root).as_posix())
+            home = next((p for t, p in trees if dest.startswith(t + "/")), package)
+            out[home].append(test)
+    return out
 
 
 STATUS_RE = re.compile(r"claimed|deferred:tier-(?:[1-5]|4b)|informative|out-of-scope:.+")
@@ -885,8 +920,9 @@ def package_evidence(root: Path) -> tuple[dict[str, set[str]], dict[str, dict[st
     §3.8: evidence must be the owner's, from R9); and per unit, the package and file of each inspection."""
     evidence: dict[str, set[str]] = {package: set() for package, _, _ in PACKAGES}
     inspected: dict[str, dict[str, str]] = {}
-    for package, tree, tests in PACKAGES:
-        for test in visible((root / tests).rglob("*.nim")):
+    tests_of = package_tests(root)
+    for package, tree, _ in PACKAGES:
+        for test in tests_of[package]:
             evidence[package].update(TEST_ID_RE.findall(test.read_text(encoding="utf-8")))
         for extra in sorted(visible((root / tree / "inspection").glob("*.toml"))):
             for item in load_toml(extra).get("item", []):
@@ -931,6 +967,8 @@ def cmd_gate(args) -> int:
     package whose file inspects it; no status defers to a closed tier."""
     root = Path(args.root)
     evidence, inspected = package_evidence(root)
+    # [G461] A unit on the pending list is counted apart, not as untested; `owners` checks the list.
+    pending, _ = owner_pending(root, evidence)
     referenced = set().union(*evidence.values())
     failures = 0
     for extra in inspection_files(root):
@@ -996,8 +1034,11 @@ def cmd_gate(args) -> int:
         owned = [(u, owner_of(pclaims, u)) for u in live]
         claimed = [(u, owner) for u, owner in owned if owner]
         missing = [(u, owner) for u, owner in claimed if u.id not in evidence[owner]]
+        waiting = [(u, owner) for u, owner in missing if owner == "core" and u.id in pending]
+        missing = [m for m in missing if m not in waiting]
         summary = ", ".join(f"{v} {k}" for k, v in sorted(by_status.items()))
-        print(f"{prefix}: {len(claimed) - len(missing)}/{len(claimed)} claimed units tested ({summary})")
+        later = f", {len(waiting)} pending in {OWNER_PENDING}" if waiting else ""
+        print(f"{prefix}: {len(claimed) - len(missing) - len(waiting)}/{len(claimed)} claimed units tested{later} ({summary})")
         if len(pclaims) > 1:
             print("  " + ", ".join(f"{package} {sum(o == package for _, o in claimed)}" for package, _ in pclaims))
         if by_label:
@@ -1016,34 +1057,105 @@ def cmd_gate(args) -> int:
 # One owner per unit ------------------------------------------------------------------
 
 
-def owner_findings(root: Path) -> list[str]:
-    """A ledger lives in one package, and each live gated unit of a spec with two claims files
-    is claimed by at most one of them; a unit neither claims has the same status in both. From R9,
-    a claimed unit's evidence is its owner's: no unit is evidenced only by another package's tests,
+# [G461] Units core claims and implements whose only evidence is still in the daemon's tree, each waiting
+# for a core suite (planning's ruling (B) of 2026-11-27, with Fable's conditions).
+OWNER_PENDING = Path("conformance") / "owners-pending.toml"
+PENDING_KEYS = {"unit", "evidence", "cases", "suite", "step", "note"}
+
+
+def owner_pending(root: Path, evidence: dict[str, set[str]], lift: bool = False) -> tuple[set[str], list[str]]:
+    """The pending list: the units it accepts, and its own findings. An entry names its unit, the suite
+    whose tag is the unit's evidence today (`evidence`), the core suite to come (`suite`) and the step that
+    owes it (`step`). It fails on an entry the list no longer needs (core does not claim the unit, or core's
+    tree has evidence for it), a pending unit with no tag in the suite its entry names, a malformed or
+    repeated entry, and more entries than the file's `maximum` (the list only shrinks). With `lift`, X0.9's
+    entry condition: any entry is a finding."""
+    path = root / OWNER_PENDING
+    if not path.exists():
+        return set(), []
+    data = load_toml(path)
+    entries = data.get("pending", [])
+    findings: list[str] = []
+    maximum = data.get("maximum")
+    if not isinstance(maximum, int) or maximum < 0:
+        findings.append(f"{OWNER_PENDING}: no `maximum`, or not a count")
+    elif len(entries) > maximum:
+        findings.append(f"{OWNER_PENDING}: {len(entries)} entries, above its maximum {maximum}")
+    units: dict[str, object] = {}
+    claims_of_prefix: dict[str, tuple[list, dict]] = {}
+    accepted: set[str] = set()
+    for e in entries:
+        uid = str(e.get("unit", ""))
+        bad = sorted(set(e) - PENDING_KEYS)
+        need = [k for k in ("unit", "evidence", "suite", "step") if not str(e.get(k, "")).strip()]
+        if bad or need:
+            findings.append(f"{OWNER_PENDING}: entry {uid or '?'}: " + "; ".join(
+                ([f"unknown keys {bad}"] if bad else []) + ([f"no {', '.join(need)}"] if need else [])))
+            continue
+        if uid in units:
+            findings.append(f"{OWNER_PENDING}: {uid} listed twice")
+            continue
+        units[uid] = e
+        prefix = uid[:3]
+        if prefix not in claims_of_prefix:
+            if prefix not in PREFIX_FILE or not ledger_path(root, prefix).exists():
+                claims_of_prefix[prefix] = ([], {})
+            else:
+                _, ledger = load_ledger(ledger_path(root, prefix))
+                claims_of_prefix[prefix] = (package_claims(root, prefix), {u.id: u for u in ledger if not u.retired})
+        pclaims, ledger = claims_of_prefix[prefix]
+        unit = ledger.get(uid)
+        if unit is None or unit.kind not in GATED_KINDS:
+            findings.append(f"{OWNER_PENDING}: {uid} is not a live gated requirement")
+            continue
+        owner = owner_of(pclaims, unit)
+        if owner != "core":
+            findings.append(f"{OWNER_PENDING}: {uid} is no longer needed: claimed by {owner or 'no package'}")
+            continue
+        if uid in evidence["core"]:
+            findings.append(f"{OWNER_PENDING}: {uid} is no longer needed: core's tree has its evidence")
+            continue
+        suite = root / str(e["evidence"])
+        if not suite.is_file() or uid not in TEST_ID_RE.findall(suite.read_text(encoding="utf-8")):
+            findings.append(f"{OWNER_PENDING}: {uid} has no [{uid}] tag in {e['evidence']}, the suite its entry names")
+            continue
+        accepted.add(uid)
+    if lift:
+        findings += [f"{OWNER_PENDING}: {uid} is still pending; the lift requires the list empty" for uid in units]
+    return accepted, findings
+
+
+def owner_findings(root: Path, lift: bool = False) -> list[str]:
+    """A ledger lives in one package, and each live gated unit of a spec is claimed by at most one of
+    the packages with a claims file for it; a unit none of them claims has the same status in each. From
+    R9, a claimed unit's evidence is its owner's: no unit is evidenced only by another package's tests,
     and no package's inspection file covers a unit another package claims (`gate` then counts the
     owner's tree alone)."""
     findings = []
     evidence, inspected = package_evidence(root)
+    pending, findings = owner_pending(root, evidence, lift)
     for prefix in SPECS.values():
         homes = [t for t in CONFORMANCE_TREES if (root / t / "requirements" / f"{prefix}.jsonl").exists()]
         if len(homes) > 1:
-            findings.append(f"{prefix}: a ledger in both {homes[0]} and {homes[1]}")
+            findings.append(f"{prefix}: a ledger in {' and '.join(str(h) for h in homes)}")
         pclaims = package_claims(root, prefix)
         _, units = load_ledger(ledger_path(root, prefix))
         for u in units:
             if u.retired or u.kind not in GATED_KINDS:
                 continue
             found = [unit_status(claims, u) for _, claims in pclaims]
-            if len(pclaims) > 1 and found.count("claimed") > 1:
-                findings.append(f"{u.id}: claimed by both packages")
+            claimants = [package for (package, _), status in zip(pclaims, found) if status == "claimed"]
+            if len(claimants) > 1:
+                findings.append(f"{u.id}: claimed by {' and '.join(claimants)}")
                 continue
-            if len(pclaims) > 1 and "claimed" not in found and len(set(found)) > 1:
-                findings.append(f"{u.id}: claimed by neither, with different statuses {found}")
+            if len(pclaims) > 1 and not claimants and len(set(found)) > 1:
+                each = ", ".join(f"{package} {status}" for (package, _), status in zip(pclaims, found))
+                findings.append(f"{u.id}: claimed by none, with different statuses ({each})")
             owner = owner_of(pclaims, u)
             if owner is None:
                 continue
             others = [p for p, _, _ in PACKAGES if p != owner and u.id in evidence[p]]
-            if u.id not in evidence[owner] and others:
+            if u.id not in evidence[owner] and others and not (owner == "core" and u.id in pending):
                 findings.append(f"{u.id}: claimed by {owner}, evidence only in {', '.join(others)}'s tree")
             for package, where in sorted(inspected.get(u.id, {}).items()):
                 if package != owner:
@@ -1056,17 +1168,28 @@ def owners_self_test() -> int:
     import tempfile
 
     def tree(
-        core: str, sdk: str, both_ledgers: bool = False, tested: tuple[str, ...] = (), inspected_in: str = ""
+        core: str,
+        sdk: str,
+        daemon: str = "",
+        both_ledgers: bool = False,
+        tested: tuple[str, ...] = (),
+        inspected_in: str = "",
+        lifted: bool = False,
+        pending: str = "",
+        lift: bool = False,
     ) -> list[str]:
+        """A one-unit tree. `daemon` gives the daemon a claims file with that status; `lifted` puts a test
+        in core's tree that the lift map moves to the daemon's; `pending` is the pending list's text."""
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             unit = Unit("kw", "1", "One", 1, "A MUST.", id="CDE-0001").finish()
             save_ledger(ledger_path(root, "CDE"), "x.md", "r", 2, [unit])
             if both_ledgers:
                 save_ledger(root / CONFORMANCE_TREES[1] / "requirements" / "CDE.jsonl", "x.md", "r", 2, [unit])
-            for t, status in zip(CONFORMANCE_TREES, (core, sdk)):
-                (root / t / "claims").mkdir(parents=True, exist_ok=True)
-                (root / t / "claims" / "CDE.toml").write_text(f'default = "{status}"\n', encoding="utf-8")
+            for t, status in zip(CONFORMANCE_TREES, (core, sdk, daemon)):
+                if status:
+                    (root / t / "claims").mkdir(parents=True, exist_ok=True)
+                    (root / t / "claims" / "CDE.toml").write_text(f'default = "{status}"\n', encoding="utf-8")
             for package, conformance, tests in PACKAGES:
                 if package in tested:
                     (root / tests).mkdir(parents=True, exist_ok=True)
@@ -1076,9 +1199,24 @@ def owners_self_test() -> int:
                     (root / conformance / "inspection" / "CDE.toml").write_text(
                         '[[item]]\nids = ["CDE-0001"]\nreason = "read in the code"\n', encoding="utf-8"
                     )
-            return owner_findings(root)
+            if lifted:
+                (root / TEST_TREES[0]).mkdir(parents=True, exist_ok=True)
+                (root / TEST_TREES[0] / "test_lifted.nim").write_text('test "[CDE-0001] two": discard\n', encoding="utf-8")
+                (root / LIFT_MAP).parent.mkdir(parents=True, exist_ok=True)
+                (root / LIFT_MAP).write_text(
+                    f'[[move]]\nfrom = "{TEST_TREES[0]}/test_lifted.nim"\nto = "{TEST_TREES[2]}/test_lifted.nim"\n',
+                    encoding="utf-8",
+                )
+            if pending:
+                (root / OWNER_PENDING).parent.mkdir(parents=True, exist_ok=True)
+                (root / OWNER_PENDING).write_text(pending, encoding="utf-8")
+            return owner_findings(root, lift)
 
     out = "out-of-scope:other"
+    entry = (
+        'maximum = 1\n[[pending]]\nunit = "CDE-0001"\nevidence = "tests/test_lifted.nim"\n'
+        'suite = "tests/test_core_soon.nim"\nstep = "5-7a-3"\n'
+    )
     cases = [
         ("one package claims it", tree("claimed", out), False),
         ("neither claims it, alike", tree(out, out), False),
@@ -1090,6 +1228,23 @@ def owners_self_test() -> int:
         ("only the other package's tree tests it", tree("claimed", out, tested=("sdk",)), True),
         ("the owner's file inspects it", tree(out, "claimed", inspected_in="sdk"), False),
         ("the other package's file inspects it", tree(out, "claimed", tested=("sdk",), inspected_in="core"), True),
+        # A third package (X0.4).
+        ("the daemon claims it, tested in its tree", tree(out, out, daemon="claimed", tested=("daemon",)), False),
+        ("core and the daemon claim it", tree("claimed", out, daemon="claimed", tested=("core",)), True),
+        ("none of three claims it, the daemon's status differs", tree(out, out, daemon="informative"), True),
+        ("the daemon claims it, its test one the lift map moves to it", tree(out, out, daemon="claimed", lifted=True), False),
+        ("core claims it, its only test one the lift map moves away", tree("claimed", out, daemon=out, lifted=True), True),
+        ("the daemon's file inspects a unit core claims", tree("claimed", out, daemon=out, tested=("core",), inspected_in="daemon"), True),
+        # The pending list (G461).
+        ("core claims it, its only test the daemon's, listed pending", tree("claimed", out, daemon=out, lifted=True, pending=entry), False),
+        ("listed pending, but core's tree tests it", tree("claimed", out, daemon=out, tested=("core",), lifted=True, pending=entry), True),
+        ("listed pending, but the daemon claims it", tree(out, out, daemon="claimed", lifted=True, pending=entry), True),
+        ("listed pending, no tag in the suite it names", tree("claimed", out, daemon=out, tested=("daemon",), pending=entry), True),
+        ("more entries than the maximum", tree("claimed", out, daemon=out, lifted=True, pending=entry.replace("maximum = 1", "maximum = 0")), True),
+        ("an entry naming no step", tree("claimed", out, daemon=out, lifted=True, pending=entry.replace('step = "5-7a-3"', "")), True),
+        ("a unit listed twice", tree("claimed", out, daemon=out, lifted=True, pending=entry.replace("maximum = 1", "maximum = 2") + entry.split("\n", 1)[1]), True),
+        ("the lift, with an entry left", tree("claimed", out, daemon=out, lifted=True, pending=entry, lift=True), True),
+        ("the lift, the list empty", tree("claimed", out, daemon=out, tested=("core",), pending="maximum = 0\n", lift=True), False),
     ]
     failed = [name for name, found, planted in cases if bool(found) != planted]
     # A root with no ledger is exit 2, not "0 findings"; a clean tree is 0.
@@ -1108,15 +1263,15 @@ def cmd_owners(args) -> int:
     """Each spec unit has one owning package (the restructure's row 35)."""
     if args.self_test:
         return owners_self_test()
-    return owners_status(Path(args.root))
+    return owners_status(Path(args.root), args.lift)
 
 
-def owners_status(root: Path) -> int:
+def owners_status(root: Path, lift: bool = False) -> int:
     """`owners`' exit status: 0 clean, 1 a finding, 2 no ledger under `root` (no checkout)."""
     if not ledger_files(root):
         print(f"owners: no ledger under {root}: nothing to check")
         return 2
-    findings = owner_findings(root)
+    findings = owner_findings(root, lift)
     for f in findings:
         print(f)
     print(f"owners: {len(findings)} findings")
@@ -1375,7 +1530,7 @@ def real_tests(root: Path):
         m = re.fullmatch(r"when\s+(.*):", condition)
         return m is not None and re.fullmatch(r"(?:T|and|or|not|[()\s])*", LIVE_CONDITION.sub("T", m.group(1))) is not None
 
-    for tree in ("tests", "sdk/tests"):
+    for tree in TEST_TREES:  # the daemon's is empty until X0.5 moves its suites
         paths = sorted(visible((root / tree).glob("*.nim"))) if (root / tree).is_dir() else []
         suites = [p for p in paths if p.name.startswith("test_")]
         for path in paths:
@@ -1887,6 +2042,7 @@ def main() -> int:
     sub.add_parser("deploydoc", help="check docs/DEPLOYMENT.md against the claims (DECISIONS G309)")
     o = sub.add_parser("owners", help="each unit has one owning package")
     o.add_argument("--self-test", action="store_true", help="check the lint on planted violations")
+    o.add_argument("--lift", action="store_true", help="X0.9's entry condition: also fail on any pending entry (G461)")
     n = sub.add_parser("pending", help="check the list of what stays deferred past the re-pin")
     n.add_argument("--self-test", action="store_true", help="check the list's rules on planted violations")
     g = sub.add_parser("gate")

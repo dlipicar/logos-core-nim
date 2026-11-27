@@ -10,7 +10,10 @@ Its TSV output is the split's record (`claim_split.tsv`, committed beside it):
   python3 tools/restructure/claim_split.py --compare FILE       the union of claimed units is FILE's, unit for unit
 
 `--compare` is R9's check that the split moves claims and never adds or drops one. Reads only; the
-claims themselves are in `conformance/claims/` and `sdk/conformance/claims/`.
+claims themselves are in `conformance/claims/`, `sdk/conformance/claims/` and, from X0.4 (G461),
+`daemon/conformance/claims/`. A suite's package is spectrace's (`package_tests`): until X0.5 the daemon's
+suites are the ones the lift map moves to `daemon/tests/`. The daemon's columns follow `class`, so a
+record written before X0.4 still compares.
 """
 
 from __future__ import annotations
@@ -23,17 +26,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "spectrace"))
 import spectrace as st  # noqa: E402
 
 # (package, its conformance tree, its test tree), in spectrace's order.
-PACKAGES = (("core", st.CONFORMANCE_TREES[0], Path(st.TEST_TREES[0])), ("sdk", st.CONFORMANCE_TREES[1], Path(st.TEST_TREES[1])))
-HEADER = ["unit", "spec", "section", "owner", "sdk_tests", "core_tests", "sdk_inspection", "core_inspection", "class"]
+PACKAGES = tuple((package, tree, Path(tests)) for package, tree, tests in st.PACKAGES)
+HEADER = ["unit", "spec", "section", "owner", "sdk_tests", "core_tests", "sdk_inspection", "core_inspection", "class",
+          "daemon_tests", "daemon_inspection"]
 
 
 def citations(root: Path) -> dict[str, dict[str, set[str]]]:
-    """unit id -> package -> the suites (paths from the test tree) that cite it."""
+    """unit id -> package -> the suites (paths from their test tree) that cite it."""
     out: dict[str, dict[str, set[str]]] = {}
-    for package, _, tests in PACKAGES:
-        for f in st.visible((root / tests).rglob("*.nim")):
+    trees = sorted(st.TEST_TREES, key=len, reverse=True)
+    for package, files in st.package_tests(root).items():
+        for f in files:
+            rel = f.relative_to(root).as_posix()
+            rel = next((rel[len(t) + 1 :] for t in trees if rel.startswith(t + "/")), rel)
             for uid in set(st.TEST_ID_RE.findall(f.read_text(encoding="utf-8"))):
-                out.setdefault(uid, {}).setdefault(package, set()).add(str(f.relative_to(root / tests)))
+                out.setdefault(uid, {}).setdefault(package, set()).add(rel)
     return out
 
 
@@ -59,8 +66,8 @@ def claimers(root: Path, prefix: str, unit) -> list[str]:
 
 
 def evidence_class(tests: dict[str, set[str]], insp: dict[str, set[str]]) -> str:
-    sdk, core, inspected = "sdk" in tests, "core" in tests, bool(insp)
-    parts = [p for p, on in (("sdk", sdk), ("core", core)) if on]
+    inspected = bool(insp)
+    parts = [p for p in ("sdk", "core", "daemon") if p in tests]
     name = "+".join(parts) + "-tests" if parts else ""
     if inspected:
         where = "+".join(sorted(insp))
@@ -91,6 +98,8 @@ def rows(root: Path, specs: list[str]):
                 ",".join(sorted(insp.get("sdk", ()))),
                 ",".join(sorted(insp.get("core", ()))),
                 evidence_class(tests, insp),
+                ",".join(sorted(tests.get("daemon", ()))),
+                ",".join(sorted(insp.get("daemon", ()))),
             ]
 
 
@@ -118,7 +127,7 @@ def main() -> int:
             print(f"{uid}: claimed now, not in {args.compare}")
         both = [r[0] for r in found if "+" in r[3]]
         for uid in both:
-            print(f"{uid}: claimed by both packages")
+            print(f"{uid}: claimed by more than one package")
         print(f"claim_split --compare: {len(now)} claimed now, {len(before)} before, "
               f"{len(before ^ now)} differ, {len(both)} claimed twice")
         return 1 if before != now or both else 0

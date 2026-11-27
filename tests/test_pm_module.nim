@@ -568,6 +568,23 @@ when defined(posix):
       check m.started(pmRecord(), "pm").state == msReady
       m.finish()
 
+    test "[PKG-0004] the Package Manager's instance has the Runtime's ordinary records: its lifecycle record a committed change, ready with the host's intent, and a provider record of the pinned contract":
+      # Core's case (stepW2-X-plan §4.2, X0.4): the engine keeps the same records for
+      # logos_package_manager as for any instance; logosd composes it (test_logosd_pm).
+      let cfg = hosted()
+      cfg.stock()
+      discard cfg.stateDir("p")
+      let e = fixtureEngine(cfg)
+      discard e.started(fakeRecord(), "hf")
+      let v = e.started(pmRecord(), "pm")
+      check v.state == msReady and v.module == PmModule
+      check v.execution.intent == inRequested
+      check v.primaryContract == Opt.some(pmRoot) and v.provider
+      check v.providerId.len > 0
+      check e.list().anyIt(it.instance == "pm" and it.providerId == v.providerId)
+      check e.changes().anyIt(it.view.instance == "pm" and it.view.state == msReady)
+      e.finish()
+
     test "[IMPL-DECISION G494] [PKG-0513] [PKG-0366] [PKG-0367] [PKG-0369] [PKG-0370] [PKG-0371] [PKG-0372] [PKG-0373] [PKG-0374] [PKG-0375] [PKG-0376] [PKG-0377] [PKG-0379] [PKG-0519] [PKG-0521] [PKG-0630] [PKG-0631] [PKG-0633] [PKG-0637] [PKG-0639] [PKG-0640] [PKG-0641] [PKG-0642] [PKG-0643] [PKG-0644] [PKG-0645] [PKG-0646] [PKG-0647] [PKG-0649] the module's contract is the pinned App A, its request and response rules among it; inspect_package's reply is the engine's encoded bytes, unchanged, and its own deterministic encoding":
       # The kit was generated from the pinned documents (`pmContractDocuments`), and the
       # Runtime accepted the module's surface against `pmRoot`, the pinned App A's root.

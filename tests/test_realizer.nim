@@ -464,7 +464,7 @@ suite "run.realizer: verified dynamic libraries (RUNTIME §2.1, §3.6; LOADER §
     check toSeq(walkFiles(dirs[0] / "*")).len == 1
     check r.release(x.id, "d1").isOk and r.release(y.id, "d2").isOk
 
-  test "[LDR-0025] [LDR-0141] [RUN-0064] [RUN-0065] [RUN-0127] [RUN-0129] [RUN-0131] bytes that do not match the digest are never mapped":
+  test "[LDR-0025] [LDR-0141] [RUN-0064] [RUN-0065] [RUN-0127] [RUN-0129] [RUN-0131] [PKG-0514] bytes that do not match the digest are never mapped":
     let marker = work / "marker"
     removeFile(marker)
     putEnv("LCN_LOAD_MARKER", marker)

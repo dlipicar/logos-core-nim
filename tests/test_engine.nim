@@ -723,7 +723,7 @@ suite "run.engine: authorization (RUNTIME §3.6, §9) [G52] [G168]":
   setup:
     reset()
 
-  test "[RUN-0130] [RUN-0326] [RUN-0668] execution denied: NOT_AUTHORISED, no module code runs, intent kept":
+  test "[RUN-0130] [RUN-0326] [RUN-0668] [PKG-0514] execution denied: NOT_AUTHORISED, no module code runs, intent kept":
     let e = newEngine(
       config(
         denying(AuthzRule(action: Opt.some(aaExecute), target: "g", outcome: azDeny))

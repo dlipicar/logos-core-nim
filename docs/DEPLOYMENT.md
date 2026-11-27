@@ -192,13 +192,9 @@ Items 1, 5b, 5c, 10b, 12b and 16a.
   - **Inside the root** (l.933-934): every entry is created relative to a directory the extraction opened,
     never following a link, so no destination can leave the root; an existing name or a planted link
     fails the installation with `artifact-integrity-failed`.
-- **Resource access** (PM l.1180-1185; DECISIONS G93, G444). A module reaches its packaged resources and
-  data only through its schema-typed configuration: a deployment that wants a module to read a file
-  gives its location in that module's configuration. `local_path` is the Loader's installation location,
-  not a path a module is told of, and the Runtime handoff gives no package root and no artifact table. A
-  module is one self-contained library: the system linker uses no search path of ours, and a library
-  shipped beside a module is installed and bound to its verified bytes ([§19](#19-state-at-rest)) but not
-  loaded.
+- **Resource access** (PM l.1180-1185; DECISIONS G93, G444). The convention is the implementation's,
+  stated in [PACKAGE-MANAGER.md](PACKAGE-MANAGER.md) §13, "Resource access". For the operator: a module
+  that should read a file gets the file's location in its configuration.
 - **The baseline only** (G404). The Package Manager applies the package-signature and
   artifact-verification baseline (PM §4.1, §4.3, §4.4) and selects no catalog or provenance profile: it
   provides no authenticated catalog ordering, freshness or external anchoring, and claims no package

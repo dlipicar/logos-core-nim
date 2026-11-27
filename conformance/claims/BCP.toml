@@ -26,15 +26,15 @@ default = "claimed"
 # Tier 4b step 4b-6b (I95): the logosctl instance as the activation path (G296), its wire
 # (BCP-0090), and the development switch (D27, G299, G300). The other §5.4 units, BCP-0092
 # among them, are claimed by the default with the deployment document (step 4b-8b, I97).
-"BCP-0084" = "claimed"
-"BCP-0086" = "claimed"
-"BCP-0087" = "claimed"
+"BCP-0084" = "out-of-scope:daemon"
+"BCP-0086" = "out-of-scope:daemon"
+"BCP-0087" = "out-of-scope:daemon"
 "BCP-0088" = "claimed"
-"BCP-0089" = "claimed"
-"BCP-0090" = "claimed"
-"BCP-0094" = "claimed"
-"BCP-0095" = "claimed"
-"BCP-0096" = "claimed"
+"BCP-0089" = "out-of-scope:daemon"
+"BCP-0090" = "out-of-scope:daemon"
+"BCP-0094" = "out-of-scope:daemon"
+"BCP-0095" = "out-of-scope:daemon"
+"BCP-0096" = "out-of-scope:daemon"
 # Tier 4b step 4b-8a (I97): a unit that is met is claimed whether or not the whole is (I97's rule),
 # so the §5.1 composition units logosd meets are claimed by its tests (BCP-0021 to BCP-0024: 4b-1's
 # engine tests and 4b-6's logosd tests) while no complete Logos module system is claimed (G310,
@@ -72,3 +72,34 @@ default = "claimed"
 "BCP-0033" = "claimed"
 "BCP-0034" = "deferred:tier-5"
 "BCP-0035" = "claimed"
+
+# stepW2-X-plan §4.2, X0.4 (G461): claimed by the daemon, which implements it, in
+# daemon/conformance/claims/BCP.toml.
+"BCP-0038" = "out-of-scope:daemon"
+"BCP-0039" = "out-of-scope:daemon"
+"BCP-0040" = "out-of-scope:daemon"
+"BCP-0041" = "out-of-scope:daemon"
+"BCP-0042" = "out-of-scope:daemon"
+"BCP-0043" = "out-of-scope:daemon"
+"BCP-0044" = "out-of-scope:daemon"
+"BCP-0045" = "out-of-scope:daemon"
+"BCP-0046" = "out-of-scope:daemon"
+"BCP-0047" = "out-of-scope:daemon"
+"BCP-0048" = "out-of-scope:daemon"
+"BCP-0074" = "out-of-scope:daemon"
+"BCP-0075" = "out-of-scope:daemon"
+"BCP-0076" = "out-of-scope:daemon"
+"BCP-0077" = "out-of-scope:daemon"
+"BCP-0078" = "out-of-scope:daemon"
+"BCP-0079" = "out-of-scope:daemon"
+"BCP-0080" = "out-of-scope:daemon"
+"BCP-0082" = "out-of-scope:daemon"
+"BCP-0083" = "out-of-scope:daemon"
+"BCP-0085" = "out-of-scope:daemon"
+"BCP-0091" = "out-of-scope:daemon"
+"BCP-0101" = "out-of-scope:daemon"
+"BCP-0102" = "out-of-scope:daemon"
+
+# stepW2-X-plan §4.2, X0.4 (G461): one claimant, the SDK, in sdk/conformance/claims/BCP.toml. Core's own
+# case (tests/test_logos_names_core.nim) is checked by core's gate.
+"BCP-0104" = "out-of-scope:sdk"

@@ -1,0 +1,260 @@
+# Units core claims and implements (src/logos_core/remote/) whose only evidence is still in the daemon's tree,
+# each waiting for a core suite (stepW2-X-plan §4.2, X0.4; DECISIONS G461; planning's ruling (B) of 2026-11-27,
+# with Fable's conditions, tier5-plans/fable-checks/stepX0-4-pending-owners.md). `spectrace owners` reads it:
+# - an entry names its unit, the suite whose tag is the unit's evidence today (`evidence`), the core suite to
+#   come (`suite`) and the step that owes it (`step`); `cases` are the lines of the tagged cases at X0.4, for
+#   reading only;
+# - a pending unit keeps its evidence: the lint fails when the suite an entry names has no tag for its unit, so
+#   X0.5, which moves test_remote_rc, updates the paths here in the same commit;
+# - an entry the list no longer needs fails (core does not claim the unit, or core's tree has its evidence), as
+#   does a unit core claims with evidence only in another package's tree that is not listed;
+# - the list only shrinks: it fails above `maximum`, a merge that removes entries lowers `maximum` to the new
+#   count, and raising it needs planning's ruling. From X0.4 on, a unit core newly claims comes with core's
+#   own evidence;
+# - it is empty by 5-7a-4's merge or X0.9's lift, whichever is first, and the lift requires it empty
+#   (`spectrace owners --lift` fails on any entry);
+# - when core's cases land (5-7a-3's merge), its daemon commit drops these units' tags from test_remote_rc; the
+#   cases stay as the daemon's integration tests.
+
+maximum = 33
+
+[[pending]]
+unit = "RUN-0092"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.815"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0338"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.760", "l.791"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+note = "The target Runtime's check of a forwarded consumer; 5-7a adds two cases."
+
+[[pending]]
+unit = "RUN-0340"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.681", "l.735"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0342"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.681"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0343"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.681"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0344"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.681"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0502"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.1030"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0503"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.1030"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0508"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.681"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0509"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.887"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0510"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.815"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0513"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.681"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0514"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.815"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+note = "Already tagged on 5-7a-3's branch, not on master; the entry leaves at that merge."
+
+[[pending]]
+unit = "RUN-0516"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.815", "l.934"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+note = "Split with the daemon (5-7a): the parts in logosd (SIGKILL durability, `remote exposure reset`, the offline listing) stay its integration tests; core's cases cover the Runtime's part, and core alone claims the unit."
+
+[[pending]]
+unit = "RUN-0517"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.815"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0595"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.887"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0596"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.887"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0598"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.791"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0615"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.956"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0616"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.887"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0617"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.887"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0618"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.815"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0621"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.1148"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0622"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.815"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+note = "Split with the daemon (5-7a): the parts in logosd (SIGKILL durability, `remote exposure reset`, the offline listing) stay its integration tests; core's cases cover the Runtime's part, and core alone claims the unit."
+
+[[pending]]
+unit = "RUN-0898"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.735"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "RUN-0984"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.1030"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+note = "Split with the daemon (5-7a): the parts in logosd (SIGKILL durability, `remote exposure reset`, the offline listing) stay its integration tests; core's cases cover the Runtime's part, and core alone claims the unit."
+
+[[pending]]
+unit = "RUN-0985"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.815"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+note = "Split with the daemon (5-7a): the parts in logosd (SIGKILL durability, `remote exposure reset`, the offline listing) stay its integration tests; core's cases cover the Runtime's part, and core alone claims the unit."
+
+[[pending]]
+unit = "RUN-0986"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.1030"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+note = "Split with the daemon (5-7a): the parts in logosd (SIGKILL durability, `remote exposure reset`, the offline listing) stay its integration tests; core's cases cover the Runtime's part, and core alone claims the unit."
+
+[[pending]]
+unit = "RUN-0987"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.1030"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+note = "Split with the daemon (5-7a): the parts in logosd (SIGKILL durability, `remote exposure reset`, the offline listing) stay its integration tests; core's cases cover the Runtime's part, and core alone claims the unit."
+
+[[pending]]
+unit = "RUN-0988"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.995"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+note = "Split with the daemon (5-7a): the parts in logosd (SIGKILL durability, `remote exposure reset`, the offline listing) stay its integration tests; core's cases cover the Runtime's part, and core alone claims the unit."
+
+[[pending]]
+unit = "RUN-0989"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.995"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+note = "Split with the daemon (5-7a): the parts in logosd (SIGKILL durability, `remote exposure reset`, the offline listing) stay its integration tests; core's cases cover the Runtime's part, and core alone claims the unit."
+
+[[pending]]
+unit = "RUN-1124"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.760"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"
+
+[[pending]]
+unit = "TRN-0206"
+evidence = "tests/test_remote_rc.nim"
+cases = ["l.681", "l.1030"]
+suite = "tests/test_remote_routes.nim"
+step = "5-7a-3's core part"

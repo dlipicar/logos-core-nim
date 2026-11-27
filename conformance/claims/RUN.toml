@@ -96,6 +96,10 @@ default = "claimed"
 # Remote transport, facades, enrollment, listeners and exports (Tier 5).
 "RUN-0286" = "deferred:tier-5"
 "RUN-0341" = "deferred:tier-5"
+# The source Runtime's half of RUN-0341's paragraph: core builds no source side before 5-7a-4, which claims
+# all three with in-process core cases (stepW2-X-plan §4.2, X0.4; planning, 2026-11-27).
+"RUN-0337" = "deferred:tier-5"
+"RUN-0339" = "deferred:tier-5"
 "RUN-0868" = "deferred:tier-5"
 "RUN-0511" = "deferred:tier-5"
 "RUN-0512" = "deferred:tier-5"
@@ -310,3 +314,17 @@ default = "claimed"
 "RUN-1205" = "out-of-scope:sdk"
 "RUN-1206" = "out-of-scope:sdk"
 "RUN-1208" = "out-of-scope:sdk"
+
+# stepW2-X-plan §4.2, X0.4 (G461): claimed by the daemon, which implements it, in
+# daemon/conformance/claims/RUN.toml.
+"RUN-0493" = "out-of-scope:daemon"
+"RUN-0494" = "out-of-scope:daemon"
+"RUN-0495" = "out-of-scope:daemon"
+"RUN-0496" = "out-of-scope:daemon"
+"RUN-0497" = "out-of-scope:daemon"
+"RUN-0498" = "out-of-scope:daemon"
+"RUN-0499" = "out-of-scope:daemon"
+"RUN-0500" = "out-of-scope:daemon"
+"RUN-0869" = "out-of-scope:daemon"
+"RUN-0928" = "out-of-scope:daemon"
+"RUN-0929" = "out-of-scope:daemon"
