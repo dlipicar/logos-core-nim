@@ -28,6 +28,7 @@ when defined(posix):
     Act, ActKind, Answer, nextAct, answerOf, Launch, LaunchFailure, launch
   import ../src/logos_core/cli/hops
   import ../src/logos_core/testing/[shortdir, slowdown]
+  import ./support/daemontree
   import std/posix except Stat
 
   discard signal(SIGPIPE, SIG_IGN) # as the Module Host does
@@ -1294,3 +1295,22 @@ cliargs.multi_response = {}
       if r.isErr:
         check r.error.exit == ExitInterrupted and r.error.silent
       check g.watches.load == PmWatches
+
+  suite "daemon.g38: the generic data model in the daemon's sources (G38) [IMPL]":
+    test "[IMPL-DECISION G38] of the daemon's sources, only the diagnostic display asks for the generic data model":
+      # Core's and the SDK's are test_transport's case. The end of a
+      # `/`-separated path; `walkDirRec` gives `\` on Windows. It must match a
+      # file, or a skipped file would go unseen.
+      let allowed = ["/render.nim"]
+      var scanned, skipped = 0
+      for f in daemonSources():
+        if not f.endsWith(".nim"):
+          continue
+        inc scanned
+        if allowed.anyIt(f.replace('\\', '/').endsWith(it)):
+          inc skipped
+          continue
+        checkpoint f
+        check "allowExtended" notin readFile(f)
+      check scanned > 40
+      check skipped == allowed.len

@@ -919,6 +919,18 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
 
   No unit changes status.
 
+- 2026-11-26, Tier 5 restructure step X0.3 (I123, G506; stepW2-X-plan §4), from master b2718f4: the five cuts between
+  core and the daemon.
+  - BCP-0104 is claimed by one case per package: the SDK's `test_logos_names`, core's `test_logos_names_core` and the
+    daemon's in `test_deployment`, each over its own sources against its own mirrored names and its bases'.
+  - G38's scan is core's and the SDK's sources in `test_transport` and the daemon's in `test_cli`.
+  - CAP-0415's call record sink: core's contract with a test sink in `test_host_authority`; logosd's `evidenceSink` in
+    `test_evidence_store`.
+  - The daemon's generated modules and round trips are `test_daemon_gen_current` and `test_daemon_rmap`; the handshakes
+    signed over logosd's channel are `test_remote_signing`'s.
+
+  No unit changes status.
+
 ## Tiers at f4f83471 (the original plan)
 
 | Tier | Area | Verdict |

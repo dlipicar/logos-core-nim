@@ -150,4 +150,8 @@ task build_runtime_lib,
 
 task regen,
   "Rewrite the committed lcn-gen outputs (common types and mirrors, test fixtures)":
-  exec "nim r --hints:off --outdir:build/tools tools/regen_nim.nim"
+  # The SDK's, core's and the daemon's, each package's from its own tool (stepW2-X-plan §4 X0.3).
+  for tool in [
+    "sdk/tools/regen_sdk.nim", "tools/regen_nim.nim", "tools/regen_daemon.nim"
+  ]:
+    exec "nim r --hints:off --outdir:build/tools " & tool

@@ -10,6 +10,8 @@ import std/os
 const
   sdkTestingDir* = currentSourcePath().parentDir
     ## `logos_sdk/testing/`, wherever the package is
+  sdkSrcDir* = sdkTestingDir.parentDir.parentDir
+    ## the directory that holds `logos_sdk/` and the SDK's top modules, wherever the package is
   fixtureDir* = sdkTestingDir / "fixtures"
     ## fixture sources and contracts that core's suites and module repositories also use
   generatedDir* = sdkTestingDir / "generated"

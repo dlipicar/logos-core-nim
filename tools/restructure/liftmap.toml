@@ -120,8 +120,8 @@ from = "tests/test_wipe_cli.nims"
 to = "daemon/tests/test_wipe_cli.nims"
 
 # 5-7a's suites of logosd's remote side: its listener record, its signing service and key holder,
-# its trust input. test_remote_tls stays core's (core's TLS end); its one suite of logosd's
-# signing channel is a case of X0.3's.
+# its trust input. test_remote_tls stays core's (core's TLS end); X0.3 moved its one suite of
+# logosd's signing channel to test_remote_signing.
 [[move]]
 from = "tests/test_remote_lifecycle.nim"
 to = "daemon/tests/test_remote_lifecycle.nim"
@@ -141,6 +141,28 @@ to = "daemon/tests/test_remote_signing.nims"
 [[move]]
 from = "tests/test_remote_trust.nim"
 to = "daemon/tests/test_remote_trust.nim"
+
+# X0.3's daemon halves: of genfixtures_core, test_gen_current and test_rmap_system, the regen
+# tool's, and the daemon's source walk.
+[[move]]
+from = "tests/support/genfixtures_daemon.nim"
+to = "daemon/tests/support/genfixtures_daemon.nim"
+
+[[move]]
+from = "tests/support/daemontree.nim"
+to = "daemon/tests/support/daemontree.nim"
+
+[[move]]
+from = "tests/test_daemon_gen_current.nim"
+to = "daemon/tests/test_daemon_gen_current.nim"
+
+[[move]]
+from = "tests/test_daemon_rmap.nim"
+to = "daemon/tests/test_daemon_rmap.nim"
+
+[[move]]
+from = "tools/regen_daemon.nim"
+to = "daemon/tools/regen_daemon.nim"
 
 [[move]]
 from = "tests/support/clibuild.nim"

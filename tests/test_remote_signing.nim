@@ -1,10 +1,10 @@
 ## Signing with the Runtime's TLS key over the remote control channel (Tier 5
 ## step 5-7a-1; DECISIONS G409, G410, G411; owner decision B1; 5-7a plan §3.6,
-## §8), with no TLS engine: the handshakes signed this way are
-## `test_remote_tls`'s. The channel's messages and the snapshot message;
-## logosd's signing service; the relay to the key holder and the holder's own
-## checks, rate limit and count file; the test copy; no key on the channel by
-## default.
+## §8). The channel's messages and the snapshot message; logosd's signing
+## service; the relay to the key holder and the holder's own checks, rate limit
+## and count file; the test copy; no key on the channel by default; and, last,
+## the TLS handshakes signed this way (`support/tlsecho`), the TLS engine's
+## other cases being core's `test_remote_tls`.
 
 when defined(posix):
   import std/[os, posix, sequtils, strutils]
@@ -15,6 +15,9 @@ when defined(posix):
   from ../src/logos_core/durable import ensurePrivateDir
   import
     ./support/[daemonbuild, daemonproc, rchannel], ../src/logos_core/testing/slowdown
+  from ./support/tls_fixtures import Party, free, freeContexts, newParty
+  from ./support/tlsecho import Seen, dial, listen, roundTrip, waitUntil
+  from ../src/logos_core/transport/tls import close
   from logos_sdk/testing/kitbuild import kitVariant
 
   const
@@ -457,3 +460,122 @@ when defined(posix):
       let r = waitFor keySigner(key, tlsClient)(tlsClient, EcdsaP256, x)
       check r.status == ssSigned
       check verifies(cred.certificate, x, r.signature)
+
+  # The handshakes signed this way (5-7a-1; G409, G410): real TLS handshakes over loopback, whose
+  # client and server sign through logosd's service, its relay to a key holder, or the test copy.
+  # The TLS engine's own cases are core's test_remote_tls (stepW2-X-plan §4 X0.3).
+
+  const
+    IdD = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e05"
+    IdE = "2d3e4f5a-6b7c-4d8e-9fa0-1b2c3d4e5f06"
+    IdF = "3e4f5a6b-7c8d-4e9f-a0b1-2c3d4e5f6a07"
+
+  let signWork =
+    currentSourcePath().parentDir.parentDir / "build" / "remote-tls-signing" / kitVariant
+
+  proc credentialParty(id, name: string): (Session, Party) =
+    ## A party whose key and certificate are a session's TLS credential
+    ## (`logosctl remote credential new`).
+    let dir = signWork / name
+    removeDir(dir)
+    doAssert ensurePrivateDir(signWork).isOk
+    doAssert ensurePrivateDir(dir).isOk
+    let s = Session(dir: dir)
+    let info = newCredential(s, id).get
+    let key = loadCredentialKey(s.credentialDir).get
+    (s, Party(id: id, key: key, cert: info.certificate, spki: info.spki))
+
+  let copyServer = newParty(IdB) # the test copy's server: an in-process key
+
+  suite "remote.handshakes: TLS handshakes signed by logosd, its key holder and the test copy [IMPL-DECISION G410]":
+    teardown:
+      # Before the exit procedures: upstream ISSUES.md 194.
+      killAll()
+
+    test "[IMPL-DECISION G410] the client signs through logosd's service, the server through a key holder logosd relays to":
+      let (sd, d) = credentialParty(IdD, "client")
+      let (se, e) = credentialParty(IdE, "server")
+      let faults = new int
+      # The client process's channel to logosd, whose service holds the key.
+      let svc = newSignService(sd.credentialDir).get
+      let (cp, cl) = socketPair()
+      let clientProc = endOf(cp)
+      let clientLogosd = endOf(cl)
+      let cc = clientProc.clientOn(tlsClient)
+      asyncSpawn clientProc.pumpAnswers(cc, faults)
+      asyncSpawn clientLogosd.serveService(svc, tlsClient)
+      # The server process's channel to logosd, which relays to the key holder.
+      let (ho, ht) = socketPair()
+      let holder = spawnChild(
+        keyholderProgram(),
+        ["--session=" & se.dir, "--parent=" & $getpid()],
+        se.dir,
+        "holder",
+        channel = ht,
+      )
+      discard posix.close(ht)
+      let holderEnd = endOf(ho)
+      let (sp, sl) = socketPair()
+      let serverProc = endOf(sp)
+      let serverLogosd = endOf(sl)
+      let sc = serverProc.clientOn(tlsServer)
+      asyncSpawn serverProc.pumpAnswers(sc, faults)
+      asyncSpawn serverLogosd.serveRelay(holderEnd, tlsServer, new HolderRelay)
+      let seen = Seen()
+      let l = listen(e, seen, [d], signer = sc.signer)
+      let st = l.dial(d, e, signer = cc.signer)
+      check st.isOk
+      if st.isOk:
+        check st.get.roundTrip(@[1'u8, 2, 3]).get == @[1'u8, 2, 3]
+        waitFor st.get.close()
+      check waitUntil(
+        proc(): bool =
+          seen.peers.len == 1,
+        5000,
+      )
+      check seen.peers == @[IdD]
+      check svc.count.signed == 1
+      check faults[] == 0
+      # No key crossed either process's channel: each read answers only.
+      for x in [clientProc, serverProc]:
+        check x.got.len == 1
+        check x.got.allIt(it in {lcn_Rch_signed, lcn_Rch_sign_refused})
+      waitFor l.close()
+      for x in [clientProc, serverProc, holderEnd]:
+        waitFor x.close()
+      check waitExit(holder, 60_000 * Slow) == 0
+      check readHolderCount(se).get.get.signed == 1
+      svc.close()
+      d.free()
+      e.free()
+
+    test "[IMPL-DECISION G410] the test copy: the key on the channel, the process signs with it":
+      let (sf, f) = credentialParty(IdF, "copy")
+      let (p, lo) = socketPair()
+      let process = endOf(p)
+      let logosd = endOf(lo)
+      check waitFor logosd.send(testKeyMessage(sf.credentialDir).get)
+      let m = (waitFor process.receive()).get
+      check m.kind == lcn_Rch_test_key
+      let key = fromPkcs8(m.arm_lcn_Rch_test_key.pkcs8).get
+      let seen = Seen()
+      let l = listen(copyServer, seen, [f])
+      let st = l.dial(f, copyServer, signer = keySigner(key, tlsClient))
+      check st.isOk
+      if st.isOk:
+        check st.get.roundTrip(@[7'u8]).get == @[7'u8]
+        waitFor st.get.close()
+      check waitUntil(
+        proc(): bool =
+          seen.peers.len == 1,
+        5000,
+      )
+      check seen.peers == @[IdF]
+      waitFor l.close()
+      waitFor process.close()
+      waitFor logosd.close()
+      key.free()
+      f.free()
+
+  freeContexts()
+  copyServer.free()

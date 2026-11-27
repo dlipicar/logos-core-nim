@@ -1,8 +1,9 @@
 ## logosd's call-evidence store (Tier 4b step 4b-6; DECISIONS G301, G143;
 ## docs/DAEMON.md §9): concurrent offers, reopening, a torn tail, the bounds,
-## drops as gaps, and the export of a stored record as call evidence. The
-## sink through `runtimeSetCallRecordSink`, with records a Runtime retained,
-## is `test_host_authority`'s (its call-record fixture).
+## drops as gaps, and the export of a stored record as call evidence, and the
+## store as the Runtime's call record sink (`evidenceSink`, G304). That the
+## Runtime hands a sink every record it retains is `test_host_authority`'s (its
+## call-record fixture); test_logosd runs the store under logosd.
 ##
 ## Signing is slow (SLH-DSA-SHA2-192s): one container is signed; every other
 ## export case fails before a signature.
@@ -15,6 +16,7 @@ import
 import ../src/logos_core/durable
 import ../src/logos_core/runtime/evidence
 from ../src/logos_core/authority/scopes import encode
+from ../src/logos_core/runtime/callaudit import CallRecordSink
 import ./support/evfixture, logos_sdk/testing/kitbuild
 
 when defined(posix):
@@ -136,6 +138,23 @@ suite "daemon.evstore: the call-evidence store (G301; DAEMON.md §9)":
       check modeOf(dir) == 0o700
       for (_, name) in names:
         check modeOf(dir / name) == 0o600
+
+  test "[IMPL-DECISION G301] [IMPL-DECISION G304] logosd's call record sink: `evidenceSink`, a `CallRecordSink` whose data is the store, stores each record under the index it is handed, in index order and byte for byte":
+    # The case test_host_authority held until stepW2-X-plan §4 X0.3, without the Runtime:
+    # what a Runtime hands its sink is core's to test.
+    let dir = work / "sink"
+    let st = openStore(options(dir)).tryGet
+    let sink: CallRecordSink = evidenceSink
+    for i in 0'u64 .. 2:
+      sink(cast[pointer](st), i, tag(i))
+    check st.waitWrittenForTests(3, WaitMs)
+    check st.dropped == 0
+    closeStore(st)
+    let es = entries(dir)
+    check es.mapIt(describe(it)) == @["r0", "r1", "r2"]
+    if es.len == 3:
+      for i, e in es:
+        check e.arm_lcn_Ev_record.record == tag(uint64(i))
 
   test "a reopened store continues the seqs, cutting off a torn tail; an open that stores nothing leaves one header-only segment":
     let dir = work / "reopen"

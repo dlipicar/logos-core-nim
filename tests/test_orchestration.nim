@@ -21,7 +21,10 @@ import ../src/logos_core/orchestration
 import ../src/logos_core/orchestration/[accounting, testhooks]
 import logos_sdk/kit/[rc_arms, rcclient]
 import ../src/logos_core/loader/contract
-import ./support/[coretuner, fakeca, permfixture], ../src/logos_core/testing/slowdown
+import
+  ./support/[coretree, coretuner, fakeca, permfixture],
+  ../src/logos_core/testing/slowdown
+from ../src/logos_core/testing/childbuild import coreSrcDir
 import ./kit/flaky_impl, logos_sdk/testing/fixtures/tuner_impl
 
 let
@@ -360,12 +363,14 @@ proc replaceSettings(
   if r.isOk:
     result = r.get.accepted.get.state
 
-proc sites(dir: string, hit: proc(line: string): bool): seq[(string, string)] =
-  ## Each (path relative to `dir`, with `/`, routine) under `dir` with a line
-  ## `hit` accepts, comments skipped; a line outside any routine has the
-  ## routine "".
+proc sites(
+    files: openArray[string], dir: string, hit: proc(line: string): bool
+): seq[(string, string)] =
+  ## Each (path relative to `dir`, with `/`, routine) of `files`, which are
+  ## under `dir`, with a line `hit` accepts, comments skipped; a line outside
+  ## any routine has the routine "".
   const routines = ["proc ", "func ", "template ", "iterator ", "method ", "converter "]
-  for path in walkDirRec(dir):
+  for path in files:
     if not path.endsWith(".nim"):
       continue
     var routine = ""
@@ -387,6 +392,10 @@ proc sites(dir: string, hit: proc(line: string): bool): seq[(string, string)] =
       let site = (path.relativePath(dir).replace('\\', '/'), routine)
       if hit(line) and site notin result:
         result.add(site)
+
+proc sites(dir: string, hit: proc(line: string): bool): seq[(string, string)] =
+  ## `sites` of every file under `dir`.
+  sites(toSeq(walkDirRec(dir)), dir, hit)
 
 proc imports(path: string): seq[string] =
   ## The module paths a Nim source's import and include statements name.
@@ -1294,13 +1303,15 @@ suite "orch: resumption when permissions become available (RUNTIME l.3801-3804) 
     check found.sorted == expected.sorted
 
   test "[RUN-1192] [RUN-1191] only a typed Module Loader error becomes a `loader-` classification: the engine builds one in `classify` alone, and the store reads a recorded one back":
-    # Every routine under src/ that builds or assigns a `fkLoader` failure.
+    # Every routine of core's sources that builds or assigns a `fkLoader`
+    # failure (none of the daemon's does).
     # `classify` takes a `LoaderError` the Module Loader answered (RUNTIME
     # l.3607); the bootstrap mechanism, the Module Host and the engine's own
     # checks report `other`, `host-terminated` or a phase classification,
     # never `loader-` (l.3608).
     let found = sites(
-      repo / "src",
+      coreSources(),
+      coreSrcDir,
       proc(line: string): bool =
         "kind: fkLoader" in line or "kind = fkLoader" in line,
     )

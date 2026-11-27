@@ -12,7 +12,6 @@ import logos_sdk/testing/specdata
 import logos_sdk/crypto/blake3, ../src/logos_core/crypto/slhdsa
 import ../src/logos_core/pins as core_pins
 import ../src/logos_core/package/[lgx, resolver, signing, trust]
-import ../src/logos_core/daemon/config
 import ./support/[oracle_resolver, pmshapes, valueinspection]
 
 proc b(s: string): seq[byte] =

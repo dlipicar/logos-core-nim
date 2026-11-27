@@ -10,8 +10,8 @@
 # An entry matches by `file` and `target` (globs, `*` crossing `/`), `class`, and `edge` when it
 # gives one. Paths are the monorepo's at this commit.
 
-steps = ["X0.3", "X0.4", "X0.5", "X0.6", "X0.7", "X0.8", "X0.9", "lift"]
-done = ["X0.1", "X0.2"]
+steps = ["X0.4", "X0.5", "X0.6", "X0.7", "X0.8", "X0.9", "lift"]
+done = ["X0.1", "X0.2", "X0.3"]
 
 # -- allow ----------------------------------------------------------------------------------------
 
@@ -39,117 +39,6 @@ target = "src"
 reason = """test_lockcheck's temporary roots: `root / "src"` in a directory the test makes, not \
 the repository's src/ (stepW2-X-plan §4.4: 6 at c6f9ed4)."""
 
-# -- pending: X0.3, the reads between core and the daemon -----------------------------------------
-
-[[pending]]
-file = "tests/support/genfixtures_core.nim"
-class = "path"
-edge = "core->daemon"
-step = "X0.3"
-note = "§4.3: genfixtures_core's daemon half (the daemon's and the CLI's contracts and generated files); the split"
-
-[[pending]]
-file = "tests/test_gen_current.nim"
-class = "path"
-edge = "core->daemon"
-step = "X0.3"
-note = "§4.3: the daemon half's uses in test_gen_current"
-
-[[pending]]
-file = "tools/regen_nim.nim"
-class = "path"
-edge = "core->daemon"
-step = "X0.3"
-note = "§4.3: tools/regen_nim.nim:16-43, the daemon's generated files"
-
-[[pending]]
-file = "tools/regen_nim.nim"
-class = "path"
-edge = "core->sdk"
-step = "X0.3"
-note = "§4.3: tools/regen_nim.nim:8-13 write the SDK's generated files; the SDK's own regeneration tool"
-
-[[pending]]
-file = "tools/regen_nim.nim"
-class = "import"
-edge = "core->sdk"
-target = "sdk/tests/support/genfixtures.nim"
-step = "X0.3"
-note = "§4.3: tools/regen_nim.nim:5 imports the SDK's genfixtures; the SDK's own regeneration tool"
-
-[[pending]]
-file = "tests/test_rmap_system.nim"
-class = "path"
-edge = "core->daemon"
-step = "X0.3"
-note = "§4.3: test_rmap_system.nim:72-79, the seven daemon contracts; a daemon half"
-
-[[pending]]
-file = "tests/test_host_authority.nim"
-class = "import"
-edge = "core->daemon"
-target = "src/logos_core/daemon/evstore.nim"
-step = "X0.3"
-note = "§4.3: test_host_authority.nim:35; the case to test_evidence_store"
-
-[[pending]]
-file = "tests/test_orchestration.nim"
-class = "path"
-edge = "core->daemon"
-target = "src"
-step = "X0.3"
-note = "§4.3: test_orchestration.nim:1302-1304 walks all of src/"
-
-[[pending]]
-file = "tests/test_deployment.nim"
-class = "mirror"
-target = "spec/mirrors"
-step = "X0.3"
-note = "§4.3: test_deployment.nim:499-513, the [BCP-0104] scan walks every mirror; one case per package"
-
-[[pending]]
-file = "tests/test_deployment.nim"
-class = "path"
-edge = "daemon->sdk"
-target = "sdk/src"
-step = "X0.3"
-note = "§4.3: the same scan walks sdk/src"
-
-# New since the spike (5-7a-2): test_remote_tls's suite of logosd's signing channel imports the
-# daemon's credential, session and signing service, and the daemon's test support.
-[[pending]]
-file = "tests/test_remote_tls.nim"
-class = "import"
-edge = "core->daemon"
-step = "X0.3"
-note = "new: the suite 'tls.signing channel: handshakes signed by logosd, its key holder and the test copy' (5-7a-2)"
-
-# New since the spike (5-6b): core's Package Manager suites and pmbuild import the daemon's
-# configuration (`daemon/config`, `daemon_config_types`).
-[[pending]]
-file = "tests/test_pm_driver.nim"
-class = "import"
-edge = "core->daemon"
-target = "src/logos_core/daemon/config.nim"
-step = "X0.3"
-note = "new (5-6b): a core suite reads the daemon's configuration module"
-
-[[pending]]
-file = "tests/test_resolver.nim"
-class = "import"
-edge = "core->daemon"
-target = "src/logos_core/daemon/config.nim"
-step = "X0.3"
-note = "new (5-6b): a core suite reads the daemon's configuration module"
-
-[[pending]]
-file = "tests/support/pmbuild.nim"
-class = "import"
-edge = "core->daemon"
-target = "src/logos_core/daemon/daemon_config_types.nim"
-step = "X0.3"
-note = "new (5-6b): core's PM library build helper reads the daemon's configuration types"
-
 # -- pending: X0.5, the daemon under its own directory ------------------------------------------
 
 [[pending]]
@@ -175,6 +64,14 @@ target = "src/logos_core/package/trustdoc.cddl"
 step = "X0.5"
 note = "§4.3: test_daemon_config's read of core's trust document; from the installed core, through coreSrcDir"
 
+[[pending]]
+file = "tests/support/genfixtures_daemon.nim"
+class = "path"
+edge = "daemon->core"
+target = "src/logos_core/pm/input.cddl"
+step = "X0.5"
+note = "X0.3: the daemon configuration's document reuses core's Package Manager input schema (G293, G399), read by path, as in genfixtures_core before the split; from the installed core, through coreSrcDir"
+
 # New since the spike: the daemon's suites import six of core's test support files, which are
 # not installed. No row of §4.3 has them; X0.5 places them (see the X0.2 report).
 [[pending]]
@@ -183,9 +80,16 @@ class = "import"
 edge = "daemon->core"
 target = "tests/support/*"
 step = "X0.5"
-note = "new: signals, sanitizerenv, tls_fixtures, pmbuild, pmfixture and genfixtures_core, imported by the daemon's suites"
+note = "new: signals, sanitizerenv, tls_fixtures, pmbuild, pmfixture, genfixtures_core and (X0.3) tlsecho and coretree, imported by the daemon's suites and support"
 
 # -- pending: X0.8, the reads X0.2, X0.3 and X0.5 leave -----------------------------------------
+
+[[pending]]
+file = "tests/support/genfixtures_daemon.nim"
+class = "mirror"
+edge = "daemon->sdk"
+step = "X0.8"
+note = "X0.3: the by-path read of the SDK's mirror RNT 9.3.7 (the remote trust's enrollment schema), moved from genfixtures_core with the daemon's half; a mirror() call"
 
 [[pending]]
 file = "tests/support/genfixtures_core.nim"
@@ -276,7 +180,7 @@ file = "tests/test_remote_trust.nim"
 class = "mirror"
 edge = "daemon->sdk"
 step = "X0.8"
-note = "new (5-7a-1): RNT 9.3.7 by path, through genfixtures_core's remoteEnrollmentMirror; a mirror() call"
+note = "new (5-7a-1): RNT 9.3.7 by path, through genfixtures_daemon's remoteEnrollmentMirror (X0.3); a mirror() call"
 
 [[pending]]
 file = "tests/test_host_dylib.nim"
@@ -396,13 +300,13 @@ note = "§4.3: the SDK's reads of its own files by monorepo path (testdirs, genf
 # -- blind: known reads the lint cannot see -------------------------------------------------------
 
 [[blind]]
-file = "tests/test_rmap_system.nim"
-line = 72
-why = "a read through a proc: daemonConfigDocument() (genfixtures_core.nim:244) reads the daemon's contract"
-step = "X0.3"
+file = "tests/support/coretree.nim"
+line = 30
+why = "a walk of a constant: coreSources() walks coreSrcDir (src/), which holds the daemon's files until X0.5, and skips them by DaemonSources"
+step = "X0.5"
 
 [[blind]]
-file = "tests/test_transport.nim"
-line = 856
-why = "a path matched by its end, not resolved: G38's scan lists `daemon/render.nim` under src/"
-step = "X0.3"
+file = "tests/support/daemontree.nim"
+line = 12
+why = "a walk of a constant: daemonSources() walks core's coreSrcDir for the daemon's files, until X0.5 gives them their own directory"
+step = "X0.5"

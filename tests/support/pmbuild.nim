@@ -3,16 +3,12 @@
 ## process with the suite's memory manager, mode and sanitizer
 ## (`logos_sdk/testing/kitbuild`), with its own `NimMain` prefix, no signal handlers
 ## (G340) and its export list (G341), as `clibuild.nim` builds liblcn_call.
-## `LCN_PM_LIBRARY` may name a prebuilt one (`logosd-smoke` only).
-##
-## `pmArtifact` is the `package_manager.artifact` value a test session gives logosd: a
-## test logosd is built without the packaged library's hash, so it composes the
-## Package Manager only from that field.
+## `LCN_PM_LIBRARY` may name a prebuilt one (`logosd-smoke` only). The
+## `package_manager.artifact` value a test session gives logosd is test_logosd_pm's
+## `pmArtifact` (stepW2-X-plan §4 X0.3).
 
 import std/os
-import logos_sdk/crypto/blake3
 import logos_sdk/testing/kitbuild
-import ../../src/logos_core/daemon/daemon_config_types
 
 export kitbuild
 
@@ -74,16 +70,3 @@ proc pmLibraryRebuilt*(): string =
     defines = hooks,
   )
   rebuilt
-
-proc pmArtifact*(path = pmLibrary()): LcnAppArtifact =
-  ## [G491] The library at `path` as `package_manager.artifact`, with its BLAKE3-256
-  ## hash.
-  var h: Blake3Hasher
-  h.init()
-  let bytes =
-    try:
-      readFile(path)
-    except IOError as e:
-      raiseAssert path & ": " & e.msg
-  h.update(bytes.toOpenArrayByte(0, bytes.high))
-  LcnAppArtifact(id: "logos_package_manager", local_path: path, hash: @(h.finish()))
