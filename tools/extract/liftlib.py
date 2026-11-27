@@ -20,6 +20,7 @@ import fnmatch
 import importlib.util
 import os
 import posixpath
+import re
 import subprocess
 import sys
 import tomllib
@@ -41,6 +42,13 @@ MIRRORS = "spec/mirrors/"
 # The names by which Nim code finds its own source's place (Fable's review of X0.9-tools §1): a
 # moved file that uses one must be a reviewed `[[selflocating]]` entry.
 SELF_LOCATING = {"currentSourcePath", "instantiationInfo", "thisDir", "projectDir", "projectPath", "getProjectPath"}
+# A climb from a path constant (planning, 2026-11-27, after the rehearsal's test_kit_dylib.nim:972):
+# `C.parentDir` (and its chains), `parentDir(C)`, `C / ".."`, `C & "/.."`, and `splitPath`'s head
+# or `parentDirs` over C, where C is a name defined from a self-locating name or from another
+# such name (`sdkTestingDir`, `coreSrcDir`, G459's helpers, a suite's `repo`). An exported name
+# counts in every file, any other in its own file only.
+CLIMBS = {"parentDir", "parentDirs", "splitPath"}
+DEFINITION = re.compile(r"^\s*(?:(?:const|let|var)\s+)?([A-Za-z_]\w*)(\*)?\s*(?::[^=]*)?=(?!=)(.*)$")
 
 
 class LiftError(Exception):
@@ -329,32 +337,86 @@ class LiftMap:
             raise LiftError(f"the map still has pending places: {listed}; lift after the step, or --dry-run")
         return out, used
 
+    def path_constants(self):
+        """The names that hold a path found from a source's own place: ({exported name: anchors},
+        {file: {name: anchors}}), over every Nim file of the tree. A name's anchors are the files
+        whose places its value follows: its own file when it is defined from a self-locating name,
+        and the anchors of each such name it is defined from."""
+        if getattr(self, "_constants", None) is not None:
+            return self._constants
+        texts = {}
+        for path in sorted(self.source.files):
+            if path.endswith((".nim", ".nims")) and self.source.files[path] != "120000":
+                data = self.source.read(path)
+                if is_text(data):
+                    texts[path] = data.decode("utf-8")
+        exported, local = {}, {p: {} for p in texts}
+        changed = True
+        while changed:
+            changed = False
+            for path, text in texts.items():
+                for line in text.splitlines():
+                    m = DEFINITION.match(line)
+                    if not m:
+                        continue
+                    name, star, rhs = m.groups()
+                    anchors = set()
+                    for word in names_in(layers.tokenize(rhs)):
+                        if word in SELF_LOCATING:
+                            anchors.add(path)
+                        anchors |= local[path].get(word, set()) | exported.get(word, set())
+                    if not anchors:
+                        continue
+                    into = exported if star else local[path]
+                    if not anchors <= into.get(name, set()):
+                        into[name] = into.get(name, set()) | anchors
+                        changed = True
+        self._constants = (exported, local)
+        return self._constants
+
     def sites(self, mapping):
-        """The self-locating sites of the files `mapping` moves: ([(file, line, text, entry)], the
-        entries of those files that match no site). `entry` is None for an unlisted site."""
+        """The self-locating sites of the files `mapping` holds: ([(file, line, text, entry)], the
+        entries of those files that match no site). `entry` is None for an unlisted site.
+
+        A self-locating name is a site in a file the lift moves. A climb from a path constant is a
+        site in a file the lift moves, and in any of the package's files when one of the constant's
+        anchors moves or is another package's (installed after the lift, with its own layout)."""
         listed = {}
         for e in self.selflocating:
             listed.setdefault((e["file"], e["text"]), e)
+        exported, local = self.path_constants()
+        moved = {s for s, d in mapping.items() if s != d}
         used, found = set(), []
-        for src, dst in sorted(mapping.items()):
-            if src == dst or not src.endswith((".nim", ".nims")) or self.source.files[src] == "120000":
+        for src in sorted(mapping):
+            if not src.endswith((".nim", ".nims")) or self.source.files[src] == "120000":
                 continue
             data = self.source.read(src)
             if not is_text(data):
                 continue
             text = data.decode("utf-8")
-            if not any(name in text for name in SELF_LOCATING):
+            constants = {**exported, **local.get(src, {})}
+            if not any(name in text for name in SELF_LOCATING) and not any(c in text for c in constants):
                 continue
             lines = text.splitlines()
+            tokens = [t for t in layers.tokenize(text) if t[0] != "nl"]
             seen = set()
-            for kind, word, line, _, _ in layers.tokenize(text):
-                if kind == "id" and word in SELF_LOCATING and line not in seen:
+
+            def site(line):
+                if line not in seen:
                     seen.add(line)
                     key = (src, lines[line - 1].strip())
                     used.add(key)
                     found.append((src, line, key[1], listed.get(key)))
-        moved = {s for s, d in mapping.items() if s != d}
-        stale = [e for (f, t), e in listed.items() if f in moved and (f, t) not in used]
+
+            for j, (kind, word, line, _, _) in enumerate(tokens):
+                if kind != "id" or (j and tokens[j - 1][1] == "."):
+                    continue
+                if word in SELF_LOCATING and src in moved:
+                    site(line)
+                elif word in constants and climbs(tokens, j):
+                    if src in moved or any(a in moved or a not in mapping for a in constants[word]):
+                        site(line)
+        stale = [e for (f, t), e in listed.items() if f in mapping and (f, t) not in used]
         return found, stale
 
     def search(self, name):
@@ -422,6 +484,23 @@ def under_checkout(path):
         if parent == here:
             return None
         here = parent
+
+
+def names_in(tokens):
+    """The identifiers of `tokens` that are not a field (after a `.`)."""
+    return [w for n, (k, w, *_) in enumerate(tokens) if k == "id" and not (n and tokens[n - 1][1] == ".")]
+
+
+def climbs(tokens, j):
+    """Whether the name at `tokens[j]` is climbed: `.parentDir` (`.parentDirs`, `.splitPath`), an
+    argument of `parentDir(`, `parentDirs(` or `splitPath(`, or joined with a `..` string."""
+    after, before = tokens[j + 1 : j + 3], tokens[max(0, j - 2) : j]
+    if len(after) == 2 and after[0][1] == "." and after[1][1] in CLIMBS:
+        return True
+    if len(after) == 2 and after[0][1] in ("/", "&") and after[1][0] == "str":
+        if after[1][1].strip('"').lstrip("/").startswith(".."):
+            return True
+    return len(before) == 2 and before[0][1] in CLIMBS and before[1][1] == "("
 
 
 def norm(path):

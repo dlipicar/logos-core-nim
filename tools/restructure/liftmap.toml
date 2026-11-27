@@ -5,7 +5,11 @@
 # which tools/restructure/pathmap.toml keeps for branches in flight. A `take` or `drop` entry ending
 # in `/` (or "") covers a directory; `drop` wins over `take`. A file two packages take is `shared`,
 # as are the `[shared]` files: the root files each repository gets a copy of. A mirror under
-# `spec/mirrors/` is the package its `spec/mirrors.toml` entry names.
+# `spec/mirrors/` is the package its `spec/mirrors.toml` entry names. The lift copies mirrors and
+# CDDL documents as they are, never rewriting a path in them: a document's bytes are a contract's
+# (the generated kits and descriptors embed them), so compare.py holds them byte for byte and
+# reports a monorepo path left in one, for X0.8 to reword so it holds in both layouts (planning,
+# 2026-11-27, on the rehearsal's test_nimgen and test_kit failures).
 #
 # A draft from the spike's map (w2x scratch, at c6f9ed4), derived again for what merged since
 # (5-6a, 5-6b, 5-7a-1, 5-7a-2): the remote programs by the owner's split (§3.5), and the support
@@ -130,6 +134,10 @@ note = "the SDK's no-test-hooks check builds it to probe the kit's strict-destro
 # (`currentSourcePath`, `instantiationInfo`, `thisDir()` and Nim's project-path queries; Fable's
 # review of X0.9-tools §1, planning's ruling 2026-11-27). Equal bytes are not the same file there: a
 # site in a file the lift moves must be listed, by its file and its line's text, with a verdict.
+# So must a climb (`.parentDir`, `parentDir(`, `/ ".."`, `splitPath`) from a name defined from such
+# a place, G459's helpers among them (`sdkTestingDir`, `coreSrcDir`), in a moved file or in any file
+# when the name's own place moves or is another package's (planning, 2026-11-27, after the
+# rehearsal found test_kit_dylib.nim:972).
 # `sound` and `harmless` hold in both layouts; `unsound` names the step that makes it sound, and
 # refuses the lift as a [[pending]] place does. An unlisted site refuses the lift and is compare's
 # finding; an entry that matches no site is compare's finding too, so the list cannot go stale.
@@ -205,6 +213,12 @@ verdict = "sound"
 reason = "looks for logos_sdk.nimble one directory up (the monorepo's sdk/, Nimble's build) and then beside itself (the lifted root, an install); both are tried"
 
 [[selflocating]]
+file = "sdk/src/lcn_gen.nim"
+text = "for file in [here.parentDir / \"logos_sdk.nimble\", here / \"logos_sdk.nimble\"]:"
+verdict = "sound"
+reason = "the climb of :19's `here`: the nimble file one up (the monorepo's sdk/) or beside it (the lifted root, an install), both tried, the first found wins; as :19"
+
+[[selflocating]]
 file = "sdk/src/logos_sdk/base/wipeaudit.nim"
 text = "{.passc: \"-include \" & currentSourcePath().parentDir & \"/wipeaudit_rename.h\".}"
 verdict = "sound"
@@ -235,10 +249,29 @@ verdict = "sound"
 reason = "the directory holding logos_sdk/, and spec/ beside it or one up: the lifted root and an install, or sdk/src (G459's helper, both layouts by design)"
 
 [[selflocating]]
+file = "sdk/src/logos_sdk/testing/specdata.nim"
+text = "sdkSpecDirs* = [sdkSrcRoot / \"spec\", sdkSrcRoot.parentDir / \"spec\"]"
+verdict = "sound"
+reason = "the climb of :18's `sdkSrcRoot`: spec/ beside the directory holding logos_sdk/ or one up, each tried after the working directory's spec/ and only when it exists (specPlaces); as :18"
+
+[[selflocating]]
 file = "sdk/src/logos_sdk/testing/testdirs.nim"
 text = "sdkTestingDir* = currentSourcePath().parentDir"
 verdict = "sound"
 reason = "logos_sdk/testing/ and the directory holding logos_sdk/, wherever the package is (G459)"
+
+[[selflocating]]
+file = "sdk/src/logos_sdk/testing/testdirs.nim"
+text = "sdkSrcDir* = sdkTestingDir.parentDir.parentDir"
+verdict = "sound"
+reason = "two up from logos_sdk/testing/: the directory holding logos_sdk/, sdk/src in the monorepo, the lifted root, an install's directory; what its doc says it is in each (G459)"
+
+[[selflocating]]
+file = "sdk/tests/test_kit_dylib.nim"
+text = "copyDir(sdkTestingDir.parentDir.parentDir, installed)"
+verdict = "unsound"
+step = "X0.8"
+reason = "copies sdkSrcDir as the SDK's installed layout: sdk/src in the monorepo, the whole repository after the lift, with its config.nims, so `require not treeSetsPaths(source)` aborts the suite (the rehearsal). X0.8 copies the install list's files"
 
 # [[ambiguous]]: a path token in a moved file that names one file in the monorepo and another in
 # the lifted tree, with how it reads (Fable's review of X0.9-tools §2). `root` is the monorepo's

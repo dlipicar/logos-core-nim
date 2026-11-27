@@ -18,10 +18,11 @@ directory):
             its own spec/, and the lifted SDK's spec/ as core's `--base-spec`
 
 The checks are each package's: the SDK's mirror, pins, check, owners and gate; core's mirror, pins,
-check, owners, gate and pending; the daemon's owners, gate, deploydoc, implementation and pending.
-`gate` and `implementation` take the closed tiers (1 to 4b). Each run's output is normalized: each
-tree's directory becomes `<sdk>`, `<core>` or `<daemon>`, the spec data `<spec>`, and a monorepo
-path that names one of a package's files or directories is spelled where the lift map puts it.
+check, owners, gate, extract (the SDK's extract of core's ledgers, G671) and pending; the daemon's
+owners, gate, deploydoc, implementation and pending. `gate` and `implementation` take the closed
+tiers (1 to 4b). Each run's output is normalized: each tree's directory becomes `<sdk>`, `<core>`
+or `<daemon>`, the spec data `<spec>`, and a monorepo path that names one of a package's files or
+directories is spelled where the lift map puts it.
 A check fails when the two runs differ in exit status or in any line, and the tool exits 1, with a
 diff. `--package` narrows the run.
 
@@ -52,7 +53,7 @@ CLOSED = ["--closed-tier", "1", "--closed-tier", "2", "--closed-tier", "3", "--c
 BASE = object()  # core's mirror and pins: `--base-spec <the SDK's spec data>`
 CHECKS = {
     "sdk": [("mirror", []), ("pins", []), ("check", []), ("owners", []), ("gate", CLOSED)],
-    "core": [("mirror", [BASE]), ("pins", [BASE]), ("check", []), ("owners", []), ("gate", CLOSED), ("pending", [])],
+    "core": [("mirror", [BASE]), ("pins", [BASE]), ("check", []), ("owners", []), ("gate", CLOSED), ("extract", []), ("pending", [])],
     "daemon": [("owners", []), ("gate", CLOSED), ("deploydoc", []), ("implementation", CLOSED), ("pending", [])],
 }
 PACKAGES = ("sdk", "core", "daemon")
@@ -69,6 +70,21 @@ LIFTED = {
     "core": {"dir": ".", "src": "src", "tests": "tests", "spec": "spec"},
     "daemon": {"dir": ".", "src": ".", "tests": "tests", "spec": None},
 }
+TEMPLATES = os.path.join(HERE, "templates")
+SRC_PATHS = re.compile(r"srcPaths\s*=\s*\[([^\]]*)\]")
+
+
+def template_src_paths(name):
+    """The `srcPaths` a package's flake template gives its `tree`, or None."""
+    with open(os.path.join(TEMPLATES, f"{name}.flake.nix")) as fh:
+        m = SRC_PATHS.search(fh.read())
+    return re.findall(r'"([^"]+)"', m.group(1)) if m else None
+
+
+for _name, _tree in LIFTED.items():
+    _paths = template_src_paths(_name)
+    if _paths:
+        _tree["srcPaths"] = _paths
 PATH = re.compile(r"(<(?:sdk|core|daemon)>/)?((?:\.?[\w-][\w.-]*)(?:/[\w.-]+)*/?)")
 
 
@@ -77,9 +93,12 @@ class GateError(Exception):
 
 
 def spec_paths(name, tree):
-    """specTreeOf's paths for a package (nix/sdk.nix, core.nix, daemon.nix at X0.7), from the root."""
+    """specTreeOf's paths for a package (nix/sdk.nix, core.nix, daemon.nix at X0.7), from the root.
+    The sources are `srcPaths` where the tree gives them (planning's ruling on this tool's first
+    run: with `src = "."`, `tree.src` is the whole repository, its `spec/` included)."""
     d = tree["dir"]
-    paths = [posixpath.join(d, "conformance") if d != "." else "conformance", tree["tests"], tree["src"]]
+    paths = [posixpath.join(d, "conformance") if d != "." else "conformance", tree["tests"]]
+    paths += tree.get("srcPaths") or [tree["src"]]
     if name in ("core", "daemon"):
         paths.append(posixpath.join(d, "docs") if d != "." else "docs")
     if name == "core":
@@ -218,7 +237,7 @@ def sides(a, work):
 STUB = r'''
 import os, sys
 args = sys.argv[1:]
-check = next(a for a in args if a in ("mirror", "pins", "check", "owners", "gate", "pending", "deploydoc", "implementation"))
+check = next(a for a in args if a in ("mirror", "pins", "check", "owners", "gate", "extract", "pending", "deploydoc", "implementation"))
 plant = os.environ.get("STUB_PLANT", "")
 own = args[args.index("--package") + 1]
 lifted = os.sep + "lifted" + os.sep in os.getcwd()
@@ -248,6 +267,9 @@ def synthetic(tmp, check):
         "core": ["conformance/x.toml", "tests/test_c.nim", "src/logos_core/c.nim", "docs/D.md", "spec/mirrors.toml"] + [f"spec/{f}" for f in REPIN],
         "daemon": ["conformance/x.toml", "tests/test_d.nim", "logos_daemon/d.nim", "docs/X.md"],
     }
+    # the sources the templates name, beside the ones above
+    for n in ("sdk", "daemon"):
+        lifted[n] += [p for p in LIFTED[n].get("srcPaths", []) if p.endswith(".nim")]
     for p, text in files.items():
         os.makedirs(os.path.dirname(os.path.join(mono, p)), exist_ok=True)
         open(os.path.join(mono, p), "w").write(text)
@@ -297,10 +319,11 @@ def synthetic(tmp, check):
         if plant == "":
             check("equal runs pass, the moved path mapped", failed == [], log)
         elif plant == "line":
-            check("a changed line fails, with its diff", failed == ["core mirror", "core pins", "core check", "core owners", "core gate", "core pending"] and "+one more line" in log, log)
+            check("a changed line fails, with its diff", failed == ["core mirror", "core pins", "core check", "core owners", "core gate", "core extract", "core pending"] and "+one more line" in log, log)
         else:
             check("a changed exit status fails", len(failed) == 5 and all(f.startswith("daemon ") for f in failed) and "(rc 0)" in log and "(rc 1)" in log, log)
     os.environ.pop("STUB_PLANT", None)
+    check("the lifted SDK's spec tree is its srcPaths, without spec/", not os.path.exists(os.path.join(lf.trees["sdk"], "spec")) and os.path.isfile(os.path.join(lf.trees["sdk"], "logos_sdk", "a.nim")))
     check("a missing spec tree path is refused", refused(lambda: copy_tree(mono, "core", dict(MONOREPO["core"], tests="nope"), os.path.join(tmp, "x"))))
 
 

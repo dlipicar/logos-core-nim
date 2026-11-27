@@ -44,7 +44,9 @@ package's file, which xpkg's lists and the rehearsal judge; and one that names a
 the lifted tree than it did in the monorepo. `--tsv` writes every verdict and note.
 
 Fable's review of X0.9-tools: equal bytes are not the same file where a moved file finds paths
-from its own place, so each such site must be a reviewed `[[selflocating]]` entry (§1); a token
+from its own place, so each such site must be a reviewed `[[selflocating]]` entry (§1), and so
+must a climb (`.parentDir`, `/ ".."`, `splitPath`) from a name defined from one, in a moved file or
+wherever that name's own place moves or is another package's (planning, after the rehearsal); a token
 that names one file from the root and another from its directory, or another package's file in the
 monorepo and one of this package's after the lift (a shadow), is a finding until an
 `[[ambiguous]]` entry says how it reads (§2); what is beside a path (`:42`, `#anchor`) is a

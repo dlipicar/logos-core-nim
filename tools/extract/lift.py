@@ -45,8 +45,8 @@ rehearsal judge; the lift does not change what a file reads, only how it spells 
 It refuses: an `<out>` that exists and is not empty, or that sits under a checkout or a directory
 holding a `config.nims` or `nimble.paths` (Nim and Nimble read every parent's; stepW2-X-spike §0);
 a file no package takes, or that two take outside `[shared]` and the spec data; a pending place
-(`[[pending]]`, a planned `[[move]]`) or a self-locating site that is unlisted or unsound
-(`[[selflocating]]`) unless `--dry-run`; two files at one place; an edit whose text
+(`[[pending]]`, a planned `[[move]]`) or a self-locating site, or a climb from a path constant
+defined at one, that is unlisted or unsound (`[[selflocating]]`) unless `--dry-run`; two files at one place; an edit whose text
 is not there exactly once; an import it cannot respell. `--keep-daemon` (core only) keeps the
 daemon's files where and as they are: core's commit 1 (§5 step 2). `--message` writes the import
 commit's message from the package's template. `compare.py` checks the result.

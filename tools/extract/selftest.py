@@ -660,6 +660,13 @@ def exemptions(tmp, repo, c2, L):
     )
     v = variant(repo, c2, {
         "sdk/tests/support/climb.nim": "import std/os\n" + climb_line + "\n",
+        # climbs from a path constant (planning, after the rehearsal's test_kit_dylib.nim:972): from
+        # where.nim's `here` in a moved file and in core's, which stays; and from core's own local
+        "sdk/tests/support/up.nim": "import std/os\nimport where\nconst upDir* = here.parentDir.parentDir\n",
+        "tests/test_up.nim": (
+            "import std/os\nconst mine = currentSourcePath().parentDir\nlet localUp = mine.parentDir\n"
+            "let sdkUp = parentDir(here) / \"..\"\n"
+        ),
         "docs/repin.toml": '[a]\ntest = "sdk/tests/test_a.nim"\nsite = "daemon/tests/test_d.nim"\n',
         "sdk/tests/kit/k.cddl": "; The kit's contract, beside sdk/src/logos_sdk/a.nim\nk = uint\n",
         "tools/ci/win.ps1": "# the Windows suites\n",
@@ -677,8 +684,15 @@ def exemptions(tmp, repo, c2, L):
         '\n[[selflocating]]\nfile = "sdk/tests/support/climb.nim"\ntext = "' + climb_line.replace('"', '\\"')
         + '"\nverdict = "unsound"\nstep = "X0.8"\nreason = "three up and `src`: sdk/src here, nothing at the lifted root"\n'
     )
-    with_climb = base.replace("\n[sdk.lift]\n", climb_entry + "\n[sdk.lift]\n", 1)
+    up_entries = (
+        '\n[[selflocating]]\nfile = "sdk/tests/support/up.nim"\ntext = "const upDir* = here.parentDir.parentDir"'
+        '\nverdict = "sound"\nreason = "two up from where.nim\'s directory"\n'
+        '\n[[selflocating]]\nfile = "tests/test_up.nim"\ntext = "let sdkUp = parentDir(here) / \\"..\\""'
+        '\nverdict = "harmless"\nreason = "the SDK\'s place, installed after the lift"\n'
+    )
+    with_climb = base.replace("\n[sdk.lift]\n", climb_entry + up_entries + "\n[sdk.lift]\n", 1)
     write("climb", with_climb)
+    write("climb-ok", with_climb.replace('verdict = "unsound"\nstep = "X0.8"', 'verdict = "sound"', 1))
     shared = with_climb.replace('files = [".gitignore", "config.nims", "LICENSE"]', 'files = [".gitignore", "config.nims", "LICENSE", "tools/ci/win.ps1"]', 1)
     shared = shared.replace('[daemon]\ntake = ["daemon/"]\n', '[daemon]\ntake = ["daemon/"]\ndrop = ["tools/ci/win.ps1"]\n', 1)
     write("shared", shared)
@@ -703,6 +717,17 @@ def exemptions(tmp, repo, c2, L):
     check("lift refuses a climb to `src` that no entry lists", rc == 2 and "unlisted sdk/tests/support/climb.nim:2" in log, log.strip()[-400:])
     rc, log = tool("lift.py", "sdk", v, L("x-climb-listed"), "--src", repo, "--map", M("climb"))
     check("... and listed unsound, until its step", rc == 2 and "unsound sdk/tests/support/climb.nim:2 (X0.8)" in log, log.strip()[-400:])
+    # a climb from a path constant, refused until listed
+    rc, log = tool("lift.py", "sdk", v, L("x-up"), "--src", repo)
+    check("lift refuses a climb from a path constant that no entry lists", rc == 2 and "unlisted sdk/tests/support/up.nim:3" in log, log.strip()[-400:])
+    rc, log = tool("lift.py", "sdk", v, L("x-up-listed"), "--src", repo, "--map", M("climb-ok"))
+    check("... and lifts it listed", rc == 0, log.strip()[-400:])
+    rc, log = tool("lift.py", "core", v, L("x-up-core"), "--src", repo)
+    check(
+        "core's file that stays: a climb from the SDK's constant is refused, one from its own is not",
+        rc == 2 and "unlisted tests/test_up.nim:4" in log and "tests/test_up.nim:3" not in log and "tests/test_up.nim:2" not in log,
+        log.strip()[-400:],
+    )
     rc, log = tool("lift.py", "sdk", v, L("x-sdk"), "--src", repo, "--map", M("form"), "--dry-run")
     check("lift --dry-run of the exemptions", rc == 0, log.strip()[-400:])
     # A CDDL document is copied as it is; its path is a note
