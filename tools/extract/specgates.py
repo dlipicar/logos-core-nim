@@ -27,13 +27,16 @@ A check fails when the two runs differ in exit status or in any line, and the to
 diff. `--package` narrows the run.
 
 `--self-test` runs planted cases against a stub spectrace: equal runs pass, a path the lift moves is
-mapped, a changed line or exit status fails. Given the four trees too, it then plants an overlap of
-the SDK's mirrors in a copy of the lifted core's spec/ and shows that core's mirror check differs:
-the lifted run's base is the SDK's own spec/.
+mapped, a changed line or exit status fails, and a lifted run without the declared source
+directories differs. Given the four trees too, it plants an overlap of the SDK's mirrors in a copy
+of the lifted core's spec/ and shows that core's mirror check differs (the lifted run's base is the
+SDK's own spec/); and, with a spectrace that takes `--src-dir` (G676), it shows that without the
+three flags the SDK's pins and both pending checks differ, and with them they do not.
 """
 
 import argparse
 import difflib
+import io
 import os
 import posixpath
 import re
@@ -148,6 +151,7 @@ class Side:
     def __init__(self, label, roots, trees, work):
         self.label = label
         self.src_dir = {name: src_dir_of(trees[name]) for name in PACKAGES}
+        self.declare = True  # the self-test turns it off to show what the flags change
         self.trees = {}
         self.spec = {}
         for name in PACKAGES:
@@ -164,7 +168,7 @@ class Side:
         a = [sys.executable, "-I", spectrace, "--package", name, "--root", "."]
         # [DECISIONS G676] Each tree's source directory, declared (X0.7's `srcDirOf`), when this
         # spectrace takes it; one before G676 finds it by probing.
-        dirs = declares_src_dir(spectrace)
+        dirs = self.declare and declares_src_dir(spectrace)
         if dirs:
             a += ["--src-dir", self.src_dir[name]]
         if name in ("core", "daemon"):
@@ -226,10 +230,12 @@ class Mapper:
         return PATH.sub(repl, line)
 
 
-def compare(spectrace, mono, lifted, mapper, packages, verbose=False):
+def compare(spectrace, mono, lifted, mapper, packages, verbose=False, only=None):
     failed = []
     for name in packages:
         for check, extra in CHECKS[name]:
+            if only is not None and f"{name} {check}" not in only:
+                continue
             rc_a, a = mono.run(spectrace, name, check, extra)
             rc_b, b = lifted.run(spectrace, name, check, extra)
             a = [mapper.line(name, line) for line in a]
@@ -271,6 +277,10 @@ for flag, root in (("--src-dir", "."), ("--sdk-src-dir", given("--sdk-root")), (
         print(f"{flag} {given(flag)}: not a directory")
         sys.exit(3)
 lines = [f"{own} {check}: ok"]
+# without the flags each source directory is `src`, as spectrace's default
+for label, root, flag in ((own, ".", "--src-dir"), ("sdk", given("--sdk-root"), "--sdk-src-dir"), ("core", given("--core-root"), "--core-src-dir")):
+    if root is not None and not os.path.isdir(os.path.join(root, given(flag) or "src")):
+        lines.append(f"{label}: no sources under {given(flag) or 'src'}/")
 if own == "sdk" and check == "check":
     # the SDK's source as each layout spells it, from the tree it runs in
     lines.append("src/logos_sdk/a.nim:12: read" if os.path.isdir("src") else "logos_sdk/a.nim:12: read")
@@ -352,6 +362,14 @@ def synthetic(tmp, check):
         else:
             check("a changed exit status fails", len(failed) == 5 and all(f.startswith("daemon ") for f in failed) and "(rc 0)" in log and "(rc 1)" in log, log)
     os.environ.pop("STUB_PLANT", None)
+    lf.declare = False
+    failed, log = quiet(lambda: compare(stub, m, lf, mapper, PACKAGES))
+    lf.declare = True
+    check(
+        "a lifted run without the declared source directories differs (G676: `src` by default)",
+        len(failed) == sum(len(c) for c in CHECKS.values()) and "sdk: no sources under src/" in log,
+        log[-400:],
+    )
     argv = {side.label: side.argv(stub, "daemon", "owners", []) for side in (m, lf)}
     flag = lambda a, f: a[a.index(f) + 1]  # noqa: E731
     check(
@@ -398,6 +416,36 @@ def overlap(tmp, a, spectrace, check):
     check("a planted overlap: the monorepo's run passes, the lifted one fails on it (G459)", rc_a == 0 and rc_b != 0 and said, "\n".join(out[-10:]))
 
 
+UNDECLARED = {"sdk pins", "core pending", "daemon pending"}
+
+
+def undeclared(tmp, a, spectrace, check):
+    """X0.7's unpatched rerun (stepX0-7 8a8283b): a lifted run without `--src-dir`, `--sdk-src-dir`
+    and `--core-src-dir` reads its sources as `src/` and differs in three checks; with them, none."""
+    if not declares_src_dir(spectrace):
+        return
+    work = os.path.join(tmp, "work-undeclared")
+    os.makedirs(work)
+    m, lf = sides(a, work)
+    mapper = load_mapper(a.monorepo)
+    same, _ = quiet(lambda: compare(spectrace, m, lf, mapper, PACKAGES, only=UNDECLARED))
+    lf.declare = False
+    differ, log = quiet(lambda: compare(spectrace, m, lf, mapper, PACKAGES, only=UNDECLARED))
+    check("the real trees: with the source directories, sdk pins and both pending checks are the same", same == [], str(same))
+    check("... and without them each differs (X0.7's 3 of 17)", sorted(differ) == sorted(UNDECLARED), log[-600:])
+
+
+def quiet(fn):
+    """`fn()`'s result and what it printed."""
+    saved, buf = sys.stdout, io.StringIO()
+    sys.stdout = buf
+    try:
+        result = fn()
+    finally:
+        sys.stdout = saved
+    return result, buf.getvalue()
+
+
 def toml_value(v):
     if isinstance(v, str):
         return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -425,6 +473,7 @@ def self_test(a, spectrace):
         synthetic(tmp, check)
         if a.monorepo and a.sdk and a.core and a.daemon:
             overlap(tmp, a, spectrace, check)
+            undeclared(tmp, a, spectrace, check)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"specgates self-test: {'every case passed' if not failed else str(len(failed)) + ' failed'}")
