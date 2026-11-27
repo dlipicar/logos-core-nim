@@ -96,6 +96,10 @@ default = "claimed"
 # Remote transport, facades, enrollment, listeners and exports (Tier 5).
 "RUN-0286" = "deferred:tier-5"
 "RUN-0341" = "deferred:tier-5"
+# The source Runtime's half of RUN-0341's paragraph: core builds no source side before 5-7a-4, which claims
+# all three with in-process core cases (stepW2-X-plan §4.2, X0.4; planning, 2026-11-27).
+"RUN-0337" = "deferred:tier-5"
+"RUN-0339" = "deferred:tier-5"
 "RUN-0868" = "deferred:tier-5"
 "RUN-0511" = "deferred:tier-5"
 "RUN-0512" = "deferred:tier-5"

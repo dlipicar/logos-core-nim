@@ -678,7 +678,7 @@ when defined(posix):
       # The case's directories: kept if it failed (`shortdir`).
       endCaseBases(testStatusIMPL == TestStatus.FAILED)
 
-    test "[RUN-0339] [RUN-0340] [RUN-0342] [TRN-0206] [RUN-0343] [RUN-0344] [RUN-0849] [RUN-0508] [RUN-0513] [IMPL-DECISION G413] the token is one deterministic consumer address owned by the authenticated Runtime: missing, empty, malformed, non-deterministic, trailing-byte and mismatched ones are ProtocolError NOT_AUTHORISED with no session and no method run; another module NOT_AUTHORISED, another contract VERSION_MISMATCH; the accepted Hello is answered with the Runtime Control contract and an empty token":
+    test "[RUN-0340] [RUN-0342] [TRN-0206] [RUN-0343] [RUN-0344] [RUN-0849] [RUN-0508] [RUN-0513] [IMPL-DECISION G413] the token is one deterministic consumer address owned by the authenticated Runtime: missing, empty, malformed, non-deterministic, trailing-byte and mismatched ones are ProtocolError NOT_AUTHORISED with no session and no method run; another module NOT_AUTHORISED, another contract VERSION_MISMATCH; the accepted Hello is answered with the Runtime Control contract and an empty token":
       let c = newCase(@[rcAllow(ListenerMethods)])
       let d = c.up()
       let p1 = c.ports[0]
@@ -788,7 +788,7 @@ when defined(posix):
       r.close()
       c.down(d)
 
-    test "[RUN-0337] [RUN-0338] [RUN-0598] [IMPL-DECISION G415] O1: an empty subject, a module-only subject and an instances subject naming the forwarded consumer's instance id do not match it; a runtimes subject naming its Runtime does":
+    test "[RUN-0338] [RUN-0598] [IMPL-DECISION G415] O1: an empty subject, a module-only subject and an instances subject naming the forwarded consumer's instance id do not match it; a runtimes subject naming its Runtime does":
       let c = newCase(
         @[
           rcAllow(["list_remote_listeners"], LcnApSubject()),
