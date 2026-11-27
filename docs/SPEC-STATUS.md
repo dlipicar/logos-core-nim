@@ -931,6 +931,18 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
 
   No unit changes status.
 
+- 2026-11-27, Tier 5 restructure step X0.4 (G461, I123; stepW2-X-plan §4.2), from master d2f839a: claims by
+  implementer, with a third owner, the daemon (`daemon/conformance/`), in `spectrace owners`.
+  - The daemon claims 54 units it implements: BCP 32 (the §5.4 deployment document, activation, the wire form, the
+    non-production designation, build mode), PKG 10 (the trust file's continuity, logosd's Package Manager
+    duties), RUN 11 and TRN 1. Their inspection items moved with them. BCP-0104 has one claimant, the SDK.
+  - Core keeps BCP-0088, PKG-0004, PKG-0418, PKG-0474 and PKG-0514, each with evidence in core's tree (new cases in
+    test_loader_engine, test_pm_module and test_trustdoc; a core inspection item; tags). Eight core items name
+    logosd or the daemon's documents only as pointers.
+  - Thirty-two RUN and TRN units of core's remote layer have their only evidence in the daemon's test_remote_rc.
+
+  No unit changes status: the union of claimed units is the same 3,859.
+
 ## Tiers at f4f83471 (the original plan)
 
 | Tier | Area | Verdict |
