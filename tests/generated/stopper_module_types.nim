@@ -10,7 +10,7 @@ import logos_sdk/codegen/common_types
 export nimrt, common_types
 
 const
-  primaryDocument = "; -- metadata --\x0A_module = \"stopper_module\"\x0A_sensitive = [\"stopper.secret_request\"]\x0A\x0A; Input for tests/generated/stopper_module_*: a provider whose methods the\x0A; preparation tests call (Tier 5 wave 3 step W3-S; DECISIONS G562-G564;\x0A; tests/kit/stopper_impl.nim). `prepare` counts a call and holds for `hold_ms`\x0A; or until it is cancelled, and fails when `fail` is true; `resume` undoes it;\x0A; `count` reads the count; `secret` has a marked request, which a preparation\x0A; refuses.\x0A\x0Astopper.prepare_request = {\x0A  ? hold_ms: uint32,\x0A  ? fail: bool,\x0A}\x0A\x0Astopper.prepare_response = {\x0A  calls: uint32,\x0A}\x0A\x0Astopper.resume_request = {}\x0A\x0Astopper.resume_response = {\x0A  calls: uint32,\x0A}\x0A\x0Astopper.count_request = {}\x0A\x0Astopper.count_response = {\x0A  calls: uint32,\x0A}\x0A\x0Astopper.secret_request = {\x0A  key: bstr .size (1..64),\x0A}\x0A\x0Astopper.secret_response = {\x0A  calls: uint32,\x0A}\x0A"
+  primaryDocument = "; -- metadata --\x0A_module = \"stopper_module\"\x0A\x0A; Input for tests/generated/stopper_module_*: a provider whose methods the\x0A; preparation tests call (Tier 5 wave 3 step W3-S; DECISIONS G562-G564;\x0A; tests/kit/stopper_impl.nim). `prepare` counts a call and holds for `hold_ms`\x0A; or until it is cancelled, and fails when `fail` is true; `resume` undoes it;\x0A; `count` reads the count. It marks no payload: a refc build refuses every\x0A; route to a contract that does (DECISIONS G277), and the preparation cases run\x0A; under refc too. test_orchestration checks the refusal of a marked method on a\x0A; contract of its own.\x0A\x0Astopper.prepare_request = {\x0A  ? hold_ms: uint32,\x0A  ? fail: bool,\x0A}\x0A\x0Astopper.prepare_response = {\x0A  calls: uint32,\x0A}\x0A\x0Astopper.resume_request = {}\x0A\x0Astopper.resume_response = {\x0A  calls: uint32,\x0A}\x0A\x0Astopper.count_request = {}\x0A\x0Astopper.count_response = {\x0A  calls: uint32,\x0A}\x0A"
   interfaceDocuments: array[0, string] = []
   supportingDocuments: array[0, string] = []
 
@@ -39,12 +39,6 @@ type
   StopperResumeResponse* = object
     calls*: uint32
 
-  StopperSecretRequest* = object
-    key*: seq[byte]
-
-  StopperSecretResponse* = object
-    calls*: uint32
-
 proc toCbor*(x: StopperCountRequest): CborValue
 proc fromChecked*(T: type StopperCountRequest, v: CborValue): StopperCountRequest
 proc stepEncStopperCountRequest*(w: var EncWork, src: pointer, dst: ptr CborValue)
@@ -69,14 +63,6 @@ proc toCbor*(x: StopperResumeResponse): CborValue
 proc fromChecked*(T: type StopperResumeResponse, v: CborValue): StopperResumeResponse
 proc stepEncStopperResumeResponse*(w: var EncWork, src: pointer, dst: ptr CborValue)
 proc stepDecStopperResumeResponse*(w: var DecWork, v: CborValue, dst: pointer)
-proc toCbor*(x: StopperSecretRequest): CborValue
-proc fromChecked*(T: type StopperSecretRequest, v: CborValue): StopperSecretRequest
-proc stepEncStopperSecretRequest*(w: var EncWork, src: pointer, dst: ptr CborValue)
-proc stepDecStopperSecretRequest*(w: var DecWork, v: CborValue, dst: pointer)
-proc toCbor*(x: StopperSecretResponse): CborValue
-proc fromChecked*(T: type StopperSecretResponse, v: CborValue): StopperSecretResponse
-proc stepEncStopperSecretResponse*(w: var EncWork, src: pointer, dst: ptr CborValue)
-proc stepDecStopperSecretResponse*(w: var DecWork, v: CborValue, dst: pointer)
 
 proc stepEncStopperCountRequest*(w: var EncWork, src: pointer, dst: ptr CborValue) =
   let x {.used.} = cast[ptr StopperCountRequest](src)
@@ -215,50 +201,6 @@ proc fromChecked*(T: type StopperResumeResponse, v: CborValue): StopperResumeRes
   runDec(stepDecStopperResumeResponse, v, addr r)
   r
 
-proc stepEncStopperSecretRequest*(w: var EncWork, src: pointer, dst: ptr CborValue) =
-  let x {.used.} = cast[ptr StopperSecretRequest](src)
-  let node = CborValue(kind: ckMap, entries: newSeq[CborEntry](1))
-  dst[] = node
-  var k = 0
-  node.entries[k].key = cbor("key")
-  node.entries[k].value = cbor(x.key)
-  inc k
-
-proc stepDecStopperSecretRequest*(w: var DecWork, v: CborValue, dst: pointer) =
-  let r = cast[ptr StopperSecretRequest](dst)
-  r[] = StopperSecretRequest()
-  r.key = v.lookup("key").get.bytes
-
-proc toCbor*(x: StopperSecretRequest): CborValue =
-  runEnc(stepEncStopperSecretRequest, addr x)
-
-proc fromChecked*(T: type StopperSecretRequest, v: CborValue): StopperSecretRequest =
-  var r: StopperSecretRequest
-  runDec(stepDecStopperSecretRequest, v, addr r)
-  r
-
-proc stepEncStopperSecretResponse*(w: var EncWork, src: pointer, dst: ptr CborValue) =
-  let x {.used.} = cast[ptr StopperSecretResponse](src)
-  let node = CborValue(kind: ckMap, entries: newSeq[CborEntry](1))
-  dst[] = node
-  var k = 0
-  node.entries[k].key = cbor("calls")
-  node.entries[k].value = cbor(uint64(x.calls))
-  inc k
-
-proc stepDecStopperSecretResponse*(w: var DecWork, v: CborValue, dst: pointer) =
-  let r = cast[ptr StopperSecretResponse](dst)
-  r[] = StopperSecretResponse()
-  r.calls = uint32(v.lookup("calls").get.uint)
-
-proc toCbor*(x: StopperSecretResponse): CborValue =
-  runEnc(stepEncStopperSecretResponse, addr x)
-
-proc fromChecked*(T: type StopperSecretResponse, v: CborValue): StopperSecretResponse =
-  var r: StopperSecretResponse
-  runDec(stepDecStopperSecretResponse, v, addr r)
-  r
-
 proc fromCbor*(T: type StopperCountRequest, v: CborValue): Result[StopperCountRequest, string] =
   ## A value checked against `stopper.count_request`.
   ?generatedSchema().check("stopper.count_request", v)
@@ -341,35 +283,4 @@ proc encode*(x: StopperResumeResponse): Result[seq[byte], string] =
 proc decode*(T: type StopperResumeResponse, data: openArray[byte]): Result[StopperResumeResponse, string] =
   ## One deterministic-CBOR `stopper.resume_response` value.
   let v = ?generatedSchema().decodeChecked("stopper.resume_response", data)
-  ok(fromChecked(T, v))
-
-proc fromCbor*(T: type StopperSecretRequest, v: CborValue): Result[StopperSecretRequest, string] =
-  ## A value checked against `stopper.secret_request`.
-  ?generatedSchema().check("stopper.secret_request", v)
-  ok(fromChecked(T, v))
-
-proc encode*(x: StopperSecretRequest): Result[seq[byte], string] =
-  ## Logos deterministic CBOR, checked against `stopper.secret_request` (marked: the tree is wiped).
-  let v = toCbor(x)
-  result = generatedSchema().encodeChecked("stopper.secret_request", v)
-  wipe(v)
-
-proc decode*(T: type StopperSecretRequest, data: openArray[byte]): Result[StopperSecretRequest, string] =
-  ## One deterministic-CBOR `stopper.secret_request` value (marked: the tree is wiped).
-  let v = ?generatedSchema().decodeChecked("stopper.secret_request", data)
-  result = ok(fromChecked(T, v))
-  wipe(v)
-
-proc fromCbor*(T: type StopperSecretResponse, v: CborValue): Result[StopperSecretResponse, string] =
-  ## A value checked against `stopper.secret_response`.
-  ?generatedSchema().check("stopper.secret_response", v)
-  ok(fromChecked(T, v))
-
-proc encode*(x: StopperSecretResponse): Result[seq[byte], string] =
-  ## Logos deterministic CBOR, checked against `stopper.secret_response`.
-  generatedSchema().encodeChecked("stopper.secret_response", toCbor(x))
-
-proc decode*(T: type StopperSecretResponse, data: openArray[byte]): Result[StopperSecretResponse, string] =
-  ## One deterministic-CBOR `stopper.secret_response` value.
-  let v = ?generatedSchema().decodeChecked("stopper.secret_response", data)
   ok(fromChecked(T, v))

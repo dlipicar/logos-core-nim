@@ -1077,24 +1077,16 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     check stopper[0].prepares.load == 1
     rt.finish()
 
-  test "[IMPL-DECISION G562] what is refused or fails is one line and skipped: a marked method with no call, an invalid request, an unknown method, an instance not ready; the stop after it proceeds":
+  test "[IMPL-DECISION G562] what is refused or fails is one line and skipped: an invalid request, an unknown method, an instance not ready; the stop after it proceeds":
+    # The refusal of a marked method is test_orchestration's case: the stopper
+    # marks no payload, since a refc build refuses every route to a contract
+    # that does (DECISIONS G277).
     let (rt, e) = bootPrep(prepDeployment(work / "prep-refused", @[0, 1]))
     let s0 = stopperInstance(0)
     let s1 = stopperInstance(1)
     check waitUntil(e.isReady(s0))
     check waitUntil(e.isReady(s1))
     check waitService()
-    let marked = stopperPrep(
-      0,
-      methodName = "secret",
-      undo = false,
-      request = Opt.some(encode(StopperSecretRequest(key: @[1'u8])).tryGet),
-    )
-    let m = prepareForStop(RtId, StopperModule, s0, [marked]).outcomeOf(s0).get
-    check m.kind == poFailed and m.code == ecModule
-    check m.note ==
-      "the method's payloads are marked, and a preparation request is deployment configuration"
-    check m.note in diagText()
     let bogus = stopperPrep(
       0,
       request = Opt.some(

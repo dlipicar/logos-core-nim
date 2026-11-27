@@ -478,6 +478,27 @@ proc requestKey(): string =
     result.add hex[int(x shr 4)]
     result.add hex[int(x and 0xf)]
 
+proc methodRoot*(set: ContractSet, methodName: string): Result[Digest, string] =
+  ## [IMPL-DECISION G562] The declaration root of the method a preparation
+  ## calls, in the contract projected for it. It is refused when the contract
+  ## has no such method, when a payload of the method is marked (`MarkedText`:
+  ## a preparation request is deployment configuration), or when the method
+  ## names no declaration. `test_orchestration` checks the marked refusal on a
+  ## contract of its own. No fixture a Runtime serves can reach it in a refc
+  ## build, which refuses every route to a contract that marks a payload
+  ## (DECISIONS G277).
+  let m = findMethod(callSurface(set), methodName).valueOr:
+    return err("no such method")
+  if m.sensitiveRequest or m.sensitiveResponse:
+    return err(MarkedText)
+  let docs = set.documents
+  if m.doc < 0 or m.doc >= docs.len:
+    return err("the method names no document")
+  let model = docs[m.doc].model
+  let decl = model.find(m.name).valueOr:
+    return err("the method is not declared")
+  ok(declarationRoot(model, decl))
+
 proc openPreparation*(
     rc: ptr LogosRuntimeControlBinding,
     module, instance, methodName: string,
@@ -533,17 +554,8 @@ proc openPreparation*(
   let schema = encodeCbor(view)
   let set = acceptSchemaResponse(schema, selected, opts).valueOr:
     return err(failed(ecModule, "the projected contract does not validate: " & error))
-  let m = findMethod(callSurface(set), methodName).valueOr:
-    return err(failed(ecModule, "no such method"))
-  if m.sensitiveRequest or m.sensitiveResponse:
-    return err(failed(ecModule, MarkedText))
-  let docs = set.documents
-  if m.doc < 0 or m.doc >= docs.len:
-    return err(failed(ecModule, "the method names no document"))
-  let model = docs[m.doc].model
-  let decl = model.find(m.name).valueOr:
-    return err(failed(ecModule, "the method is not declared"))
-  let root = declarationRoot(model, decl)
+  let root = methodRoot(set, methodName).valueOr:
+    return err(failed(ecModule, error))
   let est = call(
     rc,
     "establish_route",

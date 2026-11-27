@@ -20,6 +20,8 @@ from ../src/logos_core/runtime/rcevents import setRcDrainDelayForTests
 import ../src/logos_core/orchestration
 import ../src/logos_core/orchestration/[accounting, prepare, testhooks]
 import logos_sdk/kit/[rc_arms, rcclient]
+import logos_sdk/hash/hashinput
+import logos_sdk/iface/accept
 import ../src/logos_core/loader/contract
 import
   ./support/[coretree, coretuner, fakeca, permfixture],
@@ -1389,6 +1391,37 @@ suite "orch: the preparation service's parts (W3-S) [IMPL-DECISION G562] [IMPL-D
       "prepare_grace_ms must be 1 to 600000 milliseconds"
     check validatePrepareGrace(DefaultPrepareGraceMs).isOk
     check validatePrepareGrace(600_001).isErr
+
+  test "[IMPL-DECISION G562] the method: a marked one is refused before any route, and an unknown one; an unmarked one gives its declaration root":
+    # A contract of this case's own. A refc build refuses every route to a
+    # contract that marks a payload (DECISIONS G277), so the stopper fixture
+    # marks none, and the refusal is checked here, where no Runtime is involved.
+    const marked = """
+_module = "stopper_marked"
+_sensitive = ["stopper_marked.secret_request"]
+
+stopper_marked.prepare_request = {}
+
+stopper_marked.prepare_response = {
+  calls: uint32,
+}
+
+stopper_marked.secret_request = {
+  key: bstr .size (1..64),
+}
+
+stopper_marked.secret_response = {
+  calls: uint32,
+}
+"""
+    let set = acceptContractSet(marked).tryGet
+    check methodRoot(set, "secret").error == MarkedText
+    check MarkedText ==
+      "the method's payloads are marked, and a preparation request is deployment configuration"
+    check methodRoot(set, "nope").error == "no such method"
+    let root = methodRoot(set, "prepare").tryGet
+    check root != default(Digest)
+    check root == methodRoot(acceptContractSet(marked).tryGet, "prepare").tryGet
 
   test "[IMPL-DECISION G562] the instance's entry wins over its module's; P5 lists each entry's methods":
     let es =

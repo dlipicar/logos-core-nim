@@ -132,9 +132,4 @@ proc `count`(
 ): Result[StopperCountResponse, InvocationFailure] =
   ok(StopperCountResponse(calls: uint32(stopper[m.slot].prepares.load)))
 
-proc `secret`(
-    m: Stopper, request: StopperSecretRequest
-): Result[StopperSecretResponse, InvocationFailure] =
-  ok(StopperSecretResponse(calls: 0))
-
 exportStopperModule(Stopper)
