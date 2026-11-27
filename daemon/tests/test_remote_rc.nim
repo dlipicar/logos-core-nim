@@ -16,7 +16,8 @@
 ## - the listener and export records over remote Runtime Control, and Q4's
 ##   durable disables across restarts, a SIGKILL, a changed configuration
 ##   entry, `remote exposure reset` and a failing write;
-## - the methods' errors (l.3434-3449) and the interims of G413.
+## - the methods' errors (l.3434-3449), the interim of G413 left (Runtime
+##   Control event subscriptions) and a forwarded `establish_route` (G414).
 
 when defined(posix):
   import std/[json, os, posix, strutils]
@@ -37,7 +38,7 @@ when defined(posix):
   from logos_core/runtime/hostsup import nil # compiles hostspawn.c
   import
     ./support/[daemonbuild, daemonproc],
-    logos_core/testing/[shortdir, slowdown, tls_fixtures]
+    logos_core/testing/[remotebuild, shortdir, slowdown, tls_fixtures]
 
   type RcOutcome = outcome.Outcome ## (not `choice.Outcome`)
 
@@ -1096,8 +1097,9 @@ when defined(posix):
       r.close()
       c.down(d)
 
-    test "[IMPL-DECISION G413] the interims: establish_route for a forwarded consumer is MODULE_ERROR once authorized (NOT_AUTHORISED before), and a Runtime Control event subscription MODULE_ERROR":
-      let c = newCase(@[rcAllow(["establish_route"])])
+    test "[IMPL-DECISION G413] [DECISIONS G414] [DECISIONS G570] the interim left is a Runtime Control event subscription, MODULE_ERROR; establish_route for a forwarded consumer makes remote routes (G414): allowed, with the contract's provider not exported, it is NOT_READY and logosd's diagnostics say why; not allowed, NOT_AUTHORISED":
+      let c =
+        newCase(@[rcAllow(["establish_route"]), discoverAllow(meterRoot)], meter = true)
       let d = c.up()
       var r = c.rcOpen(c.ports[0])
       let req = toCbor(
@@ -1111,8 +1113,7 @@ when defined(posix):
         )
       )
       let er = r.call("establish_route", req)
-      check er.code == ecModule
-      check "remote" in er.message
+      check er.code == ecNotReady
       let sub = r.c.subscribe(7, "logos.runtime_control.inventory_changed_event")
       if sub.isErr:
         checkpoint("subscribe: " & $sub.error.code & " " & sub.error.msg)
@@ -1130,6 +1131,8 @@ when defined(posix):
               check m.subscriptionResult.failure.get.code == ecModule
       r.close()
       c.down(d)
+      check "provider(s) of the contract have no enabled export through an enabled listener" in
+        d.errText
       let c2 = newCase(@[rcAllow(["list_modules"])])
       let d2 = c2.up()
       var r2 = c2.rcOpen(c2.ports[0])

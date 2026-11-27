@@ -88,6 +88,9 @@ type
     snapshot*: TrustSnapshot
     report*: seq[string] ## [G324 extended] the loader report
     conflicts*: seq[string] ## one line per identity a conflict rejects
+    events*: seq[string]
+      ## [G417] the enrollment-start outcomes: one line per enrollment key
+      ## whose accepted state this start changes (`startEvents`)
 
 # Records --------------------------------------------------------------------------------
 
@@ -515,6 +518,32 @@ func conflictLines*(keys: openArray[KeyState]): seq[string] =
           ": that identity is rejected until a record at a higher revision resolves it"
       )
 
+func startEvents*(held, next: openArray[KeyState]): seq[string] =
+  ## [G417; RUNTIME l.2650-2656] What a start that moves the mark changes, key
+  ## by key, in key order: a record accepted (a new key, or a higher revision),
+  ## a revocation accepted, or a conflict at the key's revision. A key kept as
+  ## it was gives nothing. A stale record or an omitted key refuses the start
+  ## (`merged`), whose refusal names it; `logosctl remote trust reestablish`
+  ## says what it re-established.
+  for k in next:
+    let r = revisionOf(k.records[0])
+    var same = false
+    for h in held:
+      if cmpKey(h.key, k.key) == 0:
+        same = revisionOf(h.records[0]) == r and h.records.len == k.records.len
+        break
+    if same:
+      continue
+    if k.records.len > 1:
+      result.add(
+        "conflict: " & $k.key & " at revision " & $r & ", " & $k.records.len &
+          " records: that identity is rejected"
+      )
+    elif k.records[0].active:
+      result.add("accepted: " & $k.key & " at revision " & $r)
+    else:
+      result.add("revoked: " & $k.key & " at revision " & $r)
+
 # The start ------------------------------------------------------------------------------
 
 proc confirmRemoteTrust*(
@@ -530,6 +559,11 @@ proc confirmRemoteTrust*(
   let mark = ?readRemoteMark(s)
   let (advance, accepted) = ?decideRemote(t, mark)
   let snapshot = ?snapshotOf(accepted)
+  let events =
+    if advance:
+      startEvents(?markKeys(mark.get), accepted.keys)
+    else:
+      @[]
   ok(
     RemoteStart(
       state: t,
@@ -538,6 +572,7 @@ proc confirmRemoteTrust*(
       snapshot: snapshot,
       report: remoteReport(accepted.anchors, accepted.keys),
       conflicts: conflictLines(accepted.keys),
+      events: events,
     )
   )
 

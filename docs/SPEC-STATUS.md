@@ -1021,7 +1021,9 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   (one kind of ticket failure), RUN-0585, RUN-0586, RUN-0588 to RUN-0591, RUN-0594 and RUN-0597 are claimed;
   with G571's reading of RUN-0587 (one kind of transport authentication or enrollment failure), RUN-0587 is
   claimed for a listener (the dial's side comes with 5-7a-4). The daemon commit after X0.5 adds the
-  enrollment-start events and `DAEMON.md` §10.
+  enrollment-start events (G417), `DAEMON.md` §6a and §10, and `DEPLOYMENT.md` rows 4b (the target side of
+  `logos.remote.tls-tcp`, Supported) and 4c (the source side, Not supported until 5-7a-4), with the facts'
+  `remote_profiles`.
 
   The claimed units go from 3,858 to 3,903 (RUN 28, TRN 14, LDR 3); the SDK's and the daemon's claims files
   give each `out-of-scope:core`. RUN-0514, already tagged in `test_remote_routes`, leaves the owners' pending

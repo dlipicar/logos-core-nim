@@ -47,7 +47,8 @@ CONFORMANCE and `conformance/`.
 | 2 | l.364 | protected inputs: representations, provisioning, validation, replacement, revocation | Supported | — | owner-only session files, checked at start, replaced offline for the next start | [§2](#2-protected-inputs) | BCP-0074 |
 | 3 | l.365 | authority-policy format, administration, permissions of bootstrap and system instances | Supported | — | `authority-policy.v1` in daemon-config; system rules S1–S5, and S6–S8 with the CLI module; host-ambient for system instances | [§3](#3-authority-policy) | BCP-0075 |
 | 4a | l.366 | local transport profile | Supported | — | `logos.local.unix-stream` | [§4](#4-transport) | BCP-0041 |
-| 4b | l.366 | remote transport profiles | None | Tier 5 | none enabled; no listener, no export; the enrollment trust (5d) is not yet used | [§4](#4-transport) | BCP-0041 |
+| 4b | l.366 | remote transport profile, this Runtime's providers served to enrolled Runtimes (the target side) | Supported | — | `logos.remote.tls-tcp` with `remote.enabled`; listeners and exports disabled by default; `logos.remote.quic` not enabled | [§4](#4-transport) | BCP-0041 |
+| 4c | l.366 | remote transport profile, this Runtime's consumers routed to another Runtime's providers (the source side) | Not supported | Tier 5 | logosd opens no connection to another Runtime; an operation that needs another Runtime's provider finds none and fails | [§4](#4-transport) | BCP-0041 |
 | 5a | l.367 | call-evidence signing trust | Supported | — | one evidence key per session, bound to the Runtime, rotated offline | [§5](#5-trust-inputs) | BCP-0042 |
 | 5b | l.367 | package-signing trust | Supported | — | the package trust file: anchors with exact names under one revision, administered offline by `logosctl trust` | [§5](#5-trust-inputs) | BCP-0042 |
 | 5c | l.367 | package-provenance and source-evidence requirements | None | Tier 5 | none selected; a selection is refused until step 5-11 | [§5](#5-trust-inputs) | BCP-0042 |
@@ -250,7 +251,7 @@ be documented"). `allow-all` is accepted only with the development switch on (§
 
 ## 4. Transport
 
-Items 4a and 4b.
+Items 4a, 4b and 4c.
 
 - **Local:** `logos.local.unix-stream`, the only local profile, with endpoints under `<session>/run/ep/`
   ([CONFORMANCE.md](../../docs/CONFORMANCE.md), "Unix-stream endpoints and peer checks").
@@ -266,9 +267,17 @@ Items 4a and 4b.
   `runtime_control_enabled`, or an export's `enabled`, turned off through Runtime Control stays off
   across restarts and crashes until its configuration entry changes, Runtime Control enables it, or
   `logosctl remote exposure reset` removes it; an enable through Runtime Control lasts for the run
-  ([DAEMON.md](DAEMON.md) §6c). Remote routes and the source side come with steps 5-7a-3 and 5-7a-4:
-  until then no provider session is served to another Runtime, and `establish_route` from a forwarded
-  consumer is MODULE_ERROR. `quic` records are kept, and enabling one is MODULE_ERROR (step 5-12).
+  ([DAEMON.md](DAEMON.md) §6c). `quic` records are kept, and enabling one is MODULE_ERROR (step 5-12).
+- **The target side** (item 4b; step 5-7a-3): an enabled export through an enabled listener serves
+  its provider's sessions to an enrolled Runtime's consumer. That forwarded consumer's
+  `establish_route` or `renew_route` makes a `remote-transport` route, whose one-time ticket is bound
+  to the listener and the consumer's Runtime, and the session is admitted on the same authenticated
+  connection (RUNTIME §9.3.8; DECISIONS G414; [REMOTE.md](../../docs/REMOTE.md), "Remote routes to
+  this Runtime's providers"). logosd's diagnostics record each admission, refusal and end, and each
+  failed handshake at a listener (G417, G570, G571; [DAEMON.md](DAEMON.md) §10).
+- **The source side** (item 4c; step 5-7a-4): not supported. logosd opens no connection to another
+  Runtime, so no consumer of this Runtime has a route to another Runtime's provider, and an operation
+  that needs one finds none and fails (BCP l.408-410).
 
 ## 5. Trust inputs
 
@@ -1019,7 +1028,7 @@ The values `daemon/tests/test_deployment.nim` checks against the code. Times are
   },
   "transport": {
     "local_profile": "logos.local.unix-stream",
-    "remote_profiles": []
+    "remote_profiles": ["logos.remote.tls-tcp"]
   },
   "permissions": {
     "profile": "logos-core-nim.permission-profile.v1",

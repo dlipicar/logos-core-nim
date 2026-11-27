@@ -300,6 +300,9 @@ proc assembleDaemon*(
         " anchors, " & $r.accepted.keys.len & " enrollment keys" &
         (if r.advance: " (a higher revision: the mark moved)" else: "")
     )
+    for e in r.events:
+      # [G417] Each enrollment key whose accepted state the mark's move changed.
+      logInfo("remote enrollment " & e)
     # [G412; Q4] A retained disable whose configuration entry changed or is
     # gone no longer applies: the file is rewritten without it.
     let retained = prepared.composition.retained

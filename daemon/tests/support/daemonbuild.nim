@@ -21,7 +21,7 @@ import logos_core/testing/childbuild
 when defined(posix):
   import std/posix
 
-var builtD, builtCtl, builtHolder, builtHookedHolder, builtRemote: string
+var builtD, builtCtl, builtHolder, builtHookedHolder: string
 
 proc logosdProgram*(): string =
   if builtD.len > 0:
@@ -79,12 +79,3 @@ proc keyholderHookedProgram*(): string =
       @["lcnTestHooks"],
     )
   builtHookedHolder
-
-proc remoteProgram*(): string =
-  ## [G411, Tier 5 step 5-7a-2] `logos_remote`, a program logosd starts, with
-  ## its test hooks (the wedged-loop test's).
-  if builtRemote.len == 0:
-    builtRemote = buildChild(
-      coreSrcDir / "logos_remote.nim", "logos_remote", "logos_remote", @["lcnTestHooks"]
-    )
-  builtRemote
