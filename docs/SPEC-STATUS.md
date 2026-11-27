@@ -1062,6 +1062,15 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
 
   No unit changes status: the claimed units stay 3,903.
 
+- 2026-11-27, Tier 5 restructure step X0.8 (I123; stepW2-X-plan §4), from X0.6's branch: each read of another
+  package's tree, and each path the lift copies as it is, holds in the monorepo and in the lifted repositories.
+  - The mirror reads are `mirror()` calls. Core's and the daemon's reads of the SDK's tree go through its
+    self-locating constants, and the daemon's tests find their own source root in either layout.
+  - The SDK's CDDL comments and its two guides' `cddl` blocks name paths that hold in both layouts. The regenerated
+    kits change only in the documents they embed; every root is unchanged.
+
+  No unit changes status.
+
 ## Tiers at f4f83471 (the original plan)
 
 | Tier | Area | Verdict |
