@@ -20,7 +20,7 @@ import logos_sdk/commitment
 import logos_sdk/iface/[accept, outcome, provider, surface]
 import logos_sdk/codegen/common_types
 import logos_sdk/pins
-import logos_sdk/testing/[kitbuild, kitruntime]
+import logos_sdk/testing/[kitbuild, kitruntime, specdata]
 import logos_sdk/testing/fixtures/[meter_impl, fetch_fake_impl]
 import logos_sdk/testing/generated/meter_module_calls
 import logos_sdk/contracts/generated/lcn_storage_fetch_root
@@ -32,7 +32,7 @@ import ../src/logos_core/pm/logos_package_manager_types
 let
   repo = currentSourcePath().parentDir.parentDir
   work = repo / "build" / "pm-module" / kitVariant
-  cfgTypesDoc = readFile(repo / "spec/mirrors/CFG/9.configuration-types.cddl")
+  cfgTypesDoc = mirror("CFG/9.configuration-types.cddl")
 removeDir(work)
 createDir(work)
 

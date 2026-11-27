@@ -10,6 +10,7 @@ import results
 import logos_sdk/iface/accept
 import logos_sdk/codegen/[kitgen, nimgen, sdkroot]
 import logos_core/testing/coredocs
+import logos_sdk/testing/specdata
 
 const
   daemonConfigTypesPath* = "daemon/src/logos_daemon/daemon_config_types.nim"
@@ -59,8 +60,8 @@ proc generatedTrustTypes*(): Result[string, string] =
 const
   remoteTrustTypesPath* = "daemon/src/logos_daemon/remote_trust_types.nim"
   remoteTrustPrimary* = "daemon/src/logos_daemon/remote_trust.cddl"
-  remoteEnrollmentMirror* = "spec/mirrors/RNT/9.3.7.runtime-enrollment.cddl"
-    ## RUNTIME's enrollment schema (l.2599-2632), mirrored
+  remoteEnrollmentMirror* = "RNT/9.3.7.runtime-enrollment.cddl"
+    ## RUNTIME's enrollment schema (l.2599-2632), mirrored (the SDK's, through `mirror()`)
   EnrollmentNamespace* = "logos.runtime_enrollment."
   EnrollmentLocal* = "lcn.enrollment_"
     ## what each of its names becomes in the remote trust document
@@ -81,7 +82,7 @@ proc remoteTrustSource*(): Result[string, string] =
   try:
     ok(
       readFile(remoteTrustPrimary) & "\n" &
-        enrollmentRules(readFile(remoteEnrollmentMirror))
+        enrollmentRules(mirror(remoteEnrollmentMirror))
     )
   except IOError as e:
     err(e.msg)

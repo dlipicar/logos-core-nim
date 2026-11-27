@@ -44,7 +44,8 @@ when defined(posix):
   from logos_core/runtime/hostsup import nil # compiles hostspawn.c
   import
     ./support/[daemonbuild, daemonproc],
-    logos_core/testing/[remotebuild, shortdir, slowdown, tls_fixtures]
+    logos_core/testing/[remotebuild, shortdir, slowdown, tls_fixtures],
+    logos_sdk/testing/specdata
 
   type RcOutcome = outcome.Outcome ## (not `choice.Outcome`)
 
@@ -74,7 +75,7 @@ when defined(posix):
     rcB = rcBoundaryOf()
     rcRoot = rcB.selected
     meterRoot = @(
-      acceptContractSet(readFile("spec/mirrors/IFC/3.9.1.module.cddl"))
+      acceptContractSet(mirror("IFC/3.9.1.module.cddl"))
       .expect("the meter_module contract set").primary.root
     )
 

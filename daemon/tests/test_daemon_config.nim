@@ -26,6 +26,7 @@ from logos_core/authority/facts import InstanceFacts, putInstance, putProvider
 from logos_sdk/kit/rc_types import LogosNSRuntimeControlRouteAccess, encode
 from logos_sdk/cbor/encode import cmpBytes
 import logos_sdk/contracts/generated/lcn_storage_fetch_root
+import logos_sdk/testing/specdata
 from logos_core/permissions import PermissionSetting, HostAmbient, profileV1
 from logos_core/loader/contract import LoaderInstanceId, LoaderModuleName
 from logos_core/orchestration/settings import OrchestratorModule
@@ -1555,10 +1556,7 @@ suite "dc.package_manager: the Package Manager's section, its input and S9 to S1
       let pmRoot = acceptContractSet(
         core_pins.PackageManagerContractDocument,
         [],
-        [
-          core_pins.PackageManifestDocument,
-          readFile("spec/mirrors/CFG/9.configuration-types.cddl"),
-        ],
+        [core_pins.PackageManifestDocument, mirror("CFG/9.configuration-types.cddl")],
         AcceptOptions(system: true),
       ).tryGet.primary.root
       check rec[0].primary_contract.map(

@@ -7,6 +7,7 @@ import std/sequtils
 import unittest2
 import logos_sdk/iface/[accept, cinput, cmap, rmap]
 import logos_sdk/hash/hashinput
+import logos_sdk/testing/specdata
 from ./support/genfixtures_core import
   caPrimary, caSupporting, carrierPrimary, coreNimFixtures, hostConfigDocument,
   ldrPrimary, ldrSupporting, orchPrimary, orchStatePrimary, policyPrimary, statePrimary,
@@ -61,8 +62,8 @@ suite "core.c-reverse: round trips of core's contracts (INTERFACE §3.8; G158)":
     when deviceTarget:
       skip()
     else:
-      proc texts(paths: openArray[string]): seq[string] =
-        paths.mapIt(readFile(it))
+      proc texts(mirrors: openArray[string]): seq[string] =
+        mirrors.mapIt(mirror(it))
 
       let none: seq[string] = @[]
       for (name, primary, supp, system) in [

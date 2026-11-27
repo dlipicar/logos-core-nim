@@ -10,6 +10,7 @@ import
     typedthreads,
   ]
 import std/posix except Time
+import logos_sdk/testing/specdata
 import unittest2
 import logos_core/testing/sanitizerenv
 import logos_sdk/cbor
@@ -140,7 +141,9 @@ let
   shapesLib = buildKitLibraryIn(liveTree, "shapes_impl.nim", "lcshapes")
   vaultLib = buildKitLibraryIn(liveTree, "vault_impl.nim", "lcvault")
   bulkLib = buildKitLibraryIn(liveTree, "bulk_impl.nim", "lcbulk")
-  meterRoot = rootOf("spec/mirrors/IFC/3.9.1.module.cddl")
+  meterRoot = @(
+    acceptContractSet(mirror("IFC/3.9.1.module.cddl")).expect("the meter").primary.root
+  )
   shapesRoot = rootOf(fixtureDir / "shapes_module.cddl")
   vaultRoot = rootOf(coreKitDir / "vault_module.cddl")
   bulkRoot = rootOf(coreKitDir / "bulk_module.cddl")

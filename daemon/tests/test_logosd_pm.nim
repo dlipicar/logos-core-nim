@@ -39,7 +39,7 @@ when defined(posix):
     logos_core/testing/[childbuild, modulehostbuild, shortdir, slowdown],
     ./support/[clibuild, daemonbuild, daemonproc],
     logos_core/testing/[pmbuild, pmfixture, sanitizerenv, signals],
-    logos_sdk/testing/kitbuild
+    logos_sdk/testing/[kitbuild, specdata]
 
   import std/posix
 
@@ -107,10 +107,7 @@ when defined(posix):
       acceptContractSet(
         core_pins.PackageManagerContractDocument,
         [],
-        [
-          core_pins.PackageManifestDocument,
-          readFile("spec/mirrors/CFG/9.configuration-types.cddl"),
-        ],
+        [core_pins.PackageManifestDocument, mirror("CFG/9.configuration-types.cddl")],
         AcceptOptions(system: true),
       )
       .expect("the Package Manager contract set").primary.root
