@@ -29,16 +29,22 @@ take = [
   "tools/lint/ctortry.py", "tools/lint/firstwrite.py", "tools/lint/layers.py",
   "tools/lint/packaging.py", "tools/lint/xpkg.py",
   "tools/affected_suites.py", "tools/ci_weights.py", "tools/update-blake3.sh", "tools/cites/",
+  # The relock tools every dependent runs (planning, 2026-11-27, on Fable's review of X0.9-tools
+  # §5); lift.py and compare.py stay with core, which keeps the history and this map.
+  "tools/extract/bump.py", "tools/extract/bump_selftest.py", "tools/extract/overrides.py",
   "oracle/",
   "nix/nim-overlay.nix", "nix/nimble.nix", "nix/nim-derivation.nix", "nix/nimble-deps.nix",
   "nix/update-nimble-deps.sh", "nix/android.nix", "nix/ios.nix", "nix/test-android.sh",
   "nix/test-ios.sh",
   "spec/mirrors.toml", "spec/pins.toml",
+  "flake.lock",
 ]
 drop = ["oracle/slhdsa.py"]
 
 [core]
-take = [""]
+# The re-pin's three records stay core's (planning, 2026-11-27, on Fable's review of X0.7 §3); `take`
+# names them although "" covers them, so no later entry moves them by accident.
+take = ["", "spec/repin-pending.toml", "spec/repin-baseline.toml", "spec/repin-text-cleared.toml"]
 drop = [
   "sdk/", "daemon/",
   "nix/sdk.nix", "nix/ci-layout.nix", "tools/sanitizer/", "nix/daemon.nix",
@@ -47,15 +53,534 @@ drop = [
   "tools/lint/ctortry.py", "tools/lint/firstwrite.py", "tools/lint/layers.py",
   "tools/lint/packaging.py", "tools/lint/xpkg.py",
   "tools/affected_suites.py", "tools/ci_weights.py", "tools/update-blake3.sh", "tools/cites/",
+  "tools/extract/bump.py", "tools/extract/bump_selftest.py", "tools/extract/overrides.py",
   "oracle/cdcddle.py", "oracle/dcbor.py", "oracle/gen_cbor_vectors.py", "oracle/gen_cddl_vectors.py",
   "oracle/gen_cose_vectors.py", "oracle/gen_hash_vectors.py", "oracle/gen_nfc_tables.py",
   "oracle/hashlayout.py", "oracle/selftest.py",
   "nix/nim-overlay.nix", "nix/nimble.nix", "nix/nim-derivation.nix", "nix/nimble-deps.nix",
   "nix/update-nimble-deps.sh", "nix/android.nix", "nix/ios.nix", "nix/test-android.sh",
   "nix/test-ios.sh",
+  "flake.lock",
 ]
 
 [daemon]
 # X0.6: the daemon's flake body is nix/daemon.nix in the monorepo, beside the SDK's and core's.
 take = ["daemon/", "nix/daemon.nix"]
-drop = []
+# The daemon has no Windows job (stepW2-X-plan §7, I95), so no copy of the shared script.
+drop = ["tools/ci/windows.ps1"]
+
+# -- The lift (X0.9; stepW2-X-plan §3, §5, §6; tools/extract/lift.py) ----------------------------
+#
+# Only the lift reads these tables; xpkg reads `take` and `drop` above. Per package:
+#   repository, package   the new repository's name and the Nimble package's
+#   [[<p>.lift.place]]    where a taken file sits: the entry whose `from` covers it (the longest
+#                         wins; one ending in `/` covers a directory), else its own path. Option (c)
+#                         for the SDK and the daemon (§3.1, §3.3); core keeps its paths (§3.2)
+#   search                the lifted `config.nims`'s search paths ("" is the root), by which the
+#                         lift checks that an import still names the file it named
+#   [[<p>.lift.edit]]     an exact text of one monorepo file (`file`), which must occur once, and
+#                         its replacement, written as the lifted file has it: the install lists,
+#                         the search paths and the URL-form requirements. `@SDK_URL@` and
+#                         `@CORE_URL@` are the addresses (G434: typed only where Nimble and Nix read
+#                         them, so the lift writes them)
+#   bases                 the packages this one requires by address (§6), bottom-up: compare.py
+#                         checks the lifted nimble file requires exactly these, one minor version
+#                         each, and bump.py relocks a base's dependents
+#   install_added         directories the lifted nimble file installs that the monorepo's does not
+#   generated             files the lift writes from a template, `@NAME@` placeholders filled
+#   message               the template of the commit that brings the tree in
+#   overlay               a directory whose files the lift copies as they are, at their path under
+#                         it: each repository's own layers.toml and packaging files (stepW2-X-plan
+#                         §3.1, X0.8), none yet
+#   overlay_keep_daemon   core only: the overlay of commit 1 (`--keep-daemon`), whose files hold with
+#                         the daemon still in the tree; `overlay` when unset
+#   monorepo_form         files whose paths stay in the monorepo's form, which a reader resolves
+#                         through each package's root (X0.7's `spectrace pending`): copied as they
+#                         are, and compare reports none of their paths
+#   root                  each file at the repository's root, and a few of its own below it, with
+#                         who writes it (Fable's review of X0.9-tools §6.1): `lift` (taken, shared,
+#                         edited or generated), `overlay` (X0.9's rest writes it under `overlay`),
+#                         or the tool that writes it into the import commit beyond the lift's
+#                         output (stepW2-X-plan §5: locks and nimble-deps.json in the same commit).
+#                         compare.py fails a listed `lift` file the lift does not write, an
+#                         `overlay` one the overlay lacks (a note in a dry run), a root file the
+#                         list does not name, and, against the commit (`--lifted-rev`), a tool's
+#                         file it lacks; it is the one file that may differ from the lift's output.
+#                         Root files are from §3.1-§3.3; the writers of the overlay's are X0.9's
+#                         rest's to confirm
+#
+# [[pending]]: a file whose place a later step changes, with the package and the monorepo path it
+# will have. lift.py refuses while one is left; `--dry-run` places it as the step will.
+
+[[pending]]
+file = "tests/support/hookprobe.nim"
+package = "sdk"
+to = "sdk/tests/support/hookprobe.nim"
+step = "X0.8"
+note = "the SDK's no-test-hooks check builds it to probe the SDK's testhooks marker (nix/sdk.nix)"
+
+[[pending]]
+file = "tests/support/strictprobe.nim"
+package = "sdk"
+to = "sdk/tests/support/strictprobe.nim"
+step = "X0.8"
+note = "the SDK's no-test-hooks check builds it to probe the kit's strict-destroy marker (nix/sdk.nix)"
+
+# [[selflocating]]: the reviewed places where a moved file finds paths from its own location
+# (`currentSourcePath`, `instantiationInfo`, `thisDir()` and Nim's project-path queries; Fable's
+# review of X0.9-tools §1, planning's ruling 2026-11-27). Equal bytes are not the same file there: a
+# site in a file the lift moves must be listed, by its file and its line's text, with a verdict.
+# `sound` and `harmless` hold in both layouts; `unsound` names the step that makes it sound, and
+# refuses the lift as a [[pending]] place does. An unlisted site refuses the lift and is compare's
+# finding; an entry that matches no site is compare's finding too, so the list cannot go stale.
+# The census: stepX0-9-tools-census.tsv in planning's notes.
+
+[[selflocating]]
+file = "daemon/src/logos_daemon/cli/daemonstart.nim"
+text = "const DaemonSpawnHeader = currentSourcePath().parentDir / \"daemonspawn.h\""
+verdict = "sound"
+reason = "daemonspawn.h beside this file; it moves with the file"
+
+[[selflocating]]
+file = "daemon/tests/support/clibuild.nim"
+text = "const cliRepo = currentSourcePath().parentDir.parentDir.parentDir"
+verdict = "unsound"
+step = "X0.8"
+reason = "cliRepo is three up (daemon/, then the lifted root) and :42-43, :62-63 add `src`: the lifted daemon has no src/. Fails aloud: kitbuild's locate asserts"
+
+[[selflocating]]
+file = "daemon/tests/support/daemontree.nim"
+text = "const daemonSrcDir* = currentSourcePath().parentDir.parentDir.parentDir / \"src\""
+verdict = "unsound"
+step = "X0.8"
+reason = "three up plus `src`: daemon/src, then <root>/src, which the lift does not have. Fails aloud: :11 asserts the directory (Fable's case)"
+
+[[selflocating]]
+file = "daemon/tests/support/lcncall_live.nim"
+text = "coreKitTreeOf(currentSourcePath().parentDir.parentDir / \"test_lcn_call.nim\")"
+verdict = "sound"
+reason = "tests/test_lcn_call.nim, one up inside tests/, which moves whole; coreKitTreeOf takes its directory"
+
+[[selflocating]]
+file = "daemon/tests/test_daemon_config.nim"
+text = "currentSourcePath().parentDir.parentDir / \"build\" / \"daemon-config\" / kitVariant"
+verdict = "harmless"
+reason = "a build directory under the package's directory: daemon/build in the monorepo, build/ at the lifted root; created by the suite"
+
+[[selflocating]]
+file = "daemon/tests/test_daemon_config.nim"
+text = "let root = currentSourcePath().parentDir.parentDir"
+verdict = "unsound"
+step = "X0.8"
+reason = "root is two up (daemon/, then the lifted root); docs/DAEMON.md holds, but `root / \"src\" / \"logos_daemon\"` (:2735) does not. Fails aloud: readFile raises"
+
+[[selflocating]]
+file = "daemon/tests/test_evidence_store.nim"
+text = "repo = currentSourcePath().parentDir.parentDir"
+verdict = "harmless"
+reason = "a build directory under the package's directory (daemon/build, then build/); created by the suite"
+
+[[selflocating]]
+file = "daemon/tests/test_remote_signing.nim"
+text = "currentSourcePath().parentDir.parentDir / \"build\" / \"remote-signing\" / kitVariant"
+verdict = "harmless"
+reason = "a build directory under the package's directory (daemon/build, then build/); created by the suite"
+
+[[selflocating]]
+file = "daemon/tests/test_remote_signing.nim"
+text = "currentSourcePath().parentDir.parentDir / \"build\" / \"remote-tls-signing\" / kitVariant"
+verdict = "harmless"
+reason = "a build directory under the package's directory (daemon/build, then build/); created by the suite"
+
+[[selflocating]]
+file = "daemon/tests/test_remote_trust.nim"
+text = "currentSourcePath().parentDir.parentDir / \"build\" / \"remote-trust\" / kitVariant"
+verdict = "harmless"
+reason = "a build directory under the package's directory (daemon/build, then build/); created by the suite"
+
+[[selflocating]]
+file = "sdk/src/lcn_gen.nim"
+text = "let here = currentSourcePath().parentDir"
+verdict = "sound"
+reason = "looks for logos_sdk.nimble one directory up (the monorepo's sdk/, Nimble's build) and then beside itself (the lifted root, an install); both are tried"
+
+[[selflocating]]
+file = "sdk/src/logos_sdk/base/wipeaudit.nim"
+text = "{.passc: \"-include \" & currentSourcePath().parentDir & \"/wipeaudit_rename.h\".}"
+verdict = "sound"
+reason = "a header beside this file; it moves with the file"
+
+[[selflocating]]
+file = "sdk/src/logos_sdk/crypto/blake3.nim"
+text = "blake3Dir = currentSourcePath().parentDir() / \"blake3\""
+verdict = "sound"
+reason = "blake3/ beside this file; it moves with the file"
+
+[[selflocating]]
+file = "sdk/src/logos_sdk/testing/kitbuild.nim"
+text = "kitTreeOf(instantiationInfo(fullPaths = true).filename)"
+verdict = "sound"
+reason = "the calling suite's own directory (kitTreeOf: tests/kit, tests/generated beside the suite); relative inside tests/, which moves whole"
+
+[[selflocating]]
+file = "sdk/src/logos_sdk/testing/kitbuild.nim"
+text = "kitTreeOf(instantiationInfo(fullPaths = true).filename),"
+verdict = "sound"
+reason = "the calling suite's own directory (kitTreeOf: tests/kit, tests/generated beside the suite); relative inside tests/, which moves whole"
+
+[[selflocating]]
+file = "sdk/src/logos_sdk/testing/specdata.nim"
+text = "sdkSrcRoot = currentSourcePath().parentDir.parentDir.parentDir"
+verdict = "sound"
+reason = "the directory holding logos_sdk/, and spec/ beside it or one up: the lifted root and an install, or sdk/src (G459's helper, both layouts by design)"
+
+[[selflocating]]
+file = "sdk/src/logos_sdk/testing/testdirs.nim"
+text = "sdkTestingDir* = currentSourcePath().parentDir"
+verdict = "sound"
+reason = "logos_sdk/testing/ and the directory holding logos_sdk/, wherever the package is (G459)"
+
+# [[ambiguous]]: a path token in a moved file that names one file in the monorepo and another in
+# the lifted tree, with how it reads (Fable's review of X0.9-tools §2). `root` is the monorepo's
+# root, `dir` the file's directory, `package` the package's directory in the monorepo (sdk/,
+# daemon/: the lifted root). Unlisted, such a token is compare's finding: one that names a file
+# from the root and another from its directory, and one that names another package's file in the
+# monorepo and one of this package's after the lift (a shadow; a note in a file the lift copies
+# unchanged). `root` on a shadow says the text names its owner; `step` names the step that rewords
+# it (a note in a dry run). An entry that matches no such token is compare's finding.
+
+[[ambiguous]]
+file = "sdk/src/logos_sdk/base/testhooks.nim"
+token = "tests/config.nims"
+reads = "package"
+reason = "each package's own test settings set the define"
+
+[[ambiguous]]
+file = "sdk/src/logos_sdk/pins.nim"
+token = "conformance/requirements/"
+reads = "package"
+reason = "spectrace's generated header: the package's own ledgers"
+
+[[ambiguous]]
+file = "sdk/src/logos_sdk/testing/kitbuild.nim"
+token = "tests/config.nims"
+reads = "package"
+reason = "the calling package's test settings"
+
+[[ambiguous]]
+file = "sdk/tests/support/genfixtures.nim"
+token = "tests/generated/"
+reads = "package"
+reason = "the SDK's generated kit sources"
+
+[[ambiguous]]
+file = "sdk/tests/test_calls.nim"
+token = "tests/kit"
+reads = "package"
+reason = "the SDK's kit modules (sdk/tests/kit, cited in full at :5)"
+
+[[ambiguous]]
+file = "sdk/tests/test_kit.nim"
+token = "tests/kit/"
+reads = "package"
+reason = "the SDK's kit modules (sdk/tests/kit, cited in full at :143)"
+
+[[ambiguous]]
+file = "sdk/tests/test_kit_dylib.nim"
+token = "tests/kit/"
+reads = "package"
+reason = "the SDK's kit modules (sdk/tests/kit, cited in full at :152)"
+
+[[ambiguous]]
+file = "daemon/tests/support/clibuild.nim"
+token = "tests/config.nims"
+reads = "package"
+reason = "the daemon's own test settings"
+
+[[ambiguous]]
+file = "sdk/conformance/claims/IFC.toml"
+token = "conformance/claims/IFC.toml"
+reads = "root"
+reason = "core's claims file, and the text says core claims them"
+
+[[ambiguous]]
+file = "sdk/conformance/inspection/IFC.toml"
+token = "conformance/inspection/IFC.toml"
+reads = "root"
+reason = "core's inspection file: the text says the Runtime's half"
+
+[[ambiguous]]
+file = "sdk/docs/MODULE-KIT.md"
+token = "tests/config.nims"
+reads = "root"
+reason = "another repository's: the text says the blockchain module's"
+
+[[ambiguous]]
+file = "sdk/docs/MODULE-KIT.md"
+token = "tests/kit"
+reads = "root"
+reason = "this repository's lint-callbacks check over core's kits: false in the SDK's repository"
+step = "X0.8"
+
+[[ambiguous]]
+file = "daemon/conformance/claims/BCP.toml"
+token = "conformance/claims/BCP.toml"
+reads = "root"
+reason = "core's claims file: the text says core's"
+
+[[ambiguous]]
+file = "daemon/conformance/claims/PKG.toml"
+token = "conformance/claims/PKG.toml"
+reads = "root"
+reason = "core's claims file: the text says core's"
+
+[[ambiguous]]
+file = "daemon/conformance/claims/RUN.toml"
+token = "conformance/claims/RUN.toml"
+reads = "root"
+reason = "core's claims file: the text says core's"
+
+[[ambiguous]]
+file = "daemon/conformance/claims/TRN.toml"
+token = "conformance/claims/TRN.toml"
+reads = "root"
+reason = "core's claims file: the text says core's"
+
+[[ambiguous]]
+file = "daemon/conformance/inspection/BCP.toml"
+token = "conformance/inspection/BCP.toml"
+reads = "root"
+reason = "core's inspection file: the text says the items moved from it"
+
+[[ambiguous]]
+file = "daemon/conformance/inspection/PKG.toml"
+token = "conformance/inspection/PKG.toml"
+reads = "root"
+reason = "core's inspection file: the text says the items moved from it"
+
+[[ambiguous]]
+file = "daemon/conformance/inspection/RUN.toml"
+token = "conformance/inspection/RUN.toml"
+reads = "root"
+reason = "core's inspection file: the text says the items moved from it"
+
+[[ambiguous]]
+file = "daemon/tests/config.nims"
+token = "tests/config.nims"
+reads = "root"
+reason = "core's test settings: the text says core's"
+
+[sdk.lift]
+repository = "logos-sdk-nim"
+package = "logos_sdk"
+bases = []
+# The SDK installs its spec data as test data (DECISIONS G459): files the monorepo's nimble file
+# does not install, which compare.py adds to the install it expects.
+install_added = ["spec/"]
+search = [""]
+message = "tools/extract/templates/import-commit.txt"
+root = [
+  { path = "LICENSE-APACHE-v2", by = "lift" },
+  { path = "LICENSE-MIT", by = "lift" },
+  { path = ".gitignore", by = "lift" },
+  { path = ".gitattributes", by = "lift" },
+  { path = ".nph.toml", by = "lift" },
+  { path = "config.nims", by = "lift" },
+  { path = "tools/check_installs.nim", by = "lift" },
+  { path = "logos_sdk.nimble", by = "lift" },
+  { path = "logos_sdk.nim", by = "lift" },
+  { path = "lcn_gen.nim", by = "lift" },
+  { path = "flake.nix", by = "lift" },
+  { path = "README.md", by = "overlay" },
+  { path = ".github/workflows/ci.yml", by = "overlay" },
+  { path = "tools/ci/windows.ps1", by = "overlay" },
+  { path = "tools/lint/layers.toml", by = "overlay" },
+  { path = "nix/msan-dlopen-suites.json", by = "tools/sanitizer/dlopen_suites.py --write" },
+  { path = "nimble.lock", by = "nimble lock, offline" },
+  { path = "nix/nimble-deps.json", by = "nix/update-nimble-deps.sh" },
+  { path = "flake.lock", by = "lift" },
+]
+generated = [{ path = "flake.nix", template = "tools/extract/templates/sdk.flake.nix" }]
+
+[[sdk.lift.place]]
+from = "sdk/src/"
+to = ""
+
+[[sdk.lift.place]]
+from = "sdk/"
+to = ""
+
+[[sdk.lift.edit]]
+file = "config.nims"
+old = """
+# Generated code and core import the SDK by package path (`logos_sdk/...`), and generated code
+# in core imports core by its own (`logos_core/...`).
+switch("path", thisDir() & "/src")
+switch("path", thisDir() & "/sdk/src")
+"""
+new = """
+# The SDK's sources sit at the repository's root (option (c)), where generated code finds them by
+# package path (`logos_sdk/...`).
+switch("path", thisDir())
+"""
+
+[[sdk.lift.edit]]
+file = "sdk/logos_sdk.nimble"
+old = """
+srcDir = "src"
+installExt = @["nim", "nims", "c", "h", "S", "cddl", "exports", "map"]
+installFiles = @[
+  "logos_sdk/crypto/blake3/LICENSE_A2", "logos_sdk/crypto/blake3/LICENSE_CC0",
+  "logos_sdk/crypto/blake3/VERSION",
+]
+"""
+new = """
+# [stepW2-X-plan §3.1, option (c)] No srcDir: the sources sit at the root. Nimble ignores skipDirs
+# once an install list is set, so the list names what it installs: the package, the spec data the
+# SDK installs as test data (DECISIONS G459), and the root modules.
+installDirs = @["logos_sdk", "spec"]
+installFiles = @["logos_sdk.nim", "lcn_gen.nim"]
+"""
+
+[core.lift]
+repository = "logos-core-nim"
+package = "logos_core"
+bases = ["sdk"]
+search = ["src"]
+message = "tools/extract/templates/core-commit.txt"
+# Its `test` and `site` fields name suites of all three packages as the monorepo does, which
+# `spectrace pending` resolves through each package's root (X0.7), and its prose uses the same form.
+monorepo_form = ["spec/repin-text-cleared.toml"]
+root = [
+  { path = "LICENSE-APACHE-v2", by = "lift" },
+  { path = "LICENSE-MIT", by = "lift" },
+  { path = ".gitignore", by = "lift" },
+  { path = ".gitattributes", by = "lift" },
+  { path = ".nph.toml", by = "lift" },
+  { path = "config.nims", by = "lift" },
+  { path = "tools/check_installs.nim", by = "lift" },
+  { path = "logos_core.nimble", by = "lift" },
+  { path = "flake.nix", by = "lift" },
+  { path = "README.md", by = "overlay" },
+  { path = ".github/workflows/ci.yml", by = "overlay" },
+  { path = "tools/ci/windows.ps1", by = "overlay" },
+  { path = "tools/lint/layers.toml", by = "overlay" },
+  { path = "nix/msan-dlopen-suites.json", by = "tools/sanitizer/dlopen_suites.py --write" },
+  { path = "nimble.lock", by = "tools/extract/bump.py" },
+  { path = "nix/nimble-deps.json", by = "nix/update-nimble-deps.sh" },
+]
+# The monorepo's flake.nix is core's file: the lift writes core's own in its place.
+generated = [{ path = "flake.nix", template = "tools/extract/templates/core.flake.nix", replace = true }]
+
+[[core.lift.edit]]
+file = "config.nims"
+old = """
+# Generated code and core import the SDK by package path (`logos_sdk/...`), and generated code
+# in core imports core by its own (`logos_core/...`).
+switch("path", thisDir() & "/src")
+switch("path", thisDir() & "/sdk/src")
+"""
+new = """
+# Generated code in core imports core by package path (`logos_core/...`); the SDK's sources are
+# its install's (nimble.paths).
+switch("path", thisDir() & "/src")
+"""
+
+[[core.lift.edit]]
+file = "logos_core.nimble"
+old = """
+requires "chronos == 4.4.1"
+"""
+new = """
+requires "chronos == 4.4.1"
+# The SDK, by its address and one minor version (stepW2-X-plan §6; DECISIONS G434, G457).
+requires "@SDK_URL@ >= 0.1.0 & < 0.2.0"
+"""
+
+[daemon.lift]
+repository = "logosd-nim"
+package = "logos_daemon"
+bases = ["sdk", "core"]
+search = [""]
+message = "tools/extract/templates/import-commit.txt"
+root = [
+  { path = "LICENSE-APACHE-v2", by = "lift" },
+  { path = "LICENSE-MIT", by = "lift" },
+  { path = ".gitignore", by = "lift" },
+  { path = ".gitattributes", by = "lift" },
+  { path = ".nph.toml", by = "lift" },
+  { path = "config.nims", by = "lift" },
+  { path = "tools/check_installs.nim", by = "lift" },
+  { path = "logos_daemon.nimble", by = "lift" },
+  { path = "logosd.nim", by = "lift" },
+  { path = "logosctl.nim", by = "lift" },
+  { path = "lcn_call.nim", by = "lift" },
+  { path = "logos_keyholder.nim", by = "lift" },
+  { path = "flake.nix", by = "lift" },
+  { path = "README.md", by = "overlay" },
+  { path = ".github/workflows/ci.yml", by = "overlay" },
+  { path = "tools/lint/layers.toml", by = "overlay" },
+  { path = "nix/msan-dlopen-suites.json", by = "tools/sanitizer/dlopen_suites.py --write" },
+  { path = "nimble.lock", by = "nimble lock, offline, over origin-set installs of the lifted SDK and core" },
+  { path = "nix/nimble-deps.json", by = "nix/update-nimble-deps.sh" },
+]
+generated = [{ path = "flake.nix", template = "tools/extract/templates/daemon.flake.nix" }]
+
+[[daemon.lift.place]]
+from = "daemon/src/"
+to = ""
+
+[[daemon.lift.place]]
+from = "daemon/"
+to = ""
+
+[[daemon.lift.edit]]
+file = "config.nims"
+old = """
+# Generated code and core import the SDK by package path (`logos_sdk/...`), and generated code
+# in core imports core by its own (`logos_core/...`).
+switch("path", thisDir() & "/src")
+switch("path", thisDir() & "/sdk/src")
+"""
+new = """
+# The daemon's sources sit at the repository's root (option (c)); core's and the SDK's are their
+# installs' (nimble.paths).
+switch("path", thisDir())
+"""
+
+[[daemon.lift.edit]]
+file = "daemon/logos_daemon.nimble"
+old = """
+srcDir = "src"
+# [IMPL] No repository installs the daemon (stepW2-X-plan §3.3): the list is for uniformity, and
+# lint-packaging checks it covers every file under src/.
+installExt = @["nim", "c", "h", "cddl", "exports", "map"]
+"""
+new = """
+# [IMPL] No repository installs the daemon (stepW2-X-plan §3.3): the list is for uniformity. No
+# srcDir (option (c)): the sources sit at the root, so the list names the package and the
+# programs.
+installDirs = @["logos_daemon"]
+installFiles = @["logosd.nim", "logosctl.nim", "lcn_call.nim", "logos_keyholder.nim"]
+"""
+
+[[daemon.lift.edit]]
+file = "daemon/logos_daemon.nimble"
+old = """
+lint-packaging checks that core's lock lies inside them. Inside the monorepo the daemon
+# requires neither the SDK nor core (G434): the root config.nims's search paths find both, and
+# core's exact pins hold every requirement here. No unittest2: nothing under src/ imports it.
+
+requires "nim >= 2.2.14 & < 2.3.0"
+requires "results >= 0.5.0 & < 0.6.0"
+"""
+new = """
+lint-packaging checks that core's lock lies inside them. The SDK and core by their addresses,
+# one minor version each (stepW2-X-plan §3.3, §6; G434, G457). No unittest2: nothing the daemon
+# installs imports it.
+
+requires "nim >= 2.2.14 & < 2.3.0"
+requires "results >= 0.5.0 & < 0.6.0"
+requires "@SDK_URL@ >= 0.1.0 & < 0.2.0"
+requires "@CORE_URL@ >= 0.1.0 & < 0.2.0"
+"""

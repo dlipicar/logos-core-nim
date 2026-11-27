@@ -1,0 +1,13 @@
+Lift @STAGE_TITLE@ out of logos-core-nim (from @COMMIT12@)
+
+@STAGE@
+
+Core keeps this repository and its history (stepW2-X-plan §5). The tree is
+what tools/extract/lift.py (@TOOL@) writes for core from
+@COMMIT@ ("@SUBJECT@"),
+with that commit's path map, tools/restructure/liftmap.toml: @FILES@ files
+(@COUNTS@). @ADDED@
+tools/extract/apply.py made the index this tree, and compare.py checks this
+commit against the source with --lifted-rev.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
