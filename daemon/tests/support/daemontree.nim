@@ -1,8 +1,9 @@
 ## The daemon's source tree, for the daemon's suites that scan it or build from it (stepW2-X-plan
-## §4 X0.3, X0.5, X0.8) [IMPL]: the directory that holds `logos_daemon/` and the daemon's
+## §4 X0.3, X0.5, X0.8) [G690]: the directory that holds `logos_daemon/` and the daemon's
 ## programs, found from this file's own location in either layout. In the monorepo that is
 ## `daemon/src`; in the daemon's own repository it is the root (option (c), no `srcDir`). Both
-## are tried, as the SDK's `specdata` and `lcn_gen` try theirs (DECISIONS G459).
+## are tried, as the SDK's `specdata` and `lcn_gen` try theirs (G459): the one place the
+## daemon's suites probe a layout. The `src` arm goes after the lift.
 
 import std/[os, strutils]
 

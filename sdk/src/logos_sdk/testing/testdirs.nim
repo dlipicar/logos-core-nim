@@ -18,6 +18,7 @@ const
     ## the generated kits, headers and export lists of those fixtures
   sdkContractDir* = sdkSrcDir / "logos_sdk" / "contracts"
     ## the contract documents the SDK installs (`lcn_storage_fetch.cddl`), wherever the package is
+    ## (DECISIONS G690)
   sdkKitDir* = "sdk/tests/kit" ## fixture sources only the SDK's suites use
   sdkGeneratedDir* = "sdk/tests/generated" ## generated files only the SDK's suites use
   vectorDir* = "sdk/tests/vectors" ## the SDK's test vectors
