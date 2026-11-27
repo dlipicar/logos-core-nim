@@ -1,5 +1,5 @@
 ## The CLI's pieces that need no Runtime (Tier 5 step N-2a; DECISIONS G344,
-## G347, G349; D26 (a); docs/DAEMON.md §7a): the launcher socket's
+## G347, G349; D26 (a); daemon/docs/DAEMON.md §7a): the launcher socket's
 ## frames with descriptors, the request checks, the typing of arguments from a
 ## request rule, the `--request` reader, and the output written to the
 ## launcher's descriptors; N-2b's pure rules: the continuation rule
@@ -16,18 +16,18 @@ when defined(posix):
   import logos_sdk/base/hex
   import logos_sdk/iface/[accept, outcome, surface]
   import logos_sdk/kit/rc_types
-  import ../src/logos_core/daemon/render
-  import ../src/logos_core/transport/io/sock
-  import ../src/logos_core/cli/[args, fdpass, markedout, present, wire]
-  from ../src/logos_core/cli/commands import
+  import ../src/logos_daemon/render
+  import logos_core/transport/io/sock
+  import ../src/logos_daemon/cli/[args, fdpass, markedout, present, wire]
+  from ../src/logos_daemon/cli/commands import
     Stop, classify, retryable, contractViews, projectView, PmGate, enter, leave,
     listAll, packageStop, readerStop, opaque, PmRefusal, ListStarts, PmPageCalls,
     PmWatches
-  from ../src/logos_core/cli/rpc import CallResult, Failure
-  from ../src/logos_core/cli/launcher import
+  from ../src/logos_daemon/cli/rpc import CallResult, Failure
+  from ../src/logos_daemon/cli/launcher import
     Act, ActKind, Answer, nextAct, answerOf, Launch, LaunchFailure, launch
-  import ../src/logos_core/cli/hops
-  import ../src/logos_core/testing/[shortdir, slowdown]
+  import ../src/logos_daemon/cli/hops
+  import logos_core/testing/[shortdir, slowdown]
   import ./support/daemontree
   import std/posix except Stat
 

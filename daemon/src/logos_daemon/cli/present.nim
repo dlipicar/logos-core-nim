@@ -1,6 +1,6 @@
 ## The CLI's output (Tier 5 step N-2; DECISIONS G89, G349; BOOTSTRAP
 ## l.517-519): what lcn_call writes to the launcher's descriptors.
-## docs/DAEMON.md §7a.
+## daemon/docs/DAEMON.md §7a.
 ##
 ## As logosctl's own commands: JSON is one envelope per command on stdout,
 ## `{"deployment", "command", "status": "ok"|"error", ? "code", ? "message",
@@ -24,7 +24,7 @@ import std/[json, strutils]
 import results
 import logos_sdk/cbor
 import logos_sdk/base/wipe
-import ../daemon/render
+import ../render
 import ./markedout
 
 export results, json

@@ -1,6 +1,6 @@
 ## Rewrites core's committed lcn-gen outputs, from tests/support/genfixtures_core.nim. `nimble
 ## regen` runs it after the SDK's (sdk/tools/regen_sdk.nim) and before the daemon's
-## (tools/regen_daemon.nim; stepW2-X-plan §4 X0.3).
+## (daemon/tools/regen_daemon.nim; stepW2-X-plan §4 X0.3).
 
 import results
 import logos_sdk/codegen/kitgen

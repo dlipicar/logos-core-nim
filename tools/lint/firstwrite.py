@@ -8,7 +8,7 @@ level with a plain store: the value the branch gave it is never destroyed, so it
 never wiped either. Giving the local an initializer (`var x: T = default(T)`, or
 `result = ...` before the branch) makes the later write destroy the old value.
 
-  python3 tools/lint/firstwrite.py [root ...]   (default: src sdk/src sdk/tests tests)
+  python3 tools/lint/firstwrite.py [root ...]   (default: src sdk/src sdk/tests tests daemon/src daemon/tests)
   python3 tools/lint/firstwrite.py --self-test
 
 The same holds for a local first written inside a `for` or `while` loop and written
@@ -392,4 +392,4 @@ def self_test():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         sys.exit(self_test())
-    sys.exit(lint(sys.argv[1:] or ["src", "sdk/src", "sdk/tests", "tests"]))
+    sys.exit(lint(sys.argv[1:] or ["src", "sdk/src", "sdk/tests", "tests", "daemon/src", "daemon/tests"]))

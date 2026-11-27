@@ -1,6 +1,6 @@
 # The re-pin's duty sweep (re-pin P9; procedure in docs/SPEC-STATUS.md "When a spec revision lands"): every
 # line of the new revision that is new or changed and asks for documentation, for the deployment document's duty
-# table (docs/DEPLOYMENT.md, DECISIONS G309). Kept as it ran. No self-test and no gate: a hand tool.
+# table (daemon/docs/DEPLOYMENT.md, DECISIONS G309). Kept as it ran. No self-test and no gate: a hand tool.
 # sweep.py <old raw dir> <new raw dir>  prints file, line and text of each such line
 import difflib,re,sys
 from pathlib import Path

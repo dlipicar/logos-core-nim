@@ -11,27 +11,25 @@ import
   ]
 import std/posix except Time
 import unittest2
-import ./sanitizerenv
+import ../../../tests/support/sanitizerenv
 import logos_sdk/cbor
 import logos_sdk/crypto/blake3
 from logos_sdk/base/perthread import releasePerThread
 from logos_sdk/base/wipe import ChannelsMove
 from logos_sdk/iface/accept import acceptContractSet
-import ../../src/logos_core/runtime/[engine, host], logos_sdk/kit/[rc_arms, rc_types]
-from ../../src/logos_core/durable import DurableLock, release
-from ../../src/logos_core/authority/scopes import sortSet
+import logos_core/runtime/[engine, host], logos_sdk/kit/[rc_arms, rc_types]
+from logos_core/durable import DurableLock, release
+from logos_core/authority/scopes import sortSet
 import
-  ../../src/logos_core/daemon/
+  ../../src/logos_daemon/
     [assemble, ctlwire, daemon_config_types, logging, session, sessioninit]
-from ../../src/logos_core/daemon/config import CliInstance
-from ../../src/logos_core/daemon/compose import cliSocketPath
-import ../../src/logos_core/cli/[cli_types, launcher]
-from ../../src/logos_core/cli/wire import writeRequest, readReply
-from ../../src/logos_core/runtime/authscopes import caRoots, AuthorityModule
+from ../../src/logos_daemon/config import CliInstance
+from ../../src/logos_daemon/compose import cliSocketPath
+import ../../src/logos_daemon/cli/[cli_types, launcher]
+from ../../src/logos_daemon/cli/wire import writeRequest, readReply
+from logos_core/runtime/authscopes import caRoots, AuthorityModule
 import logos_sdk/testing/testdirs
-import
-  ./clibuild,
-  ../../src/logos_core/testing/[kittree, modulehostbuild, shortdir, slowdown]
+import ./clibuild, logos_core/testing/[kittree, modulehostbuild, shortdir, slowdown]
 
 let liveTree =
   coreKitTreeOf(currentSourcePath().parentDir.parentDir / "test_lcn_call.nim")

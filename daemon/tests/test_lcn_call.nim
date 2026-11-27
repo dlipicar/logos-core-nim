@@ -1,5 +1,5 @@
 ## lcn_call, the CLI module, in a logosd in this process (Tier 5 steps N-2b
-## and N-2c; DECISIONS G343-G350; docs/DAEMON.md §7a; plan §5, L-1 to L-13).
+## and N-2c; DECISIONS G343-G350; daemon/docs/DAEMON.md §7a; plan §5, L-1 to L-13).
 ##
 ## A session is made with `logosctl init`'s library function: the meter,
 ## shapes, vault (orc and arc only, G277) and bulk kit modules hosted as
@@ -28,7 +28,7 @@
 when defined(posix):
   const LivePrefix = "lcc" ## the short directories' prefix
   include ./support/lcncall_live
-  import ./support/signals
+  import ../../tests/support/signals
 
   # How long this host takes for the stack [IMPL] ------------------------------------------
 

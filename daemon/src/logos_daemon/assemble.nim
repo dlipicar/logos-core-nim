@@ -1,8 +1,8 @@
 ## logosd's start, steps 4 to 10 (Tier 4b step 4b-6; DECISIONS G294, G302;
-## C28): what `src/logosd.nim`'s `main`, `test_ctl_module` and 4b-8's
+## C28): what `daemon/src/logosd.nim`'s `main`, `test_ctl_module` and 4b-8's
 ## deployment suite call in-process. `logosd.nim` holds the process part:
 ## the session, its lock, the signal mask and thread, the wait, the exit.
-## docs/DAEMON.md §4.
+## daemon/docs/DAEMON.md §4.
 ##
 ## `assembleDaemon` runs steps 4 to 9: the daemon-config and its five checks,
 ## the trust file's rules and decision (G396), the evidence key's binding
@@ -20,12 +20,12 @@ import results
 import logos_sdk/abi/host as abihost
 import logos_sdk/abi/types
 import logos_sdk/iface/outcome
-import ../orchestration
-import ../runtime/host
-from ../runtime/plumbing import DefaultShutdownGrace
-from ../runtime/store import SnapshotName
-from ../transport/io/sock import fitsSunPath, sunPathMax
-from ../durable import ensurePrivateDir
+import logos_core/orchestration
+import logos_core/runtime/host
+from logos_core/runtime/plumbing import DefaultShutdownGrace
+from logos_core/runtime/store import SnapshotName
+from logos_core/transport/io/sock import fitsSunPath, sunPathMax
+from logos_core/durable import ensurePrivateDir
 import
   ./[
     compose, credential, ctlmodule, diagdrain, evstore, logging, remoteexposure,
@@ -36,8 +36,8 @@ when defined(posix):
   import std/posix
 
 when defined(lcnTestHooks):
-  from ../runtime/plumbing import LoaderFaults
-  from ../runtime/engine import setLoaderFaultsForTests, diagnoseForTests
+  from logos_core/runtime/plumbing import LoaderFaults
+  from logos_core/runtime/engine import setLoaderFaultsForTests, diagnoseForTests
 
 export results, compose, diagdrain, supervise
 

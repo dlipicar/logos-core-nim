@@ -1,5 +1,5 @@
 ## `logosctl init`'s library part (Tier 4b step 4b-6; DECISIONS G293, G297,
-## G299, G303; batch E items 19 and E3). docs/DAEMON.md §2.
+## G299, G303; batch E items 19 and E3). daemon/docs/DAEMON.md §2.
 ##
 ## `initSession` makes a new session: the layout, the Runtime id (a lowercase
 ## UUID version 4, RUNTIME l.2592-2593), the evidence key and its binding to that id
@@ -22,8 +22,8 @@ import std/[os, sysrand]
 import results
 import logos_sdk/base/hex
 import logos_sdk/cbor
-import ../durable
-import ../runtime/store
+import logos_core/durable
+import logos_core/runtime/store
 import ./[compose, config, evkey, session, trustfile]
 
 export results

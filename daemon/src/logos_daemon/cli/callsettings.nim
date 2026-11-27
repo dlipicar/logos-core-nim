@@ -1,5 +1,5 @@
 ## The lcn_call instance's configuration, for the host that composes it
-## (Tier 5 step N-2; DECISIONS G343, G344). docs/DAEMON.md §7a.
+## (Tier 5 step N-2; DECISIONS G343, G344). daemon/docs/DAEMON.md §7a.
 ##
 ## The value is `lcn_call.settings` (`settings.cddl`): logosd provisions it at
 ## every start (`provisioned_configuration`, G141) from daemon-config `cli`

@@ -1,5 +1,5 @@
 ## `logosctl daemon start` (Tier 5; DECISIONS G88's third follow-up, G560;
-## docs/DAEMON.md §13): logosd started by logosctl, detached in a session of
+## daemon/docs/DAEMON.md §13): logosd started by logosctl, detached in a session of
 ## its own, its log in the session. The start, `status` and `daemon stop
 ## --wait`; a second start refused (1, `session-locked`) with the holder's pid
 ## and the running daemon's log untouched; an early exit (1 for logosd's 1,
@@ -24,12 +24,13 @@ when defined(posix):
   import logos_sdk/crypto/blake3
   import logos_sdk/testing/[kitbuild, testdirs]
   from logos_sdk/iface/accept import acceptContractSet
-  import ../src/logos_core/daemon/[config, daemon_config_types, session, sessioninit]
-  from ../src/logos_core/durable import release, writeAtomic
-  from ../src/logos_core/cli/daemonstart import cleanTail, TailLines
+  import ../src/logos_daemon/[config, daemon_config_types, session, sessioninit]
+  from logos_core/durable import release, writeAtomic
+  from ../src/logos_daemon/cli/daemonstart import cleanTail, TailLines
   import
-    ./support/[daemonbuild, daemonproc, procinfo, sanitizerenv, signals],
-    ../src/logos_core/testing/[modulehostbuild, shortdir, slowdown]
+    ./support/[daemonbuild, daemonproc, procinfo],
+    ../../tests/support/[sanitizerenv, signals],
+    logos_core/testing/[modulehostbuild, shortdir, slowdown]
 
   const
     ReadyMs = 120_000 * Slow

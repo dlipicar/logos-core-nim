@@ -1,12 +1,12 @@
 ## logosd: the host of one Runtime, outside the participant model (Tier 4b
 ## step 4b-6; DECISIONS G88, G146, G302; BOOTSTRAP l.100-104).
-## docs/DAEMON.md.
+## daemon/docs/DAEMON.md.
 ##
 ##   logosd [--session-dir DIR] [--log-level error|warn|info] [--version]
 ##
 ## This file is the process part of the start sequence: the session (1), its
 ## lock (2), the signal mask and thread (3), the wait (12) and the exit.
-## Steps 4 to 10 are `daemon/assemble.nim`'s.
+## Steps 4 to 10 are `logos_daemon/assemble.nim`'s.
 ##
 ## | Exit | Meaning |
 ## |---|---|
@@ -33,7 +33,7 @@ elif defined(linux):
 
 import std/[os, parseopt, strutils]
 import results
-import ./logos_core/daemon/version
+import ./logos_daemon/version
 
 proc say(text: string) =
   try:
@@ -44,9 +44,9 @@ proc say(text: string) =
 when defined(posix):
   import std/[locks, posix]
   import logos_sdk/abi/host as abihost
-  import ./logos_core/durable
-  import ./logos_core/runtime/host
-  import ./logos_core/daemon/[assemble, evstore, logging, session]
+  import logos_core/durable
+  import logos_core/runtime/host
+  import ./logos_daemon/[assemble, evstore, logging, session]
 
   const Usage =
     "usage: logosd [--session-dir DIR] [--log-level error|warn|info] [--version]"

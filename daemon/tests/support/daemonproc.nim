@@ -5,7 +5,7 @@
 ## test process dies) ends what is left with SIGKILL.
 
 import std/[exitprocs, monotimes, os, posix, strutils, times]
-import ./signals
+import ../../../tests/support/signals
 
 var environ {.importc.}: cstringArray
 

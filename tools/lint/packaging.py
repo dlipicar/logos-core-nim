@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Keeps the monorepo's two Nimble packages honest (DECISIONS G433-G436).
+"""Keeps the monorepo's three Nimble packages honest (DECISIONS G433-G436).
 
-[IMPL] The SDK (`sdk/logos_sdk.nimble`) and core (`logos_core.nimble`) are installed by Nimble from
-this repository. Core does not require the SDK (G434): its exact pins hold every SDK requirement, and
-this lint checks that they do. The rules:
+[IMPL] The SDK (`sdk/logos_sdk.nimble`), core (`logos_core.nimble`) and the daemon
+(`daemon/logos_daemon.nimble`) are installed by Nimble from this repository. Neither core nor the
+daemon requires another of our packages (G434): core's exact pins hold every SDK and daemon
+requirement, and this lint checks that they do. The rules:
 
   install-list     every file under a package's srcDir is one its install list installs, by Nimble
                    0.26.2's whitelist rules: `installFiles` and `installDirs` relative to srcDir, then
@@ -16,8 +17,9 @@ this lint checks that they do. The rules:
   nim-exact        core's `nim` requirement is exact (the flake reads it)
   nim-windows      `tools/ci/windows.ps1`'s `$NimVersion` is core's pin: Nimble never compares the
                    compiler with the requirement, and on Windows nothing else does
-  lock-in-range    each version `nimble.lock` holds for a package the SDK requires lies inside the
-                   SDK's range; for `nim`, which the lock does not hold, core's pin does
+  lock-in-range    each version `nimble.lock` holds for a package the SDK or the daemon requires
+                   lies inside that package's range; for `nim`, which the lock does not hold, core's
+                   pin does
   lock-complete    no `nimble.lock` entry has an empty `url` or `vcsRevision`, and each has a SHA-1
                    checksum: `tools/check_installs.nim` compares the installs with it (G436)
   lock-nim         `nimble.lock` has no `nim` entry: one means a lock made without `--useSystemNim`
@@ -25,10 +27,11 @@ this lint checks that they do. The rules:
                    `--useSystemNim` (off while SYSTEM_NIM_PENDING, which fails once it is stale)
   sdk-imports      every package `sdk/src` imports that the lock holds is one the SDK requires: core
                    requires it otherwise, and a module repository would not have it
-  version          the daemon's fallback version is core's with `-dev`, and `flake.nix` writes no
-                   version for one of our packages (a `nimDerivation`, or `daemonVersion`,
-                   `coreVersion`, `sdkVersion`): it reads the nimble files. A line ending in
-                   `# lint-packaging: not ours` is skipped
+  daemon-imports   the same for `daemon/src` and the daemon
+  version          the daemon's fallback version is its nimble file's with `-dev`, and `flake.nix`
+                   writes no version for one of our packages (a `nimDerivation`, or
+                   `daemonVersion`, `coreVersion`, `sdkVersion`): it reads the nimble files. A line
+                   ending in `# lint-packaging: not ours` is skipped
   nimble-guard     each nimble file stops a Nimble older than 0.26, except those in UNGUARDED (which
                    must not have it, so the list cannot go stale)
   address          no address of one of our repositories (the account followed by a slash, in any
@@ -68,6 +71,10 @@ CANONICAL_NIMBLE = re.compile(r"^https://github\.com/" + OWNER + r"/[a-z0-9][a-z
 CANONICAL_FLAKE = re.compile(r"^github:" + OWNER + r"/[a-z0-9][a-z0-9-]*$")
 SDK_NIMBLE = os.path.join("sdk", "logos_sdk.nimble")
 CORE_NIMBLE = "logos_core.nimble"
+DAEMON_NIMBLE = os.path.join("daemon", "logos_daemon.nimble")
+# The packages whose requirements are ranges that core's lock must satisfy, each with the rule
+# that checks its imports against them.
+RANGED = ((SDK_NIMBLE, "sdk-imports"), (DAEMON_NIMBLE, "daemon-imports"))
 LOCK = "nimble.lock"
 # Nimble files allowed without the guard: none since W2-P.1 (G436). A file listed here must not have it.
 UNGUARDED = set()
@@ -81,7 +88,7 @@ TOOL_WRITTEN = {LOCK, "flake.lock", os.path.join("nix", "nimble-deps.json")}
 # The decision record keeps the addresses G434 chose as they were written.
 RECORDS = {os.path.join("docs", "DECISIONS.md")}
 WINDOWS_CI = os.path.join("tools", "ci", "windows.ps1")
-VERSION_NIM = os.path.join("src", "logos_core", "daemon", "version.nim")
+VERSION_NIM = os.path.join("daemon", "src", "logos_daemon", "version.nim")
 # Where Nimble commands are written for CI and for people.
 NIMBLE_COMMAND_FILES = [
     os.path.join(".github", "workflows", "ci.yml"),
@@ -381,7 +388,7 @@ def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None):
         with open(os.path.join(root, nimble), encoding="utf-8") as f:
             texts[nimble] = f.read()
     installed = 0
-    for nimble in (SDK_NIMBLE, CORE_NIMBLE):
+    for nimble in (SDK_NIMBLE, CORE_NIMBLE, DAEMON_NIMBLE):
         if nimble not in texts:
             findings.append((nimble, 1, "install-list", "the package's nimble file is missing"))
             continue
@@ -442,32 +449,32 @@ def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None):
                 findings.append((LOCK, 1, "lock-complete", message))
     else:
         findings.append((LOCK, 1, "lock-in-range", "no nimble.lock"))
-    if SDK_NIMBLE in texts:
-        for n, req in requirements(texts[SDK_NIMBLE]):
+    for ranged, imports_rule in RANGED:
+        if ranged not in texts:
+            continue
+        for n, req in requirements(texts[ranged]):
             name, constraint = split_requirement(req)
             if is_ours(name):
                 continue
             held = core_nim if name == "nim" else lock.get(name, {}).get("version")
             where = "core's nim pin" if name == "nim" else "nimble.lock"
             if held is None:
-                findings.append((SDK_NIMBLE, n, "lock-in-range", f"{name} is not in {where}"))
+                findings.append((ranged, n, "lock-in-range", f"{name} is not in {where}"))
             elif not satisfies(held, constraint):
                 message = f"{where} holds {name} {held}, outside {constraint!r}"
-                findings.append((SDK_NIMBLE, n, "lock-in-range", message))
+                findings.append((ranged, n, "lock-in-range", message))
 
-    sdk_requires = set()
-    if SDK_NIMBLE in texts:
-        sdk_requires = {split_requirement(r)[0].lower() for _, r in requirements(texts[SDK_NIMBLE])}
-    sdk_src = os.path.join("sdk", string_value(texts.get(SDK_NIMBLE, ""), "srcDir", ""))
-    for rel in tracked_files(root, sdk_src) if os.path.isdir(os.path.join(root, sdk_src)) else []:
-        if not rel.endswith(".nim"):
-            continue
-        path = os.path.join(sdk_src, rel)
-        for n, module in nim_imports(read_text(root, path)):
-            package = (import_root(module) or "").lower()
-            if package in lock and package != "nim" and package not in sdk_requires:
-                message = f"imports {module}, but {SDK_NIMBLE} does not require {package}"
-                findings.append((path, n, "sdk-imports", message))
+        required = {split_requirement(r)[0].lower() for _, r in requirements(texts[ranged])}
+        src = os.path.join(os.path.dirname(ranged), string_value(texts[ranged], "srcDir", ""))
+        for rel in tracked_files(root, src) if os.path.isdir(os.path.join(root, src)) else []:
+            if not rel.endswith(".nim"):
+                continue
+            path = os.path.join(src, rel)
+            for n, module in nim_imports(read_text(root, path)):
+                package = (import_root(module) or "").lower()
+                if package in lock and package != "nim" and package not in required:
+                    message = f"imports {module}, but {ranged} does not require {package}"
+                    findings.append((path, n, imports_rule, message))
 
     commands = []
     for rel in NIMBLE_COMMAND_FILES:
@@ -481,11 +488,11 @@ def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None):
         message = "every Nimble command has --useSystemNim: set SYSTEM_NIM_PENDING to False"
         findings.append(("tools/lint/packaging.py", 1, "system-nim", message))
 
-    core_version = string_value(texts.get(CORE_NIMBLE, ""), "version", "")
-    if core_version and os.path.isfile(os.path.join(root, VERSION_NIM)):
+    daemon_version = string_value(texts.get(DAEMON_NIMBLE, ""), "version", "")
+    if daemon_version and os.path.isfile(os.path.join(root, VERSION_NIM)):
         text = read_text(root, VERSION_NIM)
         m = re.search(r'\belse:\s*"([^"]*)"', text)
-        want = core_version + "-dev"
+        want = daemon_version + "-dev"
         if not m or m.group(1) != want:
             line = text[: m.start()].count("\n") + 1 if m else 1
             message = f"the fallback version is {m.group(1) if m else None!r}, not {want!r}"
@@ -548,6 +555,12 @@ installFiles = @[
 requires "results >= 0.5.0 & < 0.6.0"
 requires "chronos >= 4.4.0 & < 4.5.0"
 """
+GOOD_DAEMON = """version = "0.1.0"
+srcDir = "src"
+installExt = @["nim", "c"]
+""" + GUARD_TEXT + """requires "nim >= 2.2.14 & < 2.3.0"
+requires "results >= 0.5.0 & < 0.6.0"
+"""
 GOOD_CORE = (
     """version = "0.1.0"
 srcDir = "src"
@@ -576,7 +589,10 @@ CLEAN_TREE = {
     "nimble.lock": GOOD_LOCK,
     "src/logos_core.nim": "",
     "src/logos_core/a.nim": "",
-    "src/logos_core/daemon/version.nim": 'const v* = if false: "" else: "0.1.0-dev"\n',
+    "daemon/logos_daemon.nimble": GOOD_DAEMON,
+    "daemon/src/logosd.nim": "import results\nimport logos_core/a, logos_sdk/b\nimport ./logos_daemon/version\n",
+    "daemon/src/logos_daemon/version.nim": 'const v* = if false: "" else: "0.1.0-dev"\n',
+    "daemon/src/logos_daemon/spawn.c": "",
     "sdk/logos_sdk.nimble": GOOD_SDK,
     "sdk/src/logos_sdk.nim": (
         "import std/[os, strutils]\n"
@@ -644,7 +660,15 @@ PLANTS = [
     ("sdk-imports", "sdk/src/logos_sdk/b.nim", "import stew/byteutils\n"),
     ("sdk-imports", "sdk/src/logos_sdk/b.nim", "import\n  std/os,\n  pkg/stew/[endians2, objects]\n"),
     ("sdk-imports", "sdk/src/logos_sdk/b.nim", "from stew/objects import nil\n"),
-    ("version", "src/logos_core/daemon/version.nim", 'const v* = if false: "" else: "0.0.1-dev"\n'),
+    ("version", "daemon/src/logos_daemon/version.nim", 'const v* = if false: "" else: "0.0.1-dev"\n'),
+    ("version", "daemon/logos_daemon.nimble", GOOD_DAEMON.replace('"0.1.0"', '"0.2.0"')),
+    ("install-list", "daemon/src/logos_daemon/ctl.cddl", ""),
+    ("install-list", "daemon/logos_daemon.nimble", None),
+    ("own-requirement", "daemon/logos_daemon.nimble", GOOD_DAEMON + 'requires "logos_core >= 0.1.0"\n'),
+    ("nimble-guard", "daemon/logos_daemon.nimble", GOOD_DAEMON.replace(GUARD_TEXT, "")),
+    ("lock-in-range", "daemon/logos_daemon.nimble", GOOD_DAEMON.replace("results >= 0.5.0", "results >= 0.5.2")),
+    ("lock-in-range", "daemon/logos_daemon.nimble", GOOD_DAEMON + 'requires "zlib >= 0.1.0"\n'),
+    ("daemon-imports", "daemon/src/logos_daemon/b.nim", "import chronos/asyncloop\n"),
     ("version", "flake.nix", '{ x = nimDerivation { pname = "lcn-gen"; version = "0.0.1"; }; }\n'),
     ("version", "flake.nix", '{ x = nimDerivation (\n  {\n    pname = "y";\n    version = "0.1";\n  }\n); }\n'),
     ("version", "flake.nix", '{ daemonVersion = "0.1.0"; }\n'),
@@ -702,7 +726,10 @@ def self_test():
     if beside:
         failures.append(f"`._` files beside the clean tree fail it: {beside}")
     for rule, path, text in PLANTS:
-        found = {f[2] for f in run(dict(CLEAN_TREE, **{path: text}))}
+        tree = dict(CLEAN_TREE, **{path: text})
+        if text is None:
+            del tree[path]
+        found = {f[2] for f in run(tree)}
         if rule not in found:
             failures.append(f"{rule} did not fire on {path}: {text!r} (found {found})")
     # The two runs that check nothing, and the clean tree through the same entry.

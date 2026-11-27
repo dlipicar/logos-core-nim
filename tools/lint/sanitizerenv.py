@@ -17,7 +17,7 @@ A statement that rightly does neither carries `# [G442] sanitizer-env: <why>` on
 lines or on the comment line just above it (a configuration that is only parsed, the helper that
 adds the settings itself, a control case).
 
-  python3 tools/lint/sanitizerenv.py tests sdk/tests
+  python3 tools/lint/sanitizerenv.py tests sdk/tests daemon/tests
   python3 tools/lint/sanitizerenv.py --self-test
 
 Prints `file:line: rule: ...` for each and exits 1 if there is any. A root that is not a

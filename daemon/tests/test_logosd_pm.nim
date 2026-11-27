@@ -1,5 +1,5 @@
 ## logosd with a `package_manager` section (Tier 5 steps 5-3b-2 and 5-6a-1; DECISIONS
-## G399, G400, G402, G405, G490, G491; docs/DAEMON.md §3 and §5,
+## G399, G400, G402, G405, G490, G491; daemon/docs/DAEMON.md §3 and §5,
 ## docs/PACKAGE-MANAGER.md §4). logosd composes the Package Manager itself: the reserved
 ## instance `package_manager` of `logos_package_manager`, hosted in its own process (C1),
 ## from `package_manager.artifact` (`support/pmbuild.nim`'s library, since a test logosd
@@ -26,19 +26,19 @@ when defined(posix):
   import unittest2
   import logos_sdk/cbor
   import logos_sdk/crypto/blake3
-  import ../src/logos_core/daemon/[config, daemon_config_types, session, sessioninit]
-  import ../src/logos_core/pins as core_pins
-  from ../src/logos_core/daemon/compose import PmLibrary
-  from ../src/logos_core/authority/scopes import sortSet
-  from ../src/logos_core/durable import ensurePrivateDir, writeAtomic
-  from ../src/logos_core/runtime/protinput import ProtectedInputName
-  from ../src/logos_core/pm/installed import FileFormat
+  import ../src/logos_daemon/[config, daemon_config_types, session, sessioninit]
+  import logos_core/pins as core_pins
+  from ../src/logos_daemon/compose import PmLibrary
+  from logos_core/authority/scopes import sortSet
+  from logos_core/durable import ensurePrivateDir, writeAtomic
+  from logos_core/runtime/protinput import ProtectedInputName
+  from logos_core/pm/installed import FileFormat
   from logos_sdk/iface/accept import acceptContractSet, AcceptOptions
   from logos_sdk/contracts/generated/lcn_storage_fetch_root import LcnStorageFetchRoot
   import
-    ../src/logos_core/testing/[childbuild, modulehostbuild, shortdir, slowdown],
-    ./support/
-      [clibuild, daemonbuild, daemonproc, pmbuild, pmfixture, sanitizerenv, signals],
+    logos_core/testing/[childbuild, modulehostbuild, shortdir, slowdown],
+    ./support/[clibuild, daemonbuild, daemonproc],
+    ../../tests/support/[pmbuild, pmfixture, sanitizerenv, signals],
     logos_sdk/testing/kitbuild
 
   import std/posix
@@ -89,7 +89,6 @@ when defined(posix):
     ]
 
   let
-    repo = currentSourcePath().parentDir.parentDir
     dExe = logosdProgram()
     ctlExe = logosctlProgram()
     hostExe = moduleHostProgram()
@@ -98,8 +97,8 @@ when defined(posix):
     pmLib = pmLibrary()
     fakeRoot = @(
       acceptContractSet(
-        readFile(repo / "sdk/src/logos_sdk/testing/fixtures/fetch_fake_module.cddl"),
-        [readFile(repo / "sdk/src/logos_sdk/contracts/lcn_storage_fetch.cddl")],
+        readFile("sdk/src/logos_sdk/testing/fixtures/fetch_fake_module.cddl"),
+        [readFile("sdk/src/logos_sdk/contracts/lcn_storage_fetch.cddl")],
       )
       .expect("the fetch_fake_module contract set").primary.root
     )
@@ -110,7 +109,7 @@ when defined(posix):
         [],
         [
           core_pins.PackageManifestDocument,
-          readFile(repo / "spec/mirrors/CFG/9.configuration-types.cddl"),
+          readFile("spec/mirrors/CFG/9.configuration-types.cddl"),
         ],
         AcceptOptions(system: true),
       )
@@ -147,7 +146,7 @@ when defined(posix):
     ## shares the test logosd's nimcache, so only the composition is compiled again.
     if companionD.len == 0:
       companionD = buildChild(
-        "src/logosd.nim",
+        "daemon/src/logosd.nim",
         "logosd-pm",
         "logosd",
         @["lcnTestHooks", "pmArtifactHash=" & hexOf(digestOfFile(pmLib))],

@@ -267,7 +267,7 @@ The same file serves plain and confined modules.
 A caller sees a provider only through its contract (INTERFACE l.2146-2147). The same library runs in
 the Runtime's process (`direct_dynamic`) or in a Module Host process (`hosted_dynamic`), and nothing in
 the kit or in your code changes. The operator chooses in the daemon configuration
-([DEPLOYMENT.md](../../docs/DEPLOYMENT.md) §8, §22). Either way, payloads pass between the modules
+([DEPLOYMENT.md](../../daemon/docs/DEPLOYMENT.md) §8, §22). Either way, payloads pass between the modules
 themselves; the Runtime only sets up and checks the routes.
 
 The module may use either memory manager, whatever the Runtime and Module Host use: each library runs

@@ -1,5 +1,5 @@
 ## logosd's call-evidence store (Tier 4b step 4b-6; DECISIONS G301, G115,
-## G143; CAPABILITY AUTHORITY l.1169, l.1320-1330). docs/DAEMON.md §9.
+## G143; CAPABILITY AUTHORITY l.1169, l.1320-1330). daemon/docs/DAEMON.md §9.
 ##
 ## The Runtime retains call records in a ring (`runtime/callaudit.nim`); a
 ## store, set as its sink (`runtimeSetCallRecordSink`, G304), keeps them on
@@ -43,7 +43,7 @@
 
 import std/[locks, os, strutils, times, typedthreads]
 import results
-import ../durable
+import logos_core/durable
 import logos_sdk/base/testhooks
 import ./evstore_types
 

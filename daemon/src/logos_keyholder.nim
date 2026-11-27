@@ -12,6 +12,6 @@ when defined(windows):
     discard
   quit(2)
 else:
-  import logos_core/daemon/keyholder
+  import ./logos_daemon/keyholder
 
   runKeyHolder()

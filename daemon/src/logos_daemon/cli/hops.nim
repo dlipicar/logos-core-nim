@@ -1,6 +1,6 @@
 ## lcn_call's continuation rule (Tier 5 step N-2b; DECISIONS G347; plan §3.4;
 ## re-pin Q3, owner row 38): which continuation of an `establish_route` answer
-## it follows, and where. docs/DAEMON.md §7a.
+## it follows, and where. daemon/docs/DAEMON.md §7a.
 ##
 ## Only a `connect_remote` binding passes continuations through (row 37); the
 ## answer is then an inter-Runtime response a module may follow (R l.3031).

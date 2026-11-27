@@ -1,5 +1,5 @@
 ## lcn_call's commands (Tier 5 step N-2; DECISIONS G347, G348, G349): what one
-## launcher request does, on one of lcn_call's workers. docs/DAEMON.md §7a.
+## launcher request does, on one of lcn_call's workers. daemon/docs/DAEMON.md §7a.
 ##
 ## - **Target** (G347). `local`, lcn_call's own binding, is the only node in
 ##   N-2; another name is refused, as is the reserved `rc` op, until remote
@@ -50,8 +50,8 @@ import logos_sdk/iface/[accept, provider, surface]
 import logos_sdk/kit/rc_types
 import logos_sdk/abi/[checks, types]
 import logos_sdk/iface/outcome
-from ../authority/scopes import rcContractInfo
-import ../daemon/render
+from logos_core/authority/scopes import rcContractInfo
+import ../render
 import ./[args, cli_types, present, routes, rpc, streams, wire]
 
 testHooksMarker("lcn_call_commands") # [PKG-0555] the watch's hook (`LCN_TEST_CLI_WATCH`)

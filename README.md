@@ -87,18 +87,18 @@ The specs are being revised, so the work is ordered by how settled each area is
   payload passes through it. The development switch in the trust file gates allow-all and test
   hooks, and marks every output `NON-PRODUCTION`. An optional call-evidence store keeps the call
   records the Runtime retains on disk, and `logosctl audit evidence export` signs one as call
-  evidence. [docs/DAEMON.md](docs/DAEMON.md).
+  evidence. [daemon/docs/DAEMON.md](daemon/docs/DAEMON.md).
 - Tier 5, step N-2b: provider calls from the shell. `logosctl call MODULE METHOD NAME=VALUE …`
   (or `--request` with the whole request as JSON), `logosctl describe MODULE` and `logosctl module
   wait` go through `lcn_call`, a hosted CLI instance logosd starts on first use through the logosctl
   instance; it holds the routes and writes results straight to the terminal, and logosd sees only the
   route's control. Operator rules grant `lcn_call` the providers it may call.
-  [docs/DAEMON.md](docs/DAEMON.md) §7a.
+  [daemon/docs/DAEMON.md](daemon/docs/DAEMON.md) §7a.
 - Tier 5, step N-2c: event streams from the shell. `logosctl subscribe MODULE EVENT` follows one
   provider event and `logosctl events` this Runtime's module, execution and inventory events, one
   line per event, until `--count`, `--for` or Ctrl-C (0, 130); a stream the route, its session or
   the authority ends, or a terminal that does not keep up, exits 6. The events go from the
-  provider's host to `lcn_call`'s. [docs/DAEMON.md](docs/DAEMON.md) §7a, "Streams".
+  provider's host to `lcn_call`'s. [daemon/docs/DAEMON.md](daemon/docs/DAEMON.md) §7a, "Streams".
 - Tier 4b, step 4b-7: state transfer to a replacement instance. A `state_transfers` entry in the
   host configuration (or logosd's daemon-config) gives a new instance, under its own state
   assignment, the state directory of the instance it replaces: at the next start the old instance
@@ -111,7 +111,7 @@ The specs are being revised, so the work is ordered by how settled each area is
   RUNTIME is claimed for the Runtime instance `logosd` runs (the engine with the reference
   orchestration module, direct and local transport, hosted modules in a Module Host), LOADER for
   `direct_static`, `direct_dynamic` and `hosted_dynamic` in a `process`. No complete Logos module
-  system is claimed: there is no Package Manager yet (I97). [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md),
+  system is claimed: there is no Package Manager yet (I97). [daemon/docs/DEPLOYMENT.md](daemon/docs/DEPLOYMENT.md),
   [docs/CONFORMANCE.md](docs/CONFORMANCE.md).
 - Not yet, Tier 5 ([docs/SPEC-STATUS.md](docs/SPEC-STATUS.md), "The Tier 5 plan"): the Package
   Manager (package trust, sources and the catalog, installation, its service and package-backed
@@ -193,10 +193,19 @@ with `lcn-gen` built:
 lcn-gen lint-callbacks --self-test sdk/src src tests/kit
 ```
 
-Core's programs (`lcn-pkg`, `logos-module-host`, and `logosd` and `logosctl` on POSIX hosts):
+Core's programs (`lcn-pkg` and `logos-module-host`, and on POSIX hosts the remote program
+`logos_remote`):
 
 ```bash
 nimble build --useSystemNim
+```
+
+`logosd`, `logosctl` and the key holder `logos_keyholder` (POSIX hosts) are the daemon's programs
+(`daemon/logos_daemon.nimble`, stepW2-X-plan §4 X0.5). In this checkout, build them with Nim beside
+core's, where logosd's default lookup finds the Module Host, or take the flake packages below:
+
+```bash
+nim c -o:logosd daemon/src/logosd.nim
 ```
 
 `lcn-gen` is the SDK's program (`sdk/logos_sdk.nimble`, DECISIONS G433), and that file needs Nimble
@@ -288,7 +297,7 @@ Known limits of the test suites:
   process groups, and a stopped logosd's leftover hosts are reparented to launchd or init. The way
   out is the `--parent=<pid>` argument each host is started with (DECISIONS G264): count only the
   hosts whose `--parent` is the suite's own process or a child it started (`spawnChild` in
-  `tests/support/daemonproc.nim` would record each pid), reading argv through `KERN_PROCARGS2` on
+  `daemon/tests/support/daemonproc.nim` would record each pid), reading argv through `KERN_PROCARGS2` on
   macOS and `/proc/<pid>/cmdline` on Linux.
 - **Backlog: `startClient`'s binding** (`tests/support/routefixture.nim`). It returns the Runtime
   Control binding from the slot the last client `init` filled. When the client does not come up, that
@@ -374,9 +383,9 @@ logosctl status
 `<session>/logs/logosd.log`, and returns once it answers (for a login session's length: a node
 that should outlive a logout runs under a service manager). `logosd` itself runs in the foreground,
 logs to stderr and prints a `ready` line once the Runtime has started, as a service manager runs it;
-`logosctl` prints text on a terminal and JSON otherwise. `contrib/` has a systemd user unit and a launchd agent. The
+`logosctl` prints text on a terminal and JSON otherwise. `daemon/contrib/` has a systemd user unit and a launchd agent. The
 session layout, the daemon-config fields, the default policy and every command are in
-[docs/DAEMON.md](docs/DAEMON.md).
+[daemon/docs/DAEMON.md](daemon/docs/DAEMON.md).
 
 ## Layout
 
@@ -385,10 +394,11 @@ cdCDDLe, hashing, commitments and INTERFACE), the generators, the module kit and
 tests share (`logos_sdk/testing`). Core, under `src/logos_core/`, is built on it, and the daemon and
 the CLI on core. `tools/lint/layers.py` holds that direction: nothing in `sdk/` imports core.
 
-Each layer is a nimble package: `sdk/logos_sdk.nimble` (`logos_sdk`) and `logos_core.nimble`
-(`logos_core`), both at `0.1.0` (DECISIONS G433). Inside this repository core does not require the SDK:
-its exact pins hold every SDK requirement, and `tools/lint/packaging.py` (the `lint-packaging` check)
-keeps the SDK's ranges, install lists and versions in step with them (G434, G435). A module repository
+Each layer is a nimble package: `sdk/logos_sdk.nimble` (`logos_sdk`), `logos_core.nimble`
+(`logos_core`) and `daemon/logos_daemon.nimble` (`logos_daemon`), each at `0.1.0` (DECISIONS G433).
+Inside this repository neither core nor the daemon requires another of them: core's exact pins hold
+every SDK and daemon requirement, and `tools/lint/packaging.py` (the `lint-packaging` check) keeps the
+SDK's and the daemon's ranges, install lists and versions in step with them (G434, G435). A module repository
 requires the SDK by name ([sdk/docs/MODULE-KIT.md](sdk/docs/MODULE-KIT.md) §9).
 
 The SDK, core and the daemon go to their own repositories (G458). `tools/restructure/liftmap.toml`
@@ -410,8 +420,8 @@ python3 -I tools/lint/xpkg.py --self-test && python3 -I tools/lint/xpkg.py
 | `sdk/src/logos_sdk/abi/` | The INTERFACE §5.2 native ABI structs as Nim types (layout checked against `logos_types.h`) and the checks each side applies to the other's structs, results and outputs. |
 | `sdk/src/logos_sdk/codegen/`, `sdk/src/lcn_gen.nim` | The Nim type generator (`nimgen`), the module kit generator (`kitgen`), the typed call helper generator (`callsgen`) and their C converter generator (`cmirror`), with their runtimes (`nimrt`, `kitrt`, `callrt`, `invokert`) and the common schema's generated mirrors (`common_mirrors`); the `lcn-gen` CLI. |
 | `src/logos_core/runtime/`, `src/liblogos_runtime.nim` | The Runtime: the Loader, the engine (instances, lifecycle, Runtime Control, routes, events, asynchronous calls), transported routes (`routing`, `tport`, `sessionauth`, `served`, `ports`), the host configuration and the Host Embedding API; the `liblogos_runtime` exports. |
-| `src/logos_core/daemon/`, `src/logosd.nim`, `src/logosctl.nim` | logosd and logosctl: `daemon-config.v1` and its checks, the session and trust file, the composition, the `logosctl` instance and its socket protocol, the call-evidence store and its export, the shell's output. |
-| `src/logos_core/cli/`, `src/lcn_call.nim` | The CLI module `lcn_call` (`liblcn_call`, hosted): the launcher protocol `cli.v1` and descriptor passing, arguments typed from the request rule, output, routes, the commands and the launcher `logosctl` runs. |
+| `daemon/src/logos_daemon/`, `daemon/src/logosd.nim`, `daemon/src/logosctl.nim` | logosd and logosctl: `daemon-config.v1` and its checks, the session and trust file, the composition, the `logosctl` instance and its socket protocol, the call-evidence store and its export, the shell's output. |
+| `daemon/src/logos_daemon/cli/`, `daemon/src/lcn_call.nim` | The CLI module `lcn_call` (`liblcn_call`, hosted): the launcher protocol `cli.v1` and descriptor passing, arguments typed from the request rule, output, routes, the commands and the launcher `logosctl` runs. |
 | `src/logos_core/orchestration/`, `src/logos_core/orchestration.nim` | The reference orchestration module `lcn_orchestrator`: its configuration (`config.cddl`), decisions (`policy.nim`), retry accounting (`accounting.nim`) and worker; `sdk/src/logos_sdk/kit/rcclient.nim` is the typed Runtime Control client it calls through. |
 | `src/logos_core/transport/` | TRANSPORT: envelope codec, framing, Hello, tickets, sessions, the schema boundary; `io/`, the unix-stream I/O thread. |
 | `src/logos_core/package/`, `src/lcn_pkg.nim` | Package Manager artifacts: manifest, trust input, COSE_Sign1 signing, LGX; catalog and inspection records (`records.nim`) and the sans-I/O dependency resolver (`resolver.nim`); the `lcn-pkg` CLI. |

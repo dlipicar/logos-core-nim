@@ -1,6 +1,6 @@
 ## logosd's reaction to a Module Loader failure after start (Tier 4b step
 ## 4b-6; E1; DECISIONS G249, G302, G304; RUNTIME l.3823-3824, l.3985).
-## docs/DAEMON.md §15.
+## daemon/docs/DAEMON.md §15.
 ##
 ## 1. The engine calls `terminationHook` on a Runtime thread with the
 ##    in-process realizations left unresolved. The hook copies them into the
@@ -22,7 +22,7 @@
 
 import std/[locks, monotimes, os, strutils, times]
 import results
-from ../runtime/host import runtimeRequestShutdown
+from logos_core/runtime/host import runtimeRequestShutdown
 from logos_sdk/abi/host as abihost import LogosRuntimeHandle
 import ./logging
 

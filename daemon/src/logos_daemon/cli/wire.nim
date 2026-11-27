@@ -1,9 +1,9 @@
 ## `logos-core-nim.cli.v1`'s wire (Tier 5 step N-2; DECISIONS G344;
 ## BOOTSTRAP l.384-390): the launcher's request frame with its descriptors,
 ## the replies, their bounds and checks, and the exit statuses both sides
-## share. docs/DAEMON.md §7a.
+## share. daemon/docs/DAEMON.md §7a.
 ##
-## Frames are ctl.v1's (`daemon/ctlwire.nim`): a 4-byte big-endian length and
+## Frames are ctl.v1's (`logos_daemon/ctlwire.nim`): a 4-byte big-endian length and
 ## one deterministic-CBOR value. The request frame carries the launcher's
 ## descriptors as SCM_RIGHTS on its first byte; lcn_call reads every byte of
 ## it with recvmsg, so a descriptor is never left behind in the socket, and
@@ -16,8 +16,8 @@ import results
 import logos_sdk/cbor
 import logos_sdk/base/[utf8clip, wipe]
 from logos_sdk/codegen/nimrt import encodeChecked
-import ../transport/io/sock
-import ../daemon/ctlwire
+import logos_core/transport/io/sock
+import ../ctlwire
 import ./[cli_types, fdpass]
 
 export results, cli_types

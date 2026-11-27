@@ -1,7 +1,7 @@
 ## `logosctl daemon start`'s process part (Tier 5; DECISIONS G88's third
-## follow-up, G560; docs/DAEMON.md §13): which logosd, the log, the
+## follow-up, G560; daemon/docs/DAEMON.md §13): which logosd, the log, the
 ## environment, the detached spawn and the early exit. The waits are the
-## shell's (`src/logosctl.nim`), over its socket client; the start list's rule
+## shell's (`daemon/src/logosctl.nim`), over its socket client; the start list's rule
 ## is `startwait`'s.
 ##
 ## - **Which logosd.** The `logosd` beside logosctl's own program once its
@@ -36,10 +36,10 @@
 import std/[os, strutils]
 import results
 import logos_sdk/base/logtext
-import ../daemon/session
-import ../durable
-from ../runtime/host_config import checkProgramFile
-from ../runtime/sanitizervars import SanitizerVars
+import ../session
+import logos_core/durable
+from logos_core/runtime/host_config import checkProgramFile
+from logos_core/runtime/sanitizervars import SanitizerVars
 
 when defined(posix):
   import std/posix

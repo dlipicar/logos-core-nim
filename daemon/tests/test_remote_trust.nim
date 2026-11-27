@@ -1,5 +1,5 @@
 ## logosd's remote trust input and its continuity mark (Tier 5 step 5-7a-1;
-## DECISIONS G408, G299, G324; RUNTIME §9.3.7 l.2590-2682; docs/DAEMON.md
+## DECISIONS G408, G299, G324; RUNTIME §9.3.7 l.2590-2682; daemon/docs/DAEMON.md
 ## §6a). In-process: the CDDL and its derivation from the mirror, the start
 ## table, the enrollment rules, the loader report, the writers and the
 ## snapshot. As processes: logosd's start with and without `remote.enabled`,
@@ -10,15 +10,15 @@ when defined(posix):
   import unittest2
   import logos_sdk/cbor
   import
-    ../src/logos_core/daemon/[
+    ../src/logos_daemon/[
       config, credential, daemon_config_types, evkey, remotetrust, session, sessioninit
     ]
-  import ../src/logos_core/runtime/evidence
-  import ../src/logos_core/transport/tls/[p256, x509]
-  from ../src/logos_core/durable import ensurePrivateDir, removeIfPresent, writeAtomic
+  import logos_core/runtime/evidence
+  import logos_core/transport/tls/[p256, x509]
+  from logos_core/durable import ensurePrivateDir, removeIfPresent, writeAtomic
   import
     ./support/[daemonbuild, daemonproc, genfixtures_daemon],
-    ../src/logos_core/testing/[shortdir, slowdown]
+    logos_core/testing/[shortdir, slowdown]
   from logos_sdk/testing/kitbuild import kitVariant
 
   import std/posix

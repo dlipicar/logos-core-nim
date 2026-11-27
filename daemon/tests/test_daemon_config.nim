@@ -1,5 +1,5 @@
 ## logosd's daemon-config and its session (Tier 4b step 4b-6; DECISIONS
-## G293-G295, G297, G299, G300, G303, G396, G398; docs/DAEMON.md §2-§9): the
+## G293-G295, G297, G299, G300, G303, G396, G398; daemon/docs/DAEMON.md §2-§9): the
 ## schema rules of `daemon_config.cddl`, `trust.cddl` and
 ## `package/trustdoc.cddl`; DAEMON.md §3's checks, in order; the derived host
 ## configuration for three daemon-configs through the library's own checks;
@@ -17,30 +17,32 @@ import logos_sdk/cbor
 import logos_sdk/base/hex
 import logos_sdk/crypto/blake3
 import
-  ../src/logos_core/daemon/
+  ../src/logos_daemon/
     [compose, daemon_config_types, evkey, session, sessioninit, trust_types, trustfile]
-import ../src/logos_core/runtime/authz
-from ../src/logos_core/runtime/store import openStore, close
-from ../src/logos_core/runtime/authscopes import evaluateRequest, AuthorityModule
-from ../src/logos_core/authority/facts import InstanceFacts, putInstance, putProvider
+import logos_core/runtime/authz
+from logos_core/runtime/store import openStore, close
+from logos_core/runtime/authscopes import evaluateRequest, AuthorityModule
+from logos_core/authority/facts import InstanceFacts, putInstance, putProvider
 from logos_sdk/kit/rc_types import LogosNSRuntimeControlRouteAccess, encode
 from logos_sdk/cbor/encode import cmpBytes
 import logos_sdk/contracts/generated/lcn_storage_fetch_root
-from ../src/logos_core/permissions import PermissionSetting, HostAmbient, profileV1
-from ../src/logos_core/loader/contract import LoaderInstanceId, LoaderModuleName
-from ../src/logos_core/orchestration/settings import OrchestratorModule
+from logos_core/permissions import PermissionSetting, HostAmbient, profileV1
+from logos_core/loader/contract import LoaderInstanceId, LoaderModuleName
+from logos_core/orchestration/settings import OrchestratorModule
 import logos_sdk/base/clock
-from ../src/logos_core/durable import release, writeAtomic
-from ../src/logos_core/cli/lcn_call_configuration_types import
+from logos_core/durable import release, writeAtomic
+from ../src/logos_daemon/cli/lcn_call_configuration_types import
   LcnCallSettings, LcnCallSettingsDeploymentChoiceKind, decode
-import ../src/logos_core/testing/authfixture, logos_sdk/testing/[kitbuild, schemasuite]
-from ../src/logos_core/transport/tls/trust import TrustSnapshot, newTrustSnapshot
-import ../src/logos_core/remote/carrier_types
-from ../src/logos_core/pm/input import MaxReadDeadlineMs
-from ../src/logos_core/pm/contractset import pmContractSet
+import
+  logos_core/testing/[authfixture, childbuild],
+  logos_sdk/testing/[kitbuild, schemasuite]
+from logos_core/transport/tls/trust import TrustSnapshot, newTrustSnapshot
+import logos_core/remote/carrier_types
+from logos_core/pm/input import MaxReadDeadlineMs
+from logos_core/pm/contractset import pmContractSet
 import logos_sdk/iface/accept
-import ../src/logos_core/pins as core_pins
-from ../src/logos_core/package/resolver import
+import logos_core/pins as core_pins
+from logos_core/package/resolver import
   ResolverLimits, resolverLimits, `==`, MaxResolverLimits, names, depth, candidates,
   attempts
 
@@ -1553,10 +1555,7 @@ suite "dc.package_manager: the Package Manager's section, its input and S9 to S1
         [],
         [
           core_pins.PackageManifestDocument,
-          readFile(
-            currentSourcePath().parentDir.parentDir /
-              "spec/mirrors/CFG/9.configuration-types.cddl"
-          ),
+          readFile("spec/mirrors/CFG/9.configuration-types.cddl"),
         ],
         AcceptOptions(system: true),
       ).tryGet.primary.root
@@ -2727,17 +2726,25 @@ suite "dc.init: logosctl init's session [IMPL-DECISION G192] [batch E 19] [U8]":
     check fileExists(s.workDir / "restart.lock")
     check getFilePermissions(s.runDir) == {fpUserRead, fpUserWrite, fpUserExec}
 
-suite "dc.docs: docs/DAEMON.md carries the schemas and the system rules verbatim":
+suite "dc.docs: daemon/docs/DAEMON.md carries the schemas and the system rules verbatim":
   test "[PKG-0474] [IMPL-DECISION G503] every daemon CDDL file, the package trust file's and the launcher's, S1-S14 and logosd's preset of the resolver limits, word for word":
     let root = currentSourcePath().parentDir.parentDir
     let doc = readFile(root / "docs" / "DAEMON.md")
-    for name in [
-      "daemon/daemon_config.cddl", "daemon/trust.cddl", "package/trustdoc.cddl",
-      "daemon/ctl.cddl", "daemon/logosctl.cddl", "daemon/evstore.cddl", "cli/cli.cddl",
-      "daemon/remote_trust.cddl",
+    # The daemon's schemas, and core's package trust file's from core's sources
+    # (`coreSrcDir`, the installed core outside this repository).
+    let own = root / "src" / "logos_daemon"
+    for path in [
+      own / "daemon_config.cddl",
+      own / "trust.cddl",
+      coreSrcDir / "logos_core" / "package" / "trustdoc.cddl",
+      own / "ctl.cddl",
+      own / "logosctl.cddl",
+      own / "evstore.cddl",
+      own / "cli" / "cli.cddl",
+      own / "remote_trust.cddl",
     ]:
-      checkpoint name
-      let schema = readFile(root / "src/logos_core" / name)
+      checkpoint path
+      let schema = readFile(path)
       check ("```cddl\n" & schema & "```") in doc
     check ("## 3. `" & DaemonConfigFormat & "`") in doc
     let orch = orchestratorValue(defaultDaemonConfig("x")).get

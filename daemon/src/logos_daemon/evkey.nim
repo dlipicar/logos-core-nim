@@ -1,5 +1,5 @@
 ## The call-evidence key under logosd and its binding to one Runtime (Tier 4b
-## step 4b-6; DECISIONS G149, G301; batch E item 19). docs/DAEMON.md §9.
+## step 4b-6; DECISIONS G149, G301; batch E item 19). daemon/docs/DAEMON.md §9.
 ##
 ## `logosctl init` assigns the Runtime id and makes the key and its kid
 ## together. The kid is derived from the public key (the first 16 bytes of its
@@ -14,9 +14,9 @@
 import std/[os, strutils, times]
 import results
 import logos_sdk/base/hex
-import logos_sdk/crypto/blake3, ../crypto/slhdsa
-import ../durable
-import ../runtime/evidence
+import logos_sdk/crypto/blake3, logos_core/crypto/slhdsa
+import logos_core/durable
+import logos_core/runtime/evidence
 import ./trust_types
 
 export results, trust_types

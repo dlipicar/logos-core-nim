@@ -12,7 +12,7 @@
 import std/os
 import logos_sdk/crypto/blake3
 import logos_sdk/testing/kitbuild
-import ../../src/logos_core/daemon/daemon_config_types
+import ../../src/logos_daemon/daemon_config_types
 
 export kitbuild
 
@@ -40,7 +40,7 @@ proc cliLibrary*(): string =
       buildKitLibraryIn(
         KitTree(
           sources: @[cliRepo / "src"],
-          generated: @[cliRepo / "src" / "logos_core" / "cli"],
+          generated: @[cliRepo / "src" / "logos_daemon" / "cli"],
           build: cliRepo / "build" / "cli-lib",
         ),
         "lcn_call.nim",
@@ -60,7 +60,7 @@ proc cliLibraryRebuilt*(): string =
   rebuilt = buildKitLibraryIn(
     KitTree(
       sources: @[cliRepo / "src"],
-      generated: @[cliRepo / "src" / "logos_core" / "cli"],
+      generated: @[cliRepo / "src" / "logos_daemon" / "cli"],
       build: cliRepo / "build" / "cli-lib-b",
     ),
     "lcn_call.nim",

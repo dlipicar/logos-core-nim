@@ -6,8 +6,8 @@
   python3 -I tools/lint/xpkg.py --self-test
 
 Every file of the tree but build outputs gets its package, `sdk`, `core`, `daemon` or `shared`,
-from the path map (`liftmap.toml`): X0.5's planned moves first, then each package's `take` and
-`drop` on the moved path. A `spec/mirrors/` file is the package its `spec/mirrors.toml` entry
+from the path map (`liftmap.toml`): a planned `[[move]]` first, if one names it (X0.5's, until it
+merged), then each package's `take` and `drop` on the moved path. A `spec/mirrors/` file is the package its `spec/mirrors.toml` entry
 names. In every `.nim`, `.nims`, `.c` and `.h` file it then finds what leaves the file's package,
 by class:
 

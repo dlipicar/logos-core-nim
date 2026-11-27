@@ -1,5 +1,5 @@
 ## lcn_call's routes (Tier 5 step N-2; DECISIONS G348): established, kept and
-## reused across commands, renewed, and closed when idle. docs/DAEMON.md §7a.
+## reused across commands, renewed, and closed when idle. daemon/docs/DAEMON.md §7a.
 ##
 ## - **Key.** A route is kept per (target, provider, selected contract, access
 ##   kind, the one method or event root). Its access names exactly that member

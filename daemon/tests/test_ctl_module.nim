@@ -1,6 +1,6 @@
 ## The logosctl module and logosd's assembly, in-process (Tier 4b step 4b-6;
 ## DECISIONS G296, G302, G304; D13(a); K20; BOOTSTRAP l.384-390;
-## docs/DAEMON.md §4, §7, §15).
+## daemon/docs/DAEMON.md §4, §7, §15).
 ##
 ## Each case makes a session with `logosctl init`'s library function, runs
 ## `assembleDaemon` and `startDaemon` on it as logosd's `main` does, and talks
@@ -15,17 +15,17 @@ when defined(posix):
   import logos_sdk/crypto/blake3
   from logos_sdk/base/perthread import releasePerThread
   import logos_sdk/iface/outcome
-  from ../src/logos_core/runtime/plumbing import
+  from logos_core/runtime/plumbing import
     RcMethod, holdRcAnswerForTests, rcAnswerHeldForTests, releaseRcAnswerForTests
   import logos_sdk/abi/host as abihost
-  import ../src/logos_core/runtime/[engine, host], logos_sdk/kit/[rc_arms, rc_types]
-  from ../src/logos_core/durable import DurableLock, release
-  from ../src/logos_core/loader/contract import LoaderInstanceId
-  from ../src/logos_core/transport/io/peercred import effectiveUid
+  import logos_core/runtime/[engine, host], logos_sdk/kit/[rc_arms, rc_types]
+  from logos_core/durable import DurableLock, release
+  from logos_core/loader/contract import LoaderInstanceId
+  from logos_core/transport/io/peercred import effectiveUid
   import
-    ../src/logos_core/daemon/
+    ../src/logos_daemon/
       [assemble, ctlmodule, ctlwire, daemon_config_types, logging, session, sessioninit]
-  import logos_sdk/testing/kitbuild, ../src/logos_core/testing/[shortdir, slowdown]
+  import logos_sdk/testing/kitbuild, logos_core/testing/[shortdir, slowdown]
 
   import std/posix
 

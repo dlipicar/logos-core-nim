@@ -1,6 +1,6 @@
 ## The CLI's launcher (Tier 5 step N-2; DECISIONS G344, G349; BOOTSTRAP
 ## l.389-395): logosctl's side of `call`, `describe`, `subscribe` and
-## `events`. docs/DAEMON.md §7a.
+## `events`. daemon/docs/DAEMON.md §7a.
 ##
 ## The launcher hands its terminal to the lcn_call instance and names the
 ## command; it holds no binding, ticket or route, and no payload passes
@@ -46,7 +46,7 @@ import logos_sdk/base/wipe
 from logos_sdk/codegen/nimrt import wipeTyped
 import logos_sdk/iface/outcome
 import logos_sdk/kit/rc_types
-import ../daemon/[ctl_types, ctlwire]
+import ../[ctl_types, ctlwire]
 import ./[cli_types, wire]
 
 when defined(posix):

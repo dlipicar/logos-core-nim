@@ -866,9 +866,9 @@ PACKAGES = (
     ("sdk", CONFORMANCE_TREES[1], TEST_TREES[1]),
     ("daemon", CONFORMANCE_TREES[2], TEST_TREES[2]),
 )
-# [IMPL] The lift map's planned moves (stepW2-X-plan §4.4, X0.4): until X0.5 moves the daemon's suites under
-# `daemon/tests/`, a test file the map moves there is the daemon's evidence, not core's. Absent, as in a
-# package's own repository after the lift, every file is its tree's.
+# [IMPL] The lift map's planned moves (stepW2-X-plan §4.4, X0.4): a test file a `[[move]]` puts under
+# another package's test tree is that package's evidence. X0.5 made the daemon's moves, and none is planned
+# now. Absent, as in a package's own repository after the lift, every file is its tree's.
 LIFT_MAP = Path("tools") / "restructure" / "liftmap.toml"
 
 
@@ -1280,7 +1280,7 @@ def owners_status(root: Path, lift: bool = False) -> int:
 
 # The BCP §5.4 deployment document (DECISIONS G309, I97) ------------------------------
 
-DEPLOY_DOC = Path("docs") / "DEPLOYMENT.md"
+DEPLOY_DOC = Path("daemon") / "docs" / "DEPLOYMENT.md"
 DEPLOY_ITEM_HEADER = ["Item", "BCP", "Part", "Verdict", "Changes in", "Answer", "Section", "Units"]
 DEPLOY_DUTY_HEADER = ["Spec", "Line", "Duty", "Answer", "Units"]
 DEPLOY_VERDICTS = {"Supported", "None", "Not supported"}
@@ -1317,7 +1317,7 @@ def gh_anchor(heading: str) -> str:
 
 
 def cmd_deploydoc(args) -> int:
-    """G309 on docs/DEPLOYMENT.md: every gated BCP §5.4 unit is answered by an item row, each row's
+    """G309 on daemon/docs/DEPLOYMENT.md: every gated BCP §5.4 unit is answered by an item row, each row's
     units are claimed with evidence, a None or Not supported row's units name its tier in their
     inspection reason, the duty table's units are claimed and its rows are named under BCP-0038,
     every in-page link resolves, and the facts block parses."""
@@ -2039,7 +2039,7 @@ def main() -> int:
                 help="a base package's spec/ directory, whose sets must be disjoint from this root's (DECISIONS G459)",
             )
             p.add_argument("--self-test", action="store_true", help="check the disjointness rules on planted sets")
-    sub.add_parser("deploydoc", help="check docs/DEPLOYMENT.md against the claims (DECISIONS G309)")
+    sub.add_parser("deploydoc", help="check daemon/docs/DEPLOYMENT.md against the claims (DECISIONS G309)")
     o = sub.add_parser("owners", help="each unit has one owning package")
     o.add_argument("--self-test", action="store_true", help="check the lint on planted violations")
     o.add_argument("--lift", action="store_true", help="X0.9's entry condition: also fail on any pending entry (G461)")

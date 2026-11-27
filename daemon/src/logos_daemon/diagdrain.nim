@@ -17,7 +17,7 @@
 
 import std/[atomics, os]
 import results
-import ../runtime/host
+import logos_core/runtime/host
 import ./logging
 
 const DrainPeriodMs* = 1_000 ## [IMPL] how often logosd reads them while it runs

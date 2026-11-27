@@ -11,9 +11,9 @@ Its TSV output is the split's record (`claim_split.tsv`, committed beside it):
 
 `--compare` is R9's check that the split moves claims and never adds or drops one. Reads only; the
 claims themselves are in `conformance/claims/`, `sdk/conformance/claims/` and, from X0.4 (G461),
-`daemon/conformance/claims/`. A suite's package is spectrace's (`package_tests`): until X0.5 the daemon's
-suites are the ones the lift map moves to `daemon/tests/`. The daemon's columns follow `class`, so a
-record written before X0.4 still compares.
+`daemon/conformance/claims/`. A suite's package is spectrace's (`package_tests`), its test tree's: X0.5
+moved the daemon's suites to `daemon/tests/`. The daemon's columns follow `class`, so a record written
+before X0.4 still compares.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 ## lcn_call's streams (Tier 5 step N-2c; DECISIONS G349; plan §3.7): the queue
 ## between a subscription's handler and the command's writer, and the ends that
 ## stop a stream. `commands.nim` runs `subscribe` and `events` on them.
-## docs/DAEMON.md §7a.
+## daemon/docs/DAEMON.md §7a.
 ##
 ## - **Delivery.** The binding runs `onEvent` on its own thread. It copies the
 ##   borrowed payload (IF l.1414) into the stream's queue and wakes the writer,

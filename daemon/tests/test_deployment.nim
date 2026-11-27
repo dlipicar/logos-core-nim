@@ -1,7 +1,7 @@
 ## The BCP §5.4 deployment document against the code (Tier 4b step 4b-8b;
 ## DECISIONS I97, G309; plan §4.3).
 ##
-## `docs/DEPLOYMENT.md` describes the deployment logosd is, and its facts block
+## `daemon/docs/DEPLOYMENT.md` describes the deployment logosd is, and its facts block
 ## (the fenced `json deployment-facts` block) states the values a reader can
 ## check. Each case compares one part of that block with the code that makes
 ## it so, so the document cannot drift from the build: the Module Loader's
@@ -15,44 +15,43 @@
 when defined(posix):
   import std/[algorithm, json, locks, monotimes, os, sequtils, strutils, tables, times]
   import unittest2
-  import ./support/sanitizerenv
+  import ../../tests/support/sanitizerenv
   import logos_sdk/crypto/blake3
-  import ../src/logos_core/permissions
-  import ../src/logos_core/runtime/[engine, host], logos_sdk/kit/[rc_arms, rc_types]
-  from ../src/logos_core/runtime/plumbing import
+  import logos_core/permissions
+  import logos_core/runtime/[engine, host], logos_sdk/kit/[rc_arms, rc_types]
+  from logos_core/runtime/plumbing import
     DefaultStartupDeadline, DefaultLoaderStartupDeadline, DefaultStopDeadline,
     DefaultShutdownGrace, DefaultApplyDeadline, MaxDiagnostics
-  from ../src/logos_core/runtime/routing import RouteMode
-  from ../src/logos_core/runtime/realizer import
+  from logos_core/runtime/routing import RouteMode
+  from logos_core/runtime/realizer import
     LoaderErrorCode, lecUnsupportedStrategy, lecAbiInvalid, ModuleCode, CodeKind,
     codeStatic, probeCode, completeProbe
-  from ../src/logos_core/runtime/store import MaxStoreBytes
-  from ../src/logos_core/authority/core import AuthorityLimits
-  from ../src/logos_core/authority/policy import DefaultAuditRecords
-  from ../src/logos_core/transport/io/api import defaultTransportConfig
-  from ../src/logos_core/orchestration/accounting import nil
+  from logos_core/runtime/store import MaxStoreBytes
+  from logos_core/authority/core import AuthorityLimits
+  from logos_core/authority/policy import DefaultAuditRecords
+  from logos_core/transport/io/api import defaultTransportConfig
+  from logos_core/orchestration/accounting import nil
   from logos_sdk/iface/accept import acceptContractSet, acceptBinding, AcceptOptions
   from logos_sdk/iface/provider import callSurfaceDescriptor
-  from ../src/logos_core/durable import DurableLock, release
-  from ../src/logos_core/daemon/config import
+  from logos_core/durable import DurableLock, release
+  from ../src/logos_daemon/config import
     DefaultStoreQueue, DefaultStoreRecords, DefaultStoreAgeDays, OrchestratorInstance,
     CliInstance, CliModule, DefaultCliWorkers, DefaultCliStreams, DefaultIdleTimeoutMs,
     DefaultRouteIdleMs
-  from ../src/logos_core/cli/hops import MaxHops
-  from ../src/logos_core/orchestration/settings import OrchestratorModule
-  from ../src/logos_core/daemon/evstore import
-    DefaultSegmentEntries, DefaultSegmentBytes
+  from ../src/logos_daemon/cli/hops import MaxHops
+  from logos_core/orchestration/settings import OrchestratorModule
+  from ../src/logos_daemon/evstore import DefaultSegmentEntries, DefaultSegmentBytes
   import
-    ../src/logos_core/daemon/
+    ../src/logos_daemon/
       [assemble, ctlwire, daemon_config_types, logging, session, sessioninit]
-  from ../src/logos_core/daemon/compose import prepareDaemon, CliEvents, cliSocketPath
-  from ../src/logos_core/daemon/trustfile import TrustFileState, floorTrust
+  from ../src/logos_daemon/compose import prepareDaemon, CliEvents, cliSocketPath
+  from ../src/logos_daemon/trustfile import TrustFileState, floorTrust
   import
     logos_sdk/testing/kitbuild,
-    ../src/logos_core/testing/[loaderharness, modulehostbuild, shortdir, slowdown]
+    logos_core/testing/[loaderharness, modulehostbuild, shortdir, slowdown]
   import logos_sdk/testing/testdirs
   import logos_sdk/testing/[namescan, sdk_mirrored_names]
-  import ../src/logos_core/testing/core_mirrored_names as core_names
+  import logos_core/testing/core_mirrored_names as core_names
   import ./support/daemontree
 
   import std/posix
@@ -79,7 +78,7 @@ when defined(posix):
         body.add(line)
       elif line.strip == FactsFence:
         inside = true
-    doAssert inside, "docs/DEPLOYMENT.md has no facts block"
+    doAssert inside, "daemon/docs/DEPLOYMENT.md has no facts block"
     parseJson(body.join("\n"))
 
   let facts = deploymentFacts()
@@ -374,7 +373,7 @@ when defined(posix):
 
   # Cases ---------------------------------------------------------------------------------
 
-  suite "bcp.deployment: docs/DEPLOYMENT.md's facts against the code (BCP §5.4; DECISIONS I97, G309)":
+  suite "bcp.deployment: daemon/docs/DEPLOYMENT.md's facts against the code (BCP §5.4; DECISIONS I97, G309)":
     setup:
       var l {.inject.} = Live()
       live = addr l
@@ -790,6 +789,6 @@ when defined(posix):
 else:
   import unittest2
 
-  suite "bcp.deployment: docs/DEPLOYMENT.md's facts against the code (POSIX only)":
+  suite "bcp.deployment: daemon/docs/DEPLOYMENT.md's facts against the code (POSIX only)":
     test "[IMPL] logosd is a stub on this platform (DECISIONS G107); there is no deployment to check":
       skip()

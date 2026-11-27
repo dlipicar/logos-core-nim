@@ -1,6 +1,6 @@
 ## The trust snapshot builder (Tier 5 step 5-7a-1; DECISIONS G408, G324, I99;
 ## RUNTIME l.2650-2656, l.2673-2678): the remote trust state logosd accepted
-## at its start (`daemon/remotetrust.nim`) as the `TrustSnapshot` the tls-tcp
+## at its start (`logos_daemon/remotetrust.nim`) as the `TrustSnapshot` the tls-tcp
 ## verifier checks a peer against (`trust.nim`). logosd builds it once per
 ## start (owner decision B3) and gives it to each remote process at spawn
 ## (5-7a-2); nothing changes it afterwards. No BoringSSL here.

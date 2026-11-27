@@ -1,6 +1,6 @@
 ## `logos-core-nim.ctl.v1`'s wire (Tier 4b step 4b-6; DECISIONS G296;
 ## BOOTSTRAP l.390): the frames, their bounds and the codecs, shared by the
-## logosctl module and the shell. docs/DAEMON.md §7.
+## logosctl module and the shell. daemon/docs/DAEMON.md §7.
 ##
 ## A frame is a 4-byte big-endian length and one deterministic-CBOR value of
 ## at most `MaxFrameBytes`. The shell sends an `lcn.ctl_message`; the module
@@ -13,7 +13,7 @@
 import std/[monotimes, times]
 import results
 import logos_sdk/cbor
-import ../transport/io/[peercred, sock]
+import logos_core/transport/io/[peercred, sock]
 import ./ctl_types
 
 export results, ctl_types

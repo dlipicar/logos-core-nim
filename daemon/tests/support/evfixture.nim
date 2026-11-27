@@ -2,23 +2,19 @@
 ## `tests/test_evidence.nim`'s, for the call-evidence store's export cases
 ## (`test_evidence_store`, `test_logosd`; DECISIONS G301).
 
-import std/os
 import results
 import logos_sdk/[cbor, commitment, hash]
 import logos_sdk/iface/accept
-import ../../src/logos_core/authority/scopes
-import ../../src/logos_core/runtime/evidence
+import logos_core/authority/scopes
+import logos_core/runtime/evidence
 
 export AuditRecord
 
 let
-  meterSet = acceptContractSet(
-      readFile(
-        currentSourcePath().parentDir.parentDir.parentDir /
-          "spec/mirrors/IFC/3.9.1.module.cddl"
-      )
+  # From the working directory, the repository root, where every suite runs.
+  meterSet = acceptContractSet(readFile("spec/mirrors/IFC/3.9.1.module.cddl")).expect(
+      "the meter contract set"
     )
-    .expect("the meter contract set")
   meterRoot = meterSet.primary.root
   meterModel = meterSet.primary.model
 

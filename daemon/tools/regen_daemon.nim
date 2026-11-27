@@ -1,4 +1,4 @@
-## Rewrites the daemon's committed lcn-gen outputs, from tests/support/genfixtures_daemon.nim:
+## Rewrites the daemon's committed lcn-gen outputs, from daemon/tests/support/genfixtures_daemon.nim:
 ## logosd's and the CLI's formats (stepW2-X-plan §4 X0.3). Run from the repository root, by
 ## `nimble regen`; it moves with the daemon (X0.5).
 

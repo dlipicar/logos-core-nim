@@ -27,9 +27,9 @@
 import std/[monotimes, os, strutils, tables]
 import results
 import logos_sdk/base/wipe
-import ../durable
-import ../remote/carrier
-import ../transport/tls/[p256, signing]
+import logos_core/durable
+import logos_core/remote/carrier
+import logos_core/transport/tls/[p256, signing]
 import ./[credential, session]
 
 export carrier, signing

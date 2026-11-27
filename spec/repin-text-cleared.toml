@@ -2391,10 +2391,10 @@ compared = "RUNTIME l.1558 at 6cac8335 against engine.bootstrap, engine.decideEx
 id = "TXT-0317"
 step = "P5"
 kind = "holds"
-site = "tests/test_ctl_module.nim"
+site = "daemon/tests/test_ctl_module.nim"
 named = "daemon-info and get_self: the logosctl instance's own address"
-reading = "logosctl, the application code logosd serves, is an admitted direct_static module instance (src/logos_core/daemon/ctlmodule.nim) that calls the Runtime only through its own Runtime Control binding; the test reads its own address through that binding. App A is informative (conformance/claims/RUN.toml)."
-compared = "RUNTIME l.3971 at 6cac8335 against src/logos_core/daemon/ctlmodule.nim and the logosctl instance logosd creates."
+reading = "logosctl, the application code logosd serves, is an admitted direct_static module instance (daemon/src/logos_daemon/ctlmodule.nim) that calls the Runtime only through its own Runtime Control binding; the test reads its own address through that binding. App A is informative (conformance/claims/RUN.toml)."
+compared = "RUNTIME l.3971 at 6cac8335 against daemon/src/logos_daemon/ctlmodule.nim and the logosctl instance logosd creates."
 
 [[text]]
 id = "TXT-0318"
@@ -3444,22 +3444,22 @@ test = "tests/test_ldr_schema.nim"
 [[text]]
 id = "TXT-0351"
 step = "P6"
-test = "tests/test_deployment.nim"
+test = "daemon/tests/test_deployment.nim"
 
 [[text]]
 id = "TXT-0349"
 step = "P6"
-test = "tests/test_deployment.nim"
+test = "daemon/tests/test_deployment.nim"
 
 [[text]]
 id = "TXT-0368"
 step = "P6"
-test = "tests/test_deployment.nim"
+test = "daemon/tests/test_deployment.nim"
 
 [[text]]
 id = "TXT-0369"
 step = "P6"
-test = "tests/test_deployment.nim"
+test = "daemon/tests/test_deployment.nim"
 
 [[text]]
 id = "TXT-0343"
@@ -3567,7 +3567,7 @@ named = "catalog entries, sources and resolved edges are the mirrored records"
 id = "TXT-0352"
 step = "P6"
 kind = "informative"
-reading = "Descriptive at 6cac8335 (BCP-0098 retired). Optional logging here is logosd's log and the Runtime's diagnostics that logosd drains into it (daemon/logging.nim, daemon/diagdrain.nim); neither is required audit or an enforcement input, and call records (runtime/callaudit.nim) and the authority's audit (authority/audit.nim) never wait on them."
+reading = "Descriptive at 6cac8335 (BCP-0098 retired). Optional logging here is logosd's log and the Runtime's diagnostics that logosd drains into it (logos_daemon/logging.nim, logos_daemon/diagdrain.nim); neither is required audit or an enforcement input, and call records (runtime/callaudit.nim) and the authority's audit (authority/audit.nim) never wait on them."
 compared = "BCP l.559 at 6cac8335 against l.550 at 6a4dfa28, and the bcp-logging reason it replaces."
 
 [[text]]
@@ -3959,17 +3959,17 @@ compared = "RUNTIME l.1381 at 6a4dfa28 preserved the module name, primary_contra
 
 [[stale]]
 id = "BCP-0093"
-compared = "BCP l.398 at 6a4dfa28 required the non-production mechanisms identified in SECURITY §13 to be selected explicitly through protected deployment configuration; BCP l.403 at 6cac8335 names them (development trust anchors, relaxed debugging entitlements, implementation-local Transport test hooks under TRANSPORT §8.5, unknown-artifact analysis), the list of SEC l.533, which equals old SEC l.532. The rule is the same and BCP-0103 carries it. test_logosd's test is retagged [BCP-0103], the id leaves conformance/claims/BCP.toml, and docs/DEPLOYMENT.md row 22 cites BCP l.403-406 with §20 answering each of the four (D27's P9 note). CONFORMANCE's record of step 4b-6 keeps the old id, dated."
+compared = "BCP l.398 at 6a4dfa28 required the non-production mechanisms identified in SECURITY §13 to be selected explicitly through protected deployment configuration; BCP l.403 at 6cac8335 names them (development trust anchors, relaxed debugging entitlements, implementation-local Transport test hooks under TRANSPORT §8.5, unknown-artifact analysis), the list of SEC l.533, which equals old SEC l.532. The rule is the same and BCP-0103 carries it. test_logosd's test is retagged [BCP-0103], the id leaves conformance/claims/BCP.toml, and daemon/docs/DEPLOYMENT.md row 22 cites BCP l.403-406 with §20 answering each of the four (D27's P9 note). CONFORMANCE's record of step 4b-6 keeps the old id, dated."
 
 [[text]]
 id = "TXT-0555"
 step = "P9"
-test = "tests/test_deployment.nim"
+test = "daemon/tests/test_deployment.nim"
 
 [[text]]
 id = "TXT-0350"
 step = "P9"
-test = "tests/test_deployment.nim"
+test = "daemon/tests/test_deployment.nim"
 
 # Tier 5 step 5-3a-2: a deferred entry that leaves with its unit (PACKAGE MANAGER §4.1; G396, G397, I114) ----------
 # PKG-0418 is claimed by 5-3a-2, and TXT-0463 leaves [deferred] with it. Its [[deferred]] record above stays; step
@@ -3978,7 +3978,7 @@ test = "tests/test_deployment.nim"
 [[text]]
 id = "TXT-0463"
 step = "P7"
-test = "tests/test_daemon_config.nim"
+test = "daemon/tests/test_daemon_config.nim"
 
 # Tier 5 step 5-5-2: a deferred entry that leaves with its unit (PACKAGE MANAGER §10; G445, I121) -----------------
 # PKG-0293 is claimed by 5-5-2, and TXT-0472 leaves [deferred] with it: test_pm_store's [PKG-0293] test carries

@@ -1,6 +1,6 @@
 ## The CLI's arguments (Tier 5 step N-2; D26 (a); DECISIONS G349): a call's
 ## request value, typed from the method's request rule in the provider's
-## accepted contract set. docs/DAEMON.md §7a.
+## accepted contract set. daemon/docs/DAEMON.md §7a.
 ##
 ## - `key=value`: one scalar field of the request map. Integers in decimal,
 ##   `true`/`false`, text as given, byte strings as hex, a text-literal choice

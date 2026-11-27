@@ -1,5 +1,5 @@
 ## logosd's call-evidence store (Tier 4b step 4b-6; DECISIONS G301, G143;
-## docs/DAEMON.md §9): concurrent offers, reopening, a torn tail, the bounds,
+## daemon/docs/DAEMON.md §9): concurrent offers, reopening, a torn tail, the bounds,
 ## drops as gaps, and the export of a stored record as call evidence, and the
 ## store as the Runtime's call record sink (`evidenceSink`, G304). That the
 ## Runtime hands a sink every record it retains is `test_host_authority`'s (its
@@ -11,12 +11,12 @@
 import std/[atomics, os, sequtils, strutils, times, typedthreads]
 import unittest2
 import
-  ../src/logos_core/daemon/
+  ../src/logos_daemon/
     [config, daemon_config_types, evexport, evstore, session, sessioninit]
-import ../src/logos_core/durable
-import ../src/logos_core/runtime/evidence
-from ../src/logos_core/authority/scopes import encode
-from ../src/logos_core/runtime/callaudit import CallRecordSink
+import logos_core/durable
+import logos_core/runtime/evidence
+from logos_core/authority/scopes import encode
+from logos_core/runtime/callaudit import CallRecordSink
 import ./support/evfixture, logos_sdk/testing/kitbuild
 
 when defined(posix):

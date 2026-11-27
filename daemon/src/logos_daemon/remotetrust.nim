@@ -1,5 +1,5 @@
 ## logosd's remote trust input and its continuity mark (Tier 5 step 5-7a-1;
-## DECISIONS G408, G299, G324; RUNTIME §9.3.7 l.2590-2682). docs/DAEMON.md §6a.
+## DECISIONS G408, G299, G324; RUNTIME §9.3.7 l.2590-2682). daemon/docs/DAEMON.md §6a.
 ##
 ## `remote/trust.cbor` is `lcn.remote_trust` (`remote_trust.cddl`): the
 ## complete remote trust-anchor set and the enrollment records, in RUNTIME's
@@ -41,8 +41,8 @@ import std/strutils
 import results
 import logos_sdk/crypto/blake3
 from logos_sdk/cbor import cmpBytes
-import ../durable
-import ../transport/tls/[p256, trustsnap, x509]
+import logos_core/durable
+import logos_core/transport/tls/[p256, trustsnap, x509]
 import ./[remote_trust_types, session]
 
 export results, remote_trust_types, trustsnap, directAnchorProblems

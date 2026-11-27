@@ -27,17 +27,18 @@
 import std/tables
 import results
 import ./[config, credential, daemon_config_types, remoteexposure, session, signsvc]
-import ../runtime/host
+import logos_core/runtime/host
 
 when defined(posix):
   import std/[monotimes, os, posix, strutils, times]
   import logos_sdk/base/parentwatch
-  import ../transport/tls/p256
+  import logos_core/transport/tls/p256
   import ./logging
 
   # [DECISIONS I147] `runtime/hostspawn.c`'s spawn, through hostsup's declaration, the only one,
   # and its guarded group signal.
-  from ../runtime/hostsup import lcnHostSpawn, spawnErrorText, signalGroup, GroupSignal
+  from logos_core/runtime/hostsup import
+    lcnHostSpawn, spawnErrorText, signalGroup, GroupSignal
 
   proc flock(fd: cint, op: cint): cint {.importc, header: "<sys/file.h>".}
 

@@ -26,18 +26,19 @@ when defined(posix):
   import logos_sdk/iface/[accept, outcome]
   import logos_sdk/kit/rc_types
   import
-    ../src/logos_core/daemon/[
+    ../src/logos_daemon/[
       config, credential, daemon_config_types, remoteexposure, remotetrust, session,
       sessioninit,
     ]
-  from ../src/logos_core/authority/scopes import encode, sortSet
-  import ../src/logos_core/transport/[boundary, envelope, hello]
-  import ../src/logos_core/transport/session as tsession
-  import ../src/logos_core/runtime/host
-  from ../src/logos_core/runtime/hostsup import nil # compiles hostspawn.c
+  from logos_core/authority/scopes import encode, sortSet
+  import logos_core/transport/[boundary, envelope, hello]
+  import logos_core/transport/session as tsession
+  import logos_core/runtime/host
+  from logos_core/runtime/hostsup import nil # compiles hostspawn.c
   import
-    ./support/[daemonbuild, daemonproc, tls_fixtures],
-    ../src/logos_core/testing/[shortdir, slowdown]
+    ./support/[daemonbuild, daemonproc],
+    ../../tests/support/tls_fixtures,
+    logos_core/testing/[shortdir, slowdown]
 
   type RcOutcome = outcome.Outcome ## (not `choice.Outcome`)
 

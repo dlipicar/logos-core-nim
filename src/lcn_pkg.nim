@@ -13,7 +13,7 @@
 ## - a trust file is JSON: {"anchors": [{"kid": "<text>" | "kid_hex": "<hex>",
 ##   "public_key": "<hex>", "packages": ["<exact name>", ...]}]}. It is a
 ##   producer's test convenience and no trust input (PM l.421; DECISIONS I41):
-##   logosd reads only the package trust file (docs/DAEMON.md §6), whose
+##   logosd reads only the package trust file (daemon/docs/DAEMON.md §6), whose
 ##   `logosctl trust anchor --kid` takes a hex kid as `hex:`, as `sign` does;
 ## - a catalog source is CBOR diagnostic notation: an array of PM §6 catalog
 ##   entries, `{"identity": {"package": ..., "version": ...}, "source": {"kind":

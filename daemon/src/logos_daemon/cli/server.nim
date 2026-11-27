@@ -1,5 +1,5 @@
 ## The lcn_call instance (Tier 5 step N-2; DECISIONS G343, G344;
-## BOOTSTRAP l.389-395, l.524-526). docs/DAEMON.md §7a.
+## BOOTSTRAP l.389-395, l.524-526). daemon/docs/DAEMON.md §7a.
 ##
 ## A consumer-only `hosted_dynamic` module: its instance serves the owner's
 ## launcher socket and makes each command's calls through its own binding, as
@@ -36,9 +36,9 @@ import logos_sdk/codegen/kitrt
 from logos_sdk/codegen/nimrt import wipeTyped
 import logos_sdk/iface/outcome
 from logos_sdk/kit/rcclient import checkBinding, `$`
-import ../runtime/bell
-import ../transport/io/[peercred, sock]
-import ../daemon/logging
+import logos_core/runtime/bell
+import logos_core/transport/io/[peercred, sock]
+import ../logging
 import
   ./[
     cli_types, commands, lcn_call_configuration_types, lcn_call_kit, routes, streams,

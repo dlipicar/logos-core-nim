@@ -1,5 +1,5 @@
 ## The logosctl shell's output (Tier 4b step 4b-6; DECISIONS G89, U2).
-## docs/DAEMON.md §7.
+## daemon/docs/DAEMON.md §7.
 ##
 ## JSON is one object per command: `{"deployment", "command", "status":
 ## "ok"|"error", ? "code", ? "message", ? "request_key", ? "result"}`.
@@ -19,7 +19,7 @@ import std/[json, strutils]
 import results
 import logos_sdk/cbor
 import logos_sdk/base/hex
-import ../package/trustdoc
+import logos_core/package/trustdoc
 
 export json
 

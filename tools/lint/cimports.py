@@ -9,7 +9,7 @@ their calls left the pid at -1, and the signal that followed (`kill(-1)`) reache
 the user owns. Each function our C files define is declared once, in the module that compiles
 its file (and, where its header exists, with `header:`); other modules import that declaration.
 
-  python3 tools/lint/cimports.py [root ...]   (default: src sdk/src sdk/tests tests)
+  python3 tools/lint/cimports.py [root ...]   (default: src sdk/src sdk/tests tests daemon/src daemon/tests)
   python3 tools/lint/cimports.py --self-test
 
 The functions are the non-static definitions in the roots' `.c` files; the declarations, every
@@ -334,4 +334,4 @@ def self_test():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         sys.exit(self_test())
-    sys.exit(lint(sys.argv[1:] or ["src", "sdk/src", "sdk/tests", "tests"]))
+    sys.exit(lint(sys.argv[1:] or ["src", "sdk/src", "sdk/tests", "tests", "daemon/src", "daemon/tests"]))

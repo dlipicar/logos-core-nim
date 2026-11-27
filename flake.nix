@@ -85,22 +85,20 @@
               ./.nph.toml
               ./src
               ./sdk
+              # The daemon and its shell: sources, suites, documents, service units and tools
+              # (stepW2-X-plan §4 X0.5). test_daemon_config checks the documented CDDL is the
+              # one in src, test_deployment the deployment document's facts block, and the
+              # logosd package compiles in liblcn_call's digest by daemon/tools/artifact_hash.nim
+              # (G343).
+              ./daemon
               ./tests
               ./spec
               # test_host checks the documented schema is the one in src.
               ./docs/HOST-CONFIG.md
               # test_authority loads the documented example policy and format.
               ./docs/AUTHORITY-POLICY.md
-              # test_daemon_config checks the documented CDDL is the one in src.
-              ./docs/DAEMON.md
-              # test_deployment checks the deployment document's facts block.
-              ./docs/DEPLOYMENT.md
               # test_resolver checks the documented resolver maxima are the ones in src (G361).
               ./docs/CONFORMANCE.md
-              # The service-manager units for logosd (DAEMON.md §13).
-              ./contrib
-              # The digest the logosd package compiles in for liblcn_call (G343).
-              ./tools/artifact_hash.nim
             ];
           };
 
@@ -112,7 +110,7 @@
                 builtins.attrNames (builtins.readDir (./. + "/${dir}"))
               )
             );
-          testFiles = testFilesIn "tests" ++ testFilesIn "sdk/tests";
+          testFiles = testFilesIn "tests" ++ testFilesIn "sdk/tests" ++ testFilesIn "daemon/tests";
           # Both memory managers (refc modules link this code), and a release
           # build: INTERFACE §4.5 forbids build-mode-dependent bytes.
           baseVariants = [
@@ -244,8 +242,9 @@
               ./tests
               ./sdk/tests
               ./sdk/conformance
-              # The daemon's claims and inspection items, and the moves that give each test its
-              # package until X0.5 makes them (spectrace package_tests; stepW2-X-plan §4 X0.4).
+              # The daemon's suites, claims and inspection items (stepW2-X-plan §4 X0.4, X0.5),
+              # and the lift map, which spectrace's package_tests reads.
+              ./daemon/tests
               ./daemon/conformance
               ./tools/restructure/liftmap.toml
               ./oracle
@@ -257,7 +256,7 @@
               ./src/logos_core/testing/core_mirrored_names.nim
               ./sdk/src/logos_sdk/base/nfc_tables.nim
               # spec-deploydoc checks the deployment document against the claims (G309).
-              ./docs/DEPLOYMENT.md
+              ./daemon/docs/DEPLOYMENT.md
             ];
           };
           # `spectrace pending` also reads the code a reading names and the decision rows (DECISIONS I104).
@@ -269,11 +268,13 @@
               ./tests
               ./sdk/tests
               ./sdk/conformance
+              ./daemon/tests
               ./daemon/conformance
               ./src
               ./sdk/src
+              ./daemon/src
               ./docs/DECISIONS.md
-              ./docs/DEPLOYMENT.md
+              ./daemon/docs/DEPLOYMENT.md
             ];
           };
           specCheckIn =
@@ -336,11 +337,11 @@
           # ../libexec/logos-core/logos_keyholder. A release build without test hooks (R5, D27).
           logosKeyholder = nimDerivation {
             pname = "logos-keyholder";
-            version = coreVersion;
+            version = daemonVersion;
             src = nimSources;
             buildPhase = ''
               runHook preBuild
-              nim c --mm:orc -d:release --outdir:build/bin src/logos_keyholder.nim
+              nim c --mm:orc -d:release --outdir:build/bin daemon/src/logos_keyholder.nim
               runHook postBuild
             '';
             installPhase = ''
@@ -398,10 +399,10 @@
               nim c --mm:orc -d:release -d:noSignalHandler --app:lib \
                 --nimMainPrefix:liblcn_call ${
                   if pkgs.stdenv.hostPlatform.isDarwin then
-                    "--passL:-Wl,-exported_symbols_list,src/logos_core/cli/lcn_call_kit.exports"
+                    "--passL:-Wl,-exported_symbols_list,daemon/src/logos_daemon/cli/lcn_call_kit.exports"
                   else
-                    "--passL:-Wl,--version-script=src/logos_core/cli/lcn_call_kit.map"
-                } -o:build/lib/liblcn_call${sharedLib} src/lcn_call.nim
+                    "--passL:-Wl,--version-script=daemon/src/logos_daemon/cli/lcn_call_kit.map"
+                } -o:build/lib/liblcn_call${sharedLib} daemon/src/lcn_call.nim
               runHook postBuild
             '';
             installPhase = ''
@@ -434,14 +435,14 @@
             '';
           };
 
-          # logosd and logosctl (Tier 4b step 4b-6; DECISIONS I95; docs/DAEMON.md): orc
+          # logosd and logosctl (Tier 4b step 4b-6; DECISIONS I95; daemon/docs/DAEMON.md): orc
           # release builds without test hooks (R5, D27). logosd finds the Module Host, the key
           # holder and the remote program at ../libexec/logos-core and liblcn_call at
           # ../lib/logos-core, where its package puts them. [G343] logosd is built with the BLAKE3-256 of liblcn_call's final
           # store file, and the library is copied after the fixup, so no strip or patchelf
           # changes the bytes the Module Loader checks against that digest. [G491] The same
           # for liblogos_package_manager (`pmArtifactHash`).
-          daemonVersion = coreVersion;
+          daemonVersion = versionOf ./daemon/logos_daemon.nimble;
           # [DECISIONS G409] logosd's switches, which the flake check `logosd-no-ssl` builds its
           # probe with, so the same BoringSSL objects compile under the same nimcache names.
           # logosd adds only `lcnVersion`, `lcnCallArtifactHash` and `pmArtifactHash`, constants of its own Nim
@@ -454,12 +455,12 @@
             src = nimSources;
             buildPhase = ''
               runHook preBuild
-              nim c -d:release --outdir:build/bin tools/artifact_hash.nim
+              nim c -d:release --outdir:build/bin daemon/tools/artifact_hash.nim
               cliHash=$(build/bin/artifact_hash ${lcnCallLib}/lib/logos-core/liblcn_call${sharedLib})
               pmHash=$(build/bin/artifact_hash ${pmLib}/lib/logos-core/liblogos_package_manager${sharedLib})
               nim c ${logosdSwitches} -d:lcnVersion=${daemonVersion} \
                 -d:lcnCallArtifactHash=$cliHash -d:pmArtifactHash=$pmHash \
-                --outdir:build/bin src/logosd.nim
+                --outdir:build/bin daemon/src/logosd.nim
               runHook postBuild
             '';
             installPhase = ''
@@ -485,7 +486,7 @@
             src = nimSources;
             buildPhase = ''
               runHook preBuild
-              nim c --mm:orc -d:release -d:lcnVersion=${daemonVersion} --outdir:build/bin src/logosctl.nim
+              nim c --mm:orc -d:release -d:lcnVersion=${daemonVersion} --outdir:build/bin daemon/src/logosctl.nim
               runHook postBuild
             '';
             installPhase = ''
@@ -748,7 +749,7 @@
         // {
           nph = s.pkgs.runCommand "nph-check" { nativeBuildInputs = [ s.nph ]; } ''
             cd ${s.nimSources}
-            nph --check src sdk/src sdk/tests tests logos_core.nimble sdk/logos_sdk.nimble config.nims
+            nph --check src sdk/src sdk/tests tests daemon/src daemon/tests logos_core.nimble sdk/logos_sdk.nimble daemon/logos_daemon.nimble config.nims
             touch $out
           '';
           # The test-hook rule (sdk/src/logos_sdk/base/testhooks.nim; D27 revised 2026-11-13, I89):
@@ -809,7 +810,7 @@
           # link and planning's ruling, 2026-11-22). A probe that imports the BoringSSL binding
           # is built with logosd's switches (`logosdSwitches`); none of the symbols that only
           # libssl's objects in its nimcache define may be in the deployed binary
-          # (tests/support/nossl.nim). The probe itself, linked without dead stripping, must
+          # (daemon/tests/support/nossl.nim). The probe itself, linked without dead stripping, must
           # fail the check, so the search is not vacuous. The test build's check is in
           # test_logosd.
           logosd-no-ssl = s.nimDerivation {
@@ -818,8 +819,8 @@
             buildPhase = ''
               runHook preBuild
               nim c --hints:off ${s.logosdSwitches} --nimcache:build/sslprobe \
-                -o:build/sslprobe-bin tests/support/sslprobe.nim
-              nim c --hints:off -d:release --outdir:build tests/support/nosslcheck.nim
+                -o:build/sslprobe-bin daemon/tests/support/sslprobe.nim
+              nim c --hints:off -d:release --outdir:build daemon/tests/support/nosslcheck.nim
               build/nosslcheck build/sslprobe ${s.logosd}/bin/logosd
               if build/nosslcheck build/sslprobe build/sslprobe-bin; then
                 echo "the probe, which links libssl's objects whole, passes the check"
@@ -832,7 +833,7 @@
           lint-ctor-try = s.pkgs.runCommand "lint-ctor-try" { nativeBuildInputs = [ s.pkgs.python3 ]; } ''
             cd ${s.nimSources}
             python3 ${./tools/lint/ctortry.py} --self-test
-            python3 ${./tools/lint/ctortry.py} src sdk/src sdk/tests tests
+            python3 ${./tools/lint/ctortry.py} src sdk/src sdk/tests tests daemon/src daemon/tests
             touch $out
           '';
           # No local first written in a branch and written again after it: that write drops
@@ -840,7 +841,7 @@
           lint-first-write = s.pkgs.runCommand "lint-first-write" { nativeBuildInputs = [ s.pkgs.python3 ]; } ''
             cd ${s.nimSources}
             python3 ${./tools/lint/firstwrite.py} --self-test
-            python3 ${./tools/lint/firstwrite.py} src sdk/src sdk/tests tests
+            python3 ${./tools/lint/firstwrite.py} src sdk/src sdk/tests tests daemon/src daemon/tests
             touch $out
           '';
           # [DECISIONS I147] One `importc` of each function our C sources define: a second copy
@@ -848,7 +849,7 @@
           lint-cimports = s.pkgs.runCommand "lint-cimports" { nativeBuildInputs = [ s.pkgs.python3 ]; } ''
             cd ${s.nimSources}
             python3 ${./tools/lint/cimports.py} --self-test
-            python3 ${./tools/lint/cimports.py} src sdk/src sdk/tests tests
+            python3 ${./tools/lint/cimports.py} src sdk/src sdk/tests tests daemon/src daemon/tests
             touch $out
           '';
           # [DECISIONS G433-G436] The SDK's and core's Nimble packages: install lists, requirements,
@@ -901,7 +902,7 @@
           lint-callbacks = s.pkgs.runCommand "lint-callbacks" { nativeBuildInputs = [ s.lcnGen ]; } ''
             cd ${s.nimSources}
             lcn-gen lint-callbacks --self-test
-            lcn-gen lint-callbacks sdk/src src tests/kit
+            lcn-gen lint-callbacks sdk/src src tests/kit daemon/src daemon/tests/kit
             touch $out
           '';
           # [DECISIONS G442] Every environment a test gives a Module Host names the sanitizer
@@ -909,7 +910,7 @@
           lint-sanitizer-env = s.pkgs.runCommand "lint-sanitizer-env" { nativeBuildInputs = [ s.pkgs.python3 ]; } ''
             cd ${s.nimSources}
             python3 -I ${./tools/lint/sanitizerenv.py} --self-test
-            python3 -I ${./tools/lint/sanitizerenv.py} tests sdk/tests
+            python3 -I ${./tools/lint/sanitizerenv.py} tests sdk/tests daemon/tests
             touch $out
           '';
           # [DECISIONS G442] The sanitizer checks' report script over made-up directories and stub

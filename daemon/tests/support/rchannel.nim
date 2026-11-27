@@ -7,7 +7,7 @@
 import std/posix
 import chronos
 import results
-import ../../src/logos_core/daemon/signsvc
+import ../../src/logos_daemon/signsvc
 
 export chronos, results, signsvc
 

@@ -13,8 +13,8 @@ for each suite, one chain from a changed file to it. Changed files that reach no
 stderr: a tool, a document no test reads, or a flake check that is not a suite (the spec checks, the
 lints, nph).
 
-A suite is a `test_*.nim` file directly in `tests/` or `sdk/tests/` (flake.nix `testFiles`). From
-each one the tool follows every file the suite builds or reads:
+A suite is a `test_*.nim` file directly in `tests/`, `sdk/tests/` or `daemon/tests/` (flake.nix
+`testFiles`). From each one the tool follows every file the suite builds or reads:
 
 - `import`, `from` and `include`, through the layer lint's parser (tools/lint/layers.py), resolved
   against the importing file's directory and the search paths `src` and `sdk/src`, so test support
@@ -60,7 +60,7 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lint"))
 import layers  # noqa: E402 (tools/lint/layers.py: the tokenizer and the import parser)
 
-SUITE_DIRS = ("tests", "sdk/tests")
+SUITE_DIRS = ("tests", "sdk/tests", "daemon/tests")
 SEARCH_PATHS = ("src", "sdk/src")
 EVERYTHING = {
     "config.nims",
@@ -77,7 +77,12 @@ EVERYTHING = {
 BROAD = {
     "",
     "build",
-    "contrib",
+    "daemon",
+    "daemon/contrib",
+    "daemon/docs",
+    "daemon/src",
+    "daemon/src/logos_daemon",
+    "daemon/tests",
     "docs",
     "sdk",
     "sdk/src",
@@ -91,6 +96,10 @@ BROAD = {
 }
 # The iterators that walk a directory: a file calling one reads whole trees it names (see `walked`).
 WALKS = {"walkDir", "walkDirRec", "walkFiles", "walkDirs", "walkPattern"}
+# [IMPL] Each package's source root, a constant made from the helper's own path, which no literal
+# spells: a file that walks and names one reads that tree (coretree's `coreSources()`, daemontree's
+# `daemonSources()`; stepW2-X-plan §4 X0.5).
+SOURCE_ROOTS = {"coreSrcDir": "src", "sdkSrcDir": "sdk/src", "daemonSrcDir": "daemon/src"}
 NIM = (".nim", ".nims")
 C = (".c", ".h", ".cc", ".cpp", ".hpp", ".m")
 PATHLIKE = re.compile(r"^[A-Za-z0-9_.+/-]+$")
@@ -405,6 +414,10 @@ class Graph:
                 if p in BROAD and p not in ("", ".") and p in self.dirs:
                     out |= self.dirs[p]
                     break
+        names = {tok[1] for tok in layers.tokenize(self.tree.read(f)) if tok[0] == "id"}
+        for name, tree in SOURCE_ROOTS.items():
+            if name in names and tree in self.dirs:
+                out |= self.dirs[tree]
         out.discard(f)
         return out
 
@@ -569,7 +582,7 @@ SELF_CASES = [
 # On this repository's own tree (wave 2 plan §3, rule 1): (changed, suites that must be reached).
 REPO_CASES = [
     (["sdk/tests/support/genfixtures.nim"], {"test_rmap"}),
-    (["docs/DAEMON.md"], {"test_daemon_config"}),
+    (["daemon/docs/DAEMON.md"], {"test_daemon_config"}),
     # Whole-tree readers, through a file none of them imports (5-5-1's BCP-0104 on pm/installed.nim).
     (
         ["src/logos_core/package/resolver.nim"],

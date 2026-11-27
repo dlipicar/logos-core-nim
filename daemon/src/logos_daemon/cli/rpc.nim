@@ -1,5 +1,5 @@
 ## lcn_call's calls (Tier 5 step N-2; DECISIONS G348): Runtime Control through
-## its own binding, and provider calls through a route handle. docs/DAEMON.md
+## its own binding, and provider calls through a route handle. daemon/docs/DAEMON.md
 ## §7a.
 ##
 ## Every call is asynchronous (`prepare_call`, INTERFACE §2.9.1) with a

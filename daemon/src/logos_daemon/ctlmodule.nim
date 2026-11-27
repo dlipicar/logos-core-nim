@@ -1,5 +1,5 @@
 ## The logosctl module (Tier 4b step 4b-6; DECISIONS G296; D13(a); G83 redo;
-## K20; BOOTSTRAP l.384-390). docs/DAEMON.md §7.
+## K20; BOOTSTRAP l.384-390). daemon/docs/DAEMON.md §7.
 ##
 ## A consumer-only `direct_static` module (`logosctl`, binding `logosctl`):
 ## its instance serves the owner's socket and makes each command's Runtime
@@ -42,8 +42,8 @@ import logos_sdk/abi/[checks, types]
 import logos_sdk/base/[entry, perthread, testhooks]
 import logos_sdk/iface/outcome
 from logos_sdk/kit/rcclient import checkBinding, `$`
-import ../runtime/bell, logos_sdk/kit/rc_types
-import ../transport/io/[peercred, sock]
+import logos_core/runtime/bell, logos_sdk/kit/rc_types
+import logos_core/transport/io/[peercred, sock]
 import ./[ctlwire, logging, logosctl_kit]
 
 when defined(posix):

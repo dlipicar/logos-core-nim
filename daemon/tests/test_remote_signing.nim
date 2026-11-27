@@ -9,15 +9,14 @@
 when defined(posix):
   import std/[os, posix, sequtils, strutils]
   import unittest2
-  import ../src/logos_core/daemon/[credential, remotetrust, session, signsvc]
-  import ../src/logos_core/remote/carrier
-  import ../src/logos_core/transport/tls/[p256, testsigner, trustsnap]
-  from ../src/logos_core/durable import ensurePrivateDir
-  import
-    ./support/[daemonbuild, daemonproc, rchannel], ../src/logos_core/testing/slowdown
-  from ./support/tls_fixtures import Party, free, freeContexts, newParty
-  from ./support/tlsecho import Seen, dial, listen, roundTrip, waitUntil
-  from ../src/logos_core/transport/tls import close
+  import ../src/logos_daemon/[credential, remotetrust, session, signsvc]
+  import logos_core/remote/carrier
+  import logos_core/transport/tls/[p256, testsigner, trustsnap]
+  from logos_core/durable import ensurePrivateDir
+  import ./support/[daemonbuild, daemonproc, rchannel], logos_core/testing/slowdown
+  from ../../tests/support/tls_fixtures import Party, free, freeContexts, newParty
+  from ../../tests/support/tlsecho import Seen, dial, listen, roundTrip, waitUntil
+  from logos_core/transport/tls import close
   from logos_sdk/testing/kitbuild import kitVariant
 
   const
@@ -108,7 +107,7 @@ when defined(posix):
     e: RchEnd
 
   const FrozenLimitVariable = "LCN_TEST_HOLDER_LIMIT_FROZEN"
-    ## The holder's test hook (`daemon/keyholder.nim`): its limit's clock held at
+    ## The holder's test hook (`logos_daemon/keyholder.nim`): its limit's clock held at
     ## its start. Only the hooked build has it (`keyholderHookedProgram`); every
     ## other holder here is the build with no hooks.
 

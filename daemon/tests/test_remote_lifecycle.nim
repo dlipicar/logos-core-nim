@@ -19,19 +19,20 @@ when defined(posix):
   import logos_sdk/cbor
   import logos_sdk/base/parentwatch
   import
-    ../src/logos_core/daemon/[
+    ../src/logos_daemon/[
       config, credential, daemon_config_types, remoteside, remotetrust, session,
       sessioninit,
     ]
-  import ../src/logos_core/runtime/host
+  import logos_core/runtime/host
   from std/unicode import validateUtf8
-  from ../src/logos_core/runtime/remotesup import cutMessage, ReplyMessageMax
+  from logos_core/runtime/remotesup import cutMessage, ReplyMessageMax
   # [DECISIONS I147] hostspawn.c's spawn through hostsup's declaration, the only one: a copy here
   # fell behind G492's `system` parameter, the pid came back unset and the harness signalled pid -1.
-  from ../src/logos_core/runtime/hostsup import lcnHostSpawn
+  from logos_core/runtime/hostsup import lcnHostSpawn
   import
-    ./support/[daemonbuild, daemonproc, rchannel, signals, tls_fixtures],
-    ../src/logos_core/testing/[shortdir, slowdown]
+    ./support/[daemonbuild, daemonproc, rchannel],
+    ../../tests/support/[signals, tls_fixtures],
+    logos_core/testing/[shortdir, slowdown]
 
   var environ {.importc.}: cstringArray
 

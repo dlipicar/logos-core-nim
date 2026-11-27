@@ -1,6 +1,6 @@
 ## The export of a stored call record as call evidence: the library part of
 ## `logosctl audit evidence export` (Tier 4b step 4b-6; DECISIONS G301, G149,
-## I85; CAPABILITY AUTHORITY l.1265, l.1290, l.1316-1328). docs/DAEMON.md §9.
+## I85; CAPABILITY AUTHORITY l.1265, l.1290, l.1316-1328). daemon/docs/DAEMON.md §9.
 ##
 ## The record is read from the session's call-evidence store, and signed with
 ## the session's current evidence key (the one daemon-config names, checked
@@ -16,7 +16,7 @@
 
 import std/os
 import results
-import ../runtime/evidence
+import logos_core/runtime/evidence
 import ./[config, evkey, evstore, session]
 
 export results

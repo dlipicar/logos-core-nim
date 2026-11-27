@@ -1,5 +1,5 @@
 ## logosd and logosctl as processes (Tier 4b step 4b-6; DECISIONS G88, G89,
-## G296, G297, G299, G300, G302; docs/DAEMON.md): `init`, start, the status,
+## G296, G297, G299, G300, G302; daemon/docs/DAEMON.md): `init`, start, the status,
 ## shutdown by signal and by command, a restart after kill -9, the
 ## development switch and its banner, trust continuity, the trust anchor
 ## commands and their refusals (G397), the offline writers' lock, concurrent
@@ -16,26 +16,26 @@
 when defined(posix):
   import std/[json, monotimes, os, sequtils, strutils, times]
   import unittest2
-  import ./support/sanitizerenv
+  import ../../tests/support/sanitizerenv
   import logos_sdk/cbor
   import logos_sdk/crypto/blake3
   import
-    ../src/logos_core/daemon/[
+    ../src/logos_daemon/[
       config, daemon_config_types, evkey, evstore, session, sessioninit, trust_types,
       trustfile,
     ]
-  from ../src/logos_core/runtime/evidence import
-    newEvidenceContext, accept, verifyEvidence
-  from ../src/logos_core/authority/scopes import encode, sortSet
-  from ../src/logos_core/daemon/supervise import heldLocks
-  from ../src/logos_core/runtime/plumbing import MaxDiagnostics
-  from ../src/logos_core/transport/io/sock import sunPathMax
+  from logos_core/runtime/evidence import newEvidenceContext, accept, verifyEvidence
+  from logos_core/authority/scopes import encode, sortSet
+  from ../src/logos_daemon/supervise import heldLocks
+  from logos_core/runtime/plumbing import MaxDiagnostics
+  from logos_core/transport/io/sock import sunPathMax
   from logos_sdk/iface/accept import acceptContractSet
-  from ../src/logos_core/durable import
+  from logos_core/durable import
     acquire, ensurePrivateDir, release, removeIfPresent, writeAtomic
   import
-    ./support/[clibuild, daemonbuild, daemonproc, evfixture, nossl, signals],
-    ../src/logos_core/testing/[modulehostbuild, shortdir, slowdown],
+    ./support/[clibuild, daemonbuild, daemonproc, evfixture, nossl],
+    ../../tests/support/signals,
+    logos_core/testing/[modulehostbuild, shortdir, slowdown],
     logos_sdk/testing/[kitbuild, testdirs]
 
   import std/posix
@@ -55,7 +55,7 @@ when defined(posix):
       ## how long a case waits for logosd to exit: past both deadlines
     HostsGoneMs = 10_000 * Slow
     ChatterLine = "chatter: beacon_module initialized in process "
-      ## `tests/kit/chatter_impl.nim`'s line, which ends with the writer's pid
+      ## `daemon/tests/kit/chatter_impl.nim`'s line, which ends with the writer's pid
     ChatterInstance = "chatter-1"
     ChatterHoldVar = "LCN_CHATTER_INIT_HOLD_FILE"
       ## `chatter_impl`'s init waits until this file exists

@@ -1,7 +1,7 @@
 ## The package trust file, `logos-core-nim.trust.v2` (Tier 5 step 5-3a-2;
 ## DECISIONS G396, G398, G137; C2, C3; PACKAGE MANAGER l.401-449, l.733-745).
 ## Its schema is `trustdoc.cddl` (generated codecs in `trustdoc_types.nim`);
-## docs/DAEMON.md §6 documents it.
+## daemon/docs/DAEMON.md §6 documents it.
 ##
 ## One revision covers the development switch, the signing profile, every
 ## anchor (kid, 48-byte key, exact package names, development marker) and the
@@ -12,7 +12,7 @@
 ## reader that only shows the file decodes it; whoever accepts package
 ## material under it applies the rules, then converts it with
 ## `acceptedSigning`. Continuity is the caller's (logosd's
-## `daemon/trustfile.nim`).
+## `logos_daemon/trustfile.nim`).
 
 {.push raises: [].}
 

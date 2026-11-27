@@ -16,7 +16,7 @@
 ##   `LCN_TEST_HOLDER_LIMIT_FROZEN=1`, for its exact burst.
 
 import std/os
-import ../../src/logos_core/testing/childbuild
+import logos_core/testing/childbuild
 
 when defined(posix):
   import std/posix
@@ -31,7 +31,7 @@ proc logosdProgram*(): string =
     if given.len > 0 and fileExists(given):
       absolutePath(given)
     else:
-      buildChild("src/logosd.nim", "logosd", "logosd", @["lcnTestHooks"])
+      buildChild("daemon/src/logosd.nim", "logosd", "logosd", @["lcnTestHooks"])
   builtD
 
 proc linkLogosd(ctl: string): string =
@@ -54,7 +54,7 @@ proc logosctlProgram*(): string =
     if given.len > 0 and fileExists(given):
       absolutePath(given)
     else:
-      linkLogosd(buildChild("src/logosctl.nim", "logosctl", "logosctl"))
+      linkLogosd(buildChild("daemon/src/logosctl.nim", "logosctl", "logosctl"))
   builtCtl
 
 proc keyholderProgram*(): string =
@@ -63,17 +63,17 @@ proc keyholderProgram*(): string =
   ## `test_remote_signing`'s holders but the burst's).
   if builtHolder.len == 0:
     builtHolder =
-      buildChild("src/logos_keyholder.nim", "logos_keyholder", "logos_keyholder")
+      buildChild("daemon/src/logos_keyholder.nim", "logos_keyholder", "logos_keyholder")
   builtHolder
 
 proc keyholderHookedProgram*(): string =
   ## [G410] `logos_keyholder` with its test hook (the frozen limit clock,
-  ## `daemon/keyholder.nim`), in a build directory of its own: only for the
+  ## `logos_daemon/keyholder.nim`), in a build directory of its own: only for the
   ## holder `test_remote_signing`'s key-holder mode case starts with
   ## `LCN_TEST_HOLDER_LIMIT_FROZEN=1`.
   if builtHookedHolder.len == 0:
     builtHookedHolder = buildChild(
-      "src/logos_keyholder.nim",
+      "daemon/src/logos_keyholder.nim",
       "logos_keyholder",
       "logos_keyholder-hooks",
       @["lcnTestHooks"],

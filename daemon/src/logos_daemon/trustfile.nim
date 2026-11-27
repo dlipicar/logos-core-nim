@@ -1,6 +1,6 @@
 ## logosd's package trust file and its continuity (Tier 4b step 4b-6, Tier 5
 ## step 5-3a-2; DECISIONS G137, G299, G396, G398; D27; decision 11; PACKAGE
-## MANAGER l.401-406). docs/DAEMON.md §6.
+## MANAGER l.401-406). daemon/docs/DAEMON.md §6.
 ##
 ## `trust.cbor` is the package trust file, `lcn.package_trust`
 ## (`package/trustdoc.nim`): its revision covers the development switch, the
@@ -33,8 +33,8 @@ import results
 import logos_sdk/base/hex
 import logos_sdk/crypto/blake3
 from logos_sdk/cbor import cmpBytes
-import ../durable
-import ../package/trustdoc
+import logos_core/durable
+import logos_core/package/trustdoc
 import ./[evkey, session, trust_types]
 
 export results, trustdoc, trust_types

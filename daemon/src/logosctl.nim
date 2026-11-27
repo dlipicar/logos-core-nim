@@ -1,6 +1,6 @@
 ## logosctl: the client of logosd's logosctl instance, and the owner's offline
 ## tool for a session (Tier 4b step 4b-6; DECISIONS G88, G89, D26; decision
-## 9). docs/DAEMON.md §7, §8.
+## 9). daemon/docs/DAEMON.md §7, §8.
 ##
 ##   logosctl [--session-dir DIR] [--json | --text] [--timeout DURATION] <command> …
 ##
@@ -31,8 +31,8 @@
 ## the logosd beside logosctl, detached in a session of its own, its log in
 ## `<session>/logs/logosd.log`, then waits until that logosd answers `status`
 ## on the socket (and, with `--wait-ready`, until each `orchestration.start`
-## instance is ready, failed or stopped: `cli/startwait.nim`). The waits are
-## this file's; the process part is `cli/daemonstart.nim`.
+## instance is ready, failed or stopped: `logos_daemon/cli/startwait.nim`). The waits are
+## this file's; the process part is `logos_daemon/cli/daemonstart.nim`.
 ##
 ## | Exit | Meaning |
 ## |---|---|
@@ -49,7 +49,7 @@
 import std/[json, os, parseopt, sets, strutils, sysrand, tables]
 import results
 import logos_sdk/base/entrymarks
-import ./logos_core/daemon/version
+import ./logos_daemon/version
 
 proc say(text: string) =
   try:
@@ -67,17 +67,17 @@ when defined(posix):
   import std/[monotimes, posix, times]
   import logos_sdk/base/hex
   import logos_sdk/cbor
-  import ./logos_core/durable
+  import logos_core/durable
   import logos_sdk/iface/outcome
-  import logos_sdk/kit/[rc_arms, rc_types], ./logos_core/runtime/stateadmin
+  import logos_sdk/kit/[rc_arms, rc_types], logos_core/runtime/stateadmin
   import
-    ./logos_core/daemon/[
+    ./logos_daemon/[
       compose, credential, ctlwire, evexport, evkey, evstore, remoteexposure,
       remotetrust, render, session, sessioninit, signsvc, trustfile,
     ]
-  import ./logos_core/cli/[cli_types, daemonstart, launcher, startwait]
-  from ./logos_core/transport/io/peercred import peerCred
-  from ./logos_core/daemon/logging import parseLevel
+  import ./logos_daemon/cli/[cli_types, daemonstart, launcher, startwait]
+  from logos_core/transport/io/peercred import peerCred
+  from ./logos_daemon/logging import parseLevel
   from logos_sdk/codegen/nimrt import wipeTyped
 
   const

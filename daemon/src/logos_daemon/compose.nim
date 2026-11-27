@@ -1,5 +1,5 @@
 ## logosd's composition and bootstrap (Tier 4b step 4b-6; DECISIONS G294,
-## G295; BCP l.287-291, l.360). docs/DAEMON.md §4 and §5.
+## G295; BCP l.287-291, l.360). daemon/docs/DAEMON.md §4 and §5.
 ##
 ## `compose` is a pure function from a checked daemon-config to the one
 ## `logos-core-nim.app-config.v1` value logosd hands to `logos_runtime_create`.
@@ -49,20 +49,20 @@ import std/[algorithm, os, sequtils, sets, strutils, tables]
 import results
 import logos_sdk/cbor
 from logos_sdk/cbor/encode import cmpBytes
-import ../loader/contract
+import logos_core/loader/contract
 from logos_sdk/base/hex import fromHex
 from logos_sdk/abi/host import AppConfigFormat
-from ../runtime/authscopes import AuthorityModule
-from ../authority/scopes import rcContractInfo
-from ../runtime/host_config import parseHostConfig
-from ../permissions import HostAmbient
-from ../transport/tls/trustsnap import TrustSnapshot, newTrustSnapshot
-import ../remote/carrier
+from logos_core/runtime/authscopes import AuthorityModule
+from logos_core/authority/scopes import rcContractInfo
+from logos_core/runtime/host_config import parseHostConfig
+from logos_core/permissions import HostAmbient
+from logos_core/transport/tls/trustsnap import TrustSnapshot, newTrustSnapshot
+import logos_core/remote/carrier
 from logos_sdk/pins import CommitmentModelId, HashProfileId, HashSuiteId
 import logos_sdk/contracts/generated/lcn_storage_fetch_root
-import ../orchestration/[settings, needs]
-import ../cli/callsettings
-from ../pm/contractset import pmContractSet
+import logos_core/orchestration/[settings, needs]
+import ./cli/callsettings
+from logos_core/pm/contractset import pmContractSet
 import ./[config, remoteexposure, session, trustfile]
 
 when defined(posix):

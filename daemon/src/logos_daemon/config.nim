@@ -1,6 +1,6 @@
 ## `logos-core-nim.daemon-config.v1`: logosd's protected deployment input
 ## (Tier 4b step 4b-6; DECISIONS G293; U1). Its schema is `daemon_config.cddl`
-## (generated codecs in `daemon_config_types.nim`); `docs/DAEMON.md` §3
+## (generated codecs in `daemon_config_types.nim`); `daemon/docs/DAEMON.md` §3
 ## documents it (BCP l.359).
 ##
 ## The checks here are the first four of DAEMON.md §3, in order; each failure
@@ -13,18 +13,18 @@
 import std/[os, sets, strutils, tables]
 import results
 import logos_sdk/cbor
-import ../loader/contract
-from ../pm/input import
+import logos_core/loader/contract
+from logos_core/pm/input import
   decodePmInput, PmInputFormat, PmInput, ResolverLimits, names, depth, candidates,
   attempts
-from ../runtime/authscopes import AuthorityModule
-from ../orchestration/settings import OrchestratorModule
-from ../runtime/host_config import checkProgramFile, PackageManagerModule
-from ../cli/callsettings import LcnCallArtifactId
+from logos_core/runtime/authscopes import AuthorityModule
+from logos_core/orchestration/settings import OrchestratorModule
+from logos_core/runtime/host_config import checkProgramFile, PackageManagerModule
+from ./cli/callsettings import LcnCallArtifactId
 import ./[daemon_config_types, evkey, session, trustfile]
 # [IMPL-DECISION G399, G443] logosd's preset of the resolver limits: core's constants, beside the
 # maxima, since core's suites measure it (stepW2-X-plan §4 X0.3).
-from ../package/resolver import
+from logos_core/package/resolver import
   PresetAssignmentAttempts, PresetCandidatesPerName, PresetDependencyDepth,
   PresetPartialClosureNames
 

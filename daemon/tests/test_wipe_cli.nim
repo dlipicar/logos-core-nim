@@ -27,7 +27,7 @@ when defined(posix):
   import logos_sdk/base/wipeaudit
   from logos_sdk/base/wipe import wipe
   from logos_sdk/codegen/nimrt import wipeTyped
-  from ../src/logos_core/runtime/hostsup import hostEnds, setWipeAudit
+  from logos_core/runtime/hostsup import hostEnds, setWipeAudit
 
   # The patterns ---------------------------------------------------------------------
 

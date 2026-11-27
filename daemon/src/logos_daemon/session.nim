@@ -1,5 +1,5 @@
 ## The session directory of one logosd (Tier 4b step 4b-6; DECISIONS G88,
-## G293): where it is, its fixed layout, and its lock. docs/DAEMON.md §2.
+## G293): where it is, its fixed layout, and its lock. daemon/docs/DAEMON.md §2.
 ##
 ##   <session>/                 0700  $HOME/.logos-core by default
 ##     lock                           held by logosd while it runs, and by offline writers;
@@ -22,7 +22,7 @@
 
 import std/[os, strutils]
 import results
-import ../durable
+import logos_core/durable
 
 when defined(posix):
   import std/posix

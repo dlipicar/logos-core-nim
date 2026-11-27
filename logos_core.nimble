@@ -12,12 +12,10 @@ installFiles = @["logos_core/crypto/slhdsa/LICENSE", "logos_core/crypto/slhdsa/V
 bin = @["lcn_pkg", "logos_module_host"]
 namedBin["lcn_pkg"] = "lcn-pkg"
 namedBin["logos_module_host"] = "logos-module-host"
-# logosd and logosctl need unix-stream sockets, peer credentials and signals: POSIX hosts
-# only (DECISIONS I95; docs/DAEMON.md). The Module Host lands beside logosd, where its
-# default lookup finds it, and so do the key holder (DECISIONS G410), which
-# `remote.key_holder` names, and the remote program (DECISIONS G411).
+# The remote program (DECISIONS G411), which logosd starts: POSIX hosts only, as logosd (I95).
+# logosd, logosctl and the key holder are the daemon's (daemon/logos_daemon.nimble).
 when not defined(windows):
-  bin.add ["logosd", "logosctl", "logos_keyholder", "logos_remote"]
+  bin.add ["logos_remote"]
 
 # [DECISIONS G436] Nimble 0.26.2 or later: 0.20.1 empties or crashes on a lock made over an existing
 # one, and on macOS crashes without --useSystemNim. Every Nimble command passes --useSystemNim, so
@@ -92,7 +90,7 @@ proc runSuites(flags, outDir: string, sanitizer = false) =
   ## `build/tests/<outDir>/sanitizer-reports/<suite>/`, and the suite fails on any.
   checkInstalls()
   var suites: seq[string]
-  for dir in ["tests", "sdk/tests"]:
+  for dir in ["tests", "sdk/tests", "daemon/tests"]:
     for file in listFiles(dir):
       let name = file.extractFilename
       if name.startsWith("test_") and name.endsWith(".nim"):
@@ -152,6 +150,6 @@ task regen,
   "Rewrite the committed lcn-gen outputs (common types and mirrors, test fixtures)":
   # The SDK's, core's and the daemon's, each package's from its own tool (stepW2-X-plan §4 X0.3).
   for tool in [
-    "sdk/tools/regen_sdk.nim", "tools/regen_nim.nim", "tools/regen_daemon.nim"
+    "sdk/tools/regen_sdk.nim", "tools/regen_nim.nim", "daemon/tools/regen_daemon.nim"
   ]:
     exec "nim r --hints:off --outdir:build/tools " & tool
