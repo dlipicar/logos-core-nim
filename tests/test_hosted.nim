@@ -20,7 +20,7 @@ when defined(posix):
   import std/[atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads]
   import std/posix except Time
   import unittest2
-  import ./support/sanitizerenv
+  import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/engine
   import ../src/logos_core/runtime/[hostlock, hostsup, store]
   import logos_sdk/abi/types
@@ -37,8 +37,8 @@ when defined(posix):
   import ../src/logos_core/loader/contract
   import logos_sdk/pins
   import
-    ./support/[coretuner, fakeca, signals, withoutloader],
-    ../src/logos_core/testing/[modulehostbuild, shortdir],
+    ./support/[coretuner, fakeca, withoutloader],
+    ../src/logos_core/testing/[modulehostbuild, shortdir, signals],
     logos_sdk/testing/[kitbuild, kitruntime]
   import logos_sdk/testing/fixtures/meter_impl
   import logos_sdk/testing/generated/meter_module_calls

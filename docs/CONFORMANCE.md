@@ -46,11 +46,12 @@ match the pinned specs.
 ## Claims
 
 `<tree>/claims/<PFX>.toml` gives each section a status. Each unit is claimed by the package that implements
-its rule (DECISIONS R8). A spec two packages share (IFC, RUN, CFG) has a claims file in each, and each
-gives the other package's units `out-of-scope:<package>`. `spectrace owners` holds that each unit has one
-owner, that a unit neither claims has the same status in both files, and that a claimed unit's tests and
-inspection items are in its owner's trees. The longest matching section key wins,
-and `default` covers the rest. Section keys are `§4.4`, `App B.1`, or `§1/Heading` for an unnumbered
+its rule (DECISIONS R8). A spec two or three packages share (BCP, CFG, IFC, PKG, RUN, TRN) has a claims
+file in each, and each gives the other packages' units `out-of-scope:<package>`. `spectrace owners` holds
+that each unit has one owner, that every other file records that owner as `out-of-scope:<owner>`
+(stepW2-X-plan §4 X0.5), that a unit none claims has the same status in every file, and that a claimed
+unit's tests and inspection items are in its owner's trees. The longest matching section key wins, and
+`default` covers the rest. Section keys are `§4.4`, `App B.1`, or `§1/Heading` for an unnumbered
 heading under a numbered one.
 
 | Status | Meaning |
@@ -68,8 +69,8 @@ recorded in `docs/DECISIONS.md`, and its unit is deferred only when the text's b
 instance with its orchestration module (RUNTIME l.66). This repository's RUNTIME claim is for the
 engine with the reference orchestration module, `lcn_orchestrator`, wherever a host names it
 (DECISIONS I94). logosd does: its Runtime instance is the engine with `lcn_orchestrator` as instance
-`orchestrator` (`docs/DAEMON.md` §4; the facts block of `docs/DEPLOYMENT.md`, which
-`tests/test_deployment.nim` compares with logosd's composition). A host embedding `liblogos_runtime`
+`orchestrator` (`daemon/docs/DAEMON.md` §4; the facts block of `daemon/docs/DEPLOYMENT.md`, which
+`daemon/tests/test_deployment.nim` compares with logosd's composition). A host embedding `liblogos_runtime`
 that names another orchestration module supplies an engine without this one, so its claim is joint
 with the module it supplies, which carries the orchestration duties (`docs/HOST-CONFIG.md`,
 "Orchestration duties").
@@ -398,7 +399,7 @@ step 5-0).
 ### What Tier 4b step 4b-6 changes
 
 Tier 4b step 4b-6 (DECISIONS I95) builds `logosd`, the host of one Runtime, the persistent `logosctl`
-module with its owner-only socket (D13 (a)) and the shell `logosctl` (`docs/DAEMON.md`).
+module with its owner-only socket (D13 (a)) and the shell `logosctl` (`daemon/docs/DAEMON.md`).
 
 - **SYSTEM BCP**: the logosctl instance is the activation path of BCP l.384-390 (G296): BCP-0084 and
   BCP-0086 to BCP-0089; its wire format is documented (BCP-0090, `logos-core-nim.ctl.v1`); and the
@@ -478,10 +479,10 @@ claim as it stands.
   PKG-0422 (a true "no", G137 as amended 2026-11-16). The handoff (§17), trust continuity beyond
   PKG-0422's statement (G299) and installation are Tier 5.
 - **SYSTEM BCP**: `logosd` follows §5.1's bootstrap (BCP-0021 to BCP-0024 are claimed as met, I97's
-  rule; G310) and publishes the §5.4 deployment document, [DEPLOYMENT.md](DEPLOYMENT.md). Every gated
+  rule; G310) and publishes the §5.4 deployment document, [DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md). Every gated
   unit of §5.2 to §5.5 that it meets or answers is claimed; `spectrace deploydoc` (flake check
   `spec-deploydoc`) keeps the document's items, the units' evidence and its duty table in step, and
-  `tests/test_deployment.nim` checks its facts against the code. **No complete Logos module system is
+  `daemon/tests/test_deployment.nim` checks its facts against the code. **No complete Logos module system is
   claimed** (below). Tier 5: the QUIC and Package Manager realization profiles.
 - **SECURITY CONSIDERATIONS**: as at the end of Tier 4, plus SEC-0057 (marked-payload erasure, orc
   builds). At 6cac8335 `conformance/claims/SEC.toml` claims no unit: SEC-0021 and SEC-0057 were
@@ -514,7 +515,7 @@ The `logos.remote.tls-tcp` carrier's library (DECISIONS I99; G323 to G328), unde
 `src/logos_core/transport/tls/`: TLS 1.3 only with mutual authentication over TCP, the RFC 9266
 channel binding, the signing seam and P-256 credentials. Nothing runs it yet: the TLS processes that
 will (facade and listener processes, logosd's signing service) are steps 5-7a and 5-7b, and no
-deployment enables a remote surface (`docs/DEPLOYMENT.md` keeps its answers). TRN-0219, TRN-0220,
+deployment enables a remote surface (`daemon/docs/DEPLOYMENT.md` keeps its answers). TRN-0219, TRN-0220,
 TRN-0228, TRN-0233 and TRN-0376 are claimed by `tests/test_remote_tls.nim` (part 5-2b).
 
 Part 5-2a adds the verifier: a trust snapshot built from protected input and never changed by a peer,
@@ -662,7 +663,7 @@ Sub-part 6 places the confined kit in logosd and writes the author's guide. No u
 The ledger, a confined kit module built with refc, runs in orc logosd's own process
 (`direct_dynamic`) and in a Module Host it starts (`hosted_dynamic`), called through `logosctl call`
 by `lcn_call`: its GC'd state stays on its module thread under concurrent calls, an async handler
-answers with its caller, and it stops and starts again (`tests/test_logosd.nim`; G342). The
+answers with its caller, and it stops and starts again (`daemon/tests/test_logosd.nim`; G342). The
 `kit-toolchains-storage` and `kit-toolchains-delivery` flake checks (Linux) build the test kit
 libraries with logos-storage-nim's and logos-delivery's switch sets, one set each, and run `test_kit_dylib`, `run.mixed` and `test_kit_mixed` against them
 (G341). `sdk/docs/MODULE-KIT.md` is the author's guide, its example built and called by
@@ -673,8 +674,8 @@ than the loading one must not store GC'd values, now holds for kits without `--c
 
 The CLI module `lcn_call` (DECISIONS I102; G343 to G350). No unit changes status. The CLI socket is a
 second activation surface beside the logosctl instance's, documented with BCP l.389's five items in
-[DAEMON.md](DAEMON.md) §7a: BCP-0085's inspection reason names both, BCP-0090's wire format now covers
-`logos-core-nim.cli.v1` too, and `tests/test_lcn_call.nim` adds evidence for BCP-0086 to BCP-0089 (activation
+[DAEMON.md](../daemon/docs/DAEMON.md) §7a: BCP-0085's inspection reason names both, BCP-0090's wire format now covers
+`logos-core-nim.cli.v1` too, and `daemon/tests/test_lcn_call.nim` adds evidence for BCP-0086 to BCP-0089 (activation
 through the logosctl instance, a request that cannot select an instance or artifact, the route `lcn_call`
 holds, the launcher's uid check). IFC-0942 gains `describe`, which materializes from the surface projected to
 the selected contract. RUN-0174 is re-tested for a Module Host's prepared `establish_route` and
@@ -691,7 +692,7 @@ it (exit 6). Events cannot be marked (INTERFACE §1.2.1 l.215), so streams add n
 
 `logosctl call` of a marked method on the local node (DECISIONS I102; G349's N-2d amendment). No unit
 changes status. IFC-0575 gains evidence for a consumer outside the Runtime and the kits: `lcn_call` and
-the launcher erase every copy they make of a marked request or response, which `tests/test_wipe_cli.nim`
+the launcher erase every copy they make of a marked request or response, which `daemon/tests/test_wipe_cli.nim`
 (W-13) checks with the free scan in `lcn_call`'s audit Module Host, in the providers' and in the
 launcher's process, on success, refusal, provider failure, cancel and a closed stdout. A marked value
 reaches `lcn_call` only from a passed file, so none is in a process's arguments.
@@ -703,7 +704,7 @@ The package trust file and its administration (DECISIONS I114; G396, G397, G398;
 development switch, the baseline signing profile, every anchor (kid, key, exact package names, development
 marker) and the catalog and provenance selections. Its schema and rules are core's
 (`src/logos_core/package/trustdoc.cddl`, `trustdoc.nim`), so the Package Manager reads the same document in
-5-3b; logosd applies them at both reads of a start, before continuity (`docs/DAEMON.md` §6), and
+5-3b; logosd applies them at both reads of a start, before continuity (`daemon/docs/DAEMON.md` §6), and
 `logosctl trust` writes it offline, each change as the next revision.
 
 - **Claimed:** PKG-0418 to PKG-0421 (continuity over every field; the mark survives restart; rollback and
@@ -759,7 +760,7 @@ the instance acquires its catalog and resolves roots over routes to its Storage 
 module is a test build (`pmtest_module`), so a packaged deployment has none.
 
 - **Claimed:** PKG-0474, the bindings' retrieval API and locator encodings (`docs/PACKAGE-MANAGER.md` §4,
-  `sdk/docs/STORAGE-FETCH.md` §5, `docs/DAEMON.md` §3). PKG-0353 is now also tested hosted, under logosd, over
+  `sdk/docs/STORAGE-FETCH.md` §5, `daemon/docs/DAEMON.md` §3). PKG-0353 is now also tested hosted, under logosd, over
   real routes (`test_logosd_pm`, `test_pm_hosted`). PKG 279/279, with 307 units left for Tier 5.
 - **Limits of the claim.** The only `lcn.storage_fetch` provider is the test fake; the storage module is N-4's.
   A trust file change reaches the Package Manager only at the next start (BCP-0049). The resolver limits are
@@ -772,7 +773,7 @@ module is a test build (`pmtest_module`), so a packaged deployment has none.
 
 The Package Manager as the module `logos_package_manager`, which logosd composes as the reserved instance
 `package_manager` (DECISIONS I140; G490, G491, G494, G495, G496, G500; the owner's Q2, Q7 (b), Q11;
-`docs/PACKAGE-MANAGER.md` §14, `docs/DAEMON.md` §3, §5, `docs/HOST-CONFIG.md`).
+`docs/PACKAGE-MANAGER.md` §14, `daemon/docs/DAEMON.md` §3, §5, `docs/HOST-CONFIG.md`).
 
 - **Claimed:** PKG-0003 to PKG-0008 (the Package Manager is the module the responsibility names, hosted, never in
   logosd's or the Runtime's process; PKG-0005 and PKG-0006 also by inspection, `pm-never-co-located`), PKG-0366,
@@ -790,7 +791,7 @@ The Package Manager as the module `logos_package_manager`, which logosd composes
     "The operations" keeps 5-5's figures until then.
 
 The Package Manager's system-service binding (DECISIONS I141; G492, G493; `docs/PACKAGE-MANAGER.md` §14,
-`docs/DEPLOYMENT.md`).
+`daemon/docs/DEPLOYMENT.md`).
 
 - **Claimed:** TRANSPORT §8.1.2, TRN-0328 to TRN-0345 (18 units), and RUN-0318. The marked instance's Module
   Host serves a second listener the Runtime made, the system-service endpoint (fd 6, its own private directory); a
@@ -809,7 +810,7 @@ The Package Manager's system-service binding (DECISIONS I141; G492, G493; `docs/
 ### What Tier 5 step 5-6b-1 changes
 
 The Package Manager's readers, cursors and lists (DECISIONS I143; G498, G499, G500; C4; the owner's Q7 (b);
-`docs/PACKAGE-MANAGER.md` §15, `docs/DAEMON.md` §3).
+`docs/PACKAGE-MANAGER.md` §15, `daemon/docs/DAEMON.md` §3).
 
 - **Claimed:** PKG-0368, PKG-0378, PKG-0381, PKG-0383 to PKG-0387 (the lists, `limit`, pages, continuation and
   expiry), PKG-0525 to PKG-0533 (the observation integration: readers named in protected input, the caller the
@@ -859,7 +860,7 @@ The Package Manager's watch and progress (DECISIONS I144; G501, G502, G504; the 
 ### What Tier 5 step 5-6b-3 changes
 
 `logosctl package` and `catalog` through `lcn_call` (DECISIONS I148; G503; the owner's Q14 (a); ruling 4;
-`docs/DAEMON.md` §5, §7a).
+`daemon/docs/DAEMON.md` §5, §7a).
 
 - **Claimed:** PKG-0554 (a hint or a submitted watch is never taken for the state: `lcn_call` lists after each),
   PKG-0555 (the refresh and the resynchronization: through the test hook `LCN_TEST_CLI_WATCH`, a lost watch is made
@@ -885,15 +886,15 @@ The Package Manager's watch and progress (DECISIONS I144; G501, G502, G504; the 
   is a packaged Package Manager since step 5-6a-1, which installs packages, but nothing selects an
   installed package for execution (package-backed creation is 5-8), so no package is selected or trusted
   for running, and BCP's units that bind the whole are
-  claimed only where `logosd` meets them on its own. `docs/DEPLOYMENT.md` answers each
+  claimed only where `logosd` meets them on its own. `daemon/docs/DEPLOYMENT.md` answers each
   missing facility "None" or "Not supported", with the tier that changes it where one is planned.
 - The Credential Store (BCP l.287-289; owner row 38, 2026-11-18; DECISIONS G159): optional to
   implement and deploy, and not claimed. Its provider would have to answer `NOT_AUTHORISED`, which
-  provider code may not return (TF-53). logosd deploys none (`docs/DEPLOYMENT.md` row 24, §25), and the
+  provider code may not return (TF-53). logosd deploys none (`daemon/docs/DEPLOYMENT.md` row 24, §25), and the
   specification has no ledger, claims file or mirror here.
 - Operating-system isolation of hosted modules (SEC l.207-209): a Module Host is a process of the
   daemon's user with the daemon's view of the file system, the network and devices; placements
-  `sandbox` and `container` are not offered (`docs/DEPLOYMENT.md` §8; DECISIONS G265 for what a module
+  `sandbox` and `container` are not offered (`daemon/docs/DEPLOYMENT.md` §8; DECISIONS G265 for what a module
   starts, below).
 
 - Protection between processes of the same OS identity (TRANSPORT §8.2 l.1088-1092): Module Hosts
@@ -1063,7 +1064,7 @@ PACKAGE MANAGER §11 (PKG-0597, PKG-0598) as built in `src/logos_core/package/re
 `decodeResolverLimits` refuse a missing, non-positive or larger value before any root operation, and
 no package, manifest, catalog, source or caller can change one. The maxima are the greatest values
 supported (`MaxResolverLimits`); logosd's preset is what a deployment gets when its `package_manager`
-section names no `resolver_limits` (DECISIONS G443; [DAEMON.md](DAEMON.md) §3):
+section names no `resolver_limits` (DECISIONS G443; [DAEMON.md](../daemon/docs/DAEMON.md) §3):
 
 | Limit | Maximum | logosd's preset | Counts |
 |---|---|---|---|
@@ -1140,7 +1141,7 @@ What the figures say:
 - **At the maxima** the cost grows past any target. By extrapolation from the rows above, not
   measured: one step of the wide shape at 1,048,576 attempts takes about 14.5 h; the dense shape at
   4,096 names about 50 min for its longest step and about 48 days in total; a chain at depth 4,095
-  about 4.5 s for its longest step and about 1.6 h in total. [DEPLOYMENT.md](DEPLOYMENT.md) §12 says
+  about 4.5 s for its longest step and about 1.6 h in total. [DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md) §12 says
   what raising a limit costs.
 - **Why:** each bind and each unbind recomputes every depth over the dependency entries of every
   bound package, each attempt scans every required name, and the driver reruns the resolver from the
@@ -1892,7 +1893,7 @@ The hooks so far (markers `host`, `engine`, `plumbing`, `sidetable`, `loader`, `
   decision B1: tests only); a packaged logosd refuses the setting. `test_remote_signing` and
   `test_remote_tls` are built with it.
 - The key holder's limit clock (G410; since big CI's fix run): a test-hook build of
-  `logos_keyholder` (`daemon/keyholder.nim`) started with `LCN_TEST_HOLDER_LIMIT_FROZEN=1` reads one
+  `logos_keyholder` (`logos_daemon/keyholder.nim`) started with `LCN_TEST_HOLDER_LIMIT_FROZEN=1` reads one
   time, its start's, for every answer's rate limit, so `test_remote_signing`'s burst is exact. A
   variable selects it because the holder is a process of its own, which a test cannot call; logosd
   starts the holder with an empty environment, so only a test that is the holder's parent selects it.

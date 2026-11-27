@@ -866,9 +866,9 @@ PACKAGES = (
     ("sdk", CONFORMANCE_TREES[1], TEST_TREES[1]),
     ("daemon", CONFORMANCE_TREES[2], TEST_TREES[2]),
 )
-# [IMPL] The lift map's planned moves (stepW2-X-plan §4.4, X0.4): until X0.5 moves the daemon's suites under
-# `daemon/tests/`, a test file the map moves there is the daemon's evidence, not core's. Absent, as in a
-# package's own repository after the lift, every file is its tree's.
+# [IMPL] The lift map's planned moves (stepW2-X-plan §4.4, X0.4): a test file a `[[move]]` puts under
+# another package's test tree is that package's evidence. X0.5 made the daemon's moves, and none is planned
+# now. Absent, as in a package's own repository after the lift, every file is its tree's.
 LIFT_MAP = Path("tools") / "restructure" / "liftmap.toml"
 
 
@@ -1127,10 +1127,11 @@ def owner_pending(root: Path, evidence: dict[str, set[str]], lift: bool = False)
 
 def owner_findings(root: Path, lift: bool = False) -> list[str]:
     """A ledger lives in one package, and each live gated unit of a spec is claimed by at most one of
-    the packages with a claims file for it; a unit none of them claims has the same status in each. From
-    R9, a claimed unit's evidence is its owner's: no unit is evidenced only by another package's tests,
-    and no package's inspection file covers a unit another package claims (`gate` then counts the
-    owner's tree alone)."""
+    the packages with a claims file for it; a unit none of them claims has the same status in each, and
+    each other package records a claimed unit's claimant, `out-of-scope:<claimant>` (stepW2-X-plan §4
+    X0.5). From R9, a claimed unit's evidence is its owner's: no unit is evidenced only by another
+    package's tests, and no package's inspection file covers a unit another package claims (`gate` then
+    counts the owner's tree alone)."""
     findings = []
     evidence, inspected = package_evidence(root)
     pending, findings = owner_pending(root, evidence, lift)
@@ -1154,6 +1155,10 @@ def owner_findings(root: Path, lift: bool = False) -> list[str]:
             owner = owner_of(pclaims, u)
             if owner is None:
                 continue
+            want = f"out-of-scope:{owner}"
+            for (package, _), status in zip(pclaims, found):
+                if package != owner and status != want:
+                    findings.append(f"{u.id}: claimed by {owner}, but {package}'s claims file says {status!r}, not {want!r}")
             others = [p for p, _, _ in PACKAGES if p != owner and u.id in evidence[p]]
             if u.id not in evidence[owner] and others and not (owner == "core" and u.id in pending):
                 findings.append(f"{u.id}: claimed by {owner}, evidence only in {', '.join(others)}'s tree")
@@ -1213,38 +1218,44 @@ def owners_self_test() -> int:
             return owner_findings(root, lift)
 
     out = "out-of-scope:other"
+    # [X0.5] What a package records for a unit another one claims.
+    by_core, by_sdk, by_daemon = "out-of-scope:core", "out-of-scope:sdk", "out-of-scope:daemon"
     entry = (
         'maximum = 1\n[[pending]]\nunit = "CDE-0001"\nevidence = "tests/test_lifted.nim"\n'
         'suite = "tests/test_core_soon.nim"\nstep = "5-7a-3"\n'
     )
     cases = [
-        ("one package claims it", tree("claimed", out), False),
+        ("one package claims it", tree("claimed", by_core), False),
         ("neither claims it, alike", tree(out, out), False),
         ("both claim it", tree("claimed", "claimed"), True),
         ("neither claims it, differently", tree(out, "informative"), True),
-        ("a ledger in both packages", tree("claimed", out, both_ledgers=True), True),
-        ("the owner's tree tests it", tree("claimed", out, tested=("core",)), False),
-        ("both trees test it", tree(out, "claimed", tested=("core", "sdk")), False),
-        ("only the other package's tree tests it", tree("claimed", out, tested=("sdk",)), True),
-        ("the owner's file inspects it", tree(out, "claimed", inspected_in="sdk"), False),
-        ("the other package's file inspects it", tree(out, "claimed", tested=("sdk",), inspected_in="core"), True),
+        ("a ledger in both packages", tree("claimed", by_core, both_ledgers=True), True),
+        ("the owner's tree tests it", tree("claimed", by_core, tested=("core",)), False),
+        ("both trees test it", tree(by_sdk, "claimed", tested=("core", "sdk")), False),
+        ("only the other package's tree tests it", tree("claimed", by_core, tested=("sdk",)), True),
+        ("the owner's file inspects it", tree(by_sdk, "claimed", inspected_in="sdk"), False),
+        ("the other package's file inspects it", tree(by_sdk, "claimed", tested=("sdk",), inspected_in="core"), True),
         # A third package (X0.4).
-        ("the daemon claims it, tested in its tree", tree(out, out, daemon="claimed", tested=("daemon",)), False),
-        ("core and the daemon claim it", tree("claimed", out, daemon="claimed", tested=("core",)), True),
+        ("the daemon claims it, tested in its tree", tree(by_daemon, by_daemon, daemon="claimed", tested=("daemon",)), False),
+        ("core and the daemon claim it", tree("claimed", by_core, daemon="claimed", tested=("core",)), True),
         ("none of three claims it, the daemon's status differs", tree(out, out, daemon="informative"), True),
-        ("the daemon claims it, its test one the lift map moves to it", tree(out, out, daemon="claimed", lifted=True), False),
-        ("core claims it, its only test one the lift map moves away", tree("claimed", out, daemon=out, lifted=True), True),
-        ("the daemon's file inspects a unit core claims", tree("claimed", out, daemon=out, tested=("core",), inspected_in="daemon"), True),
+        ("the daemon claims it, its test one the lift map moves to it", tree(by_daemon, by_daemon, daemon="claimed", lifted=True), False),
+        ("core claims it, its only test one the lift map moves away", tree("claimed", by_core, daemon=by_core, lifted=True), True),
+        ("the daemon's file inspects a unit core claims", tree("claimed", by_core, daemon=by_core, tested=("core",), inspected_in="daemon"), True),
+        # Each other package records the claimant (X0.5).
+        ("core claims it, the SDK still defers it", tree("claimed", "deferred:tier-5", tested=("core",)), True),
+        ("the SDK claims it, core gives another reason", tree(out, "claimed", tested=("sdk",)), True),
+        ("the daemon claims it, the SDK names core", tree(by_daemon, by_core, daemon="claimed", tested=("daemon",)), True),
         # The pending list (G461).
-        ("core claims it, its only test the daemon's, listed pending", tree("claimed", out, daemon=out, lifted=True, pending=entry), False),
-        ("listed pending, but core's tree tests it", tree("claimed", out, daemon=out, tested=("core",), lifted=True, pending=entry), True),
-        ("listed pending, but the daemon claims it", tree(out, out, daemon="claimed", lifted=True, pending=entry), True),
-        ("listed pending, no tag in the suite it names", tree("claimed", out, daemon=out, tested=("daemon",), pending=entry), True),
-        ("more entries than the maximum", tree("claimed", out, daemon=out, lifted=True, pending=entry.replace("maximum = 1", "maximum = 0")), True),
-        ("an entry naming no step", tree("claimed", out, daemon=out, lifted=True, pending=entry.replace('step = "5-7a-3"', "")), True),
-        ("a unit listed twice", tree("claimed", out, daemon=out, lifted=True, pending=entry.replace("maximum = 1", "maximum = 2") + entry.split("\n", 1)[1]), True),
-        ("the lift, with an entry left", tree("claimed", out, daemon=out, lifted=True, pending=entry, lift=True), True),
-        ("the lift, the list empty", tree("claimed", out, daemon=out, tested=("core",), pending="maximum = 0\n", lift=True), False),
+        ("core claims it, its only test the daemon's, listed pending", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry), False),
+        ("listed pending, but core's tree tests it", tree("claimed", by_core, daemon=by_core, tested=("core",), lifted=True, pending=entry), True),
+        ("listed pending, but the daemon claims it", tree(by_daemon, by_daemon, daemon="claimed", lifted=True, pending=entry), True),
+        ("listed pending, no tag in the suite it names", tree("claimed", by_core, daemon=by_core, tested=("daemon",), pending=entry), True),
+        ("more entries than the maximum", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry.replace("maximum = 1", "maximum = 0")), True),
+        ("an entry naming no step", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry.replace('step = "5-7a-3"', "")), True),
+        ("a unit listed twice", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry.replace("maximum = 1", "maximum = 2") + entry.split("\n", 1)[1]), True),
+        ("the lift, with an entry left", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry, lift=True), True),
+        ("the lift, the list empty", tree("claimed", by_core, daemon=by_core, tested=("core",), pending="maximum = 0\n", lift=True), False),
     ]
     failed = [name for name, found, planted in cases if bool(found) != planted]
     # A root with no ledger is exit 2, not "0 findings"; a clean tree is 0.
@@ -1280,7 +1291,7 @@ def owners_status(root: Path, lift: bool = False) -> int:
 
 # The BCP §5.4 deployment document (DECISIONS G309, I97) ------------------------------
 
-DEPLOY_DOC = Path("docs") / "DEPLOYMENT.md"
+DEPLOY_DOC = Path("daemon") / "docs" / "DEPLOYMENT.md"
 DEPLOY_ITEM_HEADER = ["Item", "BCP", "Part", "Verdict", "Changes in", "Answer", "Section", "Units"]
 DEPLOY_DUTY_HEADER = ["Spec", "Line", "Duty", "Answer", "Units"]
 DEPLOY_VERDICTS = {"Supported", "None", "Not supported"}
@@ -1317,7 +1328,7 @@ def gh_anchor(heading: str) -> str:
 
 
 def cmd_deploydoc(args) -> int:
-    """G309 on docs/DEPLOYMENT.md: every gated BCP §5.4 unit is answered by an item row, each row's
+    """G309 on daemon/docs/DEPLOYMENT.md: every gated BCP §5.4 unit is answered by an item row, each row's
     units are claimed with evidence, a None or Not supported row's units name its tier in their
     inspection reason, the duty table's units are claimed and its rows are named under BCP-0038,
     every in-page link resolves, and the facts block parses."""
@@ -2039,7 +2050,7 @@ def main() -> int:
                 help="a base package's spec/ directory, whose sets must be disjoint from this root's (DECISIONS G459)",
             )
             p.add_argument("--self-test", action="store_true", help="check the disjointness rules on planted sets")
-    sub.add_parser("deploydoc", help="check docs/DEPLOYMENT.md against the claims (DECISIONS G309)")
+    sub.add_parser("deploydoc", help="check daemon/docs/DEPLOYMENT.md against the claims (DECISIONS G309)")
     o = sub.add_parser("owners", help="each unit has one owning package")
     o.add_argument("--self-test", action="store_true", help="check the lint on planted violations")
     o.add_argument("--lift", action="store_true", help="X0.9's entry condition: also fail on any pending entry (G461)")

@@ -2,7 +2,7 @@
 ## MANAGER App A from the pinned documents, with the manifest schema (PM §4) and the Module
 ## Configuration types (CONFIGURATION §9) it names, as the module's document declares them.
 ## The module checks its values with it (`installed.nim`), and logosd names its root as the
-## composed instance's `primary_contract` (`daemon/compose.nim`), so that the Runtime gives
+## composed instance's `primary_contract` (`logos_daemon/compose.nim`), so that the Runtime gives
 ## the instance a provider record (RUNTIME §9.3 l.2862-2871). One computation for both, from
 ## the mirrored text, never a typed constant.
 

@@ -427,7 +427,7 @@ const
     ## l.1314-1315): a new decision row and a release note. DAEMON.md §3
     ## states them; docs/CONFORMANCE.md, "Resolver limits", what they cost,
     ## measured by core's suites, so they are core's constants; logosd's
-    ## `daemon/config` uses and re-exports them (stepW2-X-plan §4 X0.3).
+    ## `logos_daemon/config` uses and re-exports them (stepW2-X-plan §4 X0.3).
 
 func names*(l: ResolverLimits): int =
   l.names

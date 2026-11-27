@@ -6,7 +6,7 @@
 
 import std/tables
 import ../../src/logos_core/package/resolver
-import ./[pmfixture, pmworld]
+import ../../src/logos_core/testing/pmfixture, ./pmworld
 
 proc inspectedBytes*(
     doc, trust: seq[byte],

@@ -34,8 +34,8 @@ include ./support/routefixture
 when defined(posix):
   import logos_sdk/crypto/blake3
   import
-    ./support/[lgxbuild, pmfixture, sanitizerenv],
-    ../src/logos_core/testing/[modulehostbuild, shortdir]
+    ./support/lgxbuild,
+    ../src/logos_core/testing/[modulehostbuild, pmfixture, sanitizerenv, shortdir]
   import ../src/logos_core/package/trustdoc_types
   import ../src/logos_core/pm/[catalog, input_types]
   from ./support/trnowner import fastConfig, Ms

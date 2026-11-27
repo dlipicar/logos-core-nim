@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Rewrites Nim imports and inspection citations after files move.
 
-[IMPL] `tools/restructure/pathmap.toml` lists what moved. For every `.nim` file, a module path
-that no longer resolves is resolved again from where the importing file used to be, and is spelled
-for the file's place now. A path that crosses into the SDK from outside it becomes a package path,
-inside the SDK it stays relative. The path citations of both packages' `conformance/inspection/*.toml` follow the
-same map. Running it again changes nothing, so a branch that is in flight when a move lands can
-run it after its rebase.
+[IMPL] `tools/restructure/pathmap.toml` lists what moved, and the packages. For every `.nim` file,
+a module path that no longer resolves is resolved again from where the importing file used to be,
+and is spelled for the file's place now. A file is the package whose prefix it is under (`sdk/`,
+`daemon/`, else core). A path into another package's sources (its `root`) becomes a package path;
+inside one package it stays relative (stepW2-X-plan §4, X0.5). The path citations of every
+package's `conformance/inspection/*.toml` follow the same map. Running it again changes nothing,
+so a branch that is in flight when a move lands can run it after its rebase.
 
   python3 tools/restructure/rewrite_imports.py [--check] [--root DIR]
 
@@ -27,7 +28,19 @@ import layers  # noqa: E402
 class PathMap:
     def __init__(self, data):
         self.moves = [(m["from"], m["to"]) for m in data.get("move", [])]
-        self.package = data.get("package", {})
+        # Longest prefix first, so the empty prefix (core) is the fallback.
+        self.packages = sorted(data.get("package", []), key=lambda p: -len(p["prefix"]))
+
+    def owner(self, path):
+        """The name of the package whose tree holds `path`."""
+        return next(p["name"] for p in self.packages if path.startswith(p["prefix"]))
+
+    def sources_of(self, path):
+        """The package whose sources (`root`) hold `path`, or None."""
+        return next((p for p in self.packages if path.startswith(p["root"] + "/")), None)
+
+    def conformance_trees(self):
+        return [p["prefix"] + "conformance" for p in sorted(self.packages, key=lambda p: p["prefix"])]
 
     def _map(self, path, pairs):
         best = None
@@ -58,17 +71,13 @@ class PathMap:
         return places
 
 
-def in_sdk_sources(path, package):
-    root = package.get("root")
-    return bool(root) and path.startswith(root + "/")
-
-
-def spelled(root, importer, module, target, written, package):
-    """How `importer` names `target` now."""
+def spelled(root, importer, module, target, written, paths):
+    """How `importer` names `target` now: by package path into another package's sources, else
+    as written or relatively."""
     suffix = ".nim" if module.endswith(".nim") else ""
-    name = package.get("name")
-    if name and in_sdk_sources(target, package) and not in_sdk_sources(importer, package):
-        return os.path.relpath(target, package["root"])[: -len(".nim")] + suffix
+    home = paths.sources_of(target)
+    if home and home["name"] != paths.owner(importer):
+        return os.path.relpath(target, home["root"])[: -len(".nim")] + suffix
     if not written:
         return module
     relative = os.path.relpath(target, os.path.dirname(importer))[: -len(".nim")] + suffix
@@ -81,15 +90,18 @@ def respell(root, importer, module, paths):
         return module
     current = layers.resolve(root, importer, module)
     if current not in (None, "?"):
-        return spelled(root, importer, module, current, False, paths.package)
+        return spelled(root, importer, module, current, False, paths)
     name = module if module.endswith(".nim") else module + ".nim"
     bases = [os.path.dirname(place) for place in paths.history(importer)]
     if not module.startswith("."):
         bases += list(layers.SEARCH_PATHS)
     for base in bases:
-        target = paths.forward(os.path.normpath(os.path.join(base, name)))
-        if os.path.isfile(os.path.join(root, target)):
-            return spelled(root, importer, module, target, True, paths.package)
+        # The path as written, where a file is now, before where the map moved it: a file can come
+        # back to a path an earlier move emptied (core's `pins.nim`, after R5's split).
+        written = os.path.normpath(os.path.join(base, name))
+        for target in (written, paths.forward(written)):
+            if os.path.isfile(os.path.join(root, target)):
+                return spelled(root, importer, module, target, True, paths)
     if module.startswith("."):
         raise SystemExit(f"{importer}: {module} resolves neither now nor before the move")
     return module
@@ -170,7 +182,7 @@ def main():
             if not args.check:
                 with open(full, "w", encoding="utf-8") as f:
                     f.write(new)
-    for tree in ("conformance", os.path.join("sdk", "conformance")):
+    for tree in paths.conformance_trees():
         inspection = os.path.join(args.root, tree, "inspection")
         if not os.path.isdir(inspection):
             continue

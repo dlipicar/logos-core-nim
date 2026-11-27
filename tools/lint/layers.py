@@ -20,7 +20,9 @@ sit above it. Nine rules keep that shape:
   daemon-allowlist    the daemon and the CLI import only the reviewed core modules
   testing-test-only   only test code imports `logos_sdk/testing` or core's `logos_core/testing`
                       (DECISIONS G459): the test trees, the testing directories themselves and the
-                      recorded `testing_importers`
+                      recorded `testing_importers`. By name too: such an import that names no file
+                      here, as one from an installed package will after the lift, is judged all
+                      the same (Fable's X0.5 check, §4)
 
   python3 tools/lint/layers.py [--config tools/lint/layers.toml]
   python3 tools/lint/layers.py --self-test
@@ -46,7 +48,7 @@ import sys
 import tempfile
 import tomllib
 
-SCANNED = ("src", "tests", "tools", "sdk")
+SCANNED = ("src", "tests", "tools", "sdk", "daemon")
 SEARCH_PATHS = ("src", os.path.join("sdk", "src"))
 PATH_OP = re.compile(r"^[./]+$")
 LIBSSL_NAME = re.compile(r"^(SSL\d*|D?TLS\d*|TLSEXT)_")
@@ -277,6 +279,12 @@ def nim_files(root):
     return out
 
 
+# The places that are test code, which may import the testing helpers (`testing-test-only`), and
+# the package paths of those helpers, judged by name whether or not they name a file here.
+TEST_CODE = ("tests", "sdk_tests", "daemon_tests", "sdk_testing", "core_testing")
+TESTING_NAMES = ("logos_core/testing/", "logos_sdk/testing/")
+
+
 def resolve(root, importer, path):
     """The project file a module path names, None for a package, or `?` if it names nothing."""
     if path.startswith(("std/", "pkg/")):
@@ -347,7 +355,7 @@ def check(root, config):
     layers = config["layers"]
     strict = config.get("strict", False)
     files = nim_files(root)
-    edges, raw, sources, findings = {}, {}, {}, []
+    edges, raw, sources, findings, by_name = {}, {}, {}, [], []
     for path in files:
         with open(os.path.join(root, path), encoding="utf-8") as f:
             source = f.read()
@@ -360,6 +368,8 @@ def check(root, config):
                 findings.append((path, line, "unresolved", f"`{module}` names no file"))
             elif target:
                 edges[path].append((target, line))
+            elif module.removeprefix("pkg/").startswith(TESTING_NAMES):
+                by_name.append((path, line, module))
     place = {p: place_of(p, layers) for p in set(files) | {t for e in edges.values() for t, _ in e}}
 
     sdk = {"sdk_base", "sdk_binding", "sdk_testing", "sdk_tests"}
@@ -385,10 +395,13 @@ def check(root, config):
                     )
             if (
                 there in ("sdk_testing", "core_testing")
-                and here not in ("tests", "sdk_tests", "sdk_testing", "core_testing")
+                and here not in TEST_CODE
                 and path not in testing_importers
             ):
                 findings.append((path, line, "testing-test-only", f"imports {target}"))
+    for path, line, module in by_name:
+        if place[path] not in TEST_CODE and path not in testing_importers:
+            findings.append((path, line, "testing-test-only", f"imports {module}, by name"))
 
     for target in sorted(allowed - used_allowlist):
         findings.append(
@@ -466,7 +479,7 @@ def check(root, config):
                 )
 
     if strict:
-        for layer in sorted(sdk | {"core_testing"}):
+        for layer in sorted(sdk | {"core_testing", "daemon_cli", "daemon_tests"}):
             if not any(place[p] == layer for p in files):
                 findings.append(("tools/lint/layers.toml", 0, "layers", f"layer {layer} is empty"))
 
@@ -531,7 +544,8 @@ SELF_CONFIG = {
         "sdk_testing": ["sdk/src/logos_sdk/testing/"],
         "sdk_tests": ["sdk/tests/"],
         "core_testing": ["src/logos_core/testing/"],
-        "daemon_cli": ["src/logos_core/daemon/", "src/logos_core/cli/", "src/logosd.nim"],
+        "daemon_cli": ["daemon/src/"],
+        "daemon_tests": ["daemon/tests/"],
     },
 }
 
@@ -555,13 +569,19 @@ CLEAN_TREE = {
     "src/logos_core/transport/tls/boring.nim": "import ./p256\nlet c = SSL_CTX_new(nil)\n",
     "src/logos_core/transport/tls/engine.nim": "import boringssl\nimport ./boring\n",
     "src/logos_core/transport/tls/signing.nim": "discard\n",
-    "src/logos_core/daemon/main.nim": "import ../runtime/host\nimport ../transport/tls/p256\n",
-    "src/logos_core/cli/main.nim": "import ../daemon/main\n",
-    "src/logosd.nim": "import ./logos_core/daemon/main\n",
+    "daemon/src/logos_daemon/main.nim": (
+        "import logos_core/runtime/host\nimport logos_core/transport/tls/p256\n"
+    ),
+    "daemon/src/logos_daemon/cli/main.nim": "import ../main\n",
+    "daemon/src/logosd.nim": "import ./logos_daemon/main\n",
     "src/logos_core/testing/childbuild.nim": "import ../runtime/host\nimport logos_sdk/testing/helper\n",
     "tests/test_engine.nim": (
-        "import ../src/logos_core/daemon/main\nimport logos_sdk/testing/helper\n"
+        "import ../src/logos_core/runtime/engine\nimport logos_sdk/testing/helper\n"
         "import ../src/logos_core/testing/childbuild\n"
+    ),
+    "daemon/tests/test_main.nim": (
+        "import ../src/logos_daemon/main\nimport logos_sdk/testing/helper\n"
+        "import logos_core/testing/childbuild\nimport pkg/logos_core/testing/installed\n"
     ),
     "src/logos_core/pm/engine.nim": "import std/tables\nimport results\nimport ../package/lgx\n",
     "src/logos_core/package/lgx.nim": "import logos_sdk/base/hex\n",
@@ -582,8 +602,8 @@ PLANTS = [
     ("kit-chronos", "sdk/src/logos_sdk/codegen/kitrt.nim", "import chronos/asyncloop\n"),
     ("kit-chronos", "sdk/src/logos_sdk/codegen/consumert.nim", "import pkg/chronos\n"),
     ("kit-chronos", "sdk/src/logos_sdk/codegen/invokert.nim", "import ./confinedrt\n"),
-    ("core-below-daemon", "src/logos_core/runtime/bad.nim", "import ../daemon/main\n"),
-    ("core-below-daemon", "src/logos_core/runtime/bad.nim", "import ../../logosd\n"),
+    ("core-below-daemon", "src/logos_core/runtime/bad.nim", "import ../../../daemon/src/logos_daemon/main\n"),
+    ("core-below-daemon", "src/logos_core/runtime/bad.nim", "import ../../../daemon/src/logosd\n"),
     ("daemon-no-tls", "src/logos_core/runtime/host.nim", "import ../transport/tls/boring\n"),
     ("daemon-no-tls", "src/logos_core/runtime/host.nim", "import ../transport/tls/engine\n"),
     ("daemon-no-ssl", "src/logos_core/runtime/host.nim", "import boringssl\n"),
@@ -591,15 +611,17 @@ PLANTS = [
     ("daemon-no-ssl", "src/logos_core/runtime/host.nim", "discard SSL_CTX_new(nil)\n"),
     ("daemon-no-ssl", "src/logos_core/transport/tls/p256.nim", "import boringssl\ndiscard TLS_method()\n"),
     ("daemon-no-ssl", "src/logos_core/transport/tls/p256.nim", "let v = TLS1_3_VERSION\n"),
-    ("daemon-no-ssl", "src/logos_core/daemon/main.nim", "let n = TLSEXT_NAMETYPE_host_name\n"),
-    ("daemon-allowlist", "src/logos_core/daemon/bad.nim", "import ../runtime/engine\n"),
-    ("daemon-allowlist", "src/logos_core/cli/bad.nim", "import ../runtime/engine\n"),
+    ("daemon-no-ssl", "daemon/src/logos_daemon/main.nim", "let n = TLSEXT_NAMETYPE_host_name\n"),
+    ("daemon-allowlist", "daemon/src/logos_daemon/bad.nim", "import logos_core/runtime/engine\n"),
+    ("daemon-allowlist", "daemon/src/logos_daemon/cli/bad.nim", "import ../../../../src/logos_core/runtime/engine\n"),
     ("testing-test-only", "src/logos_core/runtime/bad.nim", "import logos_sdk/testing/helper\n"),
     ("testing-test-only", "sdk/src/logos_sdk/kit/bad.nim", "import ../testing/helper\n"),
     ("testing-test-only", "src/logos_core/runtime/bad.nim", "import ../testing/childbuild\n"),
-    ("testing-test-only", "src/logos_core/daemon/main.nim", "import ../testing/childbuild\n"),
+    ("testing-test-only", "daemon/src/logos_daemon/main.nim", "import logos_core/testing/childbuild\n"),
+    ("testing-test-only", "daemon/src/logos_daemon/main.nim", "import logos_core/testing/pmfixture\n"),
+    ("testing-test-only", "src/logos_core/runtime/bad.nim", "import pkg/logos_sdk/testing/installed\n"),
     ("sdk-closed", "sdk/tests/test_bad.nim", "import ../../src/logos_core/testing/childbuild\n"),
-    ("core-below-daemon", "src/logos_core/testing/childbuild.nim", "import ../daemon/main\n"),
+    ("core-below-daemon", "src/logos_core/testing/childbuild.nim", "import ../../../daemon/src/logos_daemon/main\n"),
     ("unresolved", "src/logos_core/runtime/bad.nim", "import ../no/such/module\n"),
     ("pm-external", "src/logos_core/pm/engine.nim", "import results\nimport libstorage\n"),
     ("pm-external", "src/logos_core/package/lgx.nim", "import pkg/codex/node\n"),
@@ -667,8 +689,12 @@ def self_test():
             failures.append(f"{rule} did not fire on {path}: {text!r} (found {found})")
 
     bad = "src/logos_core/runtime/bad.nim"
-    tree = dict(CLEAN_TREE, **{bad: "import ../daemon/main\n"})
-    exception = {"rule": "core-below-daemon", "file": bad, "imports": "src/logos_core/daemon/main.nim"}
+    tree = dict(CLEAN_TREE, **{bad: "import ../../../daemon/src/logos_daemon/main\n"})
+    exception = {
+        "rule": "core-below-daemon",
+        "file": bad,
+        "imports": "daemon/src/logos_daemon/main.nim",
+    }
     excused = dict(SELF_CONFIG, exception=[exception])
     if run(tree, excused):
         failures.append("a recorded exception did not excuse its import")

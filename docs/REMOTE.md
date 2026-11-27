@@ -8,7 +8,7 @@ consumers. Remote routes (provider sessions to another Runtime) and this Runtime
 steps 5-7a-3 and 5-7a-4, and so do their sections here.
 
 The decisions are DECISIONS G407 to G413 and G415. The files and commands are in
-[DAEMON.md](DAEMON.md) §3 (the `remote` section), §6a (the remote trust input), §6b (the TLS
+[DAEMON.md](../daemon/docs/DAEMON.md) §3 (the `remote` section), §6a (the remote trust input), §6b (the TLS
 credential), §6c (durable disables) and §10 (remote surfaces).
 
 ## The model
@@ -177,7 +177,7 @@ listener, and only for a consumer the policy allows.
   Control during an incident does not get it back, enabled, at the next start. The disables are kept in
   `state/remote-exposure.cbor`; `logosctl remote exposure list` shows them, `logosctl remote exposure
   reset` removes them at the next start, and changing the listener's or export's configuration entry
-  drops its disable ([DAEMON.md](DAEMON.md) §6c). A disable whose record cannot be written stays in
+  drops its disable ([DAEMON.md](../daemon/docs/DAEMON.md) §6c). A disable whose record cannot be written stays in
   force for the run and its call fails, saying so.
 
 ## Runtime Control for another Runtime's consumers

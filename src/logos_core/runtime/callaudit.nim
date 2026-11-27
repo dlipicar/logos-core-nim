@@ -34,7 +34,7 @@
 ##   CAP-0264): a capture holds ids, a scope and flags only.
 ## - The sink (`setSink`; DECISIONS G301, G304). An in-process host may also
 ##   be handed each record as it is retained, to keep it elsewhere: logosd's
-##   call-evidence store (`daemon/evstore.nim`). `append` calls it after the
+##   call-evidence store (`logos_daemon/evstore.nim`). `append` calls it after the
 ##   ring holds the record, outside the ring lock, on the appending thread;
 ##   the sink must return at once and never call into the engine.
 

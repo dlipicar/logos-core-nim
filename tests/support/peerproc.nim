@@ -6,7 +6,7 @@
 
 import std/[monotimes, os, posix, times]
 import ../../src/logos_core/transport/io/sock
-import ./signals
+import ../../src/logos_core/testing/signals
 
 type Peer* = object
   pid*: Pid

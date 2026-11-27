@@ -27,8 +27,9 @@
 #
 # Canaries: the suites in CANARY_SUITES each have a case whose child writes one stack trace with
 # `__sanitizer_print_stack_trace()` and that moves the child's file into DIR/canary/ once the
-# child is reaped (tests/support/sanitizerenv.nim). A sanitizer check of such a suite needs at
-# least one file there, each nothing but the frames of one trace; a canary that never ran fails.
+# child is reaped (src/logos_core/testing/sanitizerenv.nim). A sanitizer check of such a suite
+# needs at least one file there, each nothing but the frames of one trace; a canary that never
+# ran fails.
 
 set -u
 

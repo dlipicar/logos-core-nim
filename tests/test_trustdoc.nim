@@ -157,7 +157,7 @@ suite "pkg.trustdoc: the package trust file's schema [IMPL-DECISION G396]":
 
   test "[PKG-0418] one revision orders the whole file: the profile selection, every anchor's key and exact names and both selections are under the top-level revision, which no part repeats and the file cannot omit":
     # Core's half (stepW2-X-plan §4.2, X0.4): the format the revision covers. Keeping the
-    # high-water state across starts is logosd's (daemon/trustfile.nim; PKG-0419 to PKG-0421).
+    # high-water state across starts is logosd's (logos_daemon/trustfile.nim; PKG-0419 to PKG-0421).
     proc revisions(v: CborValue, path: string, found: var seq[string]) =
       case v.kind
       of ckMap:

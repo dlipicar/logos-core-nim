@@ -1,6 +1,19 @@
-[package]
+# The packages: each file is the one whose `prefix` it is under (the longest wins), and `root` holds
+# its sources, which another package imports by package path (stepW2-X-plan §4, X0.5).
+[[package]]
 name = "logos_sdk"
+prefix = "sdk/"
 root = "sdk/src"
+
+[[package]]
+name = "logos_daemon"
+prefix = "daemon/"
+root = "daemon/src"
+
+[[package]]
+name = "logos_core"
+prefix = ""
+root = "src"
 
 # What the restructure moved, oldest first. `rewrite_imports.py` reads this; an entry ending in `/`
 # covers a directory. Decision rows and old plans keep the paths they were written with: this map
@@ -562,3 +575,200 @@ to = "src/logos_core/testing/generated/bulk_module_kit.nim"
 [[move]]
 from = "tests/generated/bulk_module_calls.nim"
 to = "src/logos_core/testing/generated/bulk_module_calls.nim"
+
+# X0.5: the daemon under its own directory (tools/restructure/liftmap.toml's moves, as merged).
+
+[[move]]
+from = "src/logos_core/daemon/"
+to = "daemon/src/logos_daemon/"
+
+[[move]]
+from = "src/logos_core/cli/"
+to = "daemon/src/logos_daemon/cli/"
+
+[[move]]
+from = "src/logosd.nim"
+to = "daemon/src/logosd.nim"
+
+[[move]]
+from = "src/logosctl.nim"
+to = "daemon/src/logosctl.nim"
+
+[[move]]
+from = "src/lcn_call.nim"
+to = "daemon/src/lcn_call.nim"
+
+[[move]]
+from = "src/logos_keyholder.nim"
+to = "daemon/src/logos_keyholder.nim"
+
+[[move]]
+from = "tests/test_cli.nim"
+to = "daemon/tests/test_cli.nim"
+
+[[move]]
+from = "tests/test_ctl_module.nim"
+to = "daemon/tests/test_ctl_module.nim"
+
+[[move]]
+from = "tests/test_daemon_config.nim"
+to = "daemon/tests/test_daemon_config.nim"
+
+[[move]]
+from = "tests/test_deployment.nim"
+to = "daemon/tests/test_deployment.nim"
+
+[[move]]
+from = "tests/test_evidence_store.nim"
+to = "daemon/tests/test_evidence_store.nim"
+
+[[move]]
+from = "tests/test_lcn_call.nim"
+to = "daemon/tests/test_lcn_call.nim"
+
+[[move]]
+from = "tests/test_logosd.nim"
+to = "daemon/tests/test_logosd.nim"
+
+[[move]]
+from = "tests/test_logosd_pm.nim"
+to = "daemon/tests/test_logosd_pm.nim"
+
+[[move]]
+from = "tests/test_wipe_cli.nim"
+to = "daemon/tests/test_wipe_cli.nim"
+
+[[move]]
+from = "tests/test_wipe_cli.nims"
+to = "daemon/tests/test_wipe_cli.nims"
+
+[[move]]
+from = "tests/test_daemon_start.nim"
+to = "daemon/tests/test_daemon_start.nim"
+
+[[move]]
+from = "tests/support/procinfo.nim"
+to = "daemon/tests/support/procinfo.nim"
+
+[[move]]
+from = "tests/test_remote_lifecycle.nim"
+to = "daemon/tests/test_remote_lifecycle.nim"
+
+[[move]]
+from = "tests/test_remote_rc.nim"
+to = "daemon/tests/test_remote_rc.nim"
+
+[[move]]
+from = "tests/test_remote_signing.nim"
+to = "daemon/tests/test_remote_signing.nim"
+
+[[move]]
+from = "tests/test_remote_signing.nims"
+to = "daemon/tests/test_remote_signing.nims"
+
+[[move]]
+from = "tests/test_remote_trust.nim"
+to = "daemon/tests/test_remote_trust.nim"
+
+[[move]]
+from = "tests/support/genfixtures_daemon.nim"
+to = "daemon/tests/support/genfixtures_daemon.nim"
+
+[[move]]
+from = "tests/support/daemontree.nim"
+to = "daemon/tests/support/daemontree.nim"
+
+[[move]]
+from = "tests/test_daemon_gen_current.nim"
+to = "daemon/tests/test_daemon_gen_current.nim"
+
+[[move]]
+from = "tests/test_daemon_rmap.nim"
+to = "daemon/tests/test_daemon_rmap.nim"
+
+[[move]]
+from = "tools/regen_daemon.nim"
+to = "daemon/tools/regen_daemon.nim"
+
+[[move]]
+from = "tests/support/clibuild.nim"
+to = "daemon/tests/support/clibuild.nim"
+
+[[move]]
+from = "tests/support/evfixture.nim"
+to = "daemon/tests/support/evfixture.nim"
+
+[[move]]
+from = "tests/support/lcncall_live.nim"
+to = "daemon/tests/support/lcncall_live.nim"
+
+[[move]]
+from = "tests/support/daemonbuild.nim"
+to = "daemon/tests/support/daemonbuild.nim"
+
+[[move]]
+from = "tests/support/daemonproc.nim"
+to = "daemon/tests/support/daemonproc.nim"
+
+[[move]]
+from = "tests/support/rchannel.nim"
+to = "daemon/tests/support/rchannel.nim"
+
+[[move]]
+from = "tests/support/nossl.nim"
+to = "daemon/tests/support/nossl.nim"
+
+[[move]]
+from = "tests/support/nosslcheck.nim"
+to = "daemon/tests/support/nosslcheck.nim"
+
+[[move]]
+from = "tests/support/sslprobe.nim"
+to = "daemon/tests/support/sslprobe.nim"
+
+[[move]]
+from = "tests/kit/chatter_impl.nim"
+to = "daemon/tests/kit/chatter_impl.nim"
+
+[[move]]
+from = "docs/DAEMON.md"
+to = "daemon/docs/DAEMON.md"
+
+[[move]]
+from = "docs/DEPLOYMENT.md"
+to = "daemon/docs/DEPLOYMENT.md"
+
+[[move]]
+from = "contrib/"
+to = "daemon/contrib/"
+
+[[move]]
+from = "tools/artifact_hash.nim"
+to = "daemon/tools/artifact_hash.nim"
+
+# X0.5's last commit: six of core's test support files that the daemon's suites import become
+# installed test helpers in logos_core/testing/, by planning's ruling (DECISIONS G459).
+
+[[move]]
+from = "tests/support/signals.nim"
+to = "src/logos_core/testing/signals.nim"
+
+[[move]]
+from = "tests/support/sanitizerenv.nim"
+to = "src/logos_core/testing/sanitizerenv.nim"
+
+[[move]]
+from = "tests/support/tls_fixtures.nim"
+to = "src/logos_core/testing/tls_fixtures.nim"
+
+[[move]]
+from = "tests/support/tlsecho.nim"
+to = "src/logos_core/testing/tlsecho.nim"
+
+[[move]]
+from = "tests/support/pmbuild.nim"
+to = "src/logos_core/testing/pmbuild.nim"
+
+[[move]]
+from = "tests/support/pmfixture.nim"
+to = "src/logos_core/testing/pmfixture.nim"

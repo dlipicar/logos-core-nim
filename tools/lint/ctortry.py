@@ -9,7 +9,7 @@ affected: their argument temporaries are destroyed. So every `?` that is inside
 an object constructor, or inside a tuple or array constructor after its first
 element, must be hoisted into a `let` before the constructor.
 
-  python3 tools/lint/ctortry.py [root ...]   (default: src sdk/src sdk/tests tests)
+  python3 tools/lint/ctortry.py [root ...]   (default: src sdk/src sdk/tests tests daemon/src daemon/tests)
   python3 tools/lint/ctortry.py --self-test
 
 Prints `file:line: ...` for each such `?` and exits 1 if there is any. A root that is not a
@@ -199,4 +199,4 @@ def self_test():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         sys.exit(self_test())
-    sys.exit(lint(sys.argv[1:] or ["src", "sdk/src", "sdk/tests", "tests"]))
+    sys.exit(lint(sys.argv[1:] or ["src", "sdk/src", "sdk/tests", "tests", "daemon/src", "daemon/tests"]))

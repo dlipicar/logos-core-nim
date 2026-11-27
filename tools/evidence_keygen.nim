@@ -5,7 +5,7 @@
 ## they are written, and the 48-byte public key printed in hex for the
 ## verifiers' trust input. An evidence key is never a package signing key
 ## (CAP-0401): `lcn-pkg keygen` makes those. Under logosd, `logosctl init`
-## makes the key and its binding instead (docs/DAEMON.md).
+## makes the key and its binding instead (daemon/docs/DAEMON.md).
 ##
 ##   nim c -r tools/evidence_keygen.nim /abs/path/evidence.key
 

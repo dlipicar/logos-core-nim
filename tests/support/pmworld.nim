@@ -12,7 +12,7 @@ import std/[exitprocs, os, sequtils, tables]
 import ../../src/logos_core/durable
 import ../../src/logos_core/package/resolver
 import ../../src/logos_core/pm/engine
-import ./pmfixture
+import ../../src/logos_core/testing/pmfixture
 
 when defined(posix):
   import ../../src/logos_core/pm/store

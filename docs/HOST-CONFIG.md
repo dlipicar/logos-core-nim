@@ -396,7 +396,7 @@ saved settings ("Persistent Runtime state").
 or the authority instance stops it at once (reconciliation), and makes every later bring-up fail with
 `LOGOS_ERR_NOT_AUTHORISED` until the settings are replaced. The library leaves that to the host's
 policy: do not grant settings administration of system instances (logosd's system rules do not:
-docs/DAEMON.md §5).
+daemon/docs/DAEMON.md §5).
 
 ### `orchestration`
 
@@ -479,7 +479,7 @@ evidence names the same Runtime across starts.
   attempted; `LOGOS_ERR_INVALID_PARAMS` for a nil handle or sink), calls `sink(data, index, bytes)` on
   the thread that appended the record, after the ring holds it and outside the ring's lock. The sink
   must return at once and never call into the Runtime; `bytes` is valid during the call only. It has no
-  C export (DECISIONS G304). logosd's call-evidence store is one (`docs/DAEMON.md` §9).
+  C export (DECISIONS G304). logosd's call-evidence store is one (`daemon/docs/DAEMON.md` §9).
 - **Marked payloads.** A `_sensitive` payload is never retained: a call whose decision would retain one
   is refused with `LOGOS_ERR_NOT_AUTHORISED` before dispatch (INTERFACE l.377). Write `commitment`
   rules that do not cover such methods, or that retain only their unmarked side.
@@ -642,7 +642,7 @@ The mark is the only way a hosted module gets the reserved `logos_` prefix: the 
 instance's Module Host (the carrier's `init` has `system: true`), the host accepts its name and the
 `logos.` rules of its contracts, and the Runtime completes its probe as a system binding, which
 accepts the reserved call surface. Without the mark a hosted module with a reserved name is refused
-by its host, as before. logosd writes the mark for the instance it composes ([DAEMON.md](DAEMON.md)
+by its host, as before. logosd writes the mark for the instance it composes ([DAEMON.md](../daemon/docs/DAEMON.md)
 §3, "The derived host configuration").
 
 ### `artifact_adoption`
@@ -665,7 +665,7 @@ Every other fact still has to be equal: a changed artifact id, `hash_suite`, str
 contract, `requires`, permission or configuration declaration is refused as for an unlisted instance
 ("Persistent Runtime state", below), with "the configured artifact id is …, the retained one …" or
 "… this session cannot be upgraded in place (G505)". logosd lists the instances it composes itself,
-`lcn_call` and `package_manager`, and never an operator's ([DAEMON.md](DAEMON.md) §3).
+`lcn_call` and `package_manager`, and never an operator's ([DAEMON.md](../daemon/docs/DAEMON.md) §3).
 
 ### `stop_deadlines`
 
@@ -694,7 +694,7 @@ during it.
 
 Protected construction input for one instance (DECISIONS G400; RUNTIME l.1600-1601): bytes only the
 embedding host sets, which the instance reads at its initialization. logosd uses it to hand the
-Package Manager its `lcn.pm_input` ([DAEMON.md](DAEMON.md) §3). Optional; when present, not empty.
+Package Manager its `lcn.pm_input` ([DAEMON.md](../daemon/docs/DAEMON.md) §3). Optional; when present, not empty.
 
 | Field | Meaning |
 |---|---|
@@ -857,7 +857,7 @@ can apply a new value while it runs) and, optionally, a package `default_value`.
   module initializer; the library records the disposition before that and puts it back at the end of
   its load-time constructor. The Runtime's own socket writes never raise `SIGPIPE` (`MSG_NOSIGNAL`,
   `SO_NOSIGPIPE`), so it does not need the signal ignored. logosd and the Module Host are programs and
-  set their own dispositions (`docs/DAEMON.md` §13; below).
+  set their own dispositions (`daemon/docs/DAEMON.md` §13; below).
 - **Threads.** With a `local-transport` rule, or with `runtime.module_host` set, the Runtime starts
   one more thread at `start`, the transport I/O thread, and stops it at `destroy`. Without either, no
   such thread exists.
@@ -885,7 +885,7 @@ can apply a new value while it runs) and, optionally, a package `default_value`.
 
 RUNTIME l.66 defines a Runtime instance as the Runtime engine plus an orchestration module, and a
 RUNTIME claim covers both (BCP l.286). RUNTIME is claimed for the engine with the reference
-orchestration module, `lcn_orchestrator`, wherever a host names it (logosd does: docs/DAEMON.md §4;
+orchestration module, `lcn_orchestrator`, wherever a host names it (logosd does: daemon/docs/DAEMON.md §4;
 "The reference orchestration module" below; DECISIONS I94, docs/CONFORMANCE.md "Claims"). A host
 that names another module in `orchestration` claims jointly with that module, which carries these
 duties itself; the engine does not do them for it:
@@ -1262,7 +1262,7 @@ advertise is refused with `unsupported-strategy` before any artifact is read (LO
   hook, data)`, set before `start` (`LOGOS_ERR_NOT_READY` once a start was attempted;
   `LOGOS_ERR_INVALID_PARAMS` for a nil handle or hook), is called once, on a Runtime thread, with the
   instances left unresolved; it must not call into the Runtime. It has no C export (DECISIONS G304).
-  logosd uses it to end its process (`docs/DAEMON.md`).
+  logosd uses it to end its process (`daemon/docs/DAEMON.md`).
 - **Shutdown** (RUNTIME l.3714-3730). Every instance the Loader realized is released before the
   Loader. A release still running when the shutdown grace ends makes shutdown complete with
   `LOGOS_ERR_MODULE`; the Loader stays, asked only to release, until that release returns, and
@@ -1479,7 +1479,7 @@ Runtime's life: a host that cycles many distinct artifacts through one Runtime s
   fact, direct or hosted: the Runtime records the module name and no selection for every
   instance, whatever its strategy (DECISIONS I97), so rules naming those match none of them. A
   host does not supply the facts. logosd's deployment document states it
-  ([DEPLOYMENT.md](DEPLOYMENT.md) §11).
+  ([DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md) §11).
 - **What the Runtime retains about decisions** (RUNTIME l.1661-1663, RUN-0330). The last 4096
   authorization answers, in memory: for each, the consumer, operation, target, decision id, source,
   outcome and the grants it used. They are lost at exit; the authority's own audit is what persists.
@@ -1606,7 +1606,7 @@ identity, and every configured instance is new.
 - **Retention.** Retiring an instance keeps its state directory and reserves its state assignment:
   retirement is not deletion (BCP l.400). The library deletes no state directory. A host removes a
   retired instance's directory offline, with the Runtime stopped (logosd's `logosctl state purge`,
-  [DAEMON.md](DAEMON.md) §11; DECISIONS G143), and never one a state transfer still owes (its
+  [DAEMON.md](../daemon/docs/DAEMON.md) §11; DECISIONS G143), and never one a state transfer still owes (its
   replacement's directory missing: start the Runtime once first). The tombstone keeps the
   assignment reserved, so it is never reused. A name in `state_root` starting with `+` is the
   Runtime's (an unfinished copy or purge) and is removed at the next start. A replacement

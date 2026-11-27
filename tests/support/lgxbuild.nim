@@ -12,7 +12,7 @@
 import std/[algorithm, sequtils, strutils]
 import logos_sdk/pins as sdk_pins
 import logos_sdk/testing/tunerconfig
-import ./pmfixture
+import ../../src/logos_core/testing/pmfixture
 
 export pmfixture, tunerconfig, sdk_pins
 

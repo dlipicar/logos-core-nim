@@ -965,6 +965,19 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
 
   No unit changes status: RUN-1079 is the daemon's, claimed in W3-S.3.
 
+- 2026-11-27, Tier 5 restructure step X0.5 (G459, G506, I123; stepW2-X-plan §4), from master 4e022fc, rebased onto
+  W3-S's merge: the daemon under `daemon/`, its own Nimble package, `logos_daemon`.
+  - 105 files moved by `tools/restructure/pathmap.toml`'s X0.5 entries: the daemon's and the CLI's sources, its
+    programs, its 16 suites and their support, DAEMON.md, DEPLOYMENT.md, `contrib/` and two tools. The six support
+    files of core's that the daemon's suites imported are `logos_core/testing/`, beside the new `coredocs`.
+  - Every leg runs the same 125 suites (core 84, the SDK 25, the daemon 16). The `gate` and every generated file are
+    unchanged.
+  - `spectrace owners` checks that each other package's claims file gives a claimed unit
+    `out-of-scope:<claimant>`. The SDK's RUN file had fallen behind core's: 36 `deferred:tier-5` entries go, and
+    RUN-0318 is `out-of-scope:core`.
+
+  No unit changes status: the claimed units stay 3,857.
+
 ## Tiers at f4f83471 (the original plan)
 
 | Tier | Area | Verdict |
