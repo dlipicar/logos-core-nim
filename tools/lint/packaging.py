@@ -28,9 +28,10 @@ requirement, and this lint checks that they do. The rules:
   sdk-imports      every package `sdk/src` imports that the lock holds is one the SDK requires: core
                    requires it otherwise, and a module repository would not have it
   daemon-imports   the same for `daemon/src` and the daemon
-  version          the daemon's fallback version is its nimble file's with `-dev`, and `flake.nix`
-                   writes no version for one of our packages (a `nimDerivation`, or
-                   `daemonVersion`, `coreVersion`, `sdkVersion`): it reads the nimble files. A line
+  version          the daemon's fallback version is its nimble file's with `-dev`, and no flake
+                   file (`flake.nix` and the packages' flake bodies, `nix/{sdk,core,daemon}.nix`)
+                   writes a version for one of our packages (a `nimDerivation`, or
+                   `daemonVersion`, `coreVersion`, `sdkVersion`): they read the nimble files. A line
                    ending in `# lint-packaging: not ours` is skipped
   nimble-guard     each nimble file stops a Nimble older than 0.26, except those in UNGUARDED (which
                    must not have it, so the list cannot go stale)
@@ -347,11 +348,13 @@ def check_install_list(root, nimble, text, findings):
 
 
 OUR_VERSION_NAMES = r'\b(?:daemon|core|sdk)Version\s*=\s*"\d'
+# The flake and the packages' flake bodies (DECISIONS G462).
+FLAKE_FILES = ("flake.nix", "nix/sdk.nix", "nix/core.nix", "nix/daemon.nix")
 NOT_OURS = "# lint-packaging: not ours"
 
 
 def ours_in_flake(text):
-    """(line number, line) for each line of `flake.nix` that belongs to one of our packages: the
+    """(line number, line) for each line of a flake file that belongs to one of our packages: the
     lines of a `nimDerivation` call, from its line to the brace that closes its attribute set, and
     every other line, where only the version names of ours are looked for. A line ending in
     NOT_OURS is left out."""
@@ -497,14 +500,16 @@ def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None):
             line = text[: m.start()].count("\n") + 1 if m else 1
             message = f"the fallback version is {m.group(1) if m else None!r}, not {want!r}"
             findings.append((VERSION_NIM, line, "version", message))
-    if os.path.isfile(os.path.join(root, "flake.nix")):
-        for n, line in ours_in_flake(read_text(root, "flake.nix")):
+    for flake in FLAKE_FILES:
+        if not os.path.isfile(os.path.join(root, flake)):
+            continue
+        for n, line in ours_in_flake(read_text(root, flake)):
             if re.search(r'\bversion\s*=\s*"\d', line) or re.search(OUR_VERSION_NAMES, line):
                 message = (
                     "a version of one of our packages written here: read it from its nimble file"
                     " (versionOf); a third-party package's line ends in `# lint-packaging: not ours`"
                 )
-                findings.append(("flake.nix", n, "version", message))
+                findings.append((flake, n, "version", message))
 
     scanned = 0
     for rel in scanned_files(root):
@@ -672,6 +677,8 @@ PLANTS = [
     ("version", "flake.nix", '{ x = nimDerivation { pname = "lcn-gen"; version = "0.0.1"; }; }\n'),
     ("version", "flake.nix", '{ x = nimDerivation (\n  {\n    pname = "y";\n    version = "0.1";\n  }\n); }\n'),
     ("version", "flake.nix", '{ daemonVersion = "0.1.0"; }\n'),
+    ("version", "nix/core.nix", '{ x = nimDerivation { pname = "logos-module-host"; version = "0.1.0"; }; }\n'),
+    ("version", "nix/daemon.nix", '{ daemonVersion = "0.1.0"; }\n'),
 ]
 SATISFIES = [
     ("4.4.1", ">= 4.4.0 & < 4.5.0", True), ("4.5.0", ">= 4.4.0 & < 4.5.0", False),

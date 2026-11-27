@@ -6,10 +6,23 @@
   fetchgit,
   lockFile,
   hashesFile,
+  # [DECISIONS G462; stepW2-X-plan §6] Packages a flake input provides instead of a fetch, as
+  # { logos_sdk = <input>; }: a dependent's own packages from its upstream's flake, never fetched
+  # by Nix. Each must be in the lock. When the input has a revision (a `github:` or `git+file:`
+  # input), it must be the one the lock holds; a `path:` input has none and is not checked, so it
+  # is for local work only. Inside the monorepo the lock holds none of ours (G434), and there are
+  # none.
+  overrides ? { },
 }:
 let
   lock = builtins.fromJSON (builtins.readFile lockFile);
-  packages = lock.packages;
+  allPackages = lock.packages;
+  overridden = lib.filterAttrs (n: _: overrides ? ${n}) allPackages;
+  packages = removeAttrs allPackages (builtins.attrNames overrides);
+  unknownOverrides = lib.filter (n: !(allPackages ? ${n})) (builtins.attrNames overrides);
+  revProblems = lib.filter (
+    n: (overrides.${n}.rev or "") != "" && overrides.${n}.rev != allPackages.${n}.vcsRevision
+  ) (builtins.attrNames overridden);
   # [G436] What Nimble 0.26.2 writes, refused here rather than built wrong:
   # - a `nim` entry: locks are made with --useSystemNim, which writes none (lint-packaging refuses it too);
   # - an empty `url`, which a requirement by `file://` writes;
@@ -45,9 +58,11 @@ let
     && pinned.${name}.url == pkg.url
     && pinned.${name}.rev == pkg.vcsRevision;
 
+  # A hash for a package the lock does not hold. An overridden package is the lock's, whether or
+  # not the hashes file still lists it.
   problems =
     lib.filter (n: !(matches n locked.${n})) (builtins.attrNames locked)
-    ++ lib.filter (n: !(locked ? ${n})) (builtins.attrNames pinned);
+    ++ lib.filter (n: !(allPackages ? ${n})) (builtins.attrNames pinned);
 
   # [G651] A dependency's directory under nimbledeps/pkgs2/. An entry pinned by version keeps
   # `<name>-<version>`. An entry pinned by revision has Nimble's VCS version `#<rev>`, and make
@@ -71,7 +86,20 @@ let
     else
       d;
 in
-if problems != [ ] then
+if unknownOverrides != [ ] then
+  throw (
+    "overrides name packages nimble.lock does not hold: "
+    + lib.concatStringsSep ", " unknownOverrides
+  )
+else if revProblems != [ ] then
+  throw (
+    "the flake input's revision is not the one nimble.lock holds for: "
+    + lib.concatMapStringsSep ", " (
+      n: "${n} (input ${overrides.${n}.rev}, lock ${allPackages.${n}.vcsRevision})"
+    ) revProblems
+    + ". Lock again against that revision, or point the input at it."
+  )
+else if problems != [ ] then
   throw (
     "nix/nimble-deps.json does not match nimble.lock for: "
     + lib.concatStringsSep ", " problems
@@ -87,3 +115,10 @@ else
       fetchSubmodules = true;
     };
   }) locked
+  # An overridden package is laid out under the name the lock gives it (G651), as a fetched one.
+  // lib.mapAttrs (name: pkg: {
+    inherit name;
+    inherit (pkg) version;
+    dirName = dirNameOf name pkg;
+    src = overrides.${name}.outPath;
+  }) overridden

@@ -5,13 +5,14 @@
 # - `pending`: a read a later step removes, naming that step. When the step merges it moves its
 #   name to `done`, and any entry still naming it fails: the step left a read it owns.
 # - `blind`: a known read the lint cannot see (its doc comment's blind spots), naming the step
-#   that removes it, and checked the same way. The list is empty when X0.8 merges.
+#   that removes it, and checked the same way. The Nim cases are gone when X0.8 merges; X0.6's
+#   flake cases name X0.8 or X0.9.
 #
 # An entry matches by `file` and `target` (globs, `*` crossing `/`), `class`, and `edge` when it
 # gives one. Paths are the monorepo's at this commit.
 
-steps = ["X0.4", "X0.6", "X0.7", "X0.8", "X0.9", "lift"]
-done = ["X0.1", "X0.2", "X0.3", "X0.5"]
+steps = ["X0.4", "X0.7", "X0.8", "X0.9", "lift"]
+done = ["X0.1", "X0.2", "X0.3", "X0.5", "X0.6"]
 
 # -- allow ----------------------------------------------------------------------------------------
 
@@ -278,4 +279,30 @@ note = "§4.3: the SDK's reads of its own files by monorepo path (testdirs, genf
 
 # -- blind: known reads the lint cannot see -------------------------------------------------------
 
-# None since X0.5: coretree walks core's own src/, and daemontree the daemon's.
+# None of the Nim walks since X0.5: coretree walks core's own src/, and daemontree the daemon's.
+# X0.6's packages' flake bodies read across packages where the monorepo's one tree lets them
+# (DECISIONS G462); a `.nix` file is not scanned.
+
+[[blind]]
+file = "nix/sdk.nix"
+line = 340
+why = "the SDK's no-test-hooks builds its probes from core's tests/support/ (hookprobe.nim, strictprobe.nim), which probe the SDK's testhooks marker and its kit's strict-destroy marker"
+step = "X0.8"
+
+[[blind]]
+file = "nix/core.nix"
+line = 189
+why = "core's kit-toolchains checks run the SDK's test_kit_dylib by its path in the build's tree; stepW2-X-plan §7 lists them under the SDK, and two of their three suites are core's"
+step = "X0.9"
+
+[[blind]]
+file = "nix/core.nix"
+line = 123
+why = "lint-nostorage's source set takes the SDK's tree from the monorepo's root, for the Package Manager's import closure; at the lift the SDK is an input, outside core's root"
+step = "X0.9"
+
+[[blind]]
+file = "nix/daemon.nix"
+line = 103
+why = "logosd's liblogos_package_manager is built from core's sources by their path in the build's tree; at the lift they are the installed core's, as pmbuild's coreSrcDir"
+step = "X0.9"

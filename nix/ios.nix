@@ -10,6 +10,8 @@
   nimSources,
   testVariants,
   deps,
+  # The suites, each by its path from the repository root (a package's, or every package's).
+  testFiles,
 }:
 {
   testIos = pkgs.writeShellApplication {
@@ -25,6 +27,8 @@
       sources=${nimSources}
       # The locked dependencies, one "dirName storePath" per line.
       deps=${lib.escapeShellArg (lib.concatMapStringsSep "\n" (d: "${d.dirName} ${d.src}") (lib.attrValues deps))}
+      # The suites, one path per line.
+      suites=${lib.escapeShellArg (lib.concatStringsSep "\n" testFiles)}
       # The host variants, one "suffix flags" per line.
       variants=${lib.escapeShellArg (lib.concatMapStringsSep "\n" (v: "${v.suffix} ${v.flags}") testVariants)}
       ${builtins.readFile ./test-ios.sh}

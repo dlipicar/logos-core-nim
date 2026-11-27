@@ -68,6 +68,10 @@ EVERYTHING = {
     "nimble.lock",
     "flake.nix",
     "flake.lock",
+    # The packages' flake bodies, which make the suites' checks (DECISIONS G462).
+    "nix/sdk.nix",
+    "nix/core.nix",
+    "nix/daemon.nix",
     "nix/nimble-deps.json",
     "nix/nimble-deps.nix",
     "nix/nim-derivation.nix",
