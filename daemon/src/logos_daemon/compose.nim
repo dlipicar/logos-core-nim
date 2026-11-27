@@ -325,6 +325,9 @@ proc systemRules*(
   methods.add("start_module")
   if stops.len > 0:
     methods.add("stop_module")
+  if prep.len > 0:
+    # [IMPL-DECISION G568] A preparation's route: P5's Runtime Control methods.
+    methods.add(PreparationRcMethods)
   var events: seq[string]
   for e in n.events:
     events.add(bareEvent(e))

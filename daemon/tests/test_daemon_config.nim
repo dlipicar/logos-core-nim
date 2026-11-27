@@ -2914,7 +2914,7 @@ suite "dc.prep: stop_deadlines and the preparations, W3-S.3 [IMPL-DECISION G568]
     check with.composition.appConfig.modules[i].encode.get ==
       without.composition.appConfig.modules[i].encode.get
 
-  test "S2, decided by the Capability Authority: per entry, discover on its contract with no provider, and establish_route and call at its module's or instance's providers only":
+  test "S2, decided by the Capability Authority: per entry, discover on its contract with no provider, and establish_route and call at its module's or instance's providers only; with any entry, the Runtime Control methods of a preparation's route":
     let ca = "\"contract\": " & commitmentText(RootA)
     let text = prepText(
       [
@@ -2957,6 +2957,31 @@ suite "dc.prep: stop_deadlines and the preparations, W3-S.3 [IMPL-DECISION G568]
       check e.facts.putProvider("p-m1", "m1").isOk
       check e.facts.putProvider("p-o1", "o1").isOk
       check e.facts.putProvider("p-o2", "o2").isOk
+      # [G568] P5's `PreparationRcMethods`, as the engine asks them.
+      for m in ["describe_provider", "establish_route"]:
+        check e.allows(
+          AuthzRequest(
+            action: aaRuntimeControl, operation: m, consumer: OrchestratorInstance
+          )
+        ) == granted
+      check e.allows(
+        AuthzRequest(
+          action: aaRuntimeControl,
+          operation: "close_route",
+          consumer: OrchestratorInstance,
+          target: "lprep-1",
+          route: "lprep-1",
+        )
+      ) == granted
+      check not e.allows(
+        AuthzRequest(
+          action: aaRuntimeControl,
+          operation: "renew_route",
+          consumer: OrchestratorInstance,
+          target: "lprep-1",
+          route: "lprep-1",
+        )
+      )
       check e.allows(to(aaDiscover, "describe_provider", "", "", rootA)) == granted
       check e.allows(to(aaRoute, "establish_route", "p-m1", "meter", rootA)) == granted
       check e.allows(to(aaCall, "prepare", "p-m1", "meter", rootA)) == granted

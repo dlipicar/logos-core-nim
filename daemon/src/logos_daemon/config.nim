@@ -121,6 +121,9 @@ type
     loaderFailureAfterMs*: Opt[uint32]
     loaderFailureOnFile*: Opt[string] ## once this file exists
     diagnostics*: Opt[LcnDcTestDiagnostics] ## [I95 amended 2026-11-16]
+    prepareUnavailable*: bool
+      ## [IMPL-DECISION G568] the preparation requests name no registered
+      ## orchestrator (RUN-1079's unavailable case)
 
   LimitsOrigin* = enum
     ## [G399; ruling C3] Where the resolver limits a start composed came from.
@@ -502,6 +505,7 @@ proc checkGates(
     hooks.loaderFailureAfterMs = dc.test_hooks.get.loader_failure_after_ms
     hooks.loaderFailureOnFile = dc.test_hooks.get.loader_failure_on_file
     hooks.diagnostics = dc.test_hooks.get.diagnostics
+    hooks.prepareUnavailable = dc.test_hooks.get.prepare_unavailable.get(false)
   ok(hooks)
 
 proc checkCtl(dc: LcnDaemonConfig): Result[CtlSettings, string] =

@@ -321,11 +321,15 @@ lcn.dc_package_manager = {
 ; switch on (G300); a packaged logosd refuses the field. The Module Loader
 ; reports its failure loader_failure_after_ms after the start, or once the
 ; file loader_failure_on_file names exists, whichever comes first.
+; prepare_unavailable: logosd's preparation requests name a Runtime no
+; orchestrator registered, so the service answers unavailable at once
+; (RUN-1079; W3-S.3).
 lcn.dc_test_hooks = {
   ? ctl_command_delay_ms: uint32,
   ? loader_failure_after_ms: uint32,
   ? loader_failure_on_file: lcn.app_path,
   ? diagnostics: lcn.dc_test_diagnostics,
+  ? prepare_unavailable: true,
 }
 
 ; count diagnostics holding text, recorded as text the Runtime did not write
@@ -382,7 +386,7 @@ them ([PACKAGE-MANAGER.md](../../docs/PACKAGE-MANAGER.md) for the last).
 | `ctl` | The socket (§7): `socket_dir` (absolute; default `<session>/run`), `workers` (1–32, default 4), `idle_timeout_ms` (100–600000, default 30000). |
 | `cli` | The CLI module (§7a): `artifact` (`lcn.app_artifact`, an absolute path; default the library installed with logosd, with the hash compiled into logosd), `socket_dir` (absolute, owner-only; default `<session>/run`), `workers` (1–32, default 8), `streams` (1–64, default 8), `idle_timeout_ms` (100–600000, default 30000), `route_idle_ms` (1000–86400000, default 600000). |
 | `package_manager` | The Package Manager (DECISIONS G399, G491; [PACKAGE-MANAGER.md](../../docs/PACKAGE-MANAGER.md)). logosd composes it itself, as the reserved instance `package_manager` of the module `logos_package_manager`, `hosted_dynamic` with placement `process`, host-ambient, with PM App A as its `primary_contract` (from the pinned documents; with it the Runtime gives the instance a provider record, which callers find), and starts it after the operator's `orchestration.start` list. `state`: its state assignment. `artifact` (`lcn.app_artifact`, an absolute path, with the id `logos_package_manager`): a development or test override of its library; default the library installed with logosd at `<d>/../lib/logos-core/`, with the hash compiled into logosd. Each start logs which: `package_manager: the Package Manager library is <path> (package_manager.artifact)` or `(installed with logosd)`. A library with another hash under that id is adopted at the next start, keeping the instance's state and grants (DECISIONS G505; [DEPLOYMENT.md](DEPLOYMENT.md) §1). A logosd with neither refuses the section at start: "package_manager: this logosd has no Package Manager library; give package_manager.artifact" (`logosctl`'s checks cannot know which logosd starts, and leave that to the start). `storage`, its bindings, each a name and the operator instance that provides `lcn.storage_fetch` under it; `catalog`, the binding, object locator and BLAKE3-256 digest of the catalog it acquires; `resolver_limits`, all four limits or none; `limits`, its bounds; `readers` (DECISIONS G498; C4), the instances whose ordinary calls observe the installed set and the catalog: absent, `lcn_call` when logosd composes it and none otherwise, and an empty list is none. Each reader is an instance this start runs, named once, never `package_manager` itself; otherwise the start is refused before anything runs: "package_manager.readers names X twice", "package_manager.readers names the Package Manager's own instance", "package_manager.readers names X, which is not an instance this start runs". The list says what the Package Manager answers, not who may call it: a reader other than `lcn_call` needs the operator's grants ([PACKAGE-MANAGER.md](../../docs/PACKAGE-MANAGER.md) §15). The former `instance` field is refused, naming `state` and `artifact`; an operator's old Package Manager entry and its installed state are not carried over ([DEPLOYMENT.md](DEPLOYMENT.md) §1). Absent `resolver_limits` is logosd's preset (DECISIONS G443): `partial_closure_names` 256, `dependency_depth` 32, `candidates_per_name` 256 and `assignment_attempts` 1024, the same on every platform and build and never computed from the machine (PM l.1279-1280). An operator may write up to the maxima ([CONFORMANCE.md](../../docs/CONFORMANCE.md), "Resolver limits"), at the cost [DEPLOYMENT.md](DEPLOYMENT.md) §12 states. A changed preset changes the results of an unchanged configuration (PM l.1314-1315), so it comes with a recorded decision and a release note. Each start logs the limits it composed and their origin, as `package_manager: <instance> gets resolver limits partial_closure_names N, dependency_depth N, candidates_per_name N, assignment_attempts N (logosd's preset)`, or `(package_manager.resolver_limits)` when the section names them; `<instance>` is `package_manager`. |
-| `test_hooks` | Refused by a packaged logosd (§6). `ctl_command_delay_ms` holds each socket command; `loader_failure_after_ms` has the Module Loader report its failure that long after the start, and `loader_failure_on_file` once the file it names exists, whichever comes first; `diagnostics` has the Runtime record `count` diagnostics holding `text`, as text it did not write, after the start's own are logged (§12). |
+| `test_hooks` | Refused by a packaged logosd (§6). `ctl_command_delay_ms` holds each socket command; `loader_failure_after_ms` has the Module Loader report its failure that long after the start, and `loader_failure_on_file` once the file it names exists, whichever comes first; `diagnostics` has the Runtime record `count` diagnostics holding `text`, as text it did not write, after the start's own are logged (§12); `prepare_unavailable` has logosd's preparation requests name a Runtime no orchestrator registered, so each is answered unavailable at once (§13, RUN-1079). |
 
 ### The checks
 
@@ -480,6 +484,19 @@ default configuration they are, one per line (S1–S5; S6–S8 below come with `
   no event it does not use, and may start the instances in its start list (here `authority` and
   `logosctl`; an operator `orchestration.start` adds its instances, and an enabled restart policy adds
   `stop`), with `logos-core-nim.host-ambient`.
+  With `orchestration.preparations` (§7, §13; DECISIONS G568, G562), S2 also lets the orchestrator
+  call `describe_provider`, `establish_route` and `close_route` (core's `PreparationRcMethods`), and
+  adds one rule per entry, after the stop rule, on the contract the entry resolves to (its own
+  `contract`, else its instance's or module's `primary_contract`):
+
+  ```text
+  {"kind": "allow", "subject": {"instances": ["orchestrator"]}, "scopes": [{"kind": "provider-access", "contract": C, "actions": ["discover"]}, {"kind": "provider-access", "contract": C, "actions": ["call", "establish-route"], "providers": {"instances": ["I"]}}]}
+  ```
+
+  A discovery names a contract and no provider, so `discover` is a pattern of its own (I148); the route
+  and the call reach only the entry's instance (`{"instances": [I]}`) or module (`{"modules": [M]}`).
+  A policy names no method with a schema commitment, so the grant is the whole contract at those
+  providers. Under `allow-all` there are no system rules.
 - **S3** (the next three): the `logosctl` instance may call its seventeen Runtime Control methods (§7),
   subscribes to no event, and may start and stop instances, with `host-ambient`.
 - **S4**: `logosctl` may not start, stop, recover, retire or reconfigure the Module Loader, the
@@ -1085,6 +1102,44 @@ methods) can be encoded. `list_routes` returns no invocation in any record (R l.
 `module create` carries a request key: `lcli-` and 32 random hex digits, generated by the shell for each
 command and printed with the result. `--request-key K` repeats an earlier key, so a create whose answer
 was lost can be retried, across a daemon restart too, and returns the same instance.
+
+### Preparations before a stop or a shutdown (W3-S.3)
+
+With `orchestration.preparations` (§3), two commands ask the reference orchestrator to prepare first,
+through core's preparation service (P7; [HOST-CONFIG.md](../../docs/HOST-CONFIG.md), "The reference
+orchestration module"; DECISIONS G562-G565, G568). The instance still sends the stop or the shutdown
+itself, so the request's origin stays its own (R l.3708):
+
+- **`module stop`** (`stop_module`): the instance reads the request's module and instance (from
+  `list_modules` when it names only a module with one instance) and asks for that instance's preparation
+  (`prepareForStop`), bounded by the entry's `deadline_ms` plus 1 s. It then sends the stop. A stop that
+  is not accepted (refused, an error arm, or no answer) after a `prepared` or `timed-out` outcome gets
+  the entry's `undo` (`undoPreparation`), and the module runs on; without an `undo` it stays prepared,
+  and the orchestrator's line says so. A request naming a provider, or a module with several instances,
+  goes out unprepared, and the Runtime answers it as it would. The preparation comes before the engine
+  authorizes the stop, so a caller whose stop the policy refuses can still have the module prepared and
+  undone (stepW3-S-plan §4.2; Fable's review §7); the preparations name operator modules only.
+- **`daemon stop`** (`shutdown_runtime`): the instance runs the shutdown's preparation phase
+  (`prepareForShutdown`), every entry, dependents first, within `prepare_grace_ms` plus 1 s, then sends
+  the shutdown. A shutdown that is refused ends the phase (`endPreparation`): quiescing stops, and each
+  instance whose outcome was `prepared` or `timed-out` gets its `undo`.
+- **The entries are protected input** (G562): the start's checked daemon configuration, handed to the
+  instance with the presentation, never anything from a command's arguments or a caller's request.
+- **The log**: one line per request, `logosctl: stop_module of I: preparation: 1 prepared`,
+  `logosctl: shutdown_runtime: preparation: …`, and on an undo or an end, `… was not accepted (…): undo:
+  …` or `shutdown_runtime was refused (…): the preparation ends: …`; the orchestrator logs one line per
+  outcome (`orchestrator: preparation I M: prepared in N ms`, `orchestrator: undo I M: …`).
+- **Unavailable** (RUN-1079): when the orchestrator is not there, stopping, or does not answer within
+  P7's bound, the request returns `available: false`, the line says "the preparation service is
+  unavailable", and the stop or shutdown is sent at once.
+- **Nothing else prepares**: a `stop_module` or `shutdown_runtime` from any other consumer, through its
+  own binding, goes to the engine at once, as does a C host's request.
+- **logosctl's wait** (§14): `daemon stop` and `module stop` wait for the reply `--timeout` plus the
+  preparation's bound, read from the session's daemon configuration as it is when the command runs, not
+  from the one logosd started with (I172). A configuration changed since logosd started (other entries,
+  another `prepare_grace_ms`) can make logosctl wait longer than it needs, or stop waiting too early
+  and report no reply, though the stop or the shutdown itself carries on in logosd: `logosctl module
+  status MODULE` shows a stop's end, and logosd's log a shutdown's.
 
 ### The wire format `logos-core-nim.ctl.v1`
 
@@ -2025,7 +2080,7 @@ data puts it in logosd's log.
 
 | Signal | logosd |
 |---|---|
-| SIGTERM, SIGINT | the first requests shutdown; a second logs "shutdown in progress" |
+| SIGTERM, SIGINT | the first requests shutdown, after the preparation phase when `orchestration.preparations` has entries; a second during that phase requests the shutdown at once and cancels the phase; any later one logs "shutdown in progress" |
 | SIGHUP | logged: "configuration changes apply at the next start" |
 | SIGPIPE | ignored |
 | SIGUSR1, SIGUSR2 | internal (the Loader-loss notice; stopping the signal thread) |
@@ -2034,11 +2089,25 @@ Shutdown requests the Runtime's shutdown, waits for it, then destroys the Runtim
 code still runs for at most `shutdown_grace_ms` plus 5 s; then it removes the socket and releases the
 lock.
 
+**The preparation phase** (DECISIONS G563, G568; §7). With preparation entries, the first SIGTERM or
+SIGINT starts a thread that runs the shutdown's preparation phase (`prepareForShutdown`, every entry,
+dependents first, within `prepare_grace_ms` plus P7's 1 s of handoff), logs `SIGTERM: preparing first: N
+entries, at most G ms` and then `shutdown preparation: …` with the outcomes, and then requests the
+shutdown, whatever they were. If that thread cannot start, the shutdown is requested at once. A second
+SIGTERM or SIGINT during the phase requests the shutdown first ("shutting down now; the preparation is
+cancelled") and then cancels the phase's calls, waiting on nothing. These paths request the shutdown at
+once, with no preparation: a signal before the Runtime existed, a start that failed, the Module Loader's
+loss (§15), another consumer's `shutdown_runtime`, and a C host's request. When the preparation service is
+unavailable (RUN-1079), the line says so and the shutdown is requested at once.
+
 `daemon/contrib/` has a systemd user unit (`daemon/contrib/systemd/logosd.service`) and a launchd agent
 (`daemon/contrib/launchd/org.logos-core.logosd.plist`). Both run one logosd per user session, never as root, and
 restart it after a failure exit, exit 4 included; the systemd unit does not restart after exit 1, which a
 restart would repeat. Their stop timeouts (90 s) are above the shutdown logosd waits for with the default
-deadlines.
+deadlines. logosd's worst exit from the first signal is `prepare_grace_ms` + 1 s + 2 × `shutdown_grace_ms`
++ 5 s (the phase and P7's handoff, the grace, then the destroy retries), plus the Module Hosts' own exit:
+25 s with no preparation and the default grace (10 s), 76 s at the node's figures (`prepare_grace_ms`
+30000, `shutdown_grace_ms` 20000). A deployment above 90 s raises the unit's timeout with it.
 
 ### `logosctl daemon start`
 
@@ -2127,10 +2196,14 @@ back.
 | The Module Loader's startup | 120 s, fixed |
 | An instance's start, stop, the shutdown grace, a configuration apply | `runtime.startup_deadline_ms`, `stop_deadline_ms`, `shutdown_grace_ms`, `apply_deadline_ms` ([HOST-CONFIG.md](../../docs/HOST-CONFIG.md)) |
 | Destroy retries | `shutdown_grace_ms` plus 5 s |
+| A shutdown's preparation phase, before the shutdown is requested | `orchestration.prepare_grace_ms` (30 s by default) plus 1 s (§13) |
+| A stop's preparation, before the stop is sent; its undo after a refusal | the entry's `deadline_ms` plus 1 s; the undo's `deadline_ms` plus 1 s (§7) |
+| logosd's exit from the first signal | `prepare_grace_ms` + 1 s + 2 × `shutdown_grace_ms` + 5 s, plus the Module Hosts' exit (§13) |
 | Module Hosts gone after a Loader loss | 10 s |
 | A socket connection without a complete message | `ctl.idle_timeout_ms` |
 | `logosctl daemon start`: logosd answering, then (`--wait-ready`) the start list | `--timeout`, 120 s by default, over both (§13) |
 | One Runtime Control call through the socket | at most 60 s |
+| `logosctl`'s wait for a reply | `--timeout`, 65 s by default. With preparations in the session's daemon configuration, plus: for `daemon stop`, twice `prepare_grace_ms` + 1 s (the phase, then its end after a refusal); for `module stop`, the longest entry's `deadline_ms` + 1 s and its undo's `deadline_ms` + 1 s. The configuration is read as it is when the command runs (§7) |
 | A service manager's stop | `TimeoutStopSec`, `ExitTimeOut`: 90 s |
 
 ## 15. Loader loss

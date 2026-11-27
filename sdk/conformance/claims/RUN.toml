@@ -127,7 +127,8 @@ default = "out-of-scope:core"
 "RUN-0798" = "out-of-scope:a requirement on applications"
 "RUN-0489" = "out-of-scope:a requirement on specifications"
 "RUN-0527" = "out-of-scope:a requirement on specifications"
-"RUN-1079" = "out-of-scope:a requirement on deployments"
+# RUN-1079 is a requirement on deployments: logosd claims it (G568), so this file names the claimant.
+"RUN-1079" = "out-of-scope:daemon"
 
 # The units sdk implements (R9).
 "RUN-0074" = "claimed"

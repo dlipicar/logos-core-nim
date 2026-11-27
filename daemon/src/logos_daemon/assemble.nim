@@ -28,8 +28,8 @@ from logos_core/transport/io/sock import fitsSunPath, sunPathMax
 from logos_core/durable import ensurePrivateDir
 import
   ./[
-    compose, credential, ctlmodule, diagdrain, evstore, logging, remoteexposure,
-    remoteside, remotetrust, session, signsvc, supervise, trustfile,
+    compose, credential, ctlmodule, diagdrain, evstore, logging, preparing,
+    remoteexposure, remoteside, remotetrust, session, signsvc, supervise, trustfile,
   ]
 
 when defined(posix):
@@ -436,6 +436,16 @@ proc assembleDaemon*(
       startedAtMs: started,
     )
   )
+  # [IMPL-DECISION G568, G562] The preparations' protected input: the checked
+  # entries of this start's daemon configuration, read by the ctl instance and
+  # the first signal's thread (`preparing.nim`).
+  var prepId = c.value.runtime.runtime_instance_id
+  when defined(lcnTestHooks):
+    if c.hooks.prepareUnavailable:
+      prepId = "test-hook: no orchestrator" # [G300] never a Runtime's id
+  setPrepInput(
+    PrepInput(runtimeId: prepId, entries: c.prep.entries, graceMs: c.prep.graceMs)
+  )
   setOrchestratorDiagnostics(orchestratorSink)
   when defined(lcnTestHooks):
     setCommandDelayForTests(int(c.hooks.ctlCommandDelayMs.get(0)))
@@ -487,6 +497,7 @@ proc release*(d: var Daemon) =
   ## called: the store is only stopped (written out), not freed, and the
   ## remote side and the signing service are kept, for its sign thread.
   clearPresentation()
+  clearPrepInput()
   setOrchestratorDiagnostics(nil)
   if d.rt == nil:
     closeRemoteSide(d.remoteSide)
@@ -501,10 +512,15 @@ proc release*(d: var Daemon) =
   else:
     stop(d.store)
 
-proc startDaemon*(d: var Daemon): Result[void, StartError] =
+proc startDaemon*(
+    d: var Daemon, startFailed: proc() {.nimcall, gcsafe, raises: [].} = nil
+): Result[void, StartError] =
   ## Step 10: `runtimeStart`, which returns once orchestration is `ready`
   ## (RUNTIME l.3838, l.3939). A failed start runs the host sequence before it
   ## reports: request shutdown, wait, destroy (RUNTIME l.3989, l.3837).
+  ## `startFailed` runs first: logosd's signal paths stop calling the Host API
+  ## there, since this sequence ends the Runtime (a first signal's preparation
+  ## may still be waiting, W3-S.3).
   let r = runtimeStart(d.rt)
   if r.ok:
     logInfo(
@@ -517,6 +533,10 @@ proc startDaemon*(d: var Daemon): Result[void, StartError] =
     d.diagnostics.drainNow(d.rt)
     return ok()
   let message = "start: " & r.text
+  if startFailed != nil:
+    startFailed()
+  # [IMPL-DECISION G563] Direct, with no preparation: the deployment never
+  # came up (stepW3-S-plan §3.3's table).
   discard runtimeRequestShutdown(d.rt)
   discard runtimeWaitForShutdown(d.rt)
   d.diagnostics.drainNow(d.rt) # why the start failed, as the Runtime saw it
