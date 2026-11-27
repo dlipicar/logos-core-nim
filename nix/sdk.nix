@@ -401,9 +401,9 @@ let
       # no deployment output holds the marker, and a probe built with the define does, so the
       # search is not vacuous. Each package checks its own deployment outputs: its packages and
       # apps except the toolchain and the test runners, which are test builds. The probes are
-      # built from the SDK's tree, whose marker they probe. [IMPL; stepW2-X-plan §4 X0.6] They are
-      # still in core's tests/support/ (xpkg.toml's blind case for this file; X0.8 moves them).
-      probes = "tests/support";
+      # built from the SDK's tree, whose marker they probe: its tests/support/ (stepW2-X-plan §4
+      # X0.6, X0.8). [IMPL]
+      probes = "${tree.tests}/support";
       noTestHooks =
         deployed:
         nimDerivation {
