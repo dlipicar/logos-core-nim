@@ -247,6 +247,10 @@
               ./oracle
               ./sdk/src/logos_sdk/pins.nim
               ./src/logos_core/pins.nim
+              # spec-pins checks each package's mirrored names module against its mirrors
+              # (spectrace NAMES_NIM; stepW2-X-plan §4 X0.3).
+              ./sdk/src/logos_sdk/testing/sdk_mirrored_names.nim
+              ./src/logos_core/testing/core_mirrored_names.nim
               ./sdk/src/logos_sdk/base/nfc_tables.nim
               # spec-deploydoc checks the deployment document against the claims (G309).
               ./docs/DEPLOYMENT.md
