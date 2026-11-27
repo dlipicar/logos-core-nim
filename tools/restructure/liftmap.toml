@@ -184,6 +184,12 @@ step = "X0.8"
 reason = "root is two up (daemon/, then the lifted root); docs/DAEMON.md holds, but `root / \"src\" / \"logos_daemon\"` (:2735) does not. Fails aloud: readFile raises"
 
 [[selflocating]]
+file = "daemon/tests/test_daemon_facts.nim"
+text = "TablePath = currentSourcePath().parentDir / \"facts\" / \"daemon.tsv\""
+verdict = "sound"
+reason = "facts/daemon.tsv beside the suite, in tests/, which moves whole (G685)"
+
+[[selflocating]]
 file = "daemon/tests/test_evidence_store.nim"
 text = "repo = currentSourcePath().parentDir.parentDir"
 verdict = "harmless"
