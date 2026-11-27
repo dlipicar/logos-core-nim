@@ -45,6 +45,7 @@ when defined(posix):
     PolicyChangedName, AuthzAction, AuthzAnswer, AuthzOutcome
   from ../src/logos_core/runtime/forwarded import isForwarded, forwardedParts
   from ../src/logos_core/runtime/remoterecords import addressKey
+  from ../src/logos_core/runtime/routes import selectContract, methodRoot
   from ../src/logos_core/runtime/hostsup import nil # compiles hostspawn.c
   import ../src/logos_core/remote/carrier
   import ../src/logos_core/transport/[boundary, envelope, hello]
@@ -166,6 +167,17 @@ when defined(posix):
     rrc: RemoteRc
     port: uint16
     other: uint16 ## a second listener exporting nothing; 0: none
+    meterP, vaultP: string ## the provider ids `create` gave the meter and the vault
+
+  func providerOf(f: Fx, instance: string): string =
+    ## [SPEC RUNTIME l.2862-2871] The provider id of the meter's or the vault's
+    ## instance; any other name as it is.
+    if instance == MeterId:
+      f.meterP
+    elif instance == VaultId:
+      f.vaultP
+    else:
+      instance
 
   var
     cases = 0
@@ -195,10 +207,11 @@ when defined(posix):
         primaryContract: Opt.some(meterRoot),
       )
 
-  proc newFx(hosted = false, exports = @[MeterId, VaultId], other = false): Fx =
+  proc startFx(hosted, other: bool): Fx =
     ## A started Runtime: the listener serving, the authority, the meter
-    ## (`hosted`: in a Module Host) and the vault ready; with `other`, a
-    ## second listener, through which nothing is exported.
+    ## (`hosted`: in a Module Host) and the vault ready, nothing exported yet
+    ## (`newFx` exports); with `other`, a second listener, through which
+    ## nothing is exported.
     inc cases
     resetFake()
     let port = freePort()
@@ -220,9 +233,6 @@ when defined(posix):
       cfg.shutdownGrace = initDuration(seconds = 10 * Slow)
     let sup = newRemoteSupervisor(rExe, cfg.workDir, snapshot, hooks)
     doAssert sup != nil
-    var ex: seq[LogosNSRuntimeControlProviderExportRecord]
-    for p in exports:
-      ex.add(exportOf(port, p))
     var ls = @[
       LogosNSRuntimeControlRemoteListenerRecord(
         address: tlsAt(port), enabled: true, runtime_control_enabled: true
@@ -234,7 +244,7 @@ when defined(posix):
           address: tlsAt(port2), enabled: true, runtime_control_enabled: false
         )
       )
-    cfg.remote = Opt.some(RemoteSetup(listeners: ls, exports: ex, driver: sup.driver))
+    cfg.remote = Opt.some(RemoteSetup(listeners: ls, driver: sup.driver))
     let e = newEngine(cfg)
     let rrc = newRemoteRc(e, sup, snapshot)
     doAssert rrc != nil
@@ -245,9 +255,9 @@ when defined(posix):
       sup.startListener(addressKey(tlsAt(port2)), "127.0.0.1", port2).tryGet
     discard e.create(fakeCaRecord(), Ca).tryGet
     doAssert e.start(Ca).tryGet.state == msReady
-    discard e.create(meterRecord(hosted), MeterId).tryGet
+    result.meterP = e.create(meterRecord(hosted), MeterId).tryGet.providerId
     doAssert e.start(MeterId).tryGet.state == msReady
-    discard e.create(
+    result.vaultP = e.create(
       ModuleRecord(
         module: VaultModule,
         strategy: stDirectStatic,
@@ -255,8 +265,9 @@ when defined(posix):
         primaryContract: Opt.some(vaultRoot),
       ),
       VaultId,
-    ).tryGet
+    ).tryGet.providerId
     doAssert e.start(VaultId).tryGet.state == msReady
+    doAssert result.meterP.len > 0 and result.vaultP.len > 0
 
   proc finish(f: Fx) =
     ## As the embedding host ends: the engine's shutdown, the remote
@@ -388,6 +399,7 @@ when defined(posix):
       provider = MeterId,
       scope = everything(),
   ): (ErrorCode, seq[LogosNSRuntimeControlRouteRecord]) =
+    ## A route to `provider`, named by its instance (`providerOf`).
     let o = rc.call(
       "establish_route",
       toCbor(
@@ -397,7 +409,9 @@ when defined(posix):
           cardinality: LogosNSRuntimeControlProviderRequirementCardinality(
             kind: LogosNSRuntimeControlProviderRequirementCardinalityKind.Single
           ),
-          provider: Opt.some(LogosNSRuntimeModuleProviderAddress(provider: provider)),
+          provider: Opt.some(
+            LogosNSRuntimeModuleProviderAddress(provider: live.providerOf(provider))
+          ),
           access: scope,
         )
       ),
@@ -425,14 +439,28 @@ when defined(posix):
   proc setExport(
       rc: var Conn, port: uint16, provider: string, enabled: bool
   ): ErrorCode =
+    ## The export of `provider`, named by its instance (`providerOf`).
     rc.call(
       "set_provider_export",
       toCbor(
         LogosNSRuntimeControlSetProviderExportRequest(
-          `export`: exportOf(port, provider, enabled)
+          `export`: exportOf(port, live.providerOf(provider), enabled)
         )
       ),
     ).code
+
+  proc newFx(hosted = false, exports = @[MeterId, VaultId], other = false): Fx =
+    ## `startFx`, with the instances `exports` exported through the first
+    ## listener. A provider id is made at `create`, from a prefix random per
+    ## engine start, so no export of it can be in the configuration the
+    ## engine starts with: they are set through Runtime Control as the
+    ## forwarded consumer, which the fake authority allows.
+    result = startFx(hosted, other)
+    if exports.len > 0:
+      var rc = result.rcOpen()
+      for p in exports:
+        doAssert rc.setExport(result.port, p, true) == ecOk
+      rc.close()
 
   proc setListener(rc: var Conn, port: uint16, enabled: bool): ErrorCode =
     rc.call(
@@ -535,7 +563,7 @@ when defined(posix):
       let rec = routes[0]
       check rec.consumer.runtime_instance_id == a.id
       check rec.consumer.module_instance_id == Consumer
-      check rec.target_provider.provider == MeterId
+      check rec.target_provider.provider == f.meterP
       check rec.expires_at.isSome
       check rec.invocation.isSome
       let inv = rec.invocation.get
@@ -543,7 +571,7 @@ when defined(posix):
       let d = inv.arm_1
       check d.kind == "remote-transport"
       check d.runtime == srv.id
-      check d.provider == MeterId
+      check d.provider == f.meterP
       check d.ticket.len == 32
       let ep = d.endpoint.arm_logos_NS_runtime_control_Tls_tcp_runtime_address
       check ep.port == f.port
@@ -587,8 +615,13 @@ when defined(posix):
       check code == ecInvalidParams
       check routes.len == 0
       check f.e.routes().len == 0
-      let m = vaultSet.primary.model
-      let peek = @(declarationRoot(m, m.find("peek").get))
+      # `peek`'s method root, from the contract the engine selects for it.
+      let vault = selectContract(
+        ModuleBinding(module: VaultModule, primary: Opt.some(vaultSet.primary)),
+        vaultRoot,
+        vaultSet.context,
+      ).get
+      let peek = @(vault.methodRoot("peek").get)
       let (code2, routes2) = rc.establish(
         "k2",
         vaultRoot,
@@ -615,7 +648,7 @@ when defined(posix):
         for r in rs:
           result.add(r.route)
 
-      setScript(narrowing("rc:list_routes", RcNarrow(providers: only(MeterId))))
+      setScript(narrowing("rc:list_routes", RcNarrow(providers: only(f.meterP))))
       let (code, rs) = rc.listRoutes()
       check code == ecOk
       check rs.len == 1
@@ -623,7 +656,7 @@ when defined(posix):
         check rs[0].route == route
         check rs[0].consumer.runtime_instance_id == a.id
         check rs[0].consumer.module_instance_id == Consumer
-        check rs[0].target_provider.provider == MeterId
+        check rs[0].target_provider.provider == f.meterP
         check rs[0].expires_at.isSome
         check rs[0].invocation.isNone
       setScript(narrowing("rc:list_routes", RcNarrow(instances: only(MeterId))))
@@ -864,7 +897,7 @@ when defined(posix):
       result = s.refusal(helloRequest(MeterModule, ticket, meterRoot).tryGet)
       discard s.endOf()
 
-    test "[RUN-0585] [RUN-0586] [RUN-0590] [RUN-0594] [RUN-0597] [TRN-0166] [TRN-0167] [DECISIONS G417] [DECISIONS G570] every refused ticket gets the same NOT_AUTHORISED and text; the Runtime's record names its cause and the authenticated source Runtime, and no route it did not validate":
+    test "[RUN-0585] [RUN-0586] [RUN-0590] [RUN-0594] [RUN-0597] [TRN-0166] [TRN-0167] [DECISIONS G417] [DECISIONS G570] every refused ticket gets the same NOT_AUTHORISED, with no message; the Runtime's record names its cause and the authenticated source Runtime, and no route it did not validate":
       let f = newFx()
       var rc = f.rcOpen()
       let (_, routes) = rc.establish("k1")
@@ -922,8 +955,10 @@ when defined(posix):
       )
       answers.add(f.tryHello(more[0].ticketOf))
       check answers.len == 6
+      # [TRANSPORT l.993-997] One answer: the listener process relays a refused
+      # Hello's code alone, without message or detail (`remoterc.protocolError`).
       for x in answers:
-        check x == (ecNotAuthorised, NotAuthorisedMessage)
+        check x == (ecNotAuthorised, "")
       # Never a ticket in the record, and a refusal names a route only past its
       # ticket's validation.
       let d = f.e.diagnostics()

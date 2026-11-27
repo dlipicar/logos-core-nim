@@ -299,8 +299,10 @@ hold a ticket or a channel binding (l.2919).
 A deny and an evaluation failure of the authority are told apart in the decision records
 (`AuthzOutcome`), which name the forwarded consumer (G413).
 
-**The wire answer is the same for every cause:** `NOT_AUTHORISED` with the text `not authorised`
-(TRANSPORT l.993-997). The cause is kept only in the Runtime's record.
+**The wire answer is the same for every cause:** a ProtocolError `NOT_AUTHORISED` with no message
+or detail (TRANSPORT l.993-997). The engine answers the listener process with the text
+`not authorised`, but the listener process relays a refused Hello's code alone
+(`remoterc.protocolError`). The cause is kept only in the Runtime's record.
 
 **Not yet recorded:** a failed TLS handshake at the listener (RUN-0587). It comes with the daemon
 commit after X0.5, beside the enrollment-start events (G570).

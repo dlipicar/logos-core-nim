@@ -9819,7 +9819,10 @@ their history.
   - The authority path already keeps a deny apart from an evaluation failure, as `AuthzOutcome` in
     the decision records, naming the forwarded consumer (G413).
 - **One answer:** every refused ticket, whatever its cause, and every refusal of the state check gets
-  the same `NOT_AUTHORISED` with the same text (`hello.NotAuthorisedMessage`; TRANSPORT l.993-997).
+  the same `NOT_AUTHORISED` (TRANSPORT l.993-997).
+  - On a local endpoint the ProtocolError carries the one text `hello.NotAuthorisedMessage`.
+  - On a remote listener it carries no message or detail: the listener process relays a refused
+    Hello's code alone (`remoterc.protocolError`), whatever text the engine answered it with.
   - The cause changes only the Runtime's record. The checks run in the same order for every Hello,
     and no cause adds a wait or a step on the wire.
   - What differs is a hash and a table lookup, microseconds under the listener-to-logosd round trip
