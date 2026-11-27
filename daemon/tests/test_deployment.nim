@@ -40,6 +40,7 @@ when defined(posix):
     DefaultRouteIdleMs
   from ../src/logos_daemon/cli/hops import MaxHops
   from logos_core/orchestration/settings import OrchestratorModule
+  from logos_core/orchestration/prepare import DefaultPrepareGraceMs, HandoffMs
   from ../src/logos_daemon/evstore import DefaultSegmentEntries, DefaultSegmentBytes
   import
     ../src/logos_daemon/
@@ -65,6 +66,8 @@ when defined(posix):
     ChatterInstance = "chatter-1"
     ChatterState = "chatter-state"
     Document = staticRead("../docs/DEPLOYMENT.md")
+    SystemdUnit = staticRead("../contrib/systemd/logosd.service")
+    LaunchdAgent = staticRead("../contrib/launchd/org.logos-core.logosd.plist")
     FactsFence = "```json deployment-facts"
 
   proc deploymentFacts(): JsonNode =
@@ -590,6 +593,46 @@ when defined(posix):
       check r.apply_deadline_ms.isNone
       check r.stop_deadline_ms.isNone
       check r.shutdown_grace_ms.isNone
+      # [IMPL-DECISION G563] The sixth row: the preparation phase.
+      check DefaultPrepareGraceMs == f["prepare_grace"].getInt
+      let o = defaultDaemonConfig("assigned-by-init").orchestration
+      check o.isNone or (o.get.preparations.isNone and o.get.prepare_grace_ms.isNone)
+
+    test "[IMPL-DECISION G563] [IMPL-DECISION G568] the shipped units' stop timeouts hold logosd's worst exit from the first signal (prepare_grace_ms + 1 s + 2 x shutdown_grace_ms + 5 s) at the defaults and at the node's figures, as §13's table computes it":
+      let st = facts["stop_timeout"]
+      check HandoffMs == st["handoff"].getInt
+      check DestroyExtraMs == st["destroy_extra"].getInt
+      proc unitSeconds(text, before, after: string): int =
+        let at = text.find(before)
+        if at < 0:
+          return -1
+        let rest = text[at + before.len .. ^1]
+        try:
+          parseInt(rest[0 ..< rest.find(after)].strip)
+        except ValueError:
+          -1
+
+      let systemd = unitSeconds(SystemdUnit, "\nTimeoutStopSec=", "\n")
+      let launchd =
+        unitSeconds(LaunchdAgent, "<key>ExitTimeOut</key>\n  <integer>", "</integer>")
+      check systemd == st["unit_seconds"].getInt
+      check launchd == st["unit_seconds"].getInt
+      func worst(prepareMs, graceMs: int64): int64 =
+        ## The phase and P7's handoff (none without preparations), the grace,
+        ## then the destroy retries for the grace plus `DestroyExtraMs`.
+        (if prepareMs > 0: prepareMs + HandoffMs else: 0) + 2 * graceMs + DestroyExtraMs
+
+      let grace = DefaultShutdownGrace.inMilliseconds
+      let node = int64(st["node_shutdown_grace"].getInt)
+      check worst(0, grace) == 25_000
+      check worst(DefaultPrepareGraceMs, grace) == 56_000
+      check worst(DefaultPrepareGraceMs, node) == 76_000
+      for unit in [systemd, launchd]:
+        check worst(0, grace) < unit * 1000
+        check worst(DefaultPrepareGraceMs, grace) < unit * 1000
+        check worst(DefaultPrepareGraceMs, node) < unit * 1000
+        # §13's last row: N-6a's interim grace beside the phase does not fit.
+        check worst(DefaultPrepareGraceMs, 45_000) > unit * 1000
 
     test "[BCP-0047] the call-evidence store is off by default, with the facts' bounds; the Runtime keeps the facts' number of diagnostics":
       let f = facts["evidence_store"]

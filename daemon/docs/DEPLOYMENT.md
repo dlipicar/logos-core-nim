@@ -156,7 +156,10 @@ Items 1, 5b, 5c, 10b, 12b and 16a.
   needs a replacement, still on the end list. An override (`package_manager.artifact`, `cli.artifact`)
   must carry its companion's id; over a kept session it keeps the state and grants too, and the
   Package Manager's contract check still applies. An `lcn_call` override expecting other settings fails
-  at its own init.
+  at its own init. The three static system instances, the orchestrator, the ctl instance (`logosctl`)
+  and the Capability Authority, are linked into logosd and follow its upgrade as G569 rules (BCP l.371):
+  their code is the new logosd's, their records are kept, and nothing an operator configures, the
+  preparations included (§13), enters their values.
 - **The installed-files format** (DECISIONS G505). The Package Manager's `install/` has one format number,
   in its index. A newer library writes its format only at a commit, never at opening; after that an
   older library refuses the root at start, naming both numbers, and changes nothing.
@@ -632,7 +635,8 @@ block lists each pool's total and per-consumer limit (`admission_pools`; the aud
 
 ## 13. Deadlines
 
-Item 13. Five deadlines, in milliseconds, each 1 to 3,600,000 where configurable:
+Item 13. Six deadlines, in milliseconds, each 1 to 3,600,000 where configurable, except the
+preparation phase's 1 to 600,000:
 
 | Deadline | Default | Set by | Starts | Covers | When it passes |
 |---|---|---|---|---|---|
@@ -641,6 +645,7 @@ Item 13. Five deadlines, in milliseconds, each 1 to 3,600,000 where configurable
 | Application | 120000 | `runtime.apply_deadline_ms` | when `apply_configuration` is accepted | until the module answers | the outcome is unknown: `error` `configuration-indeterminate`; an instance already `stopping` stays `stopping` (CONFIG l.328) |
 | Stop (drain) | 10000 | `runtime.stop_deadline_ms` | when the stop begins | the stop, through the module's `_MODULE_destroy` and its release | `stopping` with `cleanup-timeout` until the cleanup ends, then `unloaded` (RUNTIME l.575-576; DECISIONS G180) |
 | Shutdown grace (cleanup) | 10000 | `runtime.shutdown_grace_ms` | when shutdown begins | in-flight work and every release | an instance still `stopping` reports `cleanup-timeout`; shutdown completes with an error; logosd exits 3 |
+| Preparation | 30000 | `orchestration.prepare_grace_ms` | at logosd's own shutdown request (the first SIGTERM or SIGINT, `logosctl daemon stop`), before the shutdown is requested | each `orchestration.preparations` entry's call, dependents first, each cut to what is left | the calls still running are cancelled and reported `timed-out`; the shutdown is requested whatever the outcomes, and at once when the service is unavailable (RUN-1079) |
 
 - **Escalation.** A Module Host still running past its startup, stop or shutdown deadline is ended by
   force: SIGKILL to its process group (DECISIONS G269). Past the application deadline, a host whose hook
@@ -654,6 +659,31 @@ Item 13. Five deadlines, in milliseconds, each 1 to 3,600,000 where configurable
   the host process must end"). At shutdown logosd retries the Runtime's destruction for `shutdown_grace_ms` plus 5 s; ending
   the process is the remaining escalation, which a service manager's stop timeout (90 s) performs.
 - **Loader loss** ends logosd with exit 4 ([DAEMON.md](DAEMON.md) §15).
+- **Per-module stop deadlines** (`stop_deadlines`, DECISIONS G561): an instance or module entry replaces
+  `runtime.stop_deadline_ms` for an explicit stop of it (RUN-1092). No stop deadline applies inside a
+  shutdown: the grace alone bounds it, and a module late in the ordering gets what is left of it
+  (RUN-1198, RUN-1200).
+- **Preparations** (DECISIONS G562-G565, G568; [DAEMON.md](DAEMON.md) §7, §13): an entry's
+  `deadline_ms` bounds its call before an explicit stop (`logosctl module stop`), and inside a shutdown's
+  phase it is cut to what is left of `prepare_grace_ms`. `prepare_grace_ms` should cover the longest
+  chain of preparation deadlines through the ordering. The phase lies before and outside the grace: the
+  shutdown deadline starts only when the Runtime accepts the request (RUNTIME l.3700).
+- **The service manager's stop timeout.** logosd's worst exit from the first signal is
+  `prepare_grace_ms` + 1 s (P7's handoff) + 2 × `shutdown_grace_ms` (the grace, then the destroy retries
+  for the grace) + 5 s, plus the Module Hosts' own exit. `test_deployment` computes it against the
+  shipped units' 90 s:
+
+| Case | Preparation | Grace | Destroy retries | Sum | Unit timeout (90 s) |
+|---|---|---|---|---|---|
+| no preparation, the default grace | none | 10 s | 15 s | 25 s | holds |
+| preparations, the defaults | 30 s + 1 s | 10 s | 15 s | 56 s | holds |
+| the node (`prepare_grace_ms` 30000, `shutdown_grace_ms` 20000) | 30 s + 1 s | 20 s | 25 s | 76 s | holds |
+| a grace of 45000 with the phase's 30000 | 30 s + 1 s | 45 s | 50 s | 126 s | does not hold: raise the unit's timeout to at least 130 s |
+
+- **The node's preparations** (stepW3-S-plan §3.3; the node profile writes them, Tier 5 step N-6a):
+  storage's `stop` as `{drain_ms: 20000}` with `deadline_ms` 30000, inside the phase, since storage's
+  own call deadline is `drain_ms` + 10 s; its undo is storage's `start`. Delivery and storage are
+  independent, so nothing is prepared before storage. The blockchain node needs none (§26).
 - **The Package Manager's read deadline** (`package_manager.limits.read_deadline_ms`, 300000 by
   default, 1 to 86400000): it bounds one call to a Storage provider (`stat_object`, `read_object`,
   `fetch_readiness`) and the wait for `ready` after `not-ready`. It sits above the provider's own bound
@@ -954,7 +984,8 @@ library's `logos_module/README.md`).
   in flight holds destroy until it returns. Destroy starts no new spend, records the queued ones
   cancelled, and waits for the running one and the spend records' writes (DECISIONS G471); the slowest
   spend measured took 425 ms (G475), and a spend cut by a kill reads `interrupted`, its outcome
-  unknown until the chain is read (G472). The default `runtime.stop_deadline_ms` (10000) holds. A
+  unknown until the chain is read (G472). The default `runtime.stop_deadline_ms` (10000) holds, so it
+  needs no `stop_deadlines` entry, and no preparation: its destroy is its stop. A
   daemon-config that runs the node sets `runtime.shutdown_grace_ms` to 20000, the node's figure (§13);
   the node profile (Tier 5 step N-6a) will. An inner node that stops by itself makes
   every method answer `unavailable` (`node-stopped`) and reports one failure: the instance is `error`
@@ -1001,8 +1032,10 @@ The values `daemon/tests/test_deployment.nim` checks against the code. Times are
     "startup": 120000,
     "apply": 120000,
     "stop": 10000,
-    "shutdown_grace": 10000
+    "shutdown_grace": 10000,
+    "prepare_grace": 30000
   },
+  "stop_timeout": {"unit_seconds": 90, "handoff": 1000, "destroy_extra": 5000, "node_shutdown_grace": 20000},
   "modes": {"directory": "0700", "file": "0600", "artifact_copy": "0500"},
   "hosts_run_as": "the daemon's user",
   "state_after_retire": "kept",
