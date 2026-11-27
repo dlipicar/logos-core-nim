@@ -25,6 +25,12 @@ reason = "A permission not taken (PM l.457, PKG-0085) and a deployment duty met 
 ids = ["PKG-0089"]
 reason = "A conditional duty whose condition never arises (PM l.467). The trust input cannot require revocation, a minimum accepted version or fresh external-anchor evidence: the package trust file (lcn.package_trust, src/logos_core/package/trustdoc.cddl) is closed and has no such field, and a catalog or provenance selection is refused (G398, G404; tests [PKG-0086] and [PKG-0090] in tests/test_pm_input.nim). The only active requirement is the package's own signature under the accepted anchors, checked on every use, cached or not (G403; tests [PKG-0077] in tests/test_pm_vcache.nim). docs/PACKAGE-MANAGER.md §6 states it."
 
+# pm-resource-access (step 5-5-2, DECISIONS G444, C8 / G93, I121; stepW2-X-plan §4.2, X0.4: core's, the
+# convention being built in pm/handoff and the Loader; planning, 2026-11-27)
+[[item]]
+ids = ["PKG-0498"]
+reason = "A documentation requirement (PM l.1181-1183), answered in docs/PACKAGE-MANAGER.md §13, 'Resource access', which states the whole convention: a module reaches its packaged resources and data only through its schema-typed configuration; local_path is the Loader's installation location and no module is told of it (a module's initialization input, logos_module_init_input_t, carries its state directory and its configuration, and no installation path); the handoff carries no package root, artifact id or path table. The Runtime handoff the Package Manager builds (src/logos_core/pm/handoff.nim, buildHandoff; DECISIONS G451) carries the implementation artifact's local_path and hash and the configuration declaration's schema and default values, and nothing else of the package (PM l.1185; tests [PKG-0340] and [PKG-0342] in tests/test_pm_records.nim). A library shipped beside a module is installed and bound to its verified bytes (test [PKG-0293] in tests/test_pm_store.nim) and is not loaded by the Loader (C8, G93). The daemon's docs/DEPLOYMENT.md §1, 'Resource access', points at §13 and gives the operator the deployment's half (PM l.1182): a module that should read a file gets its location in its configuration."
+
 # pm-install-root-not-shared (step 5-5-2, DECISIONS G444, I121; the owner's Q5 (a))
 [[item]]
 ids = ["PKG-0488"]

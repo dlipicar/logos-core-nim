@@ -370,7 +370,7 @@ default = "deferred:tier-5"
 "PKG-0291" = "claimed"
 "PKG-0292" = "claimed"
 "PKG-0293" = "claimed"
-"PKG-0498" = "out-of-scope:daemon"
+"PKG-0498" = "claimed"
 "PKG-0499" = "claimed"
 "PKG-0500" = "claimed"
 # §9: checking `implements` against a contract's own commitments (PKG-0287) and what the

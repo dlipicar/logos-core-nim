@@ -551,6 +551,19 @@ A returned handoff holds no files. The Loader reads `local_path` later, in logos
 that commits first can delete the directory. That load fails, and a new handoff succeeds: a race, not
 damage.
 
+**Resource access** (PM l.1180-1185, PKG-0498; DECISIONS G93, G444). The access convention is this
+implementation's, and this is all of it:
+
+- a module reaches its packaged resources and data only through its schema-typed configuration: a module
+  that should read a file is given the file's location there;
+- `local_path` is the Loader's installation location, and no module is told of it: a module's
+  initialization input carries its state directory and its configuration, and no installation path
+  (`logos_module_init_input_t`);
+- the handoff carries no package root, artifact id or path table (above).
+
+A module is one self-contained library. The system linker uses no search path of ours, and a library
+shipped beside a module is installed and bound to its verified bytes but never loaded (C8, G93).
+
 **At inspection** (PKG-0060): the same declaration is built from the archive's verified entries for
 each selected module of the selected variant, after every other check. Invalid CDDL, a document
 commitment mismatch, an absent or invalid root, an unresolved non-common reference and an invalid
