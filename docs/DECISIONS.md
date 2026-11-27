@@ -10877,11 +10877,17 @@ their history.
   - **The hold.** The payer is held from before the dispatch until one of three things happens:
     1. the registration is on the chain: `get_membership` answers `registered: true`, read every 2 s;
     2. a reply shows nothing was sent (G653);
-    3. 300 s pass since the payer's last send. That is the crate's own figure: its in-flight entry and its
-       watcher both end there (`lib.rs:84`).
-  - **The bound answers the waiter and never frees the payer.** A call still waiting after 150 s is answered
-    `failed`, with the detail "an earlier registration from this payer is not confirmed after 150 s; this one
-    waited and nothing was sent". 150 s is inside rln_module's 190 s deadline (`provider.rs:46`).
+    3. 300 s pass since the module's last send for the payer. That is the crate's own figure for its in-flight
+       entry and its watcher (`lib.rs:84`). Until then the watcher may itself send again: it re-sends a
+       registration whose transaction was included but registered nothing, and writes the in-flight entry again
+       with a new time (`lib.rs:705, 757-769`). The module does not see that send. So what this condition leaves
+       uncovered is a registration not settled 300 s after the module's last send, a re-send by the crate's
+       watcher included.
+  - **The bound answers the waiter and never frees the payer.** A call still waiting for its turn after 150 s is
+    answered `failed`, with the detail "an earlier registration from this payer is not confirmed after 150 s; this
+    one waited and nothing was sent". 150 s is inside rln_module's 190 s deadline (`provider.rs:46`). The bound is
+    on the wait for the turn only: once a call is dispatched, the module does not bound its wait for the send's
+    answer (`payers.nim:285-286, 305`).
   - **At most four registrations wait.** The next one is answered `failed`, with the detail "4 registrations
     already wait; nothing was sent".
   - **One identity shares a turn.** A call for the identity whose send is out shares that send's answer. A call
@@ -10894,10 +10900,14 @@ their history.
     root is unchanged; the kit embeds the document's text, so generated/ changes, and rln_module's derivations
     move because `lezroute.nim:30` reads lez's CDDL. The README's Limits section states:
     - the queue;
-    - what it cannot cover: a transaction slower than 300 s (draft 242), the queue held in memory across a
-      restart, and one payer per instance;
+    - what it cannot cover: a registration not settled 300 s after the module's last send, a re-send by the
+      crate's watcher included (draft 242); the queue held in memory across a restart; and one payer per
+      instance;
     - that the poll doubles the chain reads for a registration in flight.
-- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built in logos-rln-modules `n5d7a`, at `84a5b41`.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built in logos-rln-modules `n5d7a`, at `84a5b41`. The third
+  condition and the 150 s bound reworded after Fable's check of the build
+  (`tier5-plans/fable-checks/n5d7a-queue-built.md` §1), with the README's limit, at `b0d3778`. The suite gained
+  a hold that ends by time with a waiter in line, which is then sent (`test_impl_payers`).
 
 ### G653 — what a `register_member` reply says was sent; the queue owns the send; a failed send is `failed`
 - **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 2 and addendum §7; G652).
@@ -10907,8 +10917,9 @@ their history.
   - **`sentOf`** (`src/module/replies.nim`) reads the reply (`lib.rs:940-1031` at `d9f8b3d5`):
     - **sent:** `{"pending":true,…}`;
     - **nothing sent:** a refusal object, `already_registered`, the crate's empty answer, the SDK's rejection, or
-      no such method. Every path to the empty answer returns before the submission, or after a failed submission
-      whose in-flight entry the crate removes;
+      no such method. The crate's empty answer comes only from a submission refused before the wallet's send is
+      called: a payer, mention or program that is not hex, or no wallet (`lib.rs:443-448, 601-604, 1005-1009`;
+      `wallet.rs:1293-1336`). From the send itself (`wallet.rs:1341-1353`) every return is a result with text;
     - **anything else** (an unreadable or over-long reply, `pending` absent or false) is held as sent;
     - **a `wallet_ffi` error at the submission** is answered `pending:true` too, with `"success":false` in
       `tx_result` (`wallet.rs:1355-1365`), and the crate keeps its in-flight entry. Whether the sequencer saw the
@@ -10934,9 +10945,12 @@ their history.
     dispatch gets CANCELLED, and the task still reads the reply and holds or frees the payer by it.
   - **A repeat for the holder's identity** that the crate answers with the holder's own reply sent nothing, so it
     does not extend the hold. The queue knows that reply by the crate's text (`SendOutcome.reply`), not by the
-    answer, since a failed send's answer is now an error.
+    answer, since a failed send's answer is now an error. After the crate's watcher has re-sent, a repeat for the
+    holder gets the re-send's stored reply instead. Its text differs, so the queue reads it as a send and starts
+    the 300 s again (`payers.nim:247-254`). That works for G652's third condition.
 - **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`. The failed-send answer was ruled by
-  planning on Fable's addendum §7 (2026-11-27) and built at `ccaa8bd`.
+  planning on Fable's addendum §7 (2026-11-27) and built at `ccaa8bd`. The empty answer's case and the repeat after
+  a re-send were worded after Fable's check of the build (`tier5-plans/fable-checks/n5d7a-queue-built.md` §1).
 
 ### G654 — the queue's key: the fee payer, so one queue per instance
 - **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 5, changed by the review of the build; G652).
@@ -10965,24 +10979,34 @@ their history.
   own work on the module thread. The kit cancels the outstanding handlers before `destroyModule` (G338), but not
   the module's own tasks.
 - **Decision:**
-  - **`destroyModule` is asynchronous.** It sets the module stopping, then cancels and awaits every payer's task.
+  - **`destroyModule` is asynchronous.** It sets the module stopping, then cancels and awaits the payer's task.
     A call still waiting is answered `stopping`. Only after that do the lanes close (`lcn_provider_shutdown`, 200
     ms, G554). The queue's calls hold the module, so `destroyModule` drops the queue after its stop, ending that
     cycle there rather than at the cycle collector.
   - **A send cancelled there** leaves the crate's handler running, as any cancelled call does. Its reply is
     dropped.
-  - **Two checks, for two things.**
+  - **Three checks, for three things.**
     - **Descriptors:** `lez-rln-module-test_contract_lez_rln-strict` runs the contract suite once more, against
       the stub-wallet library built with `-d:lcnKitStrictDestroy` (`strictStubPackage`). That library is a
       check-only derivation: no package output. Its case has two registrations, one on its lane and one waiting,
       both cancelled, then destroy. The strict build must hold G438's marker, and the deployment builds must not.
+    - **Destroy over a waiter still parked:** a second case cancels the first registration only, and calls
+      `_MODULE_destroy` itself on a fresh thread, as a Runtime that destroys with an invocation outstanding would.
+      It departs from bypath as it is for that case only: bypath's `stop` drains first, as a Module Host does. A
+      conforming Runtime ends its admitted invocations before destroy, by requesting their cancellation or by its
+      drain policy (INTERFACE l.2114), so a parked waiter leaves with its own answer, `CANCELLED` when it is
+      cancelled, which the first case covers. The waiter is answered `NOT_READY` "the module was destroyed" once,
+      within the kit's 2 s (`UnwindMs`), with no strict abort. The stub wallet counts nothing, so "nothing of it
+      dispatched" is read from the module's destroy line: one lane worker still in a handler, the first's.
     - **Tasks and timers:** the strict kit sees only descriptors left registered with the module thread's
       dispatcher. So `test_impl_payers` checks that the queue's task and every answer its callers await are
       finished after `stop` (`tasksLeft`).
     - **A chronos limit, harmless here:** a cleared timer stays in the dispatcher's heap until its time, and
       `withTimeout`'s cancel path leaves its timer set when the watched future had just finished. Such a timer
       only finds its future done.
-- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`. The case of destroy over a parked
+  waiter added after Fable's check of the build (`tier5-plans/fable-checks/n5d7a-queue-built.md` §2; planning's
+  (a)), at `b0d3778`, and "every payer's task" reworded, since there is one.
 
 ---
 
