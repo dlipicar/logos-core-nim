@@ -10,7 +10,7 @@ import logos_sdk/codegen/common_types
 export nimrt, common_types
 
 const
-  primaryDocument = "; -- metadata --\x0A_module = \"quiet_module\"\x0A\x0A; Input for tests/generated/quiet_module_*: a module that exposes no method,\x0A; configured with tests/kit/tuner_config.cddl at startup only (CONFIG \xC2\xA76;\x0A; DECISIONS I87).\x0A\x0Ahush.level = uint32\x0A"
+  primaryDocument = "; -- metadata --\x0A_module = \"quiet_module\"\x0A\x0A; Input for tests/generated/quiet_module_*: a module that exposes no method,\x0A; configured with the SDK\'s logos_sdk/testing/fixtures/tuner_config.cddl at\x0A; startup only (CONFIG \xC2\xA76; DECISIONS I87).\x0A\x0Ahush.level = uint32\x0A"
   interfaceDocuments: array[0, string] = []
   supportingDocuments: array[0, string] = []
 

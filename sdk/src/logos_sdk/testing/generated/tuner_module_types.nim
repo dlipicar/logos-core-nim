@@ -10,7 +10,7 @@ import logos_sdk/codegen/common_types
 export nimrt, common_types
 
 const
-  primaryDocument = "; -- metadata --\x0A_module = \"tuner_module\"\x0A\x0A; Input for tests/generated/tuner_module_*: a provider module with a\x0A; configuration (tests/kit/tuner_config.cddl), live-reconfigurable\x0A; (CONFIG \xC2\xA72, \xC2\xA76, \xC2\xA78; DECISIONS I87). `now` reports the configuration in\x0A; force and how it came.\x0A\x0Aradio.now_request = {\x0A  ? verbose: bool,\x0A}\x0A\x0Aradio.band = \"am\" / \"fm\"\x0A\x0Aradio.now_response = {\x0A  ? band: radio.band,\x0A  station: tstr,\x0A  volume: uint32,\x0A  revision: uint64,\x0A  applied: uint64,\x0A}\x0A"
+  primaryDocument = "; -- metadata --\x0A_module = \"tuner_module\"\x0A\x0A; Input for logos_sdk/testing/generated/tuner_module_*: a provider module\x0A; with a configuration (tuner_config.cddl beside it), live-reconfigurable\x0A; (CONFIG \xC2\xA72, \xC2\xA76, \xC2\xA78; DECISIONS I87). `now` reports the configuration in\x0A; force and how it came.\x0A\x0Aradio.now_request = {\x0A  ? verbose: bool,\x0A}\x0A\x0Aradio.band = \"am\" / \"fm\"\x0A\x0Aradio.now_response = {\x0A  ? band: radio.band,\x0A  station: tstr,\x0A  volume: uint32,\x0A  revision: uint64,\x0A  applied: uint64,\x0A}\x0A"
   interfaceDocuments: array[0, string] = []
   supportingDocuments: array[0, string] = []
 

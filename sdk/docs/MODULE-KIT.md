@@ -18,8 +18,9 @@ The contract, `counter_module.cddl`:
 ; -- metadata --
 _module = "counter_module"
 
-; The module-kit guide's example (sdk/docs/MODULE-KIT.md): a thread-confined
-; counter. `increment` has a plain handler, `settle` an async one.
+; The module-kit guide's example (the SDK's docs/MODULE-KIT.md): a
+; thread-confined counter. `increment` has a plain handler, `settle` an async
+; one.
 
 counter.increment_request = {
   key: tstr .size (1..64),
@@ -49,7 +50,7 @@ counter.changed_event = {
 Its implementation, `counter_impl.nim`:
 
 ```nim counter_impl.nim
-## The module-kit guide's example (sdk/docs/MODULE-KIT.md).
+## The module-kit guide's example (the SDK's docs/MODULE-KIT.md).
 
 import std/tables
 import ./generated/counter_module_kit
@@ -421,7 +422,7 @@ never saw, such as a Runtime worker's first delivery to you. It never shows in a
 - **The lint.** `lcn-gen lint-callbacks PATH...` checks every C-callable procedure in the `.nim` files
   under each path. Each must be marked, exempt with a reason, or start with `kitEnter()` or
   `bindingEnter()`. `--self-test` runs the lint's own fixtures first. Run it over your sources in CI,
-  as this repository's `lint-callbacks` flake check does over `sdk/src`, `src` and `tests/kit`.
+  as the SDK's own `lint-callbacks` flake check does over its sources.
 - **Testing it.** `logos_sdk/testing/freshthread` (POSIX) runs one call on a new C thread that no Nim
   runtime started, and tells you whether the call registered that thread (G466).
   - `freshEvent`, `freshRouteEnd`, `freshSubscriptionEnd`, `freshCompletion` and `freshRelease`
