@@ -142,7 +142,7 @@ else:
 const meterSymbols = block:
   ## Every symbol the meter kit library exports, as its generated kit names them.
   var names: seq[string]
-  let kit = staticRead(generatedDir / "meter_module_kit.nim")
+  let kit = staticRead(hostPath(generatedDir / "meter_module_kit.nim"))
   var at = 0
   while true:
     let i = kit.find("exportc: \"", at)

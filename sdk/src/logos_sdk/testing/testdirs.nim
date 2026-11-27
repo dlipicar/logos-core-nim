@@ -5,7 +5,7 @@
 ## for a lookup that must not depend on the working directory. Move a directory by changing its
 ## value here.
 
-import std/os
+import std/[os, strutils]
 
 const
   sdkTestingDir* = currentSourcePath().parentDir
@@ -22,3 +22,15 @@ const
   sdkKitDir* = "sdk/tests/kit" ## fixture sources only the SDK's suites use
   sdkGeneratedDir* = "sdk/tests/generated" ## generated files only the SDK's suites use
   vectorDir* = "sdk/tests/vectors" ## the SDK's test vectors
+
+proc hostPath*(path: string): string {.compileTime.} =
+  ## [IMPL] `path` as the compiling host opens it, for a read at compile time (`staticRead`, or
+  ## `fileExists` in a `const`). The directories above come from `currentSourcePath()` through
+  ## `std/os`, which joins with the target's separator. Under the Windows type check (`nim check
+  ## --os:windows` on macOS or Linux, the quick gate's point 8) they hold `\`, which a POSIX host
+  ## does not read. A path that exists is returned as it is, so a native build, on any host,
+  ## reads what it always did.
+  if fileExists(path) or dirExists(path):
+    path
+  else:
+    path.replace('\\', '/')

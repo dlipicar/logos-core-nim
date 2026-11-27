@@ -6,6 +6,7 @@
 ## daemon's suites probe a layout. The `src` arm goes after the lift.
 
 import std/[os, strutils]
+import logos_sdk/testing/testdirs
 
 const
   daemonDir* = currentSourcePath().parentDir.parentDir.parentDir
@@ -15,7 +16,7 @@ const
     ## The directory that holds `logos_daemon/` and the programs, wherever the daemon is.
     var found = ""
     for dir in [daemonDir / "src", daemonDir]:
-      if found.len == 0 and fileExists(dir / "logosd.nim"):
+      if found.len == 0 and fileExists(hostPath(dir / "logosd.nim")):
         found = dir
     doAssert found.len > 0, "no logosd.nim in " & daemonDir & " or its src/"
     found

@@ -13162,6 +13162,12 @@ their history.
   - It is the one place X0.8 probes a layout. Every other site reads a constant with one answer
     (testdirs', `coreSrcDir`, `daemonDir`). That is the line G676 draws for spectrace, whose checks are given
     each package's source directory and never guess it.
+- **Reads at compile time [IMPL].** testdirs' `hostPath` gives a path as the compiling host opens it.
+  test_host_dylib's `staticRead` of the meter kit and daemontree's search for `logosd.nim` go through it.
+  - The constants come from `currentSourcePath()` through `std/os`, which joins with the target's separator.
+    Under the Windows type check on macOS or Linux (the quick gate's point 8) they hold `\`, and both reads
+    failed.
+  - A path that exists is kept as it is, so a native build reads what it did.
 - **After the lift**, the monorepo arms are dead code: daemontree's `src` arm in the daemon's repository, and
   `sdkSpecDirs`' parent arm (G459) in the SDK's. A cleanup commit in each repository removes them after the
   lift (the end list's item 9).
