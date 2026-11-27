@@ -12233,7 +12233,8 @@ their history.
   - **The checker** imports only the standard library and the helper, both from this tree: it is built
     from the installs it judges.
   - **Not elsewhere.** Not a lint: Nix's sandbox has no Nimble installs. Not a core suite: Nix writes its
-    own `nimble.paths` with `pkgs2/<name>-<version>` and no checksum (`nix/nim-derivation.nix`), so it
+    own `nimble.paths` with `pkgs2/<name>-<version>` (G651: `<name>-rev-<rev>` for an entry pinned by
+    revision) and no checksum (`nix/nim-derivation.nix`), so it
     would skip in every Nix check. Not `config.nims`, which runs on every compile, kit builds in
     temporary trees included.
 - **A check that must fetch nothing, or show that a package stands alone,** runs with `HOME`,
@@ -12466,6 +12467,43 @@ their history.
   conformance trees, `real_tests` the three test trees and a reading's site may be under `daemon/`. X0.5,
   which creates `daemon/tests/`, `daemon/src/` and `daemon/docs/`, adds them to both source sets.
 - **Status:** built in X0.4.
+
+### G651 — A dependency pinned by revision gets a directory name without `#`
+- **Kind:** IMPL (a kit row; planning's ruling, 2026-11-27) · **Evidence:** N-5d.5's R1 gate (G547) at
+  logos-delivery `d20ee361`.
+- **The finding.** `nix/nimble-deps.nix` named each dependency's directory under `nimbledeps/pkgs2/`
+  `<name>-<version>`, from the lock's `version`. A lock entry pinned by revision has Nimble's VCS version
+  `#<rev>`. delivery's lock has 15 such entries of 50, so leopard was laid out in
+  `pkgs2/leopard-#3a24aa1f…`. leopard's wrapper runs cmake and make in its own directory, and make reads the `#`
+  as the start of a comment ("unterminated quoted string"). Every build that compiles leopard failed under the
+  kit, on Linux and on macOS. Nimble itself names the directory from the package's `.nimble` version
+  (`leopard-0.1.2-<sha1>`), never with a `#`. Core's own lock has no entry pinned by revision, so none of
+  core's builds met it.
+- **The rule.** An entry pinned by version keeps `<name>-<version>`, so its store paths and every core
+  derivation stay as they were. An entry whose version starts with `#` gets `<name>-rev-<vcsRevision>`:
+  - the same for the same lock;
+  - one per locked revision, since a lock holds one entry per name;
+  - never equal to a version-pinned name, which has no `rev-`;
+  - read from the lock alone. Reading the `.nimble`'s version, as Nimble does, would need
+    import-from-derivation.
+  A directory name outside `[A-Za-z0-9._+-]` fails evaluation with the package's name, rather than building
+  in a path that a build tool may misread. `nix/nim-derivation.nix` writes `nimble.paths` from the same
+  `dirName`, so the two always match.
+- **The check.** `nimble-deps-dirnames` lays out a fixture lock (`nix/tests/dirnames/`): results pinned by
+  version, and unittest2 by revision, both at core's own locked revisions. It checks four things:
+  - no directory holds a `#` or whitespace;
+  - the two names are the expected ones;
+  - `nimble.paths` names exactly those directories;
+  - a version holding a space fails evaluation, with a control lock evaluated the same way.
+  Under the old reader the same fixture gives `unittest2-#19701632…` and lets the spaced version through.
+- **Who it reaches.** Builds that read their lock through this file and have an entry pinned by revision:
+  - delivery_module and R1's gate (15 entries). R1's gate renamed the directories in its own `postConfigure`
+    until this row landed.
+  - libp2p_module (4 entries in `logos_module/nimble.lock`). It builds today, because none of the 4 runs make
+    in its own directory.
+
+  Their directory names and store paths move once, when they next pin core, and their sources stay the same.
+- **Status:** built on the branch `nimble-deps-dirnames`.
 
 ## 13. Implementation defaults chosen without a separate question
 
@@ -12826,6 +12864,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G566 | the shutdown budget | IMPL (owner item F) | 6 |
 | G567 | the orderly-end diagnostic | IMPL | 6 |
 | G569 | a static system instance's declaration cannot change under a retained store | IMPL | 6 |
+| G651 | a dependency pinned by revision gets a directory name without `#` | IMPL | 12 |
 
 ---
 

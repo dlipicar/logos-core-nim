@@ -874,6 +874,70 @@
               python3 ${./tools/lint/packaging.py}
               touch $out
             '';
+          # [DECISIONS G651] The lock reader's dependency directories, laid out by nim-derivation.nix
+          # from a fixture lock: results pinned by version, unittest2 by revision (version `#<rev>`),
+          # both at core's own locked revisions. No directory holds a `#` or whitespace, nimble.paths
+          # names exactly those directories, and a version a build cannot use fails evaluation.
+          nimble-deps-dirnames =
+            let
+              readFixture =
+                lockFile:
+                import ./nix/nimble-deps.nix {
+                  inherit (s.pkgs) lib fetchgit;
+                  inherit lockFile;
+                  hashesFile = ./nix/tests/dirnames/fixture-deps.json;
+                };
+              fixtureDeps = readFixture ./nix/tests/dirnames/fixture.lock;
+              fixture = builtins.fromJSON (builtins.readFile ./nix/tests/dirnames/fixture.lock);
+              withVersion =
+                version:
+                builtins.toFile "spaced.lock" (
+                  builtins.toJSON (
+                    fixture
+                    // {
+                      packages = fixture.packages // {
+                        results = fixture.packages.results // {
+                          inherit version;
+                        };
+                      };
+                    }
+                  )
+                );
+              # A control first, so the refusal below is the directory name's and not the hashes'.
+              control = (readFixture (withVersion "0.5.1")).results.dirName;
+              spaced = builtins.tryEval (readFixture (withVersion "0.5.1 beta")).results.dirName;
+              fixtureDerivation = s.pkgs.callPackage ./nix/nim-derivation.nix {
+                inherit (s) nim;
+                deps = fixtureDeps;
+              };
+            in
+            assert lib.assertMsg (control == "results-0.5.1") "the control fixture names results-0.5.1";
+            assert lib.assertMsg (!spaced.success) "a version with a space must fail evaluation";
+            fixtureDerivation {
+              pname = "nimble-deps-dirnames";
+              version = "0";
+              dontUnpack = true;
+              buildPhase = ''
+                runHook preBuild
+                ls nimbledeps/pkgs2 | sort > dirs.txt
+                cat dirs.txt
+                if grep -nE '[#[:space:]]' dirs.txt; then
+                  echo "a dependency directory holds a # or whitespace"; exit 1
+                fi
+                # The fixture's two names: the version-pinned one unchanged, the revision-pinned one
+                # by its revision.
+                printf '%s\n' results-0.5.1 unittest2-rev-19701632b4f287b3012a5e435a9d829b0f66c605 \
+                  | sort > expected.txt
+                diff expected.txt dirs.txt
+                [ "$(sed -n 1p nimble.paths)" = --noNimblePath ]
+                sed -n '2,$p' nimble.paths \
+                  | sed -nE "s|^--path:\"$PWD/nimbledeps/pkgs2/([^/\"]+)(/[^\"]*)?\"\$|\1|p" \
+                  | sort > named.txt
+                [ "$(sed -n '2,$p' nimble.paths | wc -l)" -eq "$(wc -l < named.txt)" ]
+                diff dirs.txt named.txt
+                runHook postBuild
+              '';
+            };
           # [DECISIONS G506] No read leaves its file's package, by the lift's path map
           # (tools/restructure/liftmap.toml): every finding is allowed, or pending a named step
           # (tools/lint/xpkg.toml). The whole tree but build outputs, as every file is a target;
