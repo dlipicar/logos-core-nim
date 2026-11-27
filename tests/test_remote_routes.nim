@@ -1573,6 +1573,16 @@ when defined(posix):
           if k2.text == "address":
             a.entries.add((cbor(key), x))
 
+  proc withoutAddressField(v: CborValue, key: string): CborValue =
+    ## A `set_remote_listener` request whose address loses the field `key`.
+    result = v
+    for (k, l) in v.entries:
+      if k.text == "listener":
+        for (k2, a) in l.entries:
+          if k2.text == "address":
+            a.entries =
+              a.entries.filterIt(not (it[0].kind == ckText and it[0].text == key))
+
   proc listeners(k: var Conn): seq[LogosNSRuntimeControlRemoteListenerRecord] =
     let o = k.call("list_remote_listeners", empty())
     check o.ok
@@ -1677,6 +1687,11 @@ when defined(posix):
         checkpoint(what)
         let o = f.openWith(body, after = [behind])
         check o.code == ecNotAuthorised
+        # [RUN-0342] The answer is a ProtocolError, not a Hello with a token
+        # (which the check of the answer also takes as NOT_AUTHORISED).
+        let m = envelope.decodeMessage(o.answer)
+        check m.isOk and m.get.kind == mkProtocolError and
+          m.get.protocolError.code == ecNotAuthorised
         check o.closed
         waitFor o.s.close()
       # [RUN-0342] No refused Hello ran the Request sent behind it.
@@ -1903,7 +1918,7 @@ when defined(posix):
     teardown:
       leftover()
 
-    test "[RUN-0092] [RUN-0516] [RUN-0517] [RUN-0618] [RUN-0985] [RUN-0510] [RUN-0622] [IMPL-DECISION G413] a provider is shown to a forwarded consumer only while an enabled export through an enabled listener names it; realization, registration and an allowed discover export nothing; an export of no listener record or of another Runtime's provider is INVALID_PARAMS, of an unknown provider NOT_AUTHORISED":
+    test "[RUN-0092] [RUN-0516] [RUN-0517] [RUN-0618] [RUN-0985] [RUN-0986] [RUN-0510] [RUN-0595] [RUN-0622] [IMPL-DECISION G413] a provider is shown to a forwarded consumer only while an enabled export through an enabled listener names it, then listed as its list_modules scope admits and described as its discover allows, a discover deny leaving it listed; realization, registration and an allowed discover export nothing, and an allowed export activates no listener; an export of no listener record or of another Runtime's provider is INVALID_PARAMS without detail, of an unknown provider NOT_AUTHORISED; each export change is recorded with its consumer and the state it left":
       let f = newFx(exports = @[], other = true)
       var r = f.rcOpen()
       proc shown(r: var Conn): bool =
@@ -1933,10 +1948,13 @@ when defined(posix):
       check not r.shown
       check r.described == ecNotAuthorised
       # [RUN-0618, RUN-0985] An export needs its listener's record and a
-      # provider of this Runtime.
-      check r.exportTo(tlsAt(freePort()), f.meterP, true).code == ecInvalidParams
-      check r.exportTo(tlsAt(f.port), f.meterP, true, runtime = c.id).code ==
-        ecInvalidParams
+      # provider of this Runtime: [RUN-0986] semantic errors, without detail.
+      for bad in [
+        r.exportTo(tlsAt(freePort()), f.meterP, true),
+        r.exportTo(tlsAt(f.port), f.meterP, true, runtime = c.id),
+      ]:
+        check bad.code == ecInvalidParams
+        check not bad.ok and bad.failure.detail.isNone
       check r.exportTo(tlsAt(f.port), "p-unknown", true).code == ecNotAuthorised
       # Through a disabled listener's record: allowed, and still hidden.
       let off = freePort()
@@ -1944,6 +1962,11 @@ when defined(posix):
       check r.exportTo(tlsAt(off), f.meterP, true).code == ecOk
       check not r.shown
       check r.described == ecNotAuthorised
+      # [RUN-0516] The allowed export activated nothing: its listener's record
+      # is still disabled, and nothing serves at its address.
+      let offRecord = r.listenerAt(off)
+      check offRecord.isSome and not offRecord.get.enabled
+      check not f.serves(off)
       # [RUN-0092] Through an enabled listener: shown.
       let e = r.exportTo(tlsAt(f.other), f.meterP, true)
       check e.code == ecOk
@@ -1952,10 +1975,34 @@ when defined(posix):
         check x.provider.runtime_instance_id == Opt.some(srv.id) # [RUN-0510]
       check r.shown
       check r.described == ecOk # disclosed: the started meter is described
+      # [RUN-0517] Still exported through an enabled listener, but the
+      # authority denies its disclosure to this consumer: not described.
+      setScript(rule(vDeny, "discover", consumer = Consumer))
+      changePolicy(1)
+      check r.described == ecNotAuthorised
+      # [IMPL-DECISION G413] `list_modules` is Runtime Control observation,
+      # not discovery: the discover deny leaves the meter listed...
+      check r.shown
+      # [RUN-0517] ...and its own scope, narrowed away from the meter, hides it.
+      setScript(narrowing("rc:list_modules", RcNarrow(providers: only(f.vaultP))))
+      changePolicy(2)
+      check not r.shown
+      setScript()
+      changePolicy(3)
+      check r.shown
+      check r.described == ecOk
       # Disabled again: hidden.
       check r.exportTo(tlsAt(f.other), f.meterP, false).code == ecOk
       check not r.shown
       check r.described == ecNotAuthorised
+      # [RUN-0595] Each export change through Runtime Control names its
+      # authenticated consumer and the state it left.
+      let exported = "provider export of " & f.meterP & " through tls-tcp 127.0.0.1:"
+      let by =
+        ", set by " & Consumer & " of Runtime " & a.id & " through Runtime Control"
+      check f.seen(exported & $off & ": enabled true" & by)
+      check f.seen(exported & $f.other & ": enabled true" & by)
+      check f.seen(exported & $f.other & ": enabled false" & by)
       # [RUN-0622] Another instance realized, its provider registered: no
       # export or listener more.
       let exportsBefore = r.exportsOf.cborEach
@@ -1979,7 +2026,7 @@ when defined(posix):
     teardown:
       leftover()
 
-    test "[RUN-0509] [RUN-0615] [RUN-0616] [RUN-0617] [RUN-0595] [RUN-0596] [IMPL-DECISION G412] two addresses serve one Runtime; turning Runtime Control off on a listener answers that change, then refuses later requests there and new Hellos; disabling the listener stops new connections; each change through Runtime Control is recorded with its consumer and the state it left, the configuration's never as one":
+    test "[RUN-0509] [RUN-0615] [RUN-0616] [RUN-0617] [RUN-0595] [RUN-0596] [IMPL-DECISION G412] two addresses serve one Runtime; turning Runtime Control off on a listener answers that change, then refuses later requests on every session there and new Hellos; disabling the listener stops new connections; each change through Runtime Control is recorded with its consumer and the state it left, the configuration's never as one":
       let f = newFx(exports = @[], other = true, persist = true)
       var r = f.rcOpen()
       # [RUN-0509] A second address of this Runtime, with Runtime Control
@@ -1988,16 +2035,21 @@ when defined(posix):
       var r2 = f.rcOpen(port = f.other)
       check r2.listeners.cborEach == r.listeners.cborEach
       check r.listeners.len == 2
+      var r3 = f.rcOpen("m2", port = f.other) # a bystander session there
+      check r3.call("get_self", empty()).code == ecOk
       # [RUN-0616, RUN-0617] Runtime Control off at that address, asked on its
       # own session: the Runtime may finish that answer there (l.3303), and
       # here ends the session as it commits, so the answer is OK or the
       # connection's loss; either way the change is made, later requests on
-      # that session are refused and a new Hello there is NOT_AUTHORISED.
+      # that session, and on the other session there, are refused, and a new
+      # Hello there is NOT_AUTHORISED.
       let rcOff = r2.setRecord(tlsAt(f.other), true, rcOn = false)
       check rcOff.code in {ecOk, ecTransport}
       let now = r.listenerAt(f.other)
       check now.isSome and now.get.enabled and not now.get.runtime_control_enabled
       check not r2.call("list_remote_listeners", empty()).ok
+      check not r3.call("list_remote_listeners", empty()).ok
+      r3.close()
       r2.close()
       let o = f.openWith(helloOf(tokenOf(a.id)), port = f.other)
       check o.code == ecNotAuthorised
@@ -2027,7 +2079,7 @@ when defined(posix):
       r.close()
       f.finish()
 
-    test "[RUN-0502] [RUN-0503] [RUN-0984] [RUN-0986] [RUN-0987] [TRN-0206] [IMPL-DECISION G412] the records' errors: an address with path is INVALID_PARAMS with its schema detail; server_name, and alpn for quic, are kept; an address contradicting its profile is INVALID_PARAMS without detail; a quic record is kept disabled, its enable MODULE_ERROR and nothing served in its place; a bind failure is TRANSPORT_ERROR; each failure leaves the records as they were":
+    test "[RUN-0502] [RUN-0503] [RUN-0984] [RUN-0986] [RUN-0987] [TRN-0206] [IMPL-DECISION G412] the records' errors: an address with path, or without host or port, is INVALID_PARAMS with its schema detail; server_name, and alpn for quic, are kept; an address contradicting its profile is INVALID_PARAMS without detail; a quic record is kept disabled, its enable MODULE_ERROR and nothing served in its place; a bind failure is TRANSPORT_ERROR; each failure leaves the records as they were":
       let f = newFx(exports = @[])
       var r = f.rcOpen()
       let before = r.listeners
@@ -2057,6 +2109,22 @@ when defined(posix):
         check answer.code == ecInvalidParams
         check answer.detail
         check not answer.protocol
+      # [RUN-0502, RUN-0503] An address without `host` or without `port`: the
+      # same.
+      var id = 3'u64
+      for quic in [false, true]:
+        for missing in ["host", "port"]:
+          checkpoint((if quic: "quic" else: "tls-tcp") & " without " & missing)
+          let address = (if quic: quicAddress(freePort()) else: rcAddress(freePort()))
+          let valid = recordRequest(address)
+          let commitment = rcB.commitRequest("set_remote_listener", valid).tryGet
+          let answer = raw.rawCall(
+            id, "set_remote_listener", withoutAddressField(valid, missing), commitment
+          )
+          inc id
+          check answer.code == ecInvalidParams
+          check answer.detail
+          check not answer.protocol
       raw.close()
       check r.listeners.cborEach == before.cborEach
       # [RUN-0502] `server_name` on a tls-tcp address: kept.

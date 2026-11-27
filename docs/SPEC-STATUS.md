@@ -1028,7 +1028,8 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   The claimed units go from 3,858 to 3,903 (RUN 28, TRN 14, LDR 3); the SDK's and the daemon's claims files
   give each `out-of-scope:core`. RUN-0514, already tagged in `test_remote_routes`, leaves the owners' pending
   list (at most 32). The other 32 follow with core's own cases in `test_remote_routes` (RUN-0338 and RUN-0598
-  also in `test_authority`), which empties the list (at most 0). `test_remote_rc` drops their tags and keeps
+  also in `test_authority`; RUN-0344 also by inspection, since core originates no Runtime-to-Runtime
+  coordination), which empties the list (at most 0). `test_remote_rc` drops their tags and keeps
   its cases as logosd's integration tests; the claimed count is unchanged, and none is pending.
 
 ## Tiers at f4f83471 (the original plan)

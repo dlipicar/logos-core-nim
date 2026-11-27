@@ -171,7 +171,9 @@ listener, and only for a consumer the policy allows.
   listener is not reported enabled. An export naming no listener record, or another Runtime's
   provider, is INVALID_PARAMS.
 - **Disabling** a listener stops new connections at its address. Turning its Runtime Control off ends
-  its Runtime Control sessions (the answer to that call may come first) and refuses new ones.
+  its Runtime Control sessions and refuses new ones. A caller that turns it off on the listener it is
+  connected through may get the answer, or lose it with the session (RUNTIME l.3305-3306):
+  `list_remote_listeners`, through another session, shows whether the change took.
 - **Which changes last** (Q4): a disable through Runtime Control stays across restarts and crashes, an
   enable through Runtime Control lasts for the run. An operator who shuts a listener through Runtime
   Control during an incident does not get it back, enabled, at the next start. The disables are kept in
@@ -200,8 +202,15 @@ Every call on the connection is made as that **forwarded consumer**, which logos
   consumer may not call is NOT_AUTHORISED whatever it sends.
 - `get_self` names the consumer with its own Runtime. `get_execution_permissions` and `report_failure`
   are NOT_AUTHORISED: the consumer has no realization here.
-- **Discovery** (`describe_provider`, `list_modules`) shows only providers with an enabled export
-  through an enabled listener, and then only as the consumer's `discover` rules allow (l.2765-2767).
+- **Discovery** (`describe_provider`) shows only a provider with an enabled export through an enabled
+  listener, and then only as the consumer's `discover` rules allow (l.2765-2767, l.427).
+- **Listing** (`list_modules`) is Runtime Control observation, not discovery (l.3214). It shows what
+  the consumer's `list_modules` rule admits, and no `discover` rule is asked. A forwarded consumer is
+  also not shown the record of an instance whose provider has no enabled export through an enabled
+  listener (G413, the stricter reading). An instance without a provider is listed. So a consumer that
+  the policy lets stop an instance may not find that instance in the list when its provider is not
+  exported. Only these two methods filter by export: `get_readiness`, `list_routes` and
+  `get_execution_summary` answer by the consumer's Runtime Control rules alone.
 - Audit records, decisions and grants name the consumer by its own address, its Runtime included.
 
 `establish_route`, `renew_route` and `close_route` make and end remote routes ("Remote routes to this
