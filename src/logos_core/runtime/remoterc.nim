@@ -572,6 +572,7 @@ proc newRemoteRc*(e: Engine, sup: RemoteSupervisor, snapshot: seq[byte]): Remote
       `=destroy`(r[]) # its channels are closed; nothing else shares it
     freeShared(r)
     return nil
+  sup.setEngine(e) # [G571] failed handshakes, recorded where the Runtime's are
   sup.setInbound(RemoteInbound(data: r, frame: inFrame, ended: inEnded, close: inClose))
   r
 

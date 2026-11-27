@@ -23,7 +23,38 @@ const
   TlsTcpProfile* = "logos.remote.tls-tcp"
     ## [SPEC TRANSPORT §8.4] the profile `tls-tcp` selects (l.1183)
 
+  NoCertificateStep* = 0
+    ## [G571] the step of an authentication failure where the peer presented
+    ## no certificate (BoringSSL refuses it before the peer check runs)
+  EnrollmentStep* = 3 ## [G571] the TLS verifier's enrollment step (`verify.nim`)
+  AfterCheckStep* = 10
+    ## [G571] the step of a handshake that failed after the peer's certificate
+    ## passed the check: its CertificateVerify or Finished did not verify, or
+    ## the peer ended it
+  MaxFailureStep* = AfterCheckStep
+
 type
+  FailureCause* = enum
+    ## [G571] What ended a handshake, as a listener reports it (RUN-0587).
+    fcAuthentication = "authentication"
+      ## the peer did not authenticate: a verifier step other than 3, no
+      ## certificate (`NoCertificateStep`), or a failure after its certificate
+      ## passed the check (`AfterCheckStep`)
+    fcEnrollment = "enrollment" ## the verifier's step 3 (`EnrollmentStep`)
+    fcTimeout = "timeout" ## no handshake within `handshakeTimeoutMs`
+    fcTls = "tls" ## any other TLS failure, before the peer check
+    fcLocal = "local"
+      ## this side's own: the signer, a peer check that could not run, no
+      ## engine, the channel binding's export
+    fcOverBound = "over_bound"
+      ## no handshake: a connection closed unread over a listener's bound
+
+  HandshakeFailure* = object
+    ## [G571] A failed handshake's cause, and the verifier step that
+    ## `fcAuthentication` and `fcEnrollment` carry (`stepOk`).
+    cause*: FailureCause
+    step*: Opt[int]
+
   TlsTcpAddress* = object
     ## RUNTIME l.1899-1905: `host`, `port`, an optional `server_name` and an
     ## optional `profile`; `tls-tcp` has no `alpn`.
@@ -46,6 +77,17 @@ type
     frameLimit*: uint32 ## the largest frame body accepted (TRANSPORT §2.1)
     peerFrameLimit*: uint32 ## the largest frame body sent (TRANSPORT §2.1)
     closeWaitMs*: int ## how long teardown waits for the reader to end
+
+func stepOk*(f: HandshakeFailure): bool =
+  ## [G571] Whether `f`'s step fits its cause: authentication takes 0 to 10
+  ## but 3, enrollment takes 3, and every other cause takes none.
+  case f.cause
+  of fcAuthentication:
+    f.step.isSome and f.step.get in 0 .. MaxFailureStep and f.step.get != EnrollmentStep
+  of fcEnrollment:
+    f.step == Opt.some(EnrollmentStep)
+  of fcTimeout, fcTls, fcLocal, fcOverBound:
+    f.step.isNone
 
 func defaultTlsConfig*(): TlsConfig =
   TlsConfig(

@@ -23,7 +23,10 @@
 ##   renewal gives a fresh ticket while the open session keeps its own;
 ## - the retained observation (l.3140-3156; G570): the Runtime's diagnostics
 ##   tell each refusal and each end apart, the decision records a deny from an
-##   evaluation failure, and every refused ticket gets the one answer.
+##   evaluation failure, and every refused ticket gets the one answer;
+## - failed handshakes at the listener (l.3144; G571): each recorded by its
+##   cause and the TLS verifier's step, folded per key, flushed at a stop, and
+##   naming no peer; the fold and the `handshake_failed` report on their own.
 ##
 ## Waits that only bound a test scale with `Slow`.
 
@@ -47,7 +50,7 @@ when defined(posix):
   from ../src/logos_core/runtime/remoterecords import addressKey
   from ../src/logos_core/runtime/routes import selectContract, methodRoot
   from ../src/logos_core/runtime/hostsup import nil # compiles hostspawn.c
-  import ../src/logos_core/remote/carrier
+  import ../src/logos_core/remote/[carrier, failfold]
   import ../src/logos_core/transport/[boundary, envelope, hello]
   import ../src/logos_core/transport/session as tsession
   import
@@ -207,11 +210,11 @@ when defined(posix):
         primaryContract: Opt.some(meterRoot),
       )
 
-  proc startFx(hosted, other: bool): Fx =
+  proc startFx(hosted, other: bool, snap = snapshot): Fx =
     ## A started Runtime: the listener serving, the authority, the meter
     ## (`hosted`: in a Module Host) and the vault ready, nothing exported yet
     ## (`newFx` exports); with `other`, a second listener, through which
-    ## nothing is exported.
+    ## nothing is exported. `snap`: the trust snapshot of its start.
     inc cases
     resetFake()
     let port = freePort()
@@ -231,7 +234,7 @@ when defined(posix):
       cfg.moduleHost = Opt.some(hostProgram)
       cfg.moduleHostEnv = @SanitizerEnv
       cfg.shutdownGrace = initDuration(seconds = 10 * Slow)
-    let sup = newRemoteSupervisor(rExe, cfg.workDir, snapshot, hooks)
+    let sup = newRemoteSupervisor(rExe, cfg.workDir, snap, hooks)
     doAssert sup != nil
     var ls = @[
       LogosNSRuntimeControlRemoteListenerRecord(
@@ -246,7 +249,7 @@ when defined(posix):
       )
     cfg.remote = Opt.some(RemoteSetup(listeners: ls, driver: sup.driver))
     let e = newEngine(cfg)
-    let rrc = newRemoteRc(e, sup, snapshot)
+    let rrc = newRemoteRc(e, sup, snap)
     doAssert rrc != nil
     result = Fx(e: e, sup: sup, rrc: rrc, port: port, other: port2)
     live = result
@@ -449,13 +452,15 @@ when defined(posix):
       ),
     ).code
 
-  proc newFx(hosted = false, exports = @[MeterId, VaultId], other = false): Fx =
+  proc newFx(
+      hosted = false, exports = @[MeterId, VaultId], other = false, snap = snapshot
+  ): Fx =
     ## `startFx`, with the instances `exports` exported through the first
     ## listener. A provider id is made at `create`, from a prefix random per
     ## engine start, so no export of it can be in the configuration the
     ## engine starts with: they are set through Runtime Control as the
     ## forwarded consumer, which the fake authority allows.
-    result = startFx(hosted, other)
+    result = startFx(hosted, other, snap)
     if exports.len > 0:
       var rc = result.rcOpen()
       for p in exports:
@@ -990,3 +995,284 @@ when defined(posix):
       check f.e.routes().len == 0
       rc.close()
       f.finish()
+
+  # Failed handshakes (RUNTIME l.3144; G571) ----------------------------------------------
+
+  let
+    expired = newParty(
+      "2f1e0d9c-8b7a-4695-a483-726150493a04",
+      notBefore = nowPosix() - 2 * 86400,
+      notAfter = nowPosix() - 86400,
+    )
+    revoked = newParty("3a2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c05")
+    stranger = newParty("4b3c2d1e-0f9a-4b8c-9d7e-6f5a4b3c2d06") # enrolled nowhere
+    failSnapshot = snapshotMessage(
+      snapshotOf(
+        [a, c, expired],
+        [
+          activeRecord(a),
+          activeRecord(c),
+          activeRecord(expired),
+          EnrollmentRecord(runtime: revoked.id, revision: 2, status: rsRevoked),
+        ],
+      )
+    ).encode.get
+
+  func failure(cause: FailureCause, step = -1): HandshakeFailure =
+    HandshakeFailure(
+      cause: cause, step: (if step < 0: Opt.none(int) else: Opt.some(step))
+    )
+
+  proc failureLines(f: Fx): seq[string] =
+    ## [G571] The first listener's failed-handshake lines.
+    let head = "remote listener 127.0.0.1:" & $f.port & ": "
+    for line in f.e.diagnostics():
+      let i = line.find(head)
+      if i >= 0:
+        result.add(line[i .. ^1])
+
+  proc linesOf(f: Fx, cause: FailureCause, step = -1): seq[uint64] =
+    ## [G571] The counts of the lines for the fold key (cause, step), in order.
+    let name = "127.0.0.1:" & $f.port
+    let head = "remote listener " & name & ": "
+    for line in f.failureLines():
+      var n = 0'u64
+      var j = head.len
+      while j < line.len and line[j] in {'0' .. '9'}:
+        n = n * 10 + uint64(ord(line[j]) - ord('0'))
+        inc j
+      if n > 0 and line == failedText(name, failure(cause, step), n):
+        result.add(n)
+
+  proc failedCount(f: Fx, cause: FailureCause, step = -1): uint64 =
+    for n in f.linesOf(cause, step):
+      result += n
+
+  proc reaches(f: Fx, cause: FailureCause, step: int, n: uint64): bool =
+    waitUntil(
+      proc(): bool =
+        f.failedCount(cause, step) >= n
+    )
+
+  proc refusedDial(f: Fx, ctx: TlsContext, signer: Signer) =
+    ## A handshake the listener refuses. A TLS 1.3 client may finish its side
+    ## first and learn of the refusal from the alert, so a stream is closed.
+    let r = waitFor connect(
+      TlsTcpAddress(host: "127.0.0.1", port: f.port),
+      ctx,
+      pinnedCheck([srv]),
+      signer,
+      tls_fixtures.fastConfig(),
+    )
+    if r.isOk:
+      discard r.get.readWithin(EndMs)
+      waitFor r.get.close()
+
+  proc tcpTo(f: Fx): StreamTransport =
+    ## A plain TCP connection to the first listener.
+    waitFor connect(initTAddress("127.0.0.1", Port(f.port)))
+
+  proc readOne(t: StreamTransport): int =
+    ## The bytes of one read; 0 once the listener closed the connection.
+    var buf: array[64, byte]
+    try:
+      waitFor t.readOnce(addr buf[0], buf.len)
+    except CatchableError:
+      0
+
+  suite "run.remote-routes: failed handshakes at the listener (RUNTIME l.3144; TRANSPORT l.1237-1238) [IMPL-DECISION G571]":
+    teardown:
+      leftover()
+
+    test "[RUN-0587] [DECISIONS G571] each failed handshake is recorded by its cause and the verifier's step, with no peer's identity, key, certificate or address, and the listener serves on":
+      let f = newFx(exports = @[], snap = failSnapshot)
+      # enrollment, step 3: a key no Runtime holds, and a revoked Runtime's
+      f.refusedDial(clientContext(stranger), keySigner(stranger.key, tlsClient))
+      check f.reaches(fcEnrollment, EnrollmentStep, 1)
+      f.refusedDial(clientContext(revoked), keySigner(revoked.key, tlsClient))
+      # authentication, step 6: an enrolled certificate past its notAfter
+      f.refusedDial(clientContext(expired), keySigner(expired.key, tlsClient))
+      check f.reaches(fcAuthentication, 6, 1)
+      # authentication, step 5: an enrolled key under a certificate that is not
+      # the enrollment's anchor
+      let notAnchor = newTlsContext(tlsClient, withCriticalExtension(a)).get
+      f.refusedDial(notAnchor, keySigner(a.key, tlsClient))
+      notAnchor.free()
+      check f.reaches(fcAuthentication, 5, 1)
+      # authentication, step 10: an enrolled certificate, the CertificateVerify
+      # signed with another key
+      f.refusedDial(clientContext(a), keySigner(c.key, tlsClient))
+      check f.reaches(fcAuthentication, AfterCheckStep, 1)
+      # authentication, step 0: no client certificate
+      let bare = newTlsContextForTests(tlsClient, @[], withCertificate = false).get
+      f.refusedDial(bare, keySigner(a.key, tlsClient))
+      bare.free()
+      check f.reaches(fcAuthentication, NoCertificateStep, 1)
+      # tls: no TLS at all, as a scanner or a health check
+      let t = f.tcpTo()
+      let scanner = t.localAddress().port
+      discard waitFor t.write("GET / HTTP/1.0\r\n\r\n")
+      while t.readOne() > 0:
+        discard
+      waitFor t.closeWait()
+      check f.reaches(fcTls, -1, 1)
+      # The two refusals of one key reach the record, at once or at their
+      # window's end.
+      check f.reaches(fcEnrollment, EnrollmentStep, 2)
+      # Nothing of a peer: no handshake that fails authenticates one, and an
+      # address is no identity (TRANSPORT l.1254).
+      let lines = f.failureLines()
+      check lines.len >= 7
+      for line in lines:
+        check line.count("127.0.0.1") == 1
+        check ":" & $scanner notin line
+        for p in [a, c, expired, revoked, stranger]:
+          check p.id notin line
+          check toHex(p.spki) notin line.toLowerAscii
+          check toHex(p.cert) notin line.toLowerAscii
+        check "authenticated" notin line
+      # No other effect: an enrolled peer still opens Runtime Control.
+      var rc = f.rcOpen()
+      rc.close()
+      f.finish()
+
+    test "[DECISIONS G571] a connection over the handshake bound is closed unread and recorded as over_bound; a burst of one key's failures is folded into at most two lines that count them all":
+      let f = newFx(exports = @[])
+      let bound = defaultTlsConfig().maxHandshakes
+      var open: seq[StreamTransport]
+      for i in 0 ..< bound:
+        open.add(f.tcpTo()) # each a handshake in progress, accepted in order
+      let over = f.tcpTo()
+      check over.readOne() == 0 # closed, unread
+      waitFor over.closeWait()
+      check f.reaches(fcOverBound, -1, 1)
+      check f.linesOf(fcOverBound) == @[1'u64]
+      check f.linesOf(fcTls).len == 0
+      # Every held handshake ends at once: one key's burst.
+      for t in open:
+        waitFor t.closeWait()
+      check f.reaches(fcTls, -1, uint64(bound))
+      let tls = f.linesOf(fcTls)
+      check tls.len in 1 .. 2
+      check tls[0] == 1
+      check f.failedCount(fcTls) == uint64(bound)
+      f.finish()
+
+    test "[RUN-0587] [DECISIONS G571] a stopping listener sends the failures it held; a handshake its stop ended is not recorded":
+      let f = newFx(exports = @[], snap = failSnapshot)
+      f.refusedDial(clientContext(stranger), keySigner(stranger.key, tlsClient))
+      f.refusedDial(clientContext(stranger), keySigner(stranger.key, tlsClient))
+      let pending = f.tcpTo() # a handshake in progress at the stop
+      var rc = f.rcOpen()
+      discard rc.setListener(f.port, false) # its own connection ends with it
+      rc.close()
+      check f.reaches(fcEnrollment, EnrollmentStep, 2)
+      check f.failedCount(fcEnrollment, EnrollmentStep) == 2
+      check f.linesOf(fcTls).len == 0
+      check f.linesOf(fcTimeout).len == 0
+      waitFor pending.closeWait()
+      f.finish()
+
+  suite "run.remote-routes: the failed-handshake fold and report (G571) [IMPL-DECISION G571]":
+    test "[DECISIONS G571] a key's first failure is reported at once and the rest of its window at the window's end; the window doubles to 60 s while the key keeps failing, and is 1 s again after a quiet one":
+      var fold: FailFold
+      let k = failure(fcEnrollment, EnrollmentStep)
+      # 50 failures in under a second: two reports, counting all 50.
+      check fold.add(k, 0) == Opt.some(FoldReport(failure: k, count: 1))
+      for i in 1 .. 49:
+        check fold.add(k, int64(i) * 10).isNone
+      check fold.due() == Opt.some(FoldWindowMs)
+      check fold.tick(FoldWindowMs - 1).len == 0
+      check fold.tick(FoldWindowMs) == @[FoldReport(failure: k, count: 49)]
+      # While it keeps failing, each window twice the last, to 60 s.
+      var now = FoldWindowMs
+      var width = 2 * FoldWindowMs
+      var widths: seq[int64]
+      for round in 0 ..< 8:
+        check fold.windowOf(k) == Opt.some(width)
+        widths.add(width)
+        check fold.add(k, now + 1).isNone
+        now += width
+        check fold.tick(now) == @[FoldReport(failure: k, count: 1)]
+        width = min(width * 2, FoldWindowMaxMs)
+      check widths == @[2_000'i64, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]
+      # A quiet window closes the key: its next failure is at once, in 1 s.
+      now += fold.windowOf(k).get
+      check fold.tick(now).len == 0
+      check fold.windowOf(k).isNone
+      check fold.due().isNone
+      check fold.add(k, now + 5) == Opt.some(FoldReport(failure: k, count: 1))
+      check fold.windowOf(k) == Opt.some(FoldWindowMs)
+
+    test "[DECISIONS G571] keys are folded apart; a stop flushes what is held, in key order":
+      var fold: FailFold
+      let keys = [
+        failure(fcAuthentication, 6),
+        failure(fcAuthentication, NoCertificateStep),
+        failure(fcEnrollment, EnrollmentStep),
+        failure(fcTimeout),
+        failure(fcTls),
+        failure(fcLocal),
+        failure(fcOverBound),
+      ]
+      for k in keys:
+        check fold.add(k, 0).isSome # each its own key: each at once
+      for i, k in keys:
+        for n in 0 .. i:
+          check fold.add(k, 10).isNone
+      check fold.due() == Opt.some(FoldWindowMs)
+      let flushed = fold.flush()
+      check flushed.mapIt(it.failure) ==
+        @[
+          failure(fcAuthentication, NoCertificateStep),
+          failure(fcAuthentication, 6),
+          failure(fcEnrollment, EnrollmentStep),
+          failure(fcTimeout),
+          failure(fcTls),
+          failure(fcLocal),
+          failure(fcOverBound),
+        ]
+      check flushed.mapIt(it.count) == @[2'u64, 1, 3, 4, 5, 6, 7]
+      check fold.due().isNone
+      check fold.flush().len == 0
+
+    test "[DECISIONS G571] a handshake_failed report carries its key and count; a count of 0, or a step its cause does not take, lacks or allows, is malformed, which ends the process":
+      # The 15 keys of the bound: authentication with steps 0, 1, 2 and 4 to 10,
+      # enrollment with 3, and the four causes without a step.
+      var keys: seq[HandshakeFailure]
+      for cause in FailureCause:
+        for step in -1 .. 255:
+          let k = failure(cause, step)
+          if k.stepOk:
+            keys.add(k)
+      check keys.len == 15
+      for k in keys:
+        let back = carrier.decodeMessage(handshakeFailed(k, 7).encode.get).get
+        check back.kind == LcnRchMessageKind.lcn_Rch_handshake_failed
+        let r = failureOf(back.arm_lcn_Rch_handshake_failed)
+        check r.isOk
+        check r.get.failure == k
+        check r.get.count == 7
+      let saturated = carrier.decodeMessage(
+        handshakeFailed(failure(fcTls), high(uint64)).encode.get
+      ).get
+      check failureOf(saturated.arm_lcn_Rch_handshake_failed).get.count == high(uint64)
+      for (k, count) in [
+        (failure(fcTls), 0'u64),
+        (failure(fcTimeout, 1), 1'u64),
+        (failure(fcOverBound, 0), 1'u64),
+        (failure(fcAuthentication), 1'u64),
+        (failure(fcAuthentication, EnrollmentStep), 1'u64),
+        (failure(fcAuthentication, 11), 1'u64),
+        (failure(fcAuthentication, 255), 1'u64),
+        (failure(fcEnrollment), 1'u64),
+        (failure(fcEnrollment, 4), 1'u64),
+      ]:
+        let m = carrier.decodeMessage(handshakeFailed(k, count).encode.get).get
+        check failureOf(m.arm_lcn_Rch_handshake_failed).isErr
+      check failedText("h:1", failure(fcEnrollment, 3), 1) ==
+        "remote listener h:1: 1 TLS handshake failed (enrollment, step 3)"
+      check failedText("h:1", failure(fcTimeout), 2) ==
+        "remote listener h:1: 2 TLS handshakes failed (timeout)"
+      check failedText("h:1", failure(fcOverBound), 1) ==
+        "remote listener h:1: 1 connection closed unread over the handshake or connection bound"

@@ -33,10 +33,16 @@
 ## `conn_closed`. `rc_out` frames go back on their connection; `close_conn`
 ## ends one, its leg with it; the process reports each end as `conn_closed`.
 ## Anything else, or a frame that does not decode, ends the process.
+##
+## [RUN-0587; G571] Each failed handshake, and each connection closed unread
+## over a bound, goes to logosd as `handshake_failed`: its cause and the TLS
+## verifier's step, folded per (cause, step) (`failfold.nim`), and nothing
+## of the peer. A handshake the stop ended is not reported; what the fold
+## holds is sent at the stop, before the process exits.
 
 {.push raises: [].}
 
-import std/tables
+import std/[monotimes, tables]
 from std/os import getEnv, sleep
 from std/cmdline import commandLineParams
 from std/posix import nil
@@ -44,7 +50,7 @@ import chronos
 import results
 import logos_sdk/base/[parentwatch, testhooks]
 import ../transport/tls/[engine, params, signing, stream, trust, verify]
-import ./[carrier, leg]
+import ./[carrier, failfold, leg]
 
 const TestKey = defined(logosTestSigning) and defined(lcnTestHooks)
 
@@ -90,6 +96,11 @@ type
     legLimit: uint32 ## [G414] the largest frame a leg may relay: the peer's
     conns: Table[uint64, Conn]
     next: uint64
+    fold: FailFold ## [G571] failed handshakes not yet reported
+    foldTimer: TimerCallback ## the fold's next window end; nil: none armed
+    foldAt: int64 ## when `foldTimer` fires
+    lastWrite: Future[int].Raising([TransportError, CancelledError])
+    closeWaitMs: int ## the served limits' (`listen`)
     when TestKey:
       key: P256Key
 
@@ -130,11 +141,46 @@ proc send(r: Remote, m: LcnRchMessage) =
   let f = frameOf(m).valueOr:
     lost(error)
   let w = r.ctl.write(f)
+  r.lastWrite = w
   w.addCallback(
     proc(udata: pointer) {.gcsafe, raises: [].} =
       if w.failed:
         lost("the control channel failed")
   )
+
+proc nowMs(): int64 =
+  getMonoTime().ticks div 1_000_000
+
+proc sendReports(r: Remote, reports: openArray[FoldReport]) =
+  for x in reports:
+    r.send(handshakeFailed(x.failure, x.count))
+
+proc armFold(r: Remote) {.gcsafe.} =
+  ## [G571] The timer for the fold's next window end, moved earlier when a
+  ## new key's window ends first.
+  let due = r.fold.due()
+  if due.isNone:
+    return
+  if r.foldTimer != nil:
+    if r.foldAt <= due.get:
+      return
+    clearTimer(r.foldTimer)
+    r.foldTimer = nil
+  r.foldAt = due.get
+  r.foldTimer = setTimer(
+    Moment.fromNow(milliseconds(max(due.get - nowMs(), 0))),
+    proc(udata: pointer) {.gcsafe, raises: [].} =
+      r.foldTimer = nil
+      r.sendReports(r.fold.tick(nowMs()))
+      r.armFold(),
+  )
+
+proc failed(r: Remote, f: HandshakeFailure) =
+  ## [RUN-0587; G571] One failed handshake, or a connection closed unread.
+  let now = r.fold.add(f, nowMs())
+  if now.isSome:
+    r.sendReports([now.get])
+  r.armFold()
 
 proc serveConn(r: Remote, s: TlsStream) {.async: (raises: []).} =
   ## One accepted, authenticated connection: its Hello judged by logosd, then
@@ -244,8 +290,12 @@ proc listen(r: Remote, m: LcnRchListen) =
   let handler = proc(s: TlsStream): Future[void] {.async: (raises: []), gcsafe.} =
     await r.serveConn(s)
   r.legLimit = cfg.peerFrameLimit
+  r.closeWaitMs = cfg.closeWaitMs
   r.listener = serveAdopted(ListenFd, ctx, anyEnrolled(r.trust), sign, cfg, handler).valueOr:
     lost("listen: " & error)
+  # Set before any accept: the acceptor runs only once this returns.
+  r.listener.onFailure = proc(f: HandshakeFailure) {.gcsafe, raises: [].} =
+    r.failed(f)
   r.send(toMessage(LcnRchListening()))
   when defined(lcnTestHooks):
     let wedge = getEnv(WedgeVar)
@@ -262,12 +312,23 @@ proc listen(r: Remote, m: LcnRchListen) =
   r.phase = phServing
 
 proc stop(r: Remote) {.async: (raises: []).} =
-  ## [plan §3.1 item 5] An orderly end: no new connection, those open closed.
+  ## [plan §3.1 item 5] An orderly end: no new connection, those open closed;
+  ## then [G571] what the fold holds is sent, and the last write waited for
+  ## (within `closeWaitMs`), so the process exits with it delivered.
   for c in r.conns.values:
     if not c.verdict.finished:
       c.verdict.complete(Opt.none(seq[byte]))
   if r.listener != nil:
     await r.listener.close()
+  if r.foldTimer != nil:
+    clearTimer(r.foldTimer)
+    r.foldTimer = nil
+  r.sendReports(r.fold.flush())
+  if r.lastWrite != nil and not r.lastWrite.finished:
+    try:
+      discard await r.lastWrite.withTimeout(milliseconds(r.closeWaitMs))
+    except CancelledError:
+      discard
 
 proc handle(r: Remote, m: LcnRchMessage): bool =
   ## One control message; true once the process is to end in order.

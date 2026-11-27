@@ -50,8 +50,11 @@ default = "claimed"
 # RUN-0523, RUN-0525, RUN-0526, RUN-0930; RUN-0523, RUN-0526 and RUN-0930 also by inspection), the
 # Hello's `schema` at the target (RUN-0552) and the disables that revoke (RUN-0619, RUN-0620). With
 # DECISIONS G570 it claims the retained observation of remote enforcement outcomes (RUN-0585,
-# RUN-0586, RUN-0588 to RUN-0591, RUN-0594, RUN-0597; RUN-0587 stays deferred, below). The
-# caller's checks (RUN-0532, RUN-0535, RUN-0538) come with the source side, 5-7a-4.
+# RUN-0586, RUN-0588 to RUN-0591, RUN-0594, RUN-0597), and with G571 the list's first unit,
+# transport authentication or Runtime enrollment failure (RUN-0587), as a listener observes it: each
+# failed handshake recorded by its cause and the TLS verifier's step, naming no peer. A caller's
+# failed authentication of its target (TRANSPORT l.1226-1227) is observed by the dial, which comes
+# with the source side, 5-7a-4, as do the caller's checks (RUN-0532, RUN-0535, RUN-0538).
 "RUN-1125" = "deferred:tier-5"
 # Re-pin P4c (DECISIONS G355, G356): a continuation's resolved route (l.3019) and a facade
 # provider's readiness and mapping (l.3175, l.3193) come with facades and continuations, 5-7b.
@@ -120,11 +123,6 @@ default = "claimed"
 "RUN-0562" = "deferred:tier-5"
 "RUN-0577" = "deferred:tier-5"
 "RUN-0578" = "deferred:tier-5"
-# Remote enforcement outcomes (l.3140-3156; DECISIONS G570): the units of the list are claimed with
-# 5-7a-3 but the first, transport authentication or Runtime enrollment failure. It lands with the
-# daemon commit after X0.5, with the enrollment-start events: the listener process does not report a
-# failed handshake to logosd yet (planning, 2026-11-26, (b)).
-"RUN-0587" = "deferred:tier-5"
 "RUN-0600" = "deferred:tier-5"
 "RUN-0601" = "deferred:tier-5"
 "RUN-0603" = "deferred:tier-5"

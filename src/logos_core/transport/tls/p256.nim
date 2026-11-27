@@ -45,19 +45,26 @@ const
   KuDigitalSignature* = 0x0080'u32 ## `KU_DIGITAL_SIGNATURE` (not in the binding)
   MbstringAsc* = 0x1001.cint ## `MBSTRING_ASC` (not in the binding)
 
-proc sslErrors*(): string =
+proc sslErrors*(codes: var seq[uint32]): string =
   ## The thread's queued BoringSSL errors (libcrypto's `ERR_` queue, which
-  ## libssl shares) as text, oldest first; the queue is emptied.
+  ## libssl shares) as text, oldest first, with their packed codes added to
+  ## `codes`; the queue is emptied.
   result = ""
   while true:
     let e = ERR_get_error()
     if e == 0:
       break
+    codes.add(e)
     var buf: array[256, char]
     discard ERR_error_string_n(e, cast[cstring](addr buf[0]), csize_t(buf.len))
     if result.len > 0:
       result.add("; ")
     result.add($cast[cstring](addr buf[0]))
+
+proc sslErrors*(): string =
+  ## As above, without the codes.
+  var codes: seq[uint32]
+  sslErrors(codes)
 
 proc copyBytes*(p: ptr uint8, n: int): seq[byte] =
   ## `n` bytes at `p` as a new sequence.

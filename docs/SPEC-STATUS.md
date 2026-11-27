@@ -995,7 +995,7 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   RUN-1079 (RUNTIME l.3738) goes from `out-of-scope:a requirement on deployments` to claimed by the daemon, and core's
   and the SDK's files give it `out-of-scope:daemon` (X0.5's claimant rule): the claimed units go from 3,857 to 3,858.
 
-- 2026-11-26, Tier 5 step 5-7a-3, the core part (I117; G414, G417, G570; G413's `establish_route` interim lifted), from
+- 2026-11-26, Tier 5 step 5-7a-3, the core part (I117; G414, G417, G570, G571; G413's `establish_route` interim lifted), from
   master b2718f4, the target side of remote routes:
   - A forwarded consumer's `establish_route` and `renew_route` make `remote-transport` routes, only to a provider
     with an enabled export through an enabled listener, refused INVALID_PARAMS when the narrowed scope permits a
@@ -1010,14 +1010,18 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
     bound` for a ticket, the failed condition for the route state), each session's end with its cause, and a
     forwarded `establish_route` that found no exported provider, all in logosd's diagnostics. The wire answer is
     the one NOT_AUTHORISED with one text.
+  - Failed handshakes at the listener (G571): the listener process reports each by its cause and the TLS
+    verifier's step, folded per (cause, step) to at most 15 lines a second, and logosd records each report in its
+    diagnostics, naming no peer. A connection closed unread over a bound is recorded apart (`over_bound`).
   - `docs/REMOTE.md` ("Remote routes to this Runtime's providers"), `HOST-CONFIG.md` (`remote`), `CONFORMANCE.md`.
 
   Claimed (`tests/test_remote_routes.nim`): 19 RUN units, 14 TRN units and LOADER §5.4 (LDR-0055 to LDR-0057),
   some by inspection; RUN-1163, TRN-0397 and TRN-0398 leave `spec/repin-pending.toml`; TXT-0362, TXT-0363 and
   TXT-0365 are re-evidenced with a forwarded consumer (I117 has the lists). With G570's reading of RUN-0590
   (one kind of ticket failure), RUN-0585, RUN-0586, RUN-0588 to RUN-0591, RUN-0594 and RUN-0597 are claimed;
-  RUN-0587 (a failed TLS handshake at the listener) stays deferred to the daemon commit after X0.5, which adds
-  it with the enrollment-start events and `DAEMON.md` §10.
+  with G571's reading of RUN-0587 (one kind of transport authentication or enrollment failure), RUN-0587 is
+  claimed for a listener (the dial's side comes with 5-7a-4). The daemon commit after X0.5 adds the
+  enrollment-start events and `DAEMON.md` §10.
 
 ## Tiers at f4f83471 (the original plan)
 

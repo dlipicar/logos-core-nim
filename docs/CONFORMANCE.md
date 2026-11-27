@@ -547,8 +547,9 @@ local leg to the provider's served endpoint, where the Runtime judges it as a lo
 provider-side endpoint, not an intermediary. The caller's side (TRN-0209, TRN-0231) is 5-7a-4's.
 Its retained observation (G570) is logosd's diagnostics: each refused Hello names its cause there and
 only there, under the one NOT_AUTHORISED answer (TRN-0166, TRN-0167), and each session's end names its
-own (RUN-0585 to RUN-0591 but RUN-0587, RUN-0594, RUN-0597; `docs/REMOTE.md` "What the Runtime
-records").
+own (RUN-0585 to RUN-0591, RUN-0594, RUN-0597; `docs/REMOTE.md` "What the Runtime records"). With
+G571 each failed handshake at the listener is recorded there too, by its cause and the TLS verifier's
+step and never by its peer (RUN-0587, for a listener; the dial's side is 5-7a-4's).
 
 Part 5-2d pinned nim-boringssl 0.0.16 and turned on its `BORINGSSL_ZERO_RECORD_BUFFERS` (G327). The re-pin
 to 6cac8335 took the option off again (P4d): the new text forbids marked payloads on `tls-tcp` and `quic`
@@ -1067,6 +1068,7 @@ starts. The defaults are `[IMPL]`. "listener" is one listening socket; "conn" is
 | `writeBound` (ciphertext sealed and not yet sent) | conn | 16 MiB | `writeFrame` fails with nothing sealed and the stream stays usable; a frame with no output waiting always fits |
 | `frameLimit`, `peerFrameLimit` | conn | 16 MiB | as TRANSPORT §2.1: a declared length over `frameLimit` fails the read; a body over `peerFrameLimit` is not written |
 | `closeWaitMs` (close_notify and the reader's end at close) | conn | 2 s | the connection is freed anyway |
+| failed-handshake reports (G571; `remote/failfold.nim`) | listener process | per (cause, step): the first at once, then one per window of 1 s doubling to 60 s; 15 keys | later failures are counted into the window's report, never dropped; a count saturates at 2^64 − 1 |
 
 A listener's connections hold at most `maxConnections` × (`readBound` + `writeBound` + `frameLimit`)
 bytes of Transport input and output, and each listener process has one listener (owner decision B1).

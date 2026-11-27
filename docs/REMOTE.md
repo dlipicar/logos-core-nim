@@ -283,7 +283,7 @@ How a session ends:
 | The export or the listener is disabled | the route is revoked (`export-disabled`, `listener-disabled`), and its sessions end as above |
 | `renew_route` | the open session keeps its own decision and expiry; the fresh ticket opens another |
 
-### What the Runtime records (G417, G570)
+### What the Runtime records (G417, G570, G571)
 
 logosd's diagnostics are the retained observation of these outcomes (RUNTIME l.3140-3156). They never
 hold a ticket or a channel binding (l.2919).
@@ -295,6 +295,8 @@ hold a ticket or a channel binding (l.2919).
 | A refused route state | `hrState` and its condition (the route's state and failure code, the listener disabled, the provider not exported, a marked method, the provider not serving); the source Runtime and the route, whose ticket validated |
 | An end | the session, its route, and its cause: its connection, its local leg, or its route's end with the route's state and failure code |
 | No exported provider | a forwarded `establish_route` that found only unexported providers, and its consumer |
+| A failed handshake at a listener | the listener, a count, the cause and, for `authentication` and `enrollment`, the TLS verifier's step (below); never the peer |
+| A connection closed unread over a bound | the listener and a count (`over_bound`): `maxHandshakes` or `maxConnections` was reached, and no handshake began |
 
 A deny and an evaluation failure of the authority are told apart in the decision records
 (`AuthzOutcome`), which name the forwarded consumer (G413).
@@ -304,5 +306,29 @@ or detail (TRANSPORT l.993-997). The engine answers the listener process with th
 `not authorised`, but the listener process relays a refused Hello's code alone
 (`remoterc.protocolError`). The cause is kept only in the Runtime's record.
 
-**Not yet recorded:** a failed TLS handshake at the listener (RUN-0587). It comes with the daemon
-commit after X0.5, beside the enrollment-start events (G570).
+**A failed handshake** (RUNTIME l.3144; G571) is recorded by its cause. The step is the verifier's
+(`transport/tls/verify.nim`):
+
+| Cause | What failed | Step |
+|---|---|---|
+| `authentication` | the peer's certificate: time, chain, key, anchor, validity, Key Usage, Extended Key Usage, extensions | 1, 2, 4 to 9 |
+| `authentication` | after the certificate passed the check: its CertificateVerify or Finished did not verify, or the peer ended the handshake | 10 |
+| `authentication` | the client presented no certificate | 0 |
+| `enrollment` | no Runtime holds the key, several do, or its Runtime is revoked or conflicting | 3 |
+| `timeout` | no handshake within `handshakeTimeoutMs` | |
+| `tls` | anything else before the check: a protocol or version failure, bytes that are not TLS (a scanner, a TCP health check) | |
+| `local` | the listener's own: its signer refused or did not answer, the check could not run, no engine, the channel binding | |
+
+A record never names the peer: no failed handshake authenticated it, and an address is no identity
+(TRANSPORT l.1254). A handshake that the listener's stop ended is not recorded.
+
+The line reads `remote listener <host:port>: <n> TLS handshake(s) failed (<cause>[, step <s>])`, or for
+the bound `remote listener <host:port>: <n> connection(s) closed unread over the handshake or connection
+bound`. It is a diagnostic, not a warning: a refused peer is the Runtime working.
+
+**Its limit** (TRANSPORT l.1329-1331): the listener process folds the failures per (cause, step) before
+it reports them to logosd. A key's first failure goes at once, with a count of 1. The ones after it are
+counted and sent when the key's window ends. The window is 1 s; it doubles while the key keeps
+failing, up to 60 s, and is 1 s again after a window with none. There are 15 keys, so one listener
+records at most 15 lines a second, and 15 a minute under a steady flood. Nothing is dropped: a burst
+becomes a count. At a stop the process sends what it holds.

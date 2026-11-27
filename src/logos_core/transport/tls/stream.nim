@@ -58,6 +58,7 @@ type
     closing: bool
     closed: bool
     registry: StreamRegistry
+    failedAs: HandshakeFailure ## [G571] why `establish` failed
 
   TlsFrame* = ref object
     ## One TRANSPORT §2.1 frame body read from a stream. It is handed over by
@@ -67,6 +68,11 @@ type
 
   StreamHandler* = proc(s: TlsStream): Future[void] {.async: (raises: []), gcsafe.}
     ## Owns an accepted stream; the listener closes it when this returns.
+
+  FailureHook* = proc(f: HandshakeFailure) {.gcsafe, raises: [].}
+    ## [G571] Told of each handshake a listener saw fail, and of each
+    ## connection it closed unread over a bound (`fcOverBound`). It names no
+    ## peer: no failed handshake authenticated one (RUN-0587).
 
   TlsListener* = ref object
     server: StreamServer
@@ -86,6 +92,7 @@ type
     refusedOverBound: int
     failedHandshakes: int
     lastFailure: string
+    onFailure: FailureHook
 
 # The registry ------------------------------------------------------------------------
 
@@ -247,7 +254,8 @@ proc startDriver(s: TlsStream) =
 proc establish(
     s: TlsStream
 ): Future[Result[void, string]] {.async: (raises: [CancelledError]).} =
-  ## The handshake within the deadline; on failure the stream is released.
+  ## The handshake within the deadline; on failure the stream is released,
+  ## and `failedAs` says why (G571).
   s.startDriver()
   var failure = ""
   try:
@@ -255,12 +263,15 @@ proc establish(
     let b = s.engine.channelBinding()
     if b.isErr:
       failure = b.error
+      s.failedAs = HandshakeFailure(cause: fcLocal)
     else:
       s.binding = b.get
   except AsyncTimeoutError:
     failure = "handshake: no answer within " & $s.cfg.handshakeTimeoutMs & " ms"
+    s.failedAs = HandshakeFailure(cause: fcTimeout)
   except TlsError as x:
     failure = x.msg
+    s.failedAs = s.engine.failureCause()
   except CancelledError as x:
     await s.release()
     raise x
@@ -497,24 +508,34 @@ proc removeHandshaking(l: TlsListener, s: TlsStream) =
       l.handshaking.del(i)
       return
 
+proc report(l: TlsListener, f: HandshakeFailure) =
+  ## [G571] Tells `onFailure`, unless the listener is closing: a handshake its
+  ## close ended is not a failure to report.
+  if l.onFailure != nil and not l.closing:
+    l.onFailure(f)
+
 proc serveOne(l: TlsListener, tr: StreamTransport) {.async: (raises: []).} =
   let er = newEngine(l.ctx, l.check)
   if er.isErr:
     inc l.failedHandshakes
     l.lastFailure = er.error
+    l.report(HandshakeFailure(cause: fcLocal))
     await tr.closeWait()
     return
   let s = newStream(er.get, tr, l.cfg, l.signer)
   l.handshaking.add(s)
   var done = Result[void, string].err("cancelled")
+  var cancelled = false
   try:
     done = await s.establish()
   except CancelledError:
-    discard
+    cancelled = true
   l.removeHandshaking(s)
   if done.isErr:
     inc l.failedHandshakes
     l.lastFailure = done.error
+    if not cancelled:
+      l.report(s.failedAs)
     return
   if l.closing:
     await s.close()
@@ -541,6 +562,7 @@ proc acceptLoop(l: TlsListener) {.async: (raises: []).} =
     if l.handshaking.len >= l.cfg.maxHandshakes or l.tasks.len >= l.cfg.maxConnections:
       # Over a bound (TRANSPORT §8.6): closed at once, unread.
       inc l.refusedOverBound
+      l.report(HandshakeFailure(cause: fcOverBound))
       await tr.closeWait()
       continue
     let task = l.serveOne(tr)
@@ -595,6 +617,7 @@ when defined(posix):
         if l.handshaking.len >= l.cfg.maxHandshakes or
             l.tasks.len >= l.cfg.maxConnections:
           inc l.refusedOverBound
+          l.report(HandshakeFailure(cause: fcOverBound))
           discard px.close(cint(c))
           continue
         let tr = fromPipe2(AsyncFD(c)).valueOr:
@@ -714,6 +737,11 @@ proc connectionsHeld*(l: TlsListener): int =
 
 proc failedHandshakes*(l: TlsListener): int =
   l.failedHandshakes
+
+proc `onFailure=`*(l: TlsListener, hook: FailureHook) =
+  ## [G571] Sets the hook a remote listener process reports failures through
+  ## (`remote/listener.nim`); only that process and the TLS suite set it.
+  l.onFailure = hook
 
 proc lastFailure*(l: TlsListener): string =
   l.lastFailure
