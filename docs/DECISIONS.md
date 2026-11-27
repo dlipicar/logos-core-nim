@@ -12937,7 +12937,7 @@ their history.
   implementation gate (G672). After the lift a package can pass its own gate with a unit no package has
   taken up, until the next package bumps. The claim that every unit is accounted for is made by a daemon
   revision with its locks, and by nothing smaller.
-- **`pending`**, the re-pin's list, stays the monorepo's in X0.7.
+- **`pending`**, the re-pin's list, runs in core and in the daemon (G675).
 - **Status:** built in X0.7.
 
 ### G671 — The SDK's extract of core's ledgers (widens restructure-in-place §3.8)
@@ -12994,6 +12994,27 @@ their history.
   ledgers through `--core-root`, IFC's through `--sdk-root`, and the claims and evidence of all three
   packages, as it did in the monorepo.
 - **Status:** built in X0.7.
+
+### G675 — `pending`, the re-pin's list, in core's run and the daemon's
+- **Kind:** IMPL · **Plan:** stepW2-X-plan X0.7; I104; Fable's review `tier5-plans/fable-checks/stepX0-7-plan.md`
+  §4 (planning, 2026-11-27).
+- **Why.** `spectrace pending` checks the re-pin's list (`spec/repin-pending.toml`), not the owners' pending
+  list of G461. It holds 30 entries deferred to 5-7a, 5-7b, 5-8, 5-10 and 5-12, and the owner holds the last
+  four, so the list is not empty at the lift and the check needs a home after it.
+- **The files.** `spec/repin-pending.toml`, `repin-baseline.toml` and `repin-text-cleared.toml` stay in
+  core's `spec/` as core's record, with the decision rows they cite in core's `docs/DECISIONS.md`. Their
+  paths are not rewritten at the lift: a suite or code site is named in its monorepo form (`tests/…`,
+  `sdk/tests/…`, `daemon/src/…`) and resolved through the package roots, as `owners-pending.toml`'s suites
+  are. X0.9's tooling exempts these tokens in core's lifted tree.
+- **The split.** `pending` runs from core (with `--sdk-root`), from the daemon (with both roots) or in the
+  monorepo; the SDK's run is refused (exit 2).
+  - Core's run checks the files and everything core and the SDK hold. It leaves unjudged an entry that rests
+    on the daemon's tree: a unit whose claims file gives `out-of-scope:daemon`, a suite or code site under
+    `daemon/`, and a unit core claims whose evidence the owners' pending list puts in a daemon suite. It
+    prints their count (11 at X0.7).
+  - The daemon's run sees all three roots and judges every entry, as the monorepo's does.
+- **Status:** built in X0.7. The monorepo's output is unchanged; the self-test adds 18 cases with the SDK
+  and the daemon at roots of their own.
 
 ## 13. Implementation defaults chosen without a separate question
 
@@ -13365,6 +13386,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G671 | the SDK's extract of core's ledgers (widens restructure-in-place §3.8) | IMPL | 12 |
 | G672 | the implementation gate, and the units every package tests | IMPL | 12 |
 | G673 | `deploydoc` is the daemon's | IMPL | 12 |
+| G675 | `pending`, the re-pin's list, in core's run and the daemon's | IMPL | 12 |
 
 ---
 

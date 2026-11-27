@@ -2307,10 +2307,11 @@ def code_lines(lines: list[str]) -> list[bool]:
     return out
 
 
-def real_tests(lay: Layout, packages=None):
+def real_tests(lay: Layout, packages=None, monorepo: bool = False):
     """(suite path, test name) of each test that can run: in a suite file, not under `when false:`, and with a
     body that does more than `skip()` or `discard`. Re-pin evidence counts only these. Over `packages`' test
-    trees (all the layout's by default); a suite path as findings name it."""
+    trees (all the layout's by default); a suite path as findings name it, or with `monorepo` as the
+    monorepo names it (`sdk/tests/…`), the form the re-pin's files keep after the lift (G675)."""
     name_re = re.compile(rf'^(\s*)(?:{TEST_TEMPLATES})\s+"([^"]*)"')
 
     def live(condition: str) -> bool:
@@ -2349,13 +2350,14 @@ def real_tests(lay: Layout, packages=None):
                     if after.strip() and not after.strip().startswith("#"):
                         body.append(after.strip())
                 if not dead and body and body[0] not in ("skip()", "skip") and not all(b == "discard" for b in body):
-                    yield lay.shown(package, "tests", path.name), m.group(2)
+                    shown = Path(MONOREPO_DIRS[package], "tests", path.name).as_posix() if monorepo else lay.shown(package, "tests", path.name)
+                    yield shown, m.group(2)
 
 
-def text_tags(lay: Layout) -> dict[str, set[str]]:
+def text_tags(lay: Layout, monorepo: bool = False) -> dict[str, set[str]]:
     """Each [TXT-nnnn] tag named by a test that can run, with the suites that name it."""
     found: dict[str, set[str]] = {}
-    for suite, name in real_tests(lay):
+    for suite, name in real_tests(lay, monorepo=monorepo):
         for tag in TEXT_ID_RE.findall(name):
             found.setdefault(tag, set()).add(suite)
     return found
@@ -2446,7 +2448,7 @@ def derived_section(entry: dict, units: list[Unit]) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
-def baseline_findings(root: Path, deferred: dict, cleared: dict, state) -> list[str]:
+def baseline_findings(lay: Layout, deferred: dict, cleared: dict, state, left: list[str]) -> list[str]:
     """[re-pin P9] Every unit and text entry of the frozen list is still in [deferred], or left with the
     evidence its kind needs (DECISIONS I104, note at re-pin P9).
 
@@ -2454,12 +2456,28 @@ def baseline_findings(root: Path, deferred: dict, cleared: dict, state) -> list[
     unit whose claims file still defers it (any `deferred:` status; the gate closes tiers 1 to 4b, so
     only deferred:tier-5 is left) belongs in [deferred]. A unit of the frozen list's [deferred] leaves
     only claimed. Any other leaves claimed, or with another status named in its claims file and a
-    decision row that names it, as the [units] rule allowed when it joined [deferred]."""
-    lay = Layout.monorepo(root)
-    base = load_toml(root / BASELINE_FILE)
+    decision row that names it, as the [units] rule allowed when it joined [deferred].
+
+    [G675] What rests on a package the layout does not see (a unit that package claims, a suite or code
+    site in its tree) is not judged here: its id goes to `left`, for the daemon's run, which sees all three."""
+    core = lay.root("core")
+    base = load_toml(core / BASELINE_FILE)
     findings: list[str] = []
     evidence = unit_evidence(lay)
-    rows = decision_rows(root)
+    rows = decision_rows(core)
+
+    def unseen(path: str) -> bool:
+        """A monorepo path into a package this run does not see."""
+        return monorepo_file(lay, path) is None
+
+    def elsewhere(status: str) -> bool:
+        """The status a claims file gives a unit claimed by a package this run does not see."""
+        claimant = status.removeprefix("out-of-scope:")
+        return status.startswith("out-of-scope:") and claimant in MONOREPO_DIRS and claimant not in lay.dirs
+
+    # A unit core claims with its evidence still in the suite the owners' pending list names (G461).
+    owed = {str(e.get("unit")): str(e.get("evidence", "")) for e in load_toml(core / OWNER_PENDING).get("pending", [])} \
+        if (core / OWNER_PENDING).exists() else {}
 
     def decided(uid: str, record: dict) -> bool:
         """A row of docs/DECISIONS.md that names this unit, not merely any row."""
@@ -2471,6 +2489,9 @@ def baseline_findings(root: Path, deferred: dict, cleared: dict, state) -> list[
     for uid in sorted(tracked - set(deferred)):
         status, named = state(uid)
         record = records.get(uid, {})
+        if elsewhere(status):
+            left.append(uid)
+            continue
         if status.startswith("deferred:"):
             findings.append(f"{uid}: its claims file still defers it ({status}), so it belongs in [deferred]")
         elif uid in base_held and status != "claimed":
@@ -2478,7 +2499,10 @@ def baseline_findings(root: Path, deferred: dict, cleared: dict, state) -> list[
         elif status != "claimed" and not (named and decided(uid, record)):
             findings.append(f"{uid} left the list as {status}: claim it, or name it in its claims file with a decision row")
         if status == "claimed" and uid not in evidence:
-            findings.append(f"{uid} is claimed with no test that can run and no inspection item with a reason")
+            if uid in owed and unseen(owed[uid]):
+                left.append(uid)
+            else:
+                findings.append(f"{uid} is claimed with no test that can run and no inspection item with a reason")
         if uid in base_units.get("changed", {}) and not str(record.get("compared", "")).strip():
             findings.append(f"{uid} left [units.changed] with no record of what was compared in {CLEARED_FILE}")
     riders = {r.get("id"): r for r in cleared.get("deferred", [])}
@@ -2503,7 +2527,7 @@ def baseline_findings(root: Path, deferred: dict, cleared: dict, state) -> list[
 
     done = {e.get("id"): e for e in cleared.get("text", [])}
     lowered = {r.get("id") for r in cleared.get("lowered", []) if decided(r.get("id", ""), r)}
-    tests = list(real_tests(lay))
+    tests = list(real_tests(lay, monorepo=True))
     for b in base.get("text", []):
         tid = b["id"]
         rider = riders.get(tid, {})
@@ -2529,14 +2553,17 @@ def baseline_findings(root: Path, deferred: dict, cleared: dict, state) -> list[
             if str(e.get("reading", "")).strip():
                 site, kind = str(e.get("site", "")).strip(), e.get("kind")
                 path = site.split(":")[0]
-                site_ok = path.startswith(SITE_ROOTS) and (root / path).exists()
+                judged = not (path.startswith(SITE_ROOTS) and unseen(path))  # else where its package is seen
+                if not judged:
+                    left.append(tid)
+                site_ok = judged and path.startswith(SITE_ROOTS) and monorepo_file(lay, path).exists()
                 if b["class"] == "behaviour" and tid not in lowered:
                     findings.append(f"{tid}: a behaviour entry clears only by a test")
                 if not str(e.get("compared", "")).strip():
                     findings.append(f"{tid}: a reading says what was compared")
                 if kind not in READING_KINDS:
                     findings.append(f"{tid}: a reading has a kind, one of {sorted(READING_KINDS)}")
-                if b.get("guard") and (kind == "informative" or not site_ok):
+                if b.get("guard") and (kind == "informative" or (judged and not site_ok)):
                     findings.append(f"{tid}: this entry names a code, state or table row: name the test or code site that was read")
                 old = next((x for x in base.get("text", []) if x["id"] == e.get("pair")), {})
                 paired = old.get("side") == "old" and old.get("spec") == b.get("spec") and e.get("pair") in done and e.get("pair") != tid
@@ -2545,24 +2572,34 @@ def baseline_findings(root: Path, deferred: dict, cleared: dict, state) -> list[
                 if kind == "removed" and b.get("side") != "old":
                     findings.append(f"{tid}: only a removed sentence clears as `removed`")
                 wanted = str(e.get("named", "")).strip()
-                if kind == "holds" and not (wanted and any(suite == path and wanted in name for suite, name in tests)):
+                if kind == "holds" and judged and not (wanted and any(suite == path and wanted in name for suite, name in tests)):
                     findings.append(f"{tid}: `holds` names the suite in `site` and a test of it in `named`")
             if unit:
                 # It was deferred: it leaves once its unit is claimed by a test that carries its tag. Its
                 # record is id, step (the work item that claimed the unit) and test (the suite).
                 suite = str(e.get("test", "")).strip()
+                if unseen(suite) or elsewhere(state(unit)[0]):
+                    left.append(tid)
+                    continue
                 carried = any(s == suite and f"[{tid}]" in n and f"[{unit}]" in n for s, n in tests)
                 if not (state(unit)[0] == "claimed" and carried):
                     findings.append(f"{tid} left [deferred] before a test of {unit} that carries [{tid}] claimed it")
     return findings
 
 
-def pending_findings(root: Path, digest: str | None = None, state=None, gated: set[str] | None = None) -> list[str]:
+def pending_findings(
+    where: Path | Layout, digest: str | None = None, state=None, gated: set[str] | None = None, left: list[str] | None = None
+) -> list[str]:
     """[re-pin P9] The list holds only [deferred], each unit in it is a live gated requirement that its
     claims file defers by name, each owner is a work item, and every entry of the frozen list that left
     has its evidence. `digest` is the frozen list's expected SHA-256; `state` (a unit's status) and
-    `gated` (the live gated units) stand in for the claims files and the ledgers in the self-test."""
-    lay = Layout.monorepo(root)
+    `gated` (the live gated units) stand in for the claims files and the ledgers in the self-test.
+
+    [G675] `where` is the monorepo's root, or a package's layout: the files are core's (its `spec/`), and
+    an entry whose evidence rests on a package the layout does not see goes to `left` unjudged."""
+    lay = where if isinstance(where, Layout) else Layout.monorepo(where)
+    root = lay.root("core")
+    left = [] if left is None else left
     data = load_toml(root / PENDING_FILE)
     findings: list[str] = []
     if digest is not None:
@@ -2587,9 +2624,9 @@ def pending_findings(root: Path, digest: str | None = None, state=None, gated: s
         elif not (named and status.startswith("deferred:")):
             findings.append(f"[deferred] {uid}: its claims file must defer it by name, in [units]")
 
-    tags = text_tags(lay)
+    tags = text_tags(lay, monorepo=True)
     cleared = load_toml(root / CLEARED_FILE)
-    findings.extend(baseline_findings(root, deferred, cleared, state))
+    findings.extend(baseline_findings(lay, deferred, cleared, state, left))
     seen: set[str] = set()
     for entry in cleared.get("text", []):
         tid = entry.get("id", "")
@@ -2599,6 +2636,8 @@ def pending_findings(root: Path, digest: str | None = None, state=None, gated: s
         suite, reading = str(entry.get("test", "")).strip(), str(entry.get("reading", "")).strip()
         if bool(suite) == bool(reading):
             findings.append(f"{CLEARED_FILE}: {tid} needs exactly one of `test` and `reading`")
+        elif suite and monorepo_file(lay, suite) is None:
+            left.append(tid)
         elif suite and suite not in tags.get(tid, set()):
             findings.append(f"{CLEARED_FILE}: no test of {suite} names [{tid}]")
     return findings
@@ -2685,6 +2724,81 @@ def pending_self_test() -> int:
 
     def derived(lines: str, side: str = "new") -> Path:
         return frozen(rides, unsectioned(lines, side), ruled + rider, files=sectioned)
+
+    # [G675] Per package. The planted tree is the monorepo's; `apart` moves the SDK and the daemon out to roots
+    # of their own, as after the lift, and gives the layout core's run (core and the SDK) or the daemon's
+    # (all three) sees. Core's run judges what core and the SDK hold and leaves the rest; the daemon's judges all.
+    import shutil
+    from argparse import Namespace
+
+    def apart(root: Path, own: str) -> Layout:
+        dirs = {"core": root}
+        for package in ("sdk", "daemon"):
+            dirs[package] = Path(tempfile.mkdtemp()) / package
+            if (root / package).exists():
+                shutil.move(root / package, dirs[package])
+            else:
+                dirs[package].mkdir()
+        seen = ("core", "sdk") if own == "core" else PACKAGE_ORDER
+        return Layout(Path("."), {p: dirs[p] for p in PACKAGE_ORDER if p in seen}, root / "spec", None, own)
+
+    def per_package(root: Path, own: str, status: tuple[str, bool] = ("claimed", False)) -> tuple[bool, bool]:
+        """(clean, whether anything was left unjudged) of `own`'s run."""
+        left: list[str] = []
+        found = pending_findings(apart(root, own), state=lambda uid: status, gated=live, left=left)
+        return not found, bool(left)
+
+    def refused(package: str) -> bool:
+        args = Namespace(self_test=False, root=".", package=package, sdk_root="sdk" if package != "sdk" else None,
+                         core_root="." if package == "daemon" else None, spec_dir=None, lift_map=None)
+        try:
+            pending_layout(args)
+        except UsageError:
+            return True
+        return False
+
+    in_daemon = cleared.replace("tests/test_a.nim", "daemon/tests/test_d.nim")
+    in_sdk = cleared.replace("tests/test_a.nim", "sdk/tests/test_s.nim")
+    holds_daemon = "[[text]]\n" + read.replace("informative", "holds") + 'site = "daemon/tests/test_d.nim:1"\nnamed = "the rule"\n'
+    owed = '[[pending]]\nunit = "RUN-0001"\nevidence = "daemon/tests/test_d.nim"\n'
+    leaves_daemon = leaves.replace("tests/test_a.nim", "daemon/tests/test_d.nim")
+    claimant = ("out-of-scope:daemon", True)
+    package_cases = [
+        ("core's run leaves a cleared entry whose suite is the daemon's",
+         per_package(frozen("", "", in_daemon, files={"daemon/tests/test_d.nim": named}), "core"), (True, True)),
+        ("the daemon's run judges it at the daemon's own root",
+         per_package(frozen("", "", in_daemon, files={"daemon/tests/test_d.nim": named}), "daemon"), (True, False)),
+        ("the daemon's run fails it when that suite lacks the tag",
+         per_package(frozen("", "", in_daemon, files={"daemon/tests/test_d.nim": plain}), "daemon")[0], False),
+        ("core's run judges an SDK suite through the SDK's root",
+         per_package(frozen("", "", in_sdk, files={"sdk/tests/test_s.nim": named}), "core"), (True, False)),
+        ("core's run fails an SDK suite that lacks the tag",
+         per_package(frozen("", "", in_sdk, files={"sdk/tests/test_s.nim": plain}), "core")[0], False),
+        ("core's run leaves a guarded site in the daemon's tree",
+         per_package(frozen("", "[[text]]\n" + watch, holds_daemon), "core"), (True, True)),
+        ("the daemon's run judges that site",
+         per_package(frozen("", "[[text]]\n" + watch, holds_daemon, files={"daemon/tests/test_d.nim": plain}), "daemon"), (True, False)),
+        ("the daemon's run fails a site it cannot find",
+         per_package(frozen("", "[[text]]\n" + watch, holds_daemon), "daemon")[0], False),
+        ("core's run leaves a unit the daemon claims",
+         per_package(frozen("", added), "core", claimant), (True, True)),
+        ("the daemon's run fails that unit with no evidence in the daemon's tree",
+         per_package(frozen("", added), "daemon")[0], False),
+        ("the daemon's run passes it with its test there",
+         per_package(frozen("", added, files={"daemon/tests/test_d.nim": cites}), "daemon"), (True, False)),
+        ("core's run leaves a unit whose evidence the owners' pending list puts in the daemon's suite",
+         per_package(frozen("", added, files={"conformance/owners-pending.toml": owed}), "core"), (True, True)),
+        ("core's run fails a claimed unit with no evidence that the list does not name",
+         per_package(frozen("", added), "core")[0], False),
+        ("core's run leaves a deferred text entry that left with a unit the daemon claims",
+         per_package(frozen("", behind, ruled + rider + "[[text]]\n" + leaves_daemon, files={**ledger, "daemon/tests/test_d.nim": both}), "core", claimant), (True, True)),
+        ("the daemon's run judges it",
+         per_package(frozen("", behind, ruled + rider + "[[text]]\n" + leaves_daemon, files={**ledger, "daemon/tests/test_d.nim": both}), "daemon"), (True, False)),
+        ("the daemon's run fails it when the daemon's test lacks the unit",
+         per_package(frozen("", behind, ruled + rider + "[[text]]\n" + leaves_daemon, files={**ledger, "daemon/tests/test_d.nim": named}), "daemon")[0], False),
+        ("pending from the SDK is refused", refused("sdk"), True),
+        ("pending from core is allowed", refused("core"), False),
+    ]
 
     edited = tree("")
     (edited / BASELINE_FILE).write_text("# changed\n", encoding="utf-8")
@@ -2776,6 +2890,7 @@ def pending_self_test() -> int:
         ("a longer line number does not name a shorter one", names_cite("BCP l.3600", "BCP l.360"), False),
         ("a range does not name the line it starts at", names_cite("BCP l.360-410", "BCP l.360"), False),
         ("another spec's citation does not name it", names_cite("RCA l.1", "CA l.1"), False),
+        *package_cases,
     ]
     failed = [name for name, got, want in cases if got != want]
     for name in failed:
@@ -2785,18 +2900,33 @@ def pending_self_test() -> int:
     return 1 if failed else 0
 
 
+def pending_layout(args) -> Layout:
+    """[G675] The re-pin's files are core's (they stay in its `spec/` after the lift): core's run, which sees
+    the SDK too, and the daemon's, which sees all three, check them; the SDK's cannot."""
+    lay = layout_of(args)
+    if lay.own not in (None, "core", "daemon"):
+        raise UsageError("the re-pin's list is core's: run pending from core (with --sdk-root), the daemon or the monorepo")
+    return lay
+
+
 def cmd_pending(args) -> int:
     """[re-pin P9] The list of what stays deferred past the re-pin is well formed, and what left the
     re-pin's frozen list has its evidence."""
     if args.self_test:
         return pending_self_test()
-    root = Path(args.root)
-    findings = pending_findings(root, digest=BASELINE_SHA256)
+    lay = pending_layout(args)
+    left: list[str] = []
+    findings = pending_findings(lay, digest=BASELINE_SHA256, left=left)
     for f in findings:
         print(f)
-    deferred = load_toml(root / PENDING_FILE).get("deferred", {})
+    deferred = load_toml(lay.root("core") / PENDING_FILE).get("deferred", {})
     riders = sum(1 for uid in deferred if TEXT_ID_RE.fullmatch(uid))
     print(f"{PENDING_FILE}: {len(deferred) - riders} units and {riders} text entries deferred; {len(findings)} findings")
+    unseen = [p for p in PACKAGE_ORDER if p not in lay.dirs]
+    if unseen:
+        print(f"pending: {lay.own}: {len(set(left))} entries rest on the {' and '.join(unseen)}'s tree, judged in the daemon's run")
+    elif lay.own is not None:
+        print(f"pending: {lay.own}: every entry judged, over {', '.join(lay.packages)}")
     return 1 if findings else 0
 
 

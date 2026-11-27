@@ -2009,7 +2009,10 @@ spectrace --package daemon --root daemon --sdk-root sdk --core-root . --spec-dir
   evidence of all three packages.
 - `extract` runs from core with `--sdk-root`, or in the monorepo: it checks the SDK's extract against
   core's ledgers, and `--write` rewrites it.
-- `pending`, the re-pin's list, stays the monorepo's.
+- `pending`, the re-pin's list, is core's record (G675): its files stay in core's `spec/` and name suites
+  and code sites in their monorepo form, resolved through the roots. Core's run checks the files and what
+  core and the SDK hold, and counts the entries that rest on the daemon's tree; the daemon's run judges
+  every entry. The SDK's run is refused.
 
 **What a package's own gate cannot see.** A package may mark a unit as another's: the SDK gives 143 IFC
 units to core, and core gives 54 units to the daemon. Whether the package below takes such a unit up is
