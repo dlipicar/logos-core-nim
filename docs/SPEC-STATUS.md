@@ -1032,6 +1032,17 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   coordination), which empties the list (at most 0). `test_remote_rc` drops their tags and keeps
   its cases as logosd's integration tests; the claimed count is unchanged, and none is pending.
 
+- 2026-11-27, Tier 5 restructure step X0.6 (G462, I123; stepW2-X-plan §4), from X0.5's branch, rebased onto master
+  9546b9b (5-7a-3): the flake as three package bodies, `nix/sdk.nix`, `nix/core.nix` and `nix/daemon.nix`, which
+  the root `flake.nix` wires and each lifted repository's `flake.nix` will call unchanged.
+  - The SDK exports the shared tooling as `lib`. Core re-exports `lcn-gen`, and the daemon re-exports
+    `logos-module-host`. The lock reader takes `overrides`, with the input's revision checked against the lock;
+    `nimble-deps-overrides` checks them on G651's fixture lock, and G651's `nimble-deps-dirnames` is the SDK's.
+  - Every suite's derivation is unchanged. The five per-package lints run in each package over its own tree, and
+    their three runs cover what the one run covered.
+
+  No unit changes status.
+
 ## Tiers at f4f83471 (the original plan)
 
 | Tier | Area | Verdict |
