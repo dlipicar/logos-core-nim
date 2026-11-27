@@ -1043,7 +1043,7 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
 
   No unit changes status.
 
-- 2026-11-27, Tier 5 restructure step X0.7 (G670-G675, I123; stepW2-X-plan §4), from master b45b124: spectrace
+- 2026-11-27, Tier 5 restructure step X0.7 (G670-G676, I123; stepW2-X-plan §4), from master b45b124: spectrace
   across the three package roots, so that each repository can gate its own claims after the lift.
   - Each package's run (`--package`, with `--sdk-root` and `--core-root` for its upstreams) checks its own ledgers,
     spec data, claims and evidence. The daemon's `implementation` gate covers all three trees, and the monorepo's
@@ -1056,6 +1056,8 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   - Who answers a unit is read from the ledger owner's file (G674). Another package's file holds only its claims and
     a default that points to the owner: 801 unit entries and 82 section entries leave eight files, and their 329
     claims stay.
+  - In lifted trees each package's source directory is declared, not guessed, and core's `--base-spec` is its whole
+    base set (G676).
 
   No unit changes status: the claimed units stay 3,903.
 

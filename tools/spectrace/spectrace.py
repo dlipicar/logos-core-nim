@@ -318,13 +318,17 @@ LIFT_MAP = Path("tools") / "restructure" / "liftmap.toml"
 class Layout:
     """The package roots a command sees, each at `base / dirs[package]`. `dirs` keeps PACKAGE_ORDER.
     `spec` is the spec data directory (mirrors.toml, pins.toml, mirrors/); `lift_map` the planned moves,
-    whose paths are relative to `base`."""
+    whose paths are relative to `base`. `src` is each package's source directory as its tree declares it,
+    relative to its root (`--src-dir`, `--sdk-src-dir`, `--core-src-dir`): `src` in the monorepo and for
+    core, `.` for the SDK and the daemon after the lift (option (c), stepW2-X-plan §3.1). It is never
+    guessed from the files present."""
 
     base: Path
     dirs: dict[str, Path]
     spec: Path
     lift_map: Path | None = None
     own: str | None = None  # the package checked; None in the monorepo's mode, which checks all three
+    src: dict[str, str] = field(default_factory=dict)  # a package not named has its sources in `src`
 
     @staticmethod
     def monorepo(root: Path) -> "Layout":
@@ -353,22 +357,24 @@ class Layout:
     def tests(self, package: str) -> Path:
         return self.root(package) / "tests"
 
+    def src_dir(self, package: str) -> str:
+        """The package's source directory, relative to its root, as declared."""
+        return self.src.get(package, "src")
+
 
 def monorepo_file(lay: Layout, path: str) -> Path | None:
     """A file named by its monorepo path (as `owners-pending.toml` names suites), in the package that holds
-    it; None when that package is not seen. A package whose root has no `src/` keeps its sources at its
-    root, as the SDK and the daemon do after the lift (option (c), stepW2-X-plan §3.1), so a path under
-    its `src/` drops it, as `module_path` does."""
+    it; None when that package is not seen. A path under a package's monorepo `src/` is under its declared
+    source directory (`Layout.src`): the package's root for the SDK and the daemon after the lift."""
     for package in sorted(MONOREPO_DIRS, key=lambda p: -len(MONOREPO_DIRS[p].parts)):
         prefix = MONOREPO_DIRS[package].as_posix()
         if prefix == "." or path.startswith(prefix + "/"):
             if package not in lay.dirs:
                 return None
             rest = path if prefix == "." else path[len(prefix) + 1 :]
-            root = lay.root(package)
-            if rest.startswith("src/") and not (root / "src").is_dir():
-                rest = rest.removeprefix("src/")
-            return root / rest
+            if rest.startswith("src/"):
+                return lay.root(package) / lay.src_dir(package) / rest.removeprefix("src/")
+            return lay.root(package) / rest
     return None
 
 
@@ -385,6 +391,8 @@ def layout_of(args, upstreams: bool = True) -> Layout:
     if args.package is None:
         if any(given.values()):
             raise UsageError("--sdk-root and --core-root name a package's upstreams: give --package too")
+        if any(getattr(args, a, None) for a in ("src_dir", "sdk_src_dir", "core_src_dir")):
+            raise UsageError("the monorepo's sources are each package's src/: --src-dir needs --package")
         lay = Layout.monorepo(root)
     else:
         own, wanted = args.package, UPSTREAMS[args.package]
@@ -395,7 +403,13 @@ def layout_of(args, upstreams: bool = True) -> Layout:
         if missing and upstreams:
             raise UsageError(f"{own} reads its upstreams' ledgers: {', '.join(missing)} is required")
         dirs = {own: root, **{u: Path(given[u]) for u in wanted if given[u]}}
-        lay = Layout(Path("."), {p: dirs[p] for p in PACKAGE_ORDER if p in dirs}, root / "spec", None, own)
+        # [G676] Each package's source directory as its tree declares it, beside its root.
+        ups = {"sdk": getattr(args, "sdk_src_dir", None), "core": getattr(args, "core_src_dir", None)}
+        stray = [f"--{u}-src-dir" for u, d in ups.items() if d and (u not in wanted or not given[u])]
+        if stray:
+            raise UsageError(f"{', '.join(stray)} names an upstream's sources: give that upstream's root")
+        src = {u: d for u, d in ups.items() if d} | ({own: args.src_dir} if getattr(args, "src_dir", None) else {})
+        lay = Layout(Path("."), {p: dirs[p] for p in PACKAGE_ORDER if p in dirs}, root / "spec", None, own, src)
     if args.spec_dir:
         lay.spec = Path(args.spec_dir)
     if args.lift_map is not None:
@@ -835,22 +849,18 @@ def disjoint_findings(kind: str, spec_dir: Path, bases: list[Path]) -> list[str]
 
 def spec_bases(lay: Layout, given: list[str], kind: str) -> tuple[list[Path], list[str]]:
     """The base packages' spec/ directories whose `kind` ("mirror" or "pin") sets this run's must be
-    disjoint from (G459): `--base-spec`'s, and in core's run the SDK's own spec/ under --sdk-root once
-    the two are apart, after the lift (G670; Fable's review of the plan, change 8). In the monorepo the
-    SDK's share is tagged in the one spec/ that core's run reads. A core run that sees the SDK's set in
-    neither place has none to hold its own against, and says so."""
+    disjoint from (G459): `--base-spec`'s, which are then the whole base set; without them, in core's run,
+    the SDK's own spec/ under --sdk-root once the two are apart, after the lift (G670; Fable's review of
+    the plan, change 8). In the monorepo the SDK's share is tagged in the one spec/ that core's run reads.
+    A core run that sees the SDK's set in neither place has none to hold its own against, and says so."""
     bases = [Path(b) for b in given]
-    if lay.own != "core":
+    if lay.own != "core" or bases:
         return bases, []
     read = mirror_sets if kind == "mirror" else pin_sets
     sdk_spec = lay.root("sdk") / "spec" if "sdk" in lay.dirs else None
     if sdk_spec is not None and sdk_spec.is_dir() and sdk_spec.resolve() != lay.spec.resolve():
-        # The same data given twice, as `--base-spec` and under `--sdk-root` (two copies of it, as in a
-        # lifted flake check), is one base: a set read twice would overlap with itself.
-        if all(b.resolve() != sdk_spec.resolve() and read(b)[0] != read(sdk_spec)[0] for b in bases):
-            bases.append(sdk_spec)
-        return bases, []
-    if bases or "sdk" in read(lay.spec)[0]:
+        return [sdk_spec], []
+    if "sdk" in read(lay.spec)[0]:
         return bases, []
     return bases, [f"core's {kind} run sees no SDK spec data, neither tagged in {lay.spec} nor under --sdk-root: G459's overlap check needs the SDK's set (--sdk-root or --base-spec)"]
 
@@ -906,12 +916,15 @@ def disjoint_self_test() -> int:
         ("core's run on a spec/ shared, a mirror in both packages' sets", [("S/s.cddl", "core"), ("S/s.cddl", "sdk")], [("s", "sdk")], None, True, True),
         ("core's run that sees no SDK set", [("C/c.cddl", "core")], [("c", "core")], None, True, True),
         ("core's run without --sdk-root", [("C/c.cddl", "core")], [("c", "core")], [("s", "sdk")], False, True),
-        # A --base-spec beside the SDK's spec/ (the last field: its pins, the same mirrors as the SDK's).
-        # A copy of the same data at another path is one base; another set is a second one.
+        # [G676] A --base-spec beside the SDK's spec/ (the last field: its pins, the same mirrors as the
+        # SDK's) is the whole base set: a copy of the SDK's data at another path is not read twice, and the
+        # spec/ under --sdk-root is not read beside it.
         ("core's run given the SDK's data again, as --base-spec at another path",
          [("C/c.cddl", "core")], [("c", "core")], [("s", "sdk")], True, False, [("s", "sdk")]),
-        ("core's run finds a pin in the SDK's spec/ beside another --base-spec",
-         [("C/c.cddl", "core")], [("s", "core")], [("s", "sdk")], True, True, [("x", "sdk")]),
+        ("core's run finds a pin in its --base-spec",
+         [("C/c.cddl", "core")], [("x", "core")], [("s", "sdk")], True, True, [("x", "sdk")]),
+        ("core's run with a --base-spec does not read the SDK's spec/ beside it",
+         [("C/c.cddl", "core")], [("s", "core")], [("s", "sdk")], True, False, [("x", "sdk")]),
     ]
     for what, cm, cp, sp, given, fails, *base in package_cases:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1015,9 +1028,10 @@ PINS_NIM = {
 
 
 def module_path(lay: Layout, package: str, module: Path) -> tuple[Path, str]:
-    """Where a generated module of `package` is, and how findings name it: under the package's `src/` if it
-    has one, else under its root."""
-    parts = ("src", module.as_posix()) if (lay.root(package) / "src").is_dir() else (module.as_posix(),)
+    """Where a generated module of `package` is, and how findings name it: under its declared source
+    directory (`Layout.src`)."""
+    src = lay.src_dir(package)
+    parts = (module.as_posix(),) if src == "." else (src, module.as_posix())
     return lay.root(package).joinpath(*parts), lay.shown(package, *parts)
 
 
@@ -1139,11 +1153,14 @@ def pins_package_self_test() -> int:
         save_ledger(tmp / "SDK" / "conformance" / "requirements" / "IFC.jsonl", "spec-module-interface.md", "r", 1, [])
         sdk_pins, core_pins = tmp / "SDK" / "logos_sdk" / "pins.nim", tmp / "CORE" / "src" / "logos_core" / "pins.nim"
 
-        def run(own: str, write: bool) -> tuple[int, str]:
+        def run(own: str, write: bool, src_dir: str | None = None) -> tuple[int, str]:
+            # [G676] The SDK's sources at its root, as after the lift, declared by --src-dir.
+            if src_dir is None:
+                src_dir = "." if own == "sdk" else None
             args = Namespace(
                 root=str(tmp / own.upper()), package=own, sdk_root=str(tmp / "SDK") if own == "core" else None,
                 core_root=None, spec_dir=str(tmp / "spec"), lift_map=None, specs=str(tmp / "specs"),
-                write=write, base_spec=[], self_test=False,
+                write=write, base_spec=[], self_test=False, src_dir=src_dir, sdk_src_dir="." if own == "core" else None,
             )
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -1157,6 +1174,8 @@ def pins_package_self_test() -> int:
             failures.append("the SDK's run takes SpecRevision from its own ledgers")
         if run("sdk", False)[0]:
             failures.append("the SDK's run, written, then checked")
+        if run("sdk", False, src_dir="src")[0] != 1:
+            failures.append("the SDK's run declared with its sources in src/ does not find them at its root")
         code, out = run("core", True)
         if code != 1 or "pin c: logos.gone not found" not in out or "pin s:" in out:
             failures.append(f"core's run fails on its own pin, and only on it: exit {code}, {out!r}")
@@ -1164,7 +1183,7 @@ def pins_package_self_test() -> int:
         print("self-test:", f)
     if failures:
         return 1
-    print("package pins self-test: 3 cases")
+    print("package pins self-test: 4 cases")
     return 0
 
 
@@ -2843,7 +2862,7 @@ def pending_self_test() -> int:
     import shutil
     from argparse import Namespace
 
-    def apart(root: Path, own: str) -> Layout:
+    def apart(root: Path, own: str, src: dict[str, str] | None = None) -> Layout:
         dirs = {"core": root}
         for package in ("sdk", "daemon"):
             dirs[package] = Path(tempfile.mkdtemp()) / package
@@ -2852,12 +2871,12 @@ def pending_self_test() -> int:
             else:
                 dirs[package].mkdir()
         seen = ("core", "sdk") if own == "core" else PACKAGE_ORDER
-        return Layout(Path("."), {p: dirs[p] for p in PACKAGE_ORDER if p in seen}, root / "spec", None, own)
+        return Layout(Path("."), {p: dirs[p] for p in PACKAGE_ORDER if p in seen}, root / "spec", None, own, src or {})
 
-    def per_package(root: Path, own: str, status: tuple[str, bool] = ("claimed", False)) -> tuple[bool, bool]:
-        """(clean, whether anything was left unjudged) of `own`'s run."""
+    def per_package(root: Path, own: str, status: tuple[str, bool] = ("claimed", False), src: dict[str, str] | None = None) -> tuple[bool, bool]:
+        """(clean, whether anything was left unjudged) of `own`'s run; `src` the declared source directories."""
         left: list[str] = []
-        found = pending_findings(apart(root, own), state=lambda uid: status, gated=live, left=left)
+        found = pending_findings(apart(root, own, src), state=lambda uid: status, gated=live, left=left)
         return not found, bool(left)
 
     def refused(package: str) -> bool:
@@ -2865,6 +2884,16 @@ def pending_self_test() -> int:
                          core_root="." if package == "daemon" else None, spec_dir=None, lift_map=None)
         try:
             pending_layout(args)
+        except UsageError:
+            return True
+        return False
+
+    def usage(**given) -> bool:
+        """[G676] Whether layout_of refuses these options."""
+        names = ("package", "sdk_root", "core_root", "src_dir", "sdk_src_dir", "core_src_dir", "spec_dir", "lift_map")
+        args = Namespace(root=".", **{n: given.get(n) for n in names})
+        try:
+            layout_of(args, upstreams=False)
         except UsageError:
             return True
         return False
@@ -2877,6 +2906,7 @@ def pending_self_test() -> int:
     holds_sdk_src = "[[text]]\n" + read.replace("informative", "removed") + 'site = "sdk/src/logos_sdk/x.nim:1"\n'
     holds_daemon_src = holds_sdk_src.replace("sdk/src/logos_sdk/x.nim", "daemon/src/logos_daemon/x.nim")
     watch_old = watch + 'side = "old"\n'
+    lifted_src = {"sdk": ".", "daemon": "."}
     leaves_daemon = leaves.replace("tests/test_a.nim", "daemon/tests/test_d.nim")
     claimant = ("out-of-scope:daemon", True)
     package_cases = [
@@ -2912,16 +2942,26 @@ def pending_self_test() -> int:
          per_package(frozen("", behind, ruled + rider + "[[text]]\n" + leaves_daemon, files={**ledger, "daemon/tests/test_d.nim": both}), "daemon"), (True, False)),
         ("the daemon's run fails it when the daemon's test lacks the unit",
          per_package(frozen("", behind, ruled + rider + "[[text]]\n" + leaves_daemon, files={**ledger, "daemon/tests/test_d.nim": named}), "daemon")[0], False),
-        # A code site under `sdk/src/` or `daemon/src/` is at the package's root where it has no `src/`
-        # (option (c), after the lift).
+        # [G676] A code site under `sdk/src/` or `daemon/src/` is under the package's declared source
+        # directory: its src/ by default, its root after the lift (option (c)), never guessed.
         ("core's run finds an SDK site under its src/",
          per_package(frozen("", "[[text]]\n" + watch_old, holds_sdk_src, files={"sdk/src/logos_sdk/x.nim": plain}), "core"), (True, False)),
-        ("core's run finds an SDK site at the root of an SDK with no src/",
-         per_package(frozen("", "[[text]]\n" + watch_old, holds_sdk_src, files={"sdk/logos_sdk/x.nim": plain}), "core"), (True, False)),
-        ("core's run fails an SDK site missing from an SDK with no src/",
-         per_package(frozen("", "[[text]]\n" + watch_old, holds_sdk_src, files={"sdk/logos_sdk/y.nim": plain}), "core")[0], False),
-        ("the daemon's run finds its site at the root of a daemon with no src/",
-         per_package(frozen("", "[[text]]\n" + watch_old, holds_daemon_src, files={"daemon/logos_daemon/x.nim": plain}), "daemon"), (True, False)),
+        ("core's run finds an SDK site at the root of an SDK declared so",
+         per_package(frozen("", "[[text]]\n" + watch_old, holds_sdk_src, files={"sdk/logos_sdk/x.nim": plain}), "core", src=lifted_src), (True, False)),
+        ("core's run fails an SDK site missing from an SDK declared with its sources at its root",
+         per_package(frozen("", "[[text]]\n" + watch_old, holds_sdk_src, files={"sdk/logos_sdk/y.nim": plain}), "core", src=lifted_src)[0], False),
+        ("core's run does not look in the src/ of an SDK declared with its sources at its root",
+         per_package(frozen("", "[[text]]\n" + watch_old, holds_sdk_src, files={"sdk/src/logos_sdk/x.nim": plain}), "core", src=lifted_src)[0], False),
+        ("core's run does not look at the root of an SDK declared with src/",
+         per_package(frozen("", "[[text]]\n" + watch_old, holds_sdk_src, files={"sdk/logos_sdk/x.nim": plain}), "core")[0], False),
+        ("the daemon's run finds its site at the root of a daemon declared so",
+         per_package(frozen("", "[[text]]\n" + watch_old, holds_daemon_src, files={"daemon/logos_daemon/x.nim": plain}), "daemon", src=lifted_src), (True, False)),
+        ("the daemon's run fails a site missing from a daemon declared so",
+         per_package(frozen("", "[[text]]\n" + watch_old, holds_daemon_src, files={"daemon/src/logos_daemon/x.nim": plain}), "daemon", src=lifted_src)[0], False),
+        ("--sdk-src-dir in the SDK's own run is refused", usage(package="sdk", sdk_src_dir="."), True),
+        ("--core-src-dir in core's own run is refused", usage(package="core", sdk_root="sdk", core_src_dir="src"), True),
+        ("--src-dir without --package is refused", usage(src_dir="."), True),
+        ("--sdk-src-dir with the SDK's root is allowed", usage(package="core", sdk_root="sdk", sdk_src_dir="."), False),
         ("pending from the SDK is refused", refused("sdk"), True),
         ("pending from core is allowed", refused("core"), False),
     ]
@@ -3067,6 +3107,9 @@ def main() -> int:
     ap.add_argument("--sdk-root", metavar="DIR", help="the SDK's root: core's and the daemon's upstream")
     ap.add_argument("--core-root", metavar="DIR", help="core's root: the daemon's upstream")
     ap.add_argument("--spec-dir", metavar="DIR", help="mirrors.toml, pins.toml and mirrors/ (default: <root>/spec)")
+    ap.add_argument("--src-dir", metavar="DIR", help="the package's sources, relative to --root, as its tree declares them (default: src; . for the SDK and the daemon after the lift)")
+    ap.add_argument("--sdk-src-dir", metavar="DIR", help="the SDK's sources, relative to --sdk-root (default: src)")
+    ap.add_argument("--core-src-dir", metavar="DIR", help="core's sources, relative to --core-root (default: src)")
     ap.add_argument(
         "--lift-map",
         metavar="FILE",
