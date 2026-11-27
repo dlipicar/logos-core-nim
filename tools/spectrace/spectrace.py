@@ -356,12 +356,19 @@ class Layout:
 
 def monorepo_file(lay: Layout, path: str) -> Path | None:
     """A file named by its monorepo path (as `owners-pending.toml` names suites), in the package that holds
-    it; None when that package is not seen."""
+    it; None when that package is not seen. A package whose root has no `src/` keeps its sources at its
+    root, as the SDK and the daemon do after the lift (option (c), stepW2-X-plan §3.1), so a path under
+    its `src/` drops it, as `module_path` does."""
     for package in sorted(MONOREPO_DIRS, key=lambda p: -len(MONOREPO_DIRS[p].parts)):
         prefix = MONOREPO_DIRS[package].as_posix()
         if prefix == "." or path.startswith(prefix + "/"):
+            if package not in lay.dirs:
+                return None
             rest = path if prefix == "." else path[len(prefix) + 1 :]
-            return lay.root(package) / rest if package in lay.dirs else None
+            root = lay.root(package)
+            if rest.startswith("src/") and not (root / "src").is_dir():
+                rest = rest.removeprefix("src/")
+            return root / rest
     return None
 
 
@@ -835,12 +842,14 @@ def spec_bases(lay: Layout, given: list[str], kind: str) -> tuple[list[Path], li
     bases = [Path(b) for b in given]
     if lay.own != "core":
         return bases, []
+    read = mirror_sets if kind == "mirror" else pin_sets
     sdk_spec = lay.root("sdk") / "spec" if "sdk" in lay.dirs else None
     if sdk_spec is not None and sdk_spec.is_dir() and sdk_spec.resolve() != lay.spec.resolve():
-        if all(b.resolve() != sdk_spec.resolve() for b in bases):
+        # The same data given twice, as `--base-spec` and under `--sdk-root` (two copies of it, as in a
+        # lifted flake check), is one base: a set read twice would overlap with itself.
+        if all(b.resolve() != sdk_spec.resolve() and read(b)[0] != read(sdk_spec)[0] for b in bases):
             bases.append(sdk_spec)
         return bases, []
-    read = mirror_sets if kind == "mirror" else pin_sets
     if bases or "sdk" in read(lay.spec)[0]:
         return bases, []
     return bases, [f"core's {kind} run sees no SDK spec data, neither tagged in {lay.spec} nor under --sdk-root: G459's overlap check needs the SDK's set (--sdk-root or --base-spec)"]
@@ -897,19 +906,26 @@ def disjoint_self_test() -> int:
         ("core's run on a spec/ shared, a mirror in both packages' sets", [("S/s.cddl", "core"), ("S/s.cddl", "sdk")], [("s", "sdk")], None, True, True),
         ("core's run that sees no SDK set", [("C/c.cddl", "core")], [("c", "core")], None, True, True),
         ("core's run without --sdk-root", [("C/c.cddl", "core")], [("c", "core")], [("s", "sdk")], False, True),
+        # A --base-spec beside the SDK's spec/ (the last field: its pins, the same mirrors as the SDK's).
+        # A copy of the same data at another path is one base; another set is a second one.
+        ("core's run given the SDK's data again, as --base-spec at another path",
+         [("C/c.cddl", "core")], [("c", "core")], [("s", "sdk")], True, False, [("s", "sdk")]),
+        ("core's run finds a pin in the SDK's spec/ beside another --base-spec",
+         [("C/c.cddl", "core")], [("s", "core")], [("s", "sdk")], True, True, [("x", "sdk")]),
     ]
-    for what, cm, cp, sp, given, fails in package_cases:
+    for what, cm, cp, sp, given, fails, *base in package_cases:
         with tempfile.TemporaryDirectory() as tmp:
             plant(Path(tmp) / "CORE", "spec", cm, cp)
             if sp is not None:
                 plant(Path(tmp) / "SDK", "spec", [("S/s.cddl", "sdk")], sp)
             else:
                 (Path(tmp) / "SDK").mkdir()
+            extra = [str(plant(Path(tmp) / "COPY", "spec", [("S/s.cddl", "sdk")], base[0]))] if base else []
             dirs = {"core": Path("CORE")} | ({"sdk": Path("SDK")} if given else {})
             lay = Layout(Path(tmp), dirs, Path(tmp) / "CORE" / "spec", None, "core")
             found = []
             for k in ("mirror", "pin"):
-                bases, unseen = spec_bases(lay, [], k)
+                bases, unseen = spec_bases(lay, extra, k)
                 found += unseen + disjoint_findings(k, lay.spec, bases)
             if bool(found) != fails:
                 failures.append(f"{what}: {'no finding' if fails else found}")
@@ -2857,6 +2873,10 @@ def pending_self_test() -> int:
     in_sdk = cleared.replace("tests/test_a.nim", "sdk/tests/test_s.nim")
     holds_daemon = "[[text]]\n" + read.replace("informative", "holds") + 'site = "daemon/tests/test_d.nim:1"\nnamed = "the rule"\n'
     owed = '[[pending]]\nunit = "RUN-0001"\nevidence = "daemon/tests/test_d.nim"\n'
+    # A code site read for a removal, as TXT-0067's (`sdk/src/logos_sdk/iface/cmap.nim`).
+    holds_sdk_src = "[[text]]\n" + read.replace("informative", "removed") + 'site = "sdk/src/logos_sdk/x.nim:1"\n'
+    holds_daemon_src = holds_sdk_src.replace("sdk/src/logos_sdk/x.nim", "daemon/src/logos_daemon/x.nim")
+    watch_old = watch + 'side = "old"\n'
     leaves_daemon = leaves.replace("tests/test_a.nim", "daemon/tests/test_d.nim")
     claimant = ("out-of-scope:daemon", True)
     package_cases = [
@@ -2892,6 +2912,16 @@ def pending_self_test() -> int:
          per_package(frozen("", behind, ruled + rider + "[[text]]\n" + leaves_daemon, files={**ledger, "daemon/tests/test_d.nim": both}), "daemon"), (True, False)),
         ("the daemon's run fails it when the daemon's test lacks the unit",
          per_package(frozen("", behind, ruled + rider + "[[text]]\n" + leaves_daemon, files={**ledger, "daemon/tests/test_d.nim": named}), "daemon")[0], False),
+        # A code site under `sdk/src/` or `daemon/src/` is at the package's root where it has no `src/`
+        # (option (c), after the lift).
+        ("core's run finds an SDK site under its src/",
+         per_package(frozen("", "[[text]]\n" + watch_old, holds_sdk_src, files={"sdk/src/logos_sdk/x.nim": plain}), "core"), (True, False)),
+        ("core's run finds an SDK site at the root of an SDK with no src/",
+         per_package(frozen("", "[[text]]\n" + watch_old, holds_sdk_src, files={"sdk/logos_sdk/x.nim": plain}), "core"), (True, False)),
+        ("core's run fails an SDK site missing from an SDK with no src/",
+         per_package(frozen("", "[[text]]\n" + watch_old, holds_sdk_src, files={"sdk/logos_sdk/y.nim": plain}), "core")[0], False),
+        ("the daemon's run finds its site at the root of a daemon with no src/",
+         per_package(frozen("", "[[text]]\n" + watch_old, holds_daemon_src, files={"daemon/logos_daemon/x.nim": plain}), "daemon"), (True, False)),
         ("pending from the SDK is refused", refused("sdk"), True),
         ("pending from core is allowed", refused("core"), False),
     ]

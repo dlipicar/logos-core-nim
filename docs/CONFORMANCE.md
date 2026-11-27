@@ -1995,8 +1995,9 @@ spectrace --package daemon --root daemon --sdk-root sdk --core-root . --spec-dir
   extract against its own fingerprint and the pinned spec text.
 - `mirror` and `pins` act on the entries tagged with the package and on its own generated modules
   (`src/logos_<package>/…`, or for the SDK after the lift `logos_sdk/…` at its root). Core's run holds its
-  sets against the SDK's (G459): the SDK's own `spec/` under `--sdk-root` once the two are apart, the SDK's
-  tags in the shared `spec/` before. A core run that sees the SDK's set nowhere fails.
+  sets against the SDK's (G459): the SDK's own `spec/` under `--sdk-root` or given as `--base-spec` once
+  the two are apart (the same sets given both ways are one base), the SDK's tags in the shared `spec/`
+  before. A core run that sees the SDK's set nowhere fails.
 - `owners` holds X0.4's and X0.5's rules, as G674 narrows them, over the packages it sees. Each file is
   checked where it is seen, against the owner's file for its ledger. A double claim across the SDK and
   the daemon fails in the run that sees both: core's run when core's file names the daemon and the SDK
@@ -2016,7 +2017,8 @@ spectrace --package daemon --root daemon --sdk-root sdk --core-root . --spec-dir
 - `extract` runs from core with `--sdk-root`, or in the monorepo: it checks the SDK's extract against
   core's ledgers, and `--write` rewrites it.
 - `pending`, the re-pin's list, is core's record (G675): its files stay in core's `spec/` and name suites
-  and code sites in their monorepo form, resolved through the roots. Core's run checks the files and what
+  and code sites in their monorepo form, resolved through the roots (`sdk/src/…` and `daemon/src/…` at the
+  package's root where it has no `src/`, option (c)). Core's run checks the files and what
   core and the SDK hold, and counts the entries that rest on the daemon's tree; the daemon's run judges
   every entry. The SDK's run is refused.
 

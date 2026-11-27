@@ -12933,8 +12933,9 @@ their history.
     upstreams' and, for the SDK, its extract (G671): a tag beyond them has no ledger to be judged against
     in its own run, so it fails there and in every run that sees the package;
   - core's `mirror` and `pins` hold its sets against the SDK's (G459): the SDK's own `spec/` under
-    `--sdk-root` once the two are apart, the SDK's tags in the shared `spec/` before. A core run that sees
-    the SDK's set nowhere fails.
+    `--sdk-root` or given as `--base-spec` once the two are apart, the SDK's tags in the shared `spec/`
+    before. The same sets given both ways, as two copies, are one base: X0.9's lifted run found each SDK
+    mirror and pin reported against itself. A core run that sees the SDK's set nowhere fails.
 - **What a package's own gate cannot see.** A unit a package marks as another's (the SDK gives 143 IFC
   units to core, core 54 units to the daemon) is checked in the package below, and finally by the
   implementation gate (G672). After the lift a package can pass its own gate with a unit no package has
@@ -13055,7 +13056,10 @@ their history.
   core's `spec/` as core's record, with the decision rows they cite in core's `docs/DECISIONS.md`. Their
   paths are not rewritten at the lift: a suite or code site is named in its monorepo form (`tests/…`,
   `sdk/tests/…`, `daemon/src/…`) and resolved through the package roots, as `owners-pending.toml`'s suites
-  are. X0.9's tooling exempts these tokens in core's lifted tree.
+  are. A package whose root has no `src/`, the SDK and the daemon after the lift (option (c)), keeps its
+  sources at its root, so `sdk/src/logos_sdk/…` is `<sdk-root>/logos_sdk/…`, as for the generated
+  modules (X0.9's lifted run found TXT-0067 and TXT-0076 failing without it). X0.9's tooling exempts
+  these tokens in core's lifted tree.
 - **The split.** `pending` runs from core (with `--sdk-root`), from the daemon (with both roots) or in the
   monorepo; the SDK's run is refused (exit 2).
   - Core's run checks the files and everything core and the SDK hold. It leaves unjudged an entry that rests
@@ -13063,7 +13067,7 @@ their history.
     `daemon/`, and a unit core claims whose evidence the owners' pending list puts in a daemon suite. It
     prints their count (11 at X0.7).
   - The daemon's run sees all three roots and judges every entry, as the monorepo's does.
-- **Status:** built in X0.7. The monorepo's output is unchanged; the self-test adds 18 cases with the SDK
+- **Status:** built in X0.7. The monorepo's output is unchanged; the self-test adds 22 cases with the SDK
   and the daemon at roots of their own.
 
 ## 13. Implementation defaults chosen without a separate question
