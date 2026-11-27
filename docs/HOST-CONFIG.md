@@ -1151,7 +1151,9 @@ lcn_orchestrator.override = {
   - **What it needs from the policy** (`preparationNeeds(entries)`), on the contract an entry names
     (else the instance's primary one): `discover`, for `describe_provider`, in a rule that names no
     providers (the request names none, CA l.249-256); and `establish_route` and `call` on that
-    module's providers, for the named method and its `undo`. Under `allow-all` nothing
+    module's providers, for the named method and its `undo`; and, with any entry, the Runtime Control
+    methods of each call's route, `describe_provider`, `establish_route` and `close_route`
+    (`PreparationRcMethods`). Under `allow-all` nothing
     more is needed. A grant that is missing gives `failed NOT_AUTHORISED` for that module, its note
     naming the refused call, and the stop goes on.
 - **P7, the request API** (`orchestration.nim`; DECISIONS G565). `prepareForStop(runtimeId, module,
