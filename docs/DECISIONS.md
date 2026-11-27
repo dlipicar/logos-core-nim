@@ -10899,8 +10899,8 @@ their history.
     - that the poll doubles the chain reads for a registration in flight.
 - **Status:** decided 2026-11-27 (N-5d.7a; planning). Built in logos-rln-modules `n5d7a`, at `84a5b41`.
 
-### G653 — what a `register_member` reply says was sent; the queue owns the send
-- **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 2; G652).
+### G653 — what a `register_member` reply says was sent; the queue owns the send; a failed send is `failed`
+- **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 2 and addendum §7; G652).
 - **Description:** the hold (G652) needs to know whether a reply means a transaction went out. A caller
   cancelled just after the dispatch has very likely sent one, and today its reply is dropped.
 - **Decision:**
@@ -10913,11 +10913,30 @@ their history.
     - **a `wallet_ffi` error at the submission** is answered `pending:true` too, with `"success":false` in
       `tx_result` (`wallet.rs:1355-1365`), and the crate keeps its in-flight entry. Whether the sequencer saw the
       transaction is not known, so it is held as sent: the safe side.
+  - **A send the wallet failed is answered `failed`** (planning's ruling on Fable's addendum §7, 2026-11-27).
+    - **The reply:** the crate answers `pending:true` around a `tx_result` whose `"success"` is false
+      (`lib.rs:1005-1021`, and the watcher's re-send at `763-768`). Passed through as a value, that failure can be
+      found only by reading the text, and the contract's condition 2 says no caller does that.
+    - **The answer:** `answerOf` gives the existing `failed` code. Its detail holds the wallet's error, any
+      transaction hash, and that the registration may still land, so `get_membership` confirms it.
+    - **The hold:** `sentOf` still reads the reply as sent, so the fee payer stays held under the same 300 s
+      rule. With no hash the crate's watcher never re-sends, so only the possibly accepted original is at stake.
+    - **A repeat for that identity** gets the crate's stored reply, answered `failed` the same way, and sends
+      nothing.
+    - **The wallet's error numbers are not sorted** into sent and not sent. They are the pinned LEZ version's,
+      and a wrong entry would free the payer into the race.
+    - **rln_module** reads lez's `failed` as the sibling's empty answer, so a `provider_failure`, which is
+      retryable. Its record stays `pending`, with no `tx_result`, until its poller sees the membership land or
+      the 300 s confirmation window passes.
+    - The library fault behind it, a failed send answered `pending` with its identity held for 300 s, is upstream
+      draft 244. It is a draft only.
   - **The payer's task owns the dispatch and its reply.** The caller awaits the task. A caller cancelled after the
     dispatch gets CANCELLED, and the task still reads the reply and holds or frees the payer by it.
   - **A repeat for the holder's identity** that the crate answers with the holder's own reply sent nothing, so it
-    does not extend the hold.
-- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`.
+    does not extend the hold. The queue knows that reply by the crate's text (`SendOutcome.reply`), not by the
+    answer, since a failed send's answer is now an error.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`. The failed-send answer was ruled by
+  planning on Fable's addendum §7 (2026-11-27) and built at `ccaa8bd`.
 
 ### G654 — the queue's key: the fee payer, so one queue per instance
 - **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 5, changed by the review of the build; G652).
@@ -13031,7 +13050,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G560 | `logosctl daemon start` | IMPL (owner, 2026-11-26, G88's third follow-up) | 10 |
 | G650 | libp2p_module's unset connection limits are nim-libp2p's own | IMPL | 11 |
 | G652 | lez_rln_module sends one registration at a time | IMPL | 11 |
-| G653 | what a `register_member` reply says was sent; the queue owns the send | IMPL | 11 |
+| G653 | what a `register_member` reply says was sent; the queue owns the send; a failed send is `failed` | IMPL | 11 |
 | G654 | the queue's key: the fee payer, so one queue per instance | IMPL | 11 |
 | G655 | lez_rln_module's `_destroy` stops the registration queue first | IMPL | 11 |
 
