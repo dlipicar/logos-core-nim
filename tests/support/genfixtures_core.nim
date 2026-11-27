@@ -53,6 +53,20 @@ const
       primary: coreKitSource / "bulk_module.cddl",
       calls: true,
     ),
+    # [IMPL-DECISION G562] The preparation service's provider (Tier 5 wave 3
+    # step W3-S): methods the orchestrator calls before a stop or a shutdown.
+    # Shared since W3-S.3, whose logosd cases host it.
+    NimFixture(
+      home: coreKitHome,
+      module: "stopper_module_types.nim",
+      primary: coreKitSource / "stopper_module.cddl",
+    ),
+    NimFixture(
+      home: coreKitHome,
+      module: "stopper_module_kit.nim",
+      primary: coreKitSource / "stopper_module.cddl",
+      kit: true,
+    ),
     NimFixture(
       home: coreGeneratedDir,
       module: "flaky_module_types.nim",
@@ -62,19 +76,6 @@ const
       home: coreGeneratedDir,
       module: "flaky_module_kit.nim",
       primary: "tests/kit/flaky_module.cddl",
-      kit: true,
-    ),
-    # [IMPL-DECISION G562] The preparation service's provider (Tier 5 wave 3
-    # step W3-S): methods the orchestrator calls before a stop or a shutdown.
-    NimFixture(
-      home: coreGeneratedDir,
-      module: "stopper_module_types.nim",
-      primary: "tests/kit/stopper_module.cddl",
-    ),
-    NimFixture(
-      home: coreGeneratedDir,
-      module: "stopper_module_kit.nim",
-      primary: "tests/kit/stopper_module.cddl",
       kit: true,
     ),
     # [DECISIONS G405] The Package Manager's shell under a test name (Tier 5

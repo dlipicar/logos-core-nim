@@ -20,6 +20,7 @@ lcn.daemon_config = {
   ? modules: [* lcn.app_module],
   ? declarations: [* lcn.app_declaration],
   ? ordering: [* lcn.app_ordering],
+  ? stop_deadlines: [* lcn.app_stop_deadline],
   ? orchestration: lcn.dc_orchestration,
   ? call_audit: lcn.dc_call_audit,
   ? routing: [* lcn.app_routing_rule],
@@ -63,14 +64,56 @@ lcn.dc_policy =
     rules: [* lcn.ap_rule],
   }
 
+; stop_deadlines: the host rule, passed through as it is (DECISIONS G561; HOST-
+; CONFIG.md): an operator instance's explicit and enforcement stops take the
+; entry naming it, else its module's, else runtime.stop_deadline_ms; never
+; inside a Runtime shutdown. An entry naming a system instance or module is
+; refused: logosd's own take runtime.stop_deadline_ms.
+
 ; The orchestration module's value (decision 8): the operator instances it
 ; starts, and its restart policy. lcn.dc_restart and lcn.dc_override repeat
 ; lcn_orchestrator.restart and lcn_orchestrator.override (config.cddl).
+; preparations and prepare_grace_ms are not in that value (DECISIONS G562,
+; G569): logosd passes them with each preparation request it makes (G568), the
+; first signal's and logosctl daemon stop's before the shutdown request, and
+; logosctl module stop's before the stop. prepare_grace_ms bounds a shutdown's
+; preparation phase, 1-600000 (default 30000), outside the shutdown's own
+; grace (G563).
 lcn.dc_orchestration = {
   ? start: [* lcn.app_instance_id],
   ? restart: lcn.dc_restart,
   ? overrides: [* lcn.dc_override],
   ? resync_ms: uint32,
+  ? preparations: [* lcn.dc_preparation],
+  ? prepare_grace_ms: uint32,
+}
+
+; [G562, G568] One preparation: before an operator instance is stopped or the
+; Runtime shut down, the orchestrator calls method on it over a route of its
+; own and releases the answer unread. Exactly one of module (every instance of
+; it) and instance (this one; its entry wins), naming no system instance or
+; module, and an instance an operator instance in modules. contract: the
+; method's contract (absent: the module's primary_contract, which a
+; capability-authority policy then needs in modules or declarations, for the
+; grant logosd writes). request: one deterministic-CBOR value, at most 65536
+; bytes (absent: the empty map). deadline_ms: 1-600000. undo: the method that
+; reverses it, called after a stop refused or unanswered, or a shutdown request
+; refused (G564). The method's payloads must be unmarked (INTERFACE §1.4.1).
+; daemon/config.nim applies core's validatePreparations, which P7 applies again.
+lcn.dc_preparation = {
+  ? module: tstr .size (1..64),
+  ? instance: lcn.app_instance_id,
+  method: tstr .size (1..128),
+  ? contract: logos.schema_commitment,
+  ? request: bstr .size (1..65536),
+  deadline_ms: uint32,
+  ? undo: lcn.dc_preparation_undo,
+}
+
+lcn.dc_preparation_undo = {
+  method: tstr .size (1..128),
+  ? request: bstr .size (1..65536),
+  deadline_ms: uint32,
 }
 
 lcn.dc_restart =
@@ -161,11 +204,15 @@ lcn.dc_package_manager = {
 ; switch on (G300); a packaged logosd refuses the field. The Module Loader
 ; reports its failure loader_failure_after_ms after the start, or once the
 ; file loader_failure_on_file names exists, whichever comes first.
+; prepare_unavailable: logosd's preparation requests name a Runtime no
+; orchestrator registered, so the service answers unavailable at once
+; (RUN-1079; W3-S.3).
 lcn.dc_test_hooks = {
   ? ctl_command_delay_ms: uint32,
   ? loader_failure_after_ms: uint32,
   ? loader_failure_on_file: lcn.app_path,
   ? diagnostics: lcn.dc_test_diagnostics,
+  ? prepare_unavailable: true,
 }
 
 ; count diagnostics holding text, recorded as text the Runtime did not write

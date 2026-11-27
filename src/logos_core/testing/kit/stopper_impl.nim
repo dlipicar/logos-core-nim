@@ -1,6 +1,7 @@
 ## A native module written with the lcn-gen kit for `stopper_module`
-## (`tests/kit/stopper_module.cddl`): the provider the preparation tests call
-## (Tier 5 wave 3 step W3-S; DECISIONS G562-G564).
+## (`logos_core/testing/kit/stopper_module.cddl`): the provider the preparation
+## tests call (Tier 5 wave 3 step W3-S; DECISIONS G562-G564), core's and, hosted,
+## logosd's (W3-S.3).
 ##
 ## Instances `stopper-0` to `stopper-7` map to fixed slots of atomics, so
 ## nothing the garbage collector owns is shared between the test thread and

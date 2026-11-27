@@ -113,7 +113,6 @@ default = "out-of-scope:core"
 "RUN-0798" = "out-of-scope:a requirement on applications"
 "RUN-0489" = "out-of-scope:a requirement on specifications"
 "RUN-0527" = "out-of-scope:a requirement on specifications"
-"RUN-1079" = "out-of-scope:a requirement on deployments"
 "RUN-0074" = "out-of-scope:sdk"
 "RUN-0242" = "out-of-scope:sdk"
 "RUN-0365" = "out-of-scope:sdk"
@@ -251,3 +250,7 @@ default = "out-of-scope:core"
 "RUN-0869" = "claimed"
 "RUN-0928" = "claimed"
 "RUN-0929" = "claimed"
+# [IMPL-DECISION G568] The deployment's preparation before its own shutdown (W3-S.3; stepW3-S-plan
+# §7): logosd and its ctl instance make the call, so the daemon claims it, with test_logosd's two
+# RUN-1079 cases. Core's and the SDK's files give it "out-of-scope:daemon" (X0.5's claimant rule).
+"RUN-1079" = "claimed"

@@ -46,7 +46,8 @@ when defined(posix):
   import logos_sdk/abi/host as abihost
   import logos_core/durable
   import logos_core/runtime/host
-  import ./logos_daemon/[assemble, evstore, logging, session]
+  from logos_core/orchestration import prepareForShutdown, cancelPreparation
+  import ./logos_daemon/[assemble, evstore, logging, preparing, session]
 
   const Usage =
     "usage: logosd [--session-dir DIR] [--log-level error|warn|info] [--version]"
@@ -61,9 +62,61 @@ when defined(posix):
     terms: int
     destroying: bool
     stopping: bool
+    preparing: bool ## the first signal's helper thread was started
+    requested: bool ## the first signal's shutdown was requested
 
   var sig: SigState
   initLock(sig.lock)
+  var prepThread: Thread[void]
+
+  proc requestOnce() =
+    ## Under `sig.lock`: the first signal's shutdown request, once, while the
+    ## Runtime is still logosd's to end.
+    if not sig.requested and sig.rt != nil:
+      sig.requested = true
+      discard runtimeRequestShutdown(sig.rt)
+
+  proc prepMain() {.thread.} =
+    ## [IMPL-DECISION G568, G563] The first SIGTERM or SIGINT's preparation
+    ## phase, off the signal thread so that a second signal is still read; then
+    ## the shutdown request, whatever the outcomes. P7 bounds the wait by
+    ## `prepare_grace_ms` and 1 s of handoff, and answers `available: false`
+    ## at once when the orchestrator is not there (RUN-1079).
+    let p = preparing()
+    if p.isSome:
+      let r = prepareForShutdown(p.get.runtimeId, p.get.entries, p.get.graceMs)
+      logInfo("shutdown preparation: " & r.summary)
+    withLock sig.lock:
+      if not sig.destroying:
+        requestOnce()
+
+  proc startFailed() =
+    ## `startDaemon`'s hook before its own shutdown request and destroy: the
+    ## signal paths make no Host API call from here (a signal is still
+    ## counted, for "stopped during start").
+    withLock sig.lock:
+      sig.rt = nil
+      sig.supervisor = nil
+
+  proc startPreparing(name: string): bool =
+    ## Under `sig.lock`. False when nothing is to be prepared or the helper
+    ## thread cannot start (Fable review §5.3): the shutdown is then requested
+    ## at once.
+    let p = preparing()
+    if p.isNone:
+      return false
+    try:
+      createThread(prepThread, prepMain)
+    except ResourceExhaustedError as e:
+      logError("cannot start the preparation thread: " & e.msg)
+      return false
+    sig.preparing = true
+    let n = p.get.entries.len
+    logInfo(
+      name & ": preparing first: " & $n & (if n == 1: " entry" else: " entries") &
+        ", at most " & $p.get.graceMs & " ms"
+    )
+    true
 
   proc daemonSignals(): Sigset =
     discard sigemptyset(result)
@@ -89,8 +142,18 @@ when defined(posix):
           let name = if s == SIGTERM: "SIGTERM" else: "SIGINT"
           if sig.terms == 1:
             logInfo(name & ": shutting down")
-            if sig.rt != nil:
-              discard runtimeRequestShutdown(sig.rt)
+            # [G563] The deployment's own stop prepares first; a signal
+            # before the Runtime existed is answered at step 10 instead.
+            if sig.rt != nil and not startPreparing(name):
+              requestOnce()
+          elif sig.preparing and not sig.requested:
+            # [G563] The operator's way out of a slow phase: the shutdown
+            # first, then the phase's calls cancelled, waiting on nothing.
+            logInfo(name & ": shutting down now; the preparation is cancelled")
+            requestOnce()
+            let p = prepInput()
+            if p.isSome:
+              cancelPreparation(p.get.runtimeId)
           else:
             logInfo(name & ": shutdown in progress")
         elif s == SIGHUP:
@@ -150,10 +213,18 @@ when defined(posix):
       lock.release()
       return ExitRefused
     proc stopSignals() =
+      ## After `destroying` is set: the signal thread, then a preparation
+      ## thread still waiting, which returns at once (P7's cancel) and finds
+      ## nothing more to request.
       withLock sig.lock:
         sig.stopping = true
       discard kill(getpid(), SIGUSR2)
       joinThread(sigThread)
+      if sig.preparing:
+        let p = prepInput()
+        if p.isSome:
+          cancelPreparation(p.get.runtimeId)
+        joinThread(prepThread)
 
     # 4-9.
     var d = assembleDaemon(
@@ -171,7 +242,7 @@ when defined(posix):
     if early:
       discard runtimeRequestShutdown(d.rt)
     # 10, 11.
-    let started = startDaemon(d)
+    let started = startDaemon(d, startFailed)
     if started.isErr:
       withLock sig.lock:
         sig.destroying = true

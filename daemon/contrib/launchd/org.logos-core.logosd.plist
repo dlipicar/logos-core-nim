@@ -7,7 +7,8 @@
   The session is ~/.logos-core; create it first with `logosctl init`. The log is
   ~/Library/Logs/logosd.log. KeepAlive restarts logosd after a non-zero exit, exit 4 (the
   Module Loader failed) included; launchd's throttle spaces the restarts. ExitTimeOut is
-  above the shutdown logosd waits for with the default deadlines.
+  above logosd's worst exit from the first signal, prepare_grace_ms + 1 s +
+  2 x shutdown_grace_ms + 5 s: 76 s at the node's figures (daemon/docs/DEPLOYMENT.md §13).
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">

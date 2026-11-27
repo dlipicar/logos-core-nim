@@ -13,8 +13,11 @@
 ## each entry, on the contract it names (else the instance's primary one):
 ## `discover`, for `describe_provider`, which asks with no provider; and
 ## `establish_route` and `call` on that module's providers, for the named
-## method and its undo method when there is one (`preparationNeeds`). Under
-## `allow-all` nothing more is needed.
+## method and its undo method when there is one (`preparationNeeds`). With
+## any entry, the module also calls the Runtime Control methods
+## `PreparationRcMethods`: `describe_provider` and `establish_route` for each
+## call's route, and `close_route` after it (W3-S.3). Under `allow-all` nothing
+## more is needed.
 
 {.push raises: [], gcsafe.}
 
@@ -24,6 +27,9 @@ import ./[prepare, settings]
 const
   EveryInstanceMethods* =
     ["get_self", "list_modules", "get_readiness", "recover_module"]
+  PreparationRcMethods* = ["describe_provider", "establish_route", "close_route"]
+    ## [IMPL-DECISION G562] the Runtime Control methods a preparation's call
+    ## makes (`prepare.nim`), with any entry
   SubscribedEvents* = [
     "logos.runtime_control.module_state_changed_event",
     "logos.runtime_control.execution_state_changed_event",

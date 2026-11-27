@@ -17,9 +17,11 @@ KillSignal=SIGTERM
 Restart=on-failure
 RestartPreventExitStatus=1
 RestartSec=2
-# Above the shutdown logosd waits for with the default deadlines: each instance's stop (10 s),
-# the shutdown grace (10 s), and the destroy retries (grace plus 5 s). Raise it with
-# runtime.stop_deadline_ms or runtime.shutdown_grace_ms.
+# Above logosd's worst exit from the first signal: the preparation phase and its 1 s of handoff
+# (orchestration.prepare_grace_ms, 30 s, with preparations only), the shutdown grace
+# (runtime.shutdown_grace_ms, 10 s), and the destroy retries (grace plus 5 s): 25 s with the
+# defaults, 56 s with preparations, 76 s at the node's figures (grace 20 s). Raise it with
+# either setting (daemon/docs/DEPLOYMENT.md §13).
 TimeoutStopSec=90
 
 [Install]

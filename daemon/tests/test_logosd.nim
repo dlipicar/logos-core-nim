@@ -4,8 +4,9 @@
 ## development switch and its banner, trust continuity, the trust anchor
 ## commands and their refusals (G397), the offline writers' lock, concurrent
 ## shells, retirement, the socket path's limits, a Loader loss, a key bound to
-## another Runtime, the call-evidence store's commands, and a binary with no
-## libssl code in it (G409).
+## another Runtime, the call-evidence store's commands, a binary with no
+## libssl code in it (G409), and the preparations before a stop or a shutdown
+## (W3-S.3; G568, G563, G564; RUN-1079).
 ##
 ## The children are built for the suite's variant (`daemonbuild.nim`): logosd
 ## with test hooks, logosctl without. They run with `posix_spawn`, their
@@ -34,7 +35,7 @@ when defined(posix):
     acquire, ensurePrivateDir, release, removeIfPresent, writeAtomic
   import
     ./support/[clibuild, daemonbuild, daemonproc, evfixture, nossl],
-    logos_core/testing/[modulehostbuild, shortdir, signals, slowdown],
+    logos_core/testing/[kittree, modulehostbuild, shortdir, signals, slowdown],
     logos_sdk/testing/[kitbuild, testdirs]
 
   import std/posix
@@ -101,6 +102,12 @@ when defined(posix):
     ledgerRoot = @(
       acceptContractSet(readFile(fixtureDir / "ledger_module.cddl"))
       .expect("the ledger_module contract set").primary.root
+    )
+    # [W3-S.3] Core's stopper kit (`logos_core/testing/kit`), hosted.
+    stopperLib = buildKitLibraryIn(coreKitTree(), "stopper_impl.nim", "lgdstopper")
+    stopperRoot = @(
+      acceptContractSet(readFile(coreKitDir / "stopper_module.cddl"))
+      .expect("the stopper_module contract set").primary.root
     )
 
   var cases = 0
@@ -494,23 +501,105 @@ when defined(posix):
     check d.stopped == 0
     check hostsGone()
 
+  template endCase() =
+    ## Each suite's teardown.
+    for ch in children:
+      if ch.alive:
+        discard stopChild(ch, StopMs)
+    children = @[]
+    killAll()
+    # Every case leaves no Module Host behind; a stray one is ended so the
+    # next case's count starts at zero.
+    if not hostsGone():
+      checkpoint("Module Hosts left: " & $hostPids())
+      for pid in hostPids():
+        discard signalPid(pid, SIGKILL)
+      fail()
+    # The case's directories, its children's output files with them: kept
+    # if it failed (`shortdir`).
+    endCaseBases(testStatusIMPL == TestStatus.FAILED)
+
+  const StopperInstance = "stopper-1" ## the stopper kit's slot 1
+
+  proc stopperPrep(holdMs = 0, deadlineMs = 10_000, undo = true): LcnDcPreparation =
+    ## `stopper-1`'s `prepare`, holding `holdMs` (until cancelled), with
+    ## `resume` as its undo when `undo` is set.
+    LcnDcPreparation(
+      instance: Opt.some(StopperInstance),
+      `method`: "prepare",
+      request:
+        if holdMs > 0:
+          Opt.some(encodeCbor(cborMap((cbor("hold_ms"), cbor(uint64(holdMs))))))
+        else:
+          Opt.none(seq[byte]),
+      deadline_ms: uint32(deadlineMs),
+      undo:
+        if undo:
+          Opt.some(LcnDcPreparationUndo(`method`: "resume", deadline_ms: 10_000))
+        else:
+          Opt.none(LcnDcPreparationUndo),
+    )
+
+  proc initStopper(c: Case, prep: seq[LcnDcPreparation], graceMs = 0): Ran =
+    ## [G568] The default configuration with the hosted `stopper-1` in
+    ## `orchestration.start`, the preparations `prep`, and `prepare_grace_ms`
+    ## when `graceMs` is given. The orchestrator's grants come from compose's
+    ## S2; `stopper-1` gets `get_self`, which its init calls.
+    var dc = defaultDaemonConfig("assigned-by-init")
+    dc.runtime.module_host = Opt.some(hostExe)
+    dc.runtime.module_host_env = Opt.some(@SanitizerEnv)
+    dc.modules = Opt.some(
+      @[providerModule(StopperInstance, "stopper_module", stopperLib, stopperRoot)]
+    )
+    var o = dc.orchestration.get(LcnDcOrchestration())
+    o.start = Opt.some(@[StopperInstance])
+    o.preparations = Opt.some(prep)
+    if graceMs > 0:
+      o.prepare_grace_ms = Opt.some(uint32(graceMs))
+    dc.orchestration = Opt.some(o)
+    dc.policy.arm_Capability_authority.rules.add(
+      LcnApRule(
+        kind: LcnApRuleKind.lcn_Ap_allow,
+        arm_lcn_Ap_allow: LcnApAllow(
+          subject: LcnApSubject(instances: Opt.some(@[StopperInstance])),
+          scopes: @[
+            LcnApScope(
+              kind: LcnApScopeKind.lcn_Ap_runtime_control,
+              arm_lcn_Ap_runtime_control: LcnApRuntimeControl(
+                methods:
+                  Opt.some(@[LcnApDecl(kind: LcnApDeclKind.Tstr, arm_Tstr: "get_self")])
+              ),
+            )
+          ],
+        ),
+      )
+    )
+    sortSet(dc.policy.arm_Capability_authority.rules)
+    c.initWith(dc)
+
+  proc logged(d: Child, line: string): bool =
+    ## Whether `line` is in `d`'s log within `ReadyMs`.
+    let until = getMonoTime() + initDuration(milliseconds = ReadyMs)
+    while line notin d.errText:
+      if getMonoTime() >= until or not d.alive:
+        return line in d.errText
+      sleep(20)
+    true
+
+  proc inOrder(log: string, lines: openArray[string]): bool =
+    ## Each of `lines` is in `log`, each after the one before.
+    var at = 0
+    for l in lines:
+      let i = log.find(l, at)
+      if i < 0:
+        checkpoint("not found after offset " & $at & ": " & l)
+        return false
+      at = i + l.len
+    true
+
   suite "daemon.logosd: logosd and logosctl as processes (DAEMON.md) [IMPL-DECISION G88] [IMPL-DECISION G89] [IMPL-DECISION G296]":
     teardown:
-      for ch in children:
-        if ch.alive:
-          discard stopChild(ch, StopMs)
-      children = @[]
-      killAll()
-      # Every case leaves no Module Host behind; a stray one is ended so the
-      # next case's count starts at zero.
-      if not hostsGone():
-        checkpoint("Module Hosts left: " & $hostPids())
-        for pid in hostPids():
-          discard signalPid(pid, SIGKILL)
-        fail()
-      # The case's directories, its children's output files with them: kept
-      # if it failed (`shortdir`).
-      endCaseBases(testStatusIMPL == TestStatus.FAILED)
+      endCase()
 
     test "init: the layout and its modes, a UUIDv4 Runtime id, trust revision 1 with its mark, the evidence key and its binding":
       let c = newCase()
@@ -1666,6 +1755,148 @@ when defined(posix):
         let r = checkNoSsl(nimcache, dExe)
         checkpoint r.problem
         check r.problem == ""
+
+  suite "daemon.logosd: the preparations before a stop or a shutdown (DAEMON.md §7, §13; W3-S.3) [IMPL-DECISION G568] [IMPL-DECISION G563] [IMPL-DECISION G564]":
+    teardown:
+      endCase()
+
+    test "[IMPL-DECISION G563] SIGTERM with a preparation: stopper-1's prepare is called and logged before the shutdown is requested, and logosd exits 0":
+      let c = newCase()
+      check c.initStopper(@[stopperPrep(holdMs = 1_000)]).code == 0
+      let d = c.start()
+      c.expectReady(d)
+      check c.reaches(StopperInstance, "ready")
+      let t0 = getMonoTime()
+      check d.stopped == 0
+      check (getMonoTime() - t0).inMilliseconds >= 1_000
+      let log = d.errText
+      check log.inOrder(
+        [
+          "SIGTERM: shutting down",
+          "SIGTERM: preparing first: 1 entry, at most 30000 ms",
+          "orchestrator: lcn_orchestrator: preparation stopper-1 prepare: prepared",
+          "shutdown preparation: 1 prepared", "stopped",
+        ]
+      )
+      check "orchestrator: lcn_orchestrator: undo" notin log
+      check hostsGone()
+
+    test "[IMPL-DECISION G563] a second SIGTERM during the phase: the shutdown is requested at once, the phase's call is cancelled, and logosd exits 0":
+      let c = newCase()
+      check c.initStopper(
+        @[stopperPrep(holdMs = 600_000, deadlineMs = 600_000)], graceMs = 600_000
+      ).code == 0
+      let d = c.start()
+      c.expectReady(d)
+      check c.reaches(StopperInstance, "ready")
+      check signalPid(d.pid, SIGTERM) == 0
+      check d.logged("SIGTERM: preparing first: 1 entry, at most 600000 ms")
+      sleep(300 * Slow) # the call reaches the stopper's hold
+      let t0 = getMonoTime()
+      check signalPid(d.pid, SIGTERM) == 0
+      check waitExit(d, StopMs) == 0
+      check (getMonoTime() - t0).inMilliseconds < StopMs
+      let log = d.errText
+      check log.inOrder(
+        [
+          "SIGTERM: preparing first",
+          "SIGTERM: shutting down now; the preparation is cancelled", "stopped",
+        ]
+      )
+      check "orchestrator: lcn_orchestrator: preparation stopper-1 prepare: prepared" notin
+        log
+      check hostsGone()
+
+    test "[IMPL-DECISION G563] logosctl daemon stop: the ctl instance runs the shutdown's preparation, then sends shutdown_runtime":
+      let c = newCase()
+      check c.initStopper(@[stopperPrep()]).code == 0
+      let d = c.start()
+      c.expectReady(d)
+      check c.reaches(StopperInstance, "ready")
+      check c.ctl("daemon", "stop", "--wait").code == 0
+      check waitExit(d, StopMs) == 0
+      check d.errText.inOrder(
+        [
+          "orchestrator: lcn_orchestrator: preparation stopper-1 prepare: prepared",
+          "logosctl: shutdown_runtime: preparation: 1 prepared", "stopped",
+        ]
+      )
+      check hostsGone()
+
+    test "[IMPL-DECISION G564] logosctl module stop: prepared first; a refused stop (a stale --if-revision) gets the undo and the instance stays ready; an accepted one gets none":
+      let c = newCase()
+      check c.initStopper(@[stopperPrep()]).code == 0
+      let d = c.start()
+      c.expectReady(d)
+      check c.reaches(StopperInstance, "ready")
+      let refused = c.ctl(
+        "module", "stop", "stopper_module", "--instance", StopperInstance,
+        "--if-revision", "1",
+      )
+      check refused.code == 4
+      check "stale-revision" in refused.stderr
+      check d.logged("orchestrator: lcn_orchestrator: undo stopper-1 resume: prepared")
+      check d.errText.inOrder(
+        [
+          "orchestrator: lcn_orchestrator: preparation stopper-1 prepare: prepared",
+          "logosctl: stop_module of stopper-1: preparation: 1 prepared",
+          "logosctl: stop_module of stopper-1 was not accepted (refused): undo: 1 prepared",
+        ]
+      )
+      check c.state(StopperInstance) == "ready"
+      check c.ctl("module", "stop", "stopper_module", "--instance", StopperInstance).code ==
+        0
+      check c.settles(StopperInstance) in ["loaded", "unloaded"]
+      let log = d.errText
+      check log.count("logosctl: stop_module of stopper-1: preparation: 1 prepared") == 2
+      check log.count("orchestrator: lcn_orchestrator: undo stopper-1") == 1
+      check d.stopped == 0
+      check hostsGone()
+
+    test "[RUN-1079] [IMPL-DECISION G563] a preparation that hangs: the phase ends at prepare_grace_ms with timed-out, the shutdown is requested and completes, and logosd exits 0":
+      let c = newCase()
+      check c.initStopper(
+        @[stopperPrep(holdMs = 600_000, deadlineMs = 2_000)], graceMs = 2_000
+      ).code == 0
+      let d = c.start()
+      c.expectReady(d)
+      check c.reaches(StopperInstance, "ready")
+      let t0 = getMonoTime()
+      check d.stopped == 0
+      check (getMonoTime() - t0).inMilliseconds >= 2_000
+      check d.errText.inOrder(
+        [
+          "SIGTERM: preparing first: 1 entry, at most 2000 ms",
+          "orchestrator: lcn_orchestrator: preparation stopper-1 prepare: timed-out",
+          "shutdown preparation: 1 timed-out", "stopped",
+        ]
+      )
+      check hostsGone()
+
+    test "[RUN-1079] [IMPL-DECISION G565] the preparation service unavailable (test_hooks.prepare_unavailable, the switch on): SIGTERM requests the shutdown with no preparation, and logosd exits 0":
+      let c = newCase()
+      check c.initStopper(@[stopperPrep(holdMs = 600_000, deadlineMs = 600_000)]).code ==
+        0
+      check c.ctl("trust", "development", "on").code == 0
+      c.editConfig(
+        proc(dc: var LcnDaemonConfig) =
+          dc.test_hooks = Opt.some(LcnDcTestHooks(prepare_unavailable: Opt.some(true)))
+      )
+      let d = c.start()
+      c.expectReady(d)
+      check c.reaches(StopperInstance, "ready")
+      let t0 = getMonoTime()
+      check d.stopped == 0
+      check (getMonoTime() - t0).inMilliseconds < StopMs
+      let log = d.errText
+      check log.inOrder(
+        [
+          "SIGTERM: preparing first",
+          "shutdown preparation: the preparation service is unavailable", "stopped",
+        ]
+      )
+      check "orchestrator: lcn_orchestrator: preparation" notin log
+      check hostsGone()
 else:
   import unittest2
 

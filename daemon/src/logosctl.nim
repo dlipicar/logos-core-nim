@@ -77,6 +77,7 @@ when defined(posix):
     ]
   import ./logos_daemon/cli/[cli_types, daemonstart, launcher, startwait]
   from logos_core/transport/io/peercred import peerCred
+  from logos_core/orchestration/prepare import DefaultPrepareGraceMs, HandoffMs
   from ./logos_daemon/logging import parseLevel
   from logos_sdk/codegen/nimrt import wipeTyped
 
@@ -348,6 +349,9 @@ fields); --provider names an export of that listener."""
     timeoutMs: int
     deadline: MonoTime ## --timeout from the first connection: busy retries end here
     deployment: string
+    extraMs: int
+      ## [IMPL-DECISION G568] added to the reply's wait: logosd's preparation
+      ## before a stop or a shutdown (`preparationMs`)
 
   proc socketOf(s: Session): string =
     let r = readDaemonConfig(s)
@@ -385,7 +389,13 @@ fields); --provider names an export of that listener."""
     ## A busy refusal is written as the connection is accepted, before the
     ## command is read, so a failed write still reads what the daemon said.
     let wrote = writeFrame(cl.fd, bytes, cl.timeoutMs)
-    let frame = readFrame(cl.fd, if wrote.isOk: cl.timeoutMs else: 1000).valueOr:
+    let frame = readFrame(
+      cl.fd,
+      if wrote.isOk:
+        cl.timeoutMs + cl.extraMs
+      else:
+        1000,
+    ).valueOr:
       if wrote.isErr:
         return err(
           (
@@ -398,7 +408,7 @@ fields); --provider names an export of that listener."""
       let why =
         case error.kind
         of feTimeout:
-          "no reply within " & $cl.timeoutMs & " ms"
+          "no reply within " & $(cl.timeoutMs + cl.extraMs) & " ms"
         of feEof, fePartial:
           "no reply: the daemon closed the connection"
         else:
@@ -429,6 +439,29 @@ fields); --provider names an export of that listener."""
       cl.fd = connectCtl(cl.path, min(left, cl.timeoutMs)).valueOr:
         cl.fd = -1
         return err((fail(ExitUnreachable, "no daemon: " & error), false))
+
+  proc preparationMs(s: Session, shutdown: bool): int =
+    ## [IMPL-DECISION G568] How much longer a `daemon stop` or `module stop`
+    ## reply may take when logosd prepares first (DAEMON.md §14): P7's bound
+    ## and its 1 s of handoff, twice, since a refused request is followed by
+    ## the shutdown phase's end or the stop's undo. For a shutdown,
+    ## `prepare_grace_ms`; for a stop, the longest entry's deadline and its
+    ## undo's. Read from the session's daemon configuration as it is now; 0
+    ## with no preparation.
+    let r = readDaemonConfig(s)
+    if r.isErr:
+      return 0
+    let o = r.get[0].orchestration
+    if o.isNone or o.get.preparations.get(@[]).len == 0:
+      return 0
+    if shutdown:
+      let g = int(o.get.prepare_grace_ms.get(uint32(DefaultPrepareGraceMs)))
+      return 2 * (g + int(HandoffMs))
+    for e in o.get.preparations.get:
+      var w = int(e.deadline_ms) + int(HandoffMs)
+      if e.undo.isSome:
+        w += int(e.undo.get.deadline_ms) + int(HandoffMs)
+      result = max(result, w)
 
   proc outcomeOf(r: LcnCtlReply): Result[seq[byte], Fail] =
     case r.outcome.kind
@@ -648,7 +681,7 @@ fields); --provider names an export of that listener."""
       sleep(ms)
       ms = min(ms * 2, 1000)
 
-  proc cmdModule(cl: var Client, c: Cli): Result[Done, Fail] =
+  proc cmdModule(cl: var Client, c: Cli, s: Session): Result[Done, Fail] =
     let sub = ?c.arg(1, "a module command")
     case sub
     of "wait":
@@ -729,6 +762,7 @@ fields); --provider names an export of that listener."""
         let req = LogosNSRuntimeControlStopModuleRequest(
           module: module, instance: c.opt("instance"), expected_execution_revision: rev
         )
+        cl.extraMs = preparationMs(s, shutdown = false)
         let (r, bytes) = ?cl.callArm(
           LcnCtlMethodKind.Stop_module, req, LogosNSRuntimeControlStopModuleResponse
         )
@@ -943,6 +977,7 @@ fields); --provider names an export of that listener."""
 
   proc cmdStop(cl: var Client, c: Cli, s: Session): Result[Done, Fail] =
     let path = socketOf(s)
+    cl.extraMs = preparationMs(s, shutdown = true)
     let (_, bytes) = ?cl.callTyped(
       LcnCtlMethodKind.Shutdown_runtime,
       LogosNSRuntimeControlShutdownRuntimeRequest(),
@@ -972,7 +1007,7 @@ fields); --provider names an export of that listener."""
     of "status":
       cl.cmdStatus()
     of "module":
-      cl.cmdModule(c)
+      cl.cmdModule(c, s)
     of "route":
       cl.cmdRoute(c)
     of "permissions":

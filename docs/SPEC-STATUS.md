@@ -978,6 +978,23 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
 
   No unit changes status: the claimed units stay 3,857.
 
+- 2026-11-27, Tier 5 wave 3 step W3-S.3, the daemon part of W3-S (I172; G568; stepW3-S-plan §4.2-§4.3, §6-§7), on
+  master c214316 (X0.5, SDK-2a, G651 and sdk-2a-fix merged):
+  - daemon-config's `orchestration.preparations` and `prepare_grace_ms` and a top-level `stop_deadlines`, checked
+    at load with core's validator and logosd's rules, handed to logosd's requesting paths in process and never put
+    in the orchestrator's value (G569); S2 grants the preparations' routes (P5, now with
+    `PreparationRcMethods`).
+  - The first SIGTERM or SIGINT and `logosctl daemon stop` run the shutdown's preparation phase before the shutdown
+    request; a second signal cuts it short; `logosctl module stop` prepares the instance and undoes a stop that is
+    not accepted (G563, G564). Every other path requests at once, and an unavailable service never holds the
+    shutdown (RUNTIME l.3740).
+  - DAEMON.md §5, §7, §13, §14 and DEPLOYMENT.md §1 and §13 (the sixth deadline, the stop-timeout sum, G569's
+    sentence); cases in `test_daemon_config`, `test_logosd` and `test_deployment`. Core's stopper fixture moves to
+    `logos_core/testing/kit` for the daemon's suite.
+
+  RUN-1079 (RUNTIME l.3738) goes from `out-of-scope:a requirement on deployments` to claimed by the daemon, and core's
+  and the SDK's files give it `out-of-scope:daemon` (X0.5's claimant rule): the claimed units go from 3,857 to 3,858.
+
 ## Tiers at f4f83471 (the original plan)
 
 | Tier | Area | Verdict |

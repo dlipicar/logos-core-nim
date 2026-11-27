@@ -233,6 +233,33 @@ func storageFetchContract(): CborValue =
     (t("hash_suite"), t(HashSuiteId)),
   )
 
+func commitmentValue(root: openArray[byte]): CborValue =
+  ## A schema root as `logos.schema_commitment`, as a policy names a contract.
+  cborMap(
+    (t("commitment_model"), t(CommitmentModelId)),
+    (t("schema_root"), cbor(@root)),
+    (t("hash_profile"), t(HashProfileId)),
+    (t("hash_suite"), t(HashSuiteId)),
+  )
+
+type PrepGrant* = object
+  ## [IMPL-DECISION G568] One preparation entry's grant to the orchestrator
+  ## (P5's `preparationNeeds`, DECISIONS G562): its contract root, and the
+  ## module or instance whose providers it reaches.
+  root*: seq[byte]
+  module*, instance*: string ## exactly one, as the entry names it
+
+proc preparationGrants*(c: DaemonConfig): seq[PrepGrant] =
+  ## [IMPL-DECISION G568] The grants P5's preparations need, each with the
+  ## contract `config.preparationContract` resolves. An entry with none is
+  ## refused under capability-authority by `checkDaemonConfig`, and needs no
+  ## grant under allow-all, so it is left out.
+  let needs = preparationNeeds(c.prep.entries) # one per entry, in order
+  for i, n in needs:
+    let root = preparationContract(c.value, c.prep.entries[i])
+    if root.isSome:
+      result.add(PrepGrant(root: root.get, module: n.module, instance: n.instance))
+
 proc pmContract(): Result[CborValue, string] =
   ## [G503] The composed Package Manager's primary contract, as a policy names it.
   let cs = pmContractSet().valueOr:
@@ -259,7 +286,10 @@ func roots(xs: openArray[array[32, byte]]): CborValue =
   a
 
 proc systemRules*(
-    orch: OrchestratorSettings, cli = false, pm = Opt.none(PmSettings)
+    orch: OrchestratorSettings,
+    cli = false,
+    pm = Opt.none(PmSettings),
+    prep: openArray[PrepGrant] = [],
 ): Result[seq[CborValue], string] =
   ## [G295] S1 to S5 (DAEMON.md §5), and S6 to S8 when the lcn_call instance
   ## is composed (`cli`; G345, G346). Every start rule holds its execution scope and
@@ -267,6 +297,7 @@ proc systemRules*(
   ## covers direct and hosted starts alike.
   ## [G402] S9 to S11 with a `package_manager` section (`pm`); [G491] S12 too;
   ## [G503] S13 too, and S14 when lcn_call is composed as well.
+  ## [G568] S2 also holds P5's preparations (`prep`).
   ## The composed Package Manager's start is S2's: `orchestratorValue` puts it in
   ## the orchestrator's start list, so its needs include it.
   let n = ?orchestratorNeeds(orch)
@@ -294,6 +325,9 @@ proc systemRules*(
   methods.add("start_module")
   if stops.len > 0:
     methods.add("stop_module")
+  if prep.len > 0:
+    # [IMPL-DECISION G568] A preparation's route: P5's Runtime Control methods.
+    methods.add(PreparationRcMethods)
   var events: seq[string]
   for e in n.events:
     events.add(bareEvent(e))
@@ -321,6 +355,32 @@ proc systemRules*(
   if stops.len > 0:
     rules.add rule(
       "allow", orchSubject, execScope(subjectOf("instances", stops), ["stop"])
+    )
+  # S2 [IMPL-DECISION G568]: P5's preparations (DECISIONS G562), one rule per
+  # entry. A discovery names a contract and no provider, so `discover` is a
+  # pattern of its own that names none (I148); `establish-route` and `call` reach
+  # the entry's module or instance only.
+  for g in prep:
+    let contract = commitmentValue(g.root)
+    let providers =
+      if g.instance.len > 0:
+        subjectOf("instances", [g.instance])
+      else:
+        subjectOf("modules", [g.module])
+    rules.add rule(
+      "allow",
+      orchSubject,
+      cborMap(
+        (t("kind"), t("provider-access")),
+        (t("contract"), contract),
+        (t("actions"), texts(["discover"])),
+      ),
+      cborMap(
+        (t("kind"), t("provider-access")),
+        (t("contract"), contract),
+        (t("actions"), texts(["call", "establish-route"])),
+        (t("providers"), providers),
+      ),
     )
   # S3: logosctl's Runtime Control (decision 9; G82, without `evaluate`), no
   # event subscription (denied, as for S2), and the executions it originates,
@@ -540,10 +600,11 @@ proc mergedPolicy*(
     orch: OrchestratorSettings,
     cli = false,
     pm = Opt.none(PmSettings),
+    prep: openArray[PrepGrant] = [],
 ): Result[LcnAuthorityPolicy, string] =
   ## [G295] The operator's rules and options with the system rules, as one
   ## `lcn.authority_policy`, every array canonical.
-  var rules = ?systemRules(orch, cli, pm)
+  var rules = ?systemRules(orch, cli, pm, prep)
   for r in p.rules:
     rules.add(toCbor(r))
   var entries: seq[CborEntry] = @[
@@ -939,7 +1000,7 @@ proc compose*(
     var ca = staticModule(AuthorityInstance, AuthorityModule, AuthorityModule)
     ca.state_assignment = Opt.some(AuthorityState)
     modules.add(ca)
-    let merged = ?mergedPolicy(p, orch, cliArt.isSome, c.pm)
+    let merged = ?mergedPolicy(p, orch, cliArt.isSome, c.pm, preparationGrants(c))
     policy = LcnAppPolicy(
       kind: LcnAppPolicyKind.Capability_authority,
       arm_Capability_authority: LcnAppPolicyARCapabilityAuthorityMap(
@@ -1006,6 +1067,9 @@ proc compose*(
     modules: modules,
     protected_inputs: protectedInputs,
     ordering: dc.ordering,
+    # [IMPL-DECISION G568] As the operator wrote them; the host checks them
+    # (DECISIONS G561), and `checkDaemonConfig` refused system names.
+    stop_deadlines: dc.stop_deadlines,
     declarations: dc.declarations,
     routing: dc.routing,
     transport: dc.transport,

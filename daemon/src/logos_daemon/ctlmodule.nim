@@ -27,12 +27,24 @@
 ##   one call of the named method with the given bytes, its deadline the
 ##   command's (at most 60 s), and returns the response bytes verbatim, or the
 ##   error channel's code, message and detail. The module neither decodes nor
-##   checks `params`: the Runtime does, as for any consumer.
+##   checks `params`: the Runtime does, as for any consumer. One exception
+##   (G568): with preparations handed over, it reads a `stop_module` request's
+##   module and instance to prepare that instance; the bytes it sends are still
+##   the command's.
 ## - **Destroy.** Sets `closing`, unlinks the socket, shuts down each
 ##   connection waiting for a request, cancels calls in flight, and joins
 ##   every thread. A `shutdown_runtime` call is not cancelled, and a worker
 ##   writing an answer finishes it first, so that command gets the Runtime's
 ##   answer (I97).
+## - **Preparations** (W3-S.3; DECISIONS G568, G563, G564). With entries handed
+##   over (`preparing.setPrepInput`), `stop_module` first asks the reference
+##   orchestrator to prepare the instance (`prepareForStop`), then sends the
+##   stop itself, so the stop's origin stays this instance's; a stop that is not
+##   accepted, refused or unanswered, after a `prepared` or `timed-out` outcome,
+##   gets `undoPreparation`. `shutdown_runtime` first runs the shutdown's
+##   preparation phase (`prepareForShutdown`, bounded by `prepare_grace_ms`), then
+##   sends the shutdown; a refused one gets `endPreparation`. The entries are the
+##   daemon configuration's, never the command's; each is one line in the log.
 
 {.push raises: [], gcsafe.}
 
@@ -44,7 +56,9 @@ import logos_sdk/iface/outcome
 from logos_sdk/kit/rcclient import checkBinding, `$`
 import logos_core/runtime/bell, logos_sdk/kit/rc_types
 import logos_core/transport/io/[peercred, sock]
-import ./[ctlwire, logging, logosctl_kit]
+from logos_core/orchestration import
+  prepareForStop, prepareForShutdown, undoPreparation, endPreparation
+import ./[ctlwire, logging, logosctl_kit, preparing]
 
 when defined(posix):
   import std/posix except Stat
@@ -453,9 +467,49 @@ proc delay() =
         if left > 0:
           sleep(left)
 
+proc stopTarget(s: ptr Server, params: seq[byte]): Opt[(string, string)] =
+  ## [IMPL-DECISION G568] The module and instance a `stop_module` request
+  ## names, for its preparation: the request's instance, else the module's one
+  ## instance from `list_modules`. None when the request does not decode or
+  ## names no single instance: the stop then goes out unprepared, and the
+  ## Runtime answers it as it would.
+  let q = LogosNSRuntimeControlStopModuleRequest.decode(params).valueOr:
+    return Opt.none((string, string))
+  if q.instance.isSome:
+    return Opt.some((q.module, q.instance.get))
+  if q.provider.isSome:
+    return Opt.none((string, string))
+  let list = LogosNSRuntimeControlListModulesRequest(module: Opt.some(q.module)).encode.valueOr:
+    return Opt.none((string, string))
+  let o = rcCall(s, "list_modules", list, MaxDeadlineMs)
+  if o.code != ecOk:
+    return Opt.none((string, string))
+  let r = LogosNSRuntimeControlListModulesResponse.decode(o.response).valueOr:
+    return Opt.none((string, string))
+  if r.modules.len != 1 or r.modules[0].instance.isNone:
+    return Opt.none((string, string))
+  Opt.some((q.module, r.modules[0].instance.get))
+
+proc stopAccepted(o: Outcome): bool =
+  ## The Runtime took the stop: an answer carrying the module's state. An
+  ## error, an error map or no answer is not (G564: an unknown outcome is
+  ## undone too).
+  if o.code != ecOk:
+    return false
+  let r = LogosNSRuntimeControlStopModuleResponse.decode(o.response).valueOr:
+    return false
+  r.kind == LogosNSRuntimeControlStopModuleResponseKind.Map_module_state
+
+func shutdownRefused(o: Outcome): bool =
+  ## The Runtime answered and did not take the shutdown; a timeout, a cancel or
+  ## a transport error leaves it unknown, and the orchestrator's own limit ends
+  ## the phase then (G563).
+  o.code notin {ecOk, ecTimeout, ecCancelled, ecTransport}
+
 proc dispatch(s: ptr Server, m: LcnCtlMessage, c: Conn): LcnCtlReply =
   ## [G296; BCP l.392] One command, one call; the request bytes are the
-  ## shell's, the call the module's own.
+  ## shell's, the call the module's own. [G568] A stop or a shutdown is
+  ## prepared first when the deployment configured preparations.
   delay()
   var what, outcome: string
   case m.command.kind
@@ -464,9 +518,25 @@ proc dispatch(s: ptr Server, m: LcnCtlMessage, c: Conn): LcnCtlReply =
     (result, outcome) = daemonInfo(s)
   of LcnCtlCommandKind.lcn_Ctl_rc_command:
     let rc = m.command.arm_lcn_Ctl_rc_command
-    what = methodName(rc.`method`.kind)
+    let kind = rc.`method`.kind
+    what = methodName(kind)
     let deadline =
       clamp(int(rc.deadline_ms.get(uint32(MaxDeadlineMs))), 1, MaxDeadlineMs)
+    let prep = preparing()
+    var target = Opt.none((string, string))
+    var report = PreparationReport()
+    if prep.isSome and kind == LcnCtlMethodKind.Stop_module:
+      target = stopTarget(s, rc.params)
+      if target.isSome:
+        let (module, instance) = target.get
+        report = prepareForStop(prep.get.runtimeId, module, instance, prep.get.entries)
+        logInfo(
+          "logosctl: stop_module of " & instance & ": preparation: " & report.summary
+        )
+    elif prep.isSome and kind == LcnCtlMethodKind.Shutdown_runtime:
+      report =
+        prepareForShutdown(prep.get.runtimeId, prep.get.entries, prep.get.graceMs)
+      logInfo("logosctl: shutdown_runtime: preparation: " & report.summary)
     # [IMPL; I97] The Runtime answers `shutdown_runtime` and then begins the
     # shutdown that closes this instance: that closing must not overtake the
     # answer on its way here (DAEMON.md §7).
@@ -475,8 +545,29 @@ proc dispatch(s: ptr Server, m: LcnCtlMessage, c: Conn): LcnCtlReply =
       what,
       rc.params,
       deadline,
-      cancelAtClose = rc.`method`.kind != LcnCtlMethodKind.Shutdown_runtime,
+      cancelAtClose = kind != LcnCtlMethodKind.Shutdown_runtime,
     )
+    if target.isSome and report.undoable and not stopAccepted(o):
+      # [IMPL-DECISION G564] Refused or unanswered after a preparation.
+      let (module, instance) = target.get
+      let u = undoPreparation(prep.get.runtimeId, module, instance)
+      let why =
+        if o.code == ecOk:
+          "refused"
+        else:
+          $o.code
+      logInfo(
+        "logosctl: stop_module of " & instance & " was not accepted (" & why &
+          "): undo: " & u.summary
+      )
+    elif prep.isSome and kind == LcnCtlMethodKind.Shutdown_runtime and report.available and
+        shutdownRefused(o):
+      # [IMPL-DECISION G563] No shutdown follows this phase.
+      let e = endPreparation(prep.get.runtimeId, prep.get.graceMs)
+      logInfo(
+        "logosctl: shutdown_runtime was refused (" & $o.code &
+          "): the preparation ends: " & e.summary
+      )
     result = replyOf(s, o)
     outcome = $o.code
   logInfo(

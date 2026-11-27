@@ -19,6 +19,9 @@ from logos_core/pm/input import
   attempts
 from logos_core/runtime/authscopes import AuthorityModule
 from logos_core/orchestration/settings import OrchestratorModule
+from logos_core/orchestration/prepare import
+  DefaultPrepareGraceMs, Preparation, PreparationUndo, entryName, validatePreparations,
+  validatePrepareGrace
 from logos_core/runtime/host_config import checkProgramFile, PackageManagerModule
 from ./cli/callsettings import LcnCallArtifactId
 import ./[daemon_config_types, evkey, session, trustfile]
@@ -118,6 +121,9 @@ type
     loaderFailureAfterMs*: Opt[uint32]
     loaderFailureOnFile*: Opt[string] ## once this file exists
     diagnostics*: Opt[LcnDcTestDiagnostics] ## [I95 amended 2026-11-16]
+    prepareUnavailable*: bool
+      ## [IMPL-DECISION G568] the preparation requests name no registered
+      ## orchestrator (RUN-1079's unavailable case)
 
   LimitsOrigin* = enum
     ## [G399; ruling C3] Where the resolver limits a start composed came from.
@@ -140,8 +146,16 @@ type
     resolverLimits*: ResolverLimits
     limitsOrigin*: LimitsOrigin
 
+  PrepSettings* = object
+    ## [IMPL-DECISION G568] The checked preparations (DECISIONS G562): P7's
+    ## entries, the protected input logosd passes with each preparation request
+    ## it makes, and the bound of a shutdown's preparation phase (G563).
+    entries*: seq[Preparation]
+    graceMs*: int64
+
   DaemonConfig* = object ## A decoded daemon-config that passed checks 1 to 4.
     value*: LcnDaemonConfig
+    prep*: PrepSettings ## [G568] `orchestration.preparations`, `prepare_grace_ms`
     ctl*: CtlSettings
     cli*: CliSettings
     pm*: Opt[PmSettings] ## [G399] the `package_manager` section, checked
@@ -272,6 +286,102 @@ proc checkNames(dc: LcnDaemonConfig): Result[void, string] =
         )
   ok()
 
+func toPreparation*(p: LcnDcPreparation): Preparation =
+  ## [IMPL-DECISION G568] The daemon's rule as P7's type (DECISIONS G562): an
+  ## absent field is the empty value core reads as "none".
+  result = Preparation(
+    module: p.module.get(""),
+    instance: p.instance.get(""),
+    methodName: p.`method`,
+    request: p.request.get(@[]),
+    deadlineMs: int64(p.deadline_ms),
+  )
+  if p.contract.isSome:
+    result.contract = p.contract.get.schema_root
+  if p.undo.isSome:
+    let u = p.undo.get
+    result.undo = Opt.some(
+      PreparationUndo(
+        methodName: u.`method`,
+        request: u.request.get(@[]),
+        deadlineMs: int64(u.deadline_ms),
+      )
+    )
+
+proc preparationContract*(dc: LcnDaemonConfig, e: Preparation): Opt[seq[byte]] =
+  ## [IMPL-DECISION G568] The contract root the orchestrator's grant names for
+  ## an entry (`compose.systemRules`): the entry's own; else, for an instance,
+  ## its `primary_contract` in `modules`; else the first `primary_contract` its
+  ## module has in `modules` or `declarations`. None: the module's primary
+  ## contract is not known before it runs.
+  if e.contract.len > 0:
+    return Opt.some(e.contract)
+  var module = e.module
+  for m in dc.modules.get(@[]):
+    if e.instance.len > 0 and m.instance == e.instance:
+      if m.primary_contract.isSome:
+        return Opt.some(m.primary_contract.get.schema_root)
+      module = m.module
+  if module.len == 0:
+    return Opt.none(seq[byte])
+  for m in dc.modules.get(@[]):
+    if m.module == module and m.primary_contract.isSome:
+      return Opt.some(m.primary_contract.get.schema_root)
+  for d in dc.declarations.get(@[]):
+    if d.module == module and d.primary_contract.isSome:
+      return Opt.some(d.primary_contract.get.schema_root)
+  Opt.none(seq[byte])
+
+proc checkPreparations(dc: LcnDaemonConfig): Result[PrepSettings, string] =
+  ## [IMPL-DECISION G568] `stop_deadlines`' system names (the host checks the
+  ## rest when the composed configuration is parsed), and
+  ## `orchestration.preparations` and `prepare_grace_ms`: core's
+  ## `validatePreparations`, the one check P7 applies again (DECISIONS G562), so
+  ## a bad entry shows at `daemon config check`, then logosd's own rules.
+  for d in dc.stop_deadlines.get(@[]):
+    let module = d.module.get("")
+    if d.instance.get("").isReservedInstance or module.isReservedModule or
+        module.startsWith(SystemPrefix):
+      return err(
+        "stop_deadlines: an entry names a system instance or module " &
+          "(logosd's own take runtime.stop_deadline_ms)"
+      )
+  var s = PrepSettings(graceMs: DefaultPrepareGraceMs)
+  if dc.orchestration.isNone:
+    return ok(s)
+  let o = dc.orchestration.get
+  if o.prepare_grace_ms.isSome:
+    s.graceMs = int64(o.prepare_grace_ms.get)
+    validatePrepareGrace(s.graceMs).isOkOr:
+      return err("orchestration.prepare_grace_ms: " & error)
+  for p in o.preparations.get(@[]):
+    s.entries.add(toPreparation(p))
+  validatePreparations(s.entries).isOkOr:
+    return err("orchestration.preparations: " & error)
+  var operator = initHashSet[string]()
+  for m in dc.modules.get(@[]):
+    operator.incl(m.instance)
+  let authority = dc.policy.kind == LcnDcPolicyKind.Capability_authority
+  for e in s.entries:
+    if e.instance.isReservedInstance or e.module.isReservedModule or
+        e.module.startsWith(SystemPrefix):
+      return err(
+        "orchestration.preparations: " & e.entryName &
+          " is logosd's own; only operator modules are prepared"
+      )
+    if e.instance.len > 0 and e.instance notin operator:
+      return err(
+        "orchestration.preparations: " & e.instance &
+          " is not an operator instance in modules"
+      )
+    if authority and preparationContract(dc, e).isNone:
+      return err(
+        "orchestration.preparations: the preparation of " & e.entryName &
+          " names no contract, and its module has no primary_contract in modules " &
+          "or declarations: logosd's grant to the orchestrator names the contract"
+      )
+  ok(s)
+
 func presetResolverLimits*(): LcnPmResolverLimits =
   ## [G399] logosd's preset, as `lcn.pm_resolver_limits`.
   LcnPmResolverLimits(
@@ -395,6 +505,7 @@ proc checkGates(
     hooks.loaderFailureAfterMs = dc.test_hooks.get.loader_failure_after_ms
     hooks.loaderFailureOnFile = dc.test_hooks.get.loader_failure_on_file
     hooks.diagnostics = dc.test_hooks.get.diagnostics
+    hooks.prepareUnavailable = dc.test_hooks.get.prepare_unavailable.get(false)
   ok(hooks)
 
 proc checkCtl(dc: LcnDaemonConfig): Result[CtlSettings, string] =
@@ -568,9 +679,11 @@ proc checkDaemonConfig*(
   let cli = ?checkCli(dc)
   let store = ?checkAudit(dc, checkKey)
   let remote = ?checkRemote(dc)
+  let prep = ?checkPreparations(dc)
   ok(
     DaemonConfig(
       value: dc,
+      prep: prep,
       ctl: ctl,
       cli: cli,
       pm: pm,

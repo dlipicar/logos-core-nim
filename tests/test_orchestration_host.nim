@@ -9,7 +9,7 @@
 ## `test_persist` writes it (G193).
 ##
 ## The preparation cases (Tier 5 wave 3 step W3-S; G562-G565) add `stopper`
-## instances (`tests/kit/stopper_impl.nim`, direct) and, where a case says, a
+## instances (`logos_core/testing/kit/stopper_impl.nim`, direct) and, where a case says, a
 ## `meter` in a Module Host, and call P7 as a deployment's requester would.
 ##
 ## Cases with an external authority use the library's own Capability
@@ -32,8 +32,10 @@ import ../src/logos_core/testing/authfixture except
   LogosNSRuntimeModuleName, LogosNSRuntimeModuleProviderAddress,
   LogosNSRuntimeModuleProviderId, LogosNSRuntimeModuleStateAssignmentId,
   LogosNSRuntimeRouteId, LogosNSRuntimeRuntimeInstanceId
-import ./kit/[flaky_impl, stopper_impl]
-import ./generated/stopper_module_types
+import ./kit/flaky_impl
+import ../src/logos_core/testing/kit/stopper_impl
+import ../src/logos_core/testing/generated/stopper_module_types
+import ../src/logos_core/testing/kittree
 import logos_sdk/crypto/blake3
 import logos_sdk/iface/accept
 import logos_sdk/testing/[kitbuild, specdata]
@@ -579,7 +581,8 @@ const
   HostedMeter = "hm"
 
 let
-  stopperRoot = acceptContractSet(readFile(repo / "tests/kit/stopper_module.cddl")).tryGet.primary.root
+  stopperRoot =
+    acceptContractSet(readFile(coreKitDir / "stopper_module.cddl")).tryGet.primary.root
   meterRoot = acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet.primary.root
 
 var
