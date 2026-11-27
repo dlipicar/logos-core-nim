@@ -244,6 +244,10 @@
               ./tests
               ./sdk/tests
               ./sdk/conformance
+              # The daemon's claims and inspection items, and the moves that give each test its
+              # package until X0.5 makes them (spectrace package_tests; stepW2-X-plan §4 X0.4).
+              ./daemon/conformance
+              ./tools/restructure/liftmap.toml
               ./oracle
               ./sdk/src/logos_sdk/pins.nim
               ./src/logos_core/pins.nim
@@ -265,6 +269,7 @@
               ./tests
               ./sdk/tests
               ./sdk/conformance
+              ./daemon/conformance
               ./src
               ./sdk/src
               ./docs/DECISIONS.md
