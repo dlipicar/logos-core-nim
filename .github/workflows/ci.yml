@@ -62,11 +62,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
         group: [orc-spec, refc, orc-release, asan, tsan, msan]
-        # `ciShardCount` in flake.nix. On Linux: 4 for orc-spec, 3 for refc and orc-release, 4 for
-        # asan and tsan and 5 for msan (the shards past 2 in `include`). On macOS: 3 for orc-spec
-        # and 2 for refc and orc-release.
+        # `shardCount` in flake.nix's `legacyPackages`. On Linux: 4 for orc-spec, 3 for refc and
+        # orc-release, 4 for asan and tsan and 5 for msan (the shards past 2 in `include`). On
+        # macOS: 3 for orc-spec and 2 for refc and orc-release.
         shard: [1, 2]
-        # flake.nix defines the sanitizer variants on Linux only.
+        # nix/sdk.nix defines the sanitizer variants on Linux only.
         exclude:
           - os: macos-latest
             group: asan

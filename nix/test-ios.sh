@@ -1,5 +1,5 @@
-# The body of `nix run .#test-ios` (nix/ios.nix sets sources, deps and
-# variants). Needs Xcode with an iOS simulator runtime. Builds every suite under
+# The body of `nix run .#test-ios` (nix/ios.nix sets sources, deps, suites and
+# variants). Needs Xcode with an iOS simulator runtime. Builds every suite it is given under
 # every variant for the arm64 iOS simulator and, under orc, for arm64 iOS devices
 # (built and checked, not run); creates a simulator, runs each simulator suite
 # from the repository root, and deletes the simulator.
@@ -56,15 +56,15 @@ build() { # build TARGET SDK SUFFIX FLAGS TEST OUT
 }
 
 mkdir -p "$work/sim" "$work/device"
-for test in "$work"/repo/tests/test_*.nim "$work"/repo/sdk/tests/test_*.nim \
-  "$work"/repo/daemon/tests/test_*.nim; do
+while read -r suite; do
+  test="$work/repo/$suite"
   case "$(basename "$test")" in *"$pattern"*) ;; *) continue ;; esac
   while read -r suffix flags; do
     echo "test-ios: building $(basename "$test" .nim)-$suffix" >&2
     build "arm64-apple-ios$minIos-simulator" "$simSdk" "$suffix" "$flags" "$test" "$work/sim"
   done <<<"$variants"
   build "arm64-apple-ios$minIos" "$devSdk" orc "--mm:orc" "$test" "$work/device"
-done
+done <<<"$suites"
 
 # The static check: each binary is arm64 for its platform (LC_BUILD_VERSION
 # platform 7 is the simulator, 2 a device).

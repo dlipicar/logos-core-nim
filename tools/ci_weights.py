@@ -12,7 +12,7 @@ into `--cache` (build/ci-logs/<run id> by default) and read from there on later 
 run's logs are downloaded once. The result goes to nix/ci-weights.json, whose `run` and `commit`
 name the run it was measured on. Use a finished run (every job done, so its logs are complete);
 a refresh is a new run id and its logs. The checks are those of the commit the shards will run, so a
-check the run did not build gets its group's mean in flake.nix, or `--estimate`.
+check the run did not build gets its group's mean in nix/ci-layout.nix, or `--estimate`.
 
 `--estimate` gives a check the run did not build its minutes, with a note on where they come from
 (a check split out of one the run built, say); it is recorded in the file's `estimated`, and is an
@@ -49,7 +49,7 @@ ESTIMATE = re.compile(r"^([A-Za-z0-9_.+-]+)=(\d+(?:\.\d+)?):(.+)$")
 
 
 def group_of(name):
-    """flake.nix's `groupOf`: the variant a check's name ends in, else `orc-spec`."""
+    """nix/ci-layout.nix's `groupOf`: the variant a check's name ends in, else `orc-spec`."""
     for v in VARIANTS:
         if name.endswith("-" + v):
             return v

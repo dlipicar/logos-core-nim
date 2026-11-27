@@ -21,6 +21,10 @@ files = [
 [sdk]
 take = [
   "sdk/",
+  # X0.6: the SDK's flake body and its CI layout, and the sanitizer runner its suite checks call
+  # (reports.sh) with the skip list's tool (dlopen_suites.py), which every package's checks use;
+  # and G651's fixture lock, which the SDK's nimble-deps-dirnames reads.
+  "nix/sdk.nix", "nix/ci-layout.nix", "tools/sanitizer/", "nix/tests/dirnames/",
   "tools/spectrace/",
   "tools/lint/ctortry.py", "tools/lint/firstwrite.py", "tools/lint/layers.py",
   "tools/lint/packaging.py", "tools/lint/xpkg.py",
@@ -37,6 +41,8 @@ drop = ["oracle/slhdsa.py"]
 take = [""]
 drop = [
   "sdk/", "daemon/",
+  "nix/sdk.nix", "nix/ci-layout.nix", "tools/sanitizer/", "nix/daemon.nix",
+  "nix/tests/dirnames/",
   "tools/spectrace/",
   "tools/lint/ctortry.py", "tools/lint/firstwrite.py", "tools/lint/layers.py",
   "tools/lint/packaging.py", "tools/lint/xpkg.py",
@@ -50,5 +56,6 @@ drop = [
 ]
 
 [daemon]
-take = ["daemon/"]
+# X0.6: the daemon's flake body is nix/daemon.nix in the monorepo, beside the SDK's and core's.
+take = ["daemon/", "nix/daemon.nix"]
 drop = []

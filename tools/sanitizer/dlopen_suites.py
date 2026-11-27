@@ -11,10 +11,10 @@ descriptors, which bypass the `__tls_get_addr` interceptor MemorySanitizer relie
 initialize them, so Nim's start-up in such a library reads as uninitialized. Whether a given
 suite trips over it depends on how much thread-local storage its libraries need beyond the static
 block glibc keeps spare, so the rule is the cause, not the symptom: a suite that loads a Nim
-library has no `-msan` check on aarch64, and x86_64 runs it. flake.nix reads the list from
-`nix/msan-dlopen-suites.json`; the `affected-suites` check runs `--check` on it, so a suite that
-starts loading a library fails that check until the list is written again, not run 2's aarch64
-MemorySanitizer job.
+library has no `-msan` check on aarch64, and x86_64 runs it. Each package's flake body reads the
+list from its tree's `nix/msan-dlopen-suites.json` (nix/sdk.nix's `lib.dlopenSuitesIn`); the
+`affected-suites` check runs `--check` on it, so a suite that starts loading a library fails that
+check until the list is written again, not run 2's aarch64 MemorySanitizer job.
 
 A suite loads a Nim library when a file it builds or imports (tools/affected_suites.py's reach,
 the suite itself included, without the trees a file walks: a file read as text builds nothing, and

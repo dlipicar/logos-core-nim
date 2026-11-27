@@ -1,0 +1,367 @@
+# Core's flake body (stepW2-X-plan §3.2, §4 X0.6; DECISIONS G462): the Module Host, the remote
+# program and the package tools, core's suites and lints, and the kit toolchain checks, built with
+# the SDK's toolchain. Inside the monorepo the root flake.nix calls it with the monorepo's tree and
+# the SDK's outputs; at the lift logos-core-nim's flake.nix calls it with its own tree and the SDK
+# input, and this file does not change.
+{
+  # The SDK's nixpkgs (at the lift, `nixpkgs.follows` the SDK input's).
+  nixpkgs,
+  # The SDK's outputs (nix/sdk.nix, or the logos-sdk-nim input).
+  sdk,
+  # This package's tree, as nix/sdk.nix describes it.
+  tree,
+  # Packages a flake input provides instead of a fetch (nix/nimble-deps.nix): at the lift
+  # { logos_sdk = <the SDK input>; }. Inside the monorepo the lock holds none of ours (G434).
+  overrides ? { },
+}:
+let
+  inherit (nixpkgs) lib;
+  inherit (sdk.lib) forAllSystems versionOf;
+
+  coreVersion = versionOf (tree.root + "/${tree.nimble}");
+  testFiles = sdk.lib.testFilesIn tree.root tree.tests;
+
+  perSystem =
+    system:
+    let
+      t = sdk.lib.forSystem system;
+      inherit (t) pkgs;
+      nim = t.nimFor (tree.root + "/${tree.nimble}");
+      deps = sdk.lib.mkDeps {
+        inherit pkgs overrides;
+        lockFile = tree.root + "/nimble.lock";
+        hashesFile = tree.root + "/nix/nimble-deps.json";
+      };
+      nimDerivation = t.mkNimDerivation { inherit nim deps; };
+      tlsPeerPython = pkgs.python3.withPackages (ps: [ ps.pyopenssl ]);
+
+      # The Module Host program (Tier 4b step 4b-3; DECISIONS G264): one process per
+      # hosted module instance, started by the Runtime from `runtime.module_host`.
+      logosModuleHost = nimDerivation {
+        pname = "logos-module-host";
+        version = coreVersion;
+        src = tree.nimSources;
+        buildPhase = ''
+          runHook preBuild
+          nim c -d:release --outdir:build/bin ${tree.src}/logos_module_host.nim
+          runHook postBuild
+        '';
+        installPhase = ''
+          install -Dm755 build/bin/logos_module_host $out/bin/logos-module-host
+        '';
+        meta.mainProgram = "logos-module-host";
+      };
+
+      # The remote program (Tier 5 step 5-7a-2; DECISIONS G411; docs/REMOTE.md): logosd's
+      # TLS processes, the programs that link BoringSSL's libssl, which logosd does not
+      # (G409). logosd starts it from `runtime.remote_program`, by default
+      # ../libexec/logos-core/logos_remote. A release build without test hooks or test
+      # signing (R5, D27).
+      logosRemote = nimDerivation {
+        pname = "logos-remote";
+        version = coreVersion;
+        src = tree.nimSources;
+        buildPhase = ''
+          runHook preBuild
+          nim c --mm:orc -d:release --outdir:build/bin ${tree.src}/logos_remote.nim
+          runHook postBuild
+        '';
+        installPhase = ''
+          install -Dm755 build/bin/logos_remote $out/bin/logos_remote
+        '';
+        meta.mainProgram = "logos_remote";
+      };
+
+      # PM §3, §4, §4.3, §7.1 package tools (a subset: no fetch or install).
+      lcnPkg = nimDerivation {
+        pname = "lcn-pkg";
+        version = coreVersion;
+        src = tree.nimSources;
+        buildPhase = ''
+          runHook preBuild
+          nim c -d:release --outdir:build/bin ${tree.src}/lcn_pkg.nim
+          runHook postBuild
+        '';
+        installPhase = ''
+          install -Dm755 build/bin/lcn_pkg $out/bin/lcn-pkg
+        '';
+        meta.mainProgram = "lcn-pkg";
+      };
+
+      # [stepW2-X-plan §3.2] lcn-gen re-exported from the SDK, so `nix run .#lcn-gen` keeps
+      # working in core's repository.
+      packages = {
+        lcn-pkg = lcnPkg;
+        logos-module-host = logosModuleHost;
+        logos-remote = logosRemote;
+        inherit (sdk.packages.${system}) lcn-gen;
+      };
+      apps = {
+        lcn-pkg = {
+          type = "app";
+          program = lib.getExe lcnPkg;
+        };
+        inherit (sdk.apps.${system}) lcn-gen;
+      };
+
+      # No storage library among the dependencies or in the Package Manager's link inputs
+      # (G406): it reaches Logos Storage only through lcn.storage_fetch. nostorage.py
+      # reads layers.py beside it, so it runs from the copied tree.
+      lintNostorage =
+        let
+          src = lib.fileset.toSource {
+            inherit (tree) root;
+            fileset = lib.fileset.unions [
+              (tree.root + "/${tree.nimble}")
+              (tree.root + "/nimble.lock")
+              (tree.root + "/nix/nimble-deps.json")
+              (tree.root + "/flake.nix")
+              (tree.root + "/flake.lock")
+              (tree.root + "/config.nims")
+              (tree.root + "/${tree.src}")
+              # The SDK's sources, which the Package Manager's import closure reaches.
+              (sdk.tree.root + "/${sdk.tree.dir}")
+              (tree.root + "/${tree.tests}")
+              (tree.root + "/tools/lint")
+            ];
+          };
+        in
+        pkgs.runCommand "lint-nostorage" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+          cd ${src}
+          python3 -I tools/lint/nostorage.py --self-test
+          python3 -I tools/lint/nostorage.py --config tools/lint/nostorage.toml
+          touch $out
+        '';
+
+      checks =
+        t.suiteChecks {
+          inherit nimDerivation;
+          src = tree.nimSources;
+          files = testFiles;
+          dlopenSuites = sdk.lib.dlopenSuitesIn tree.root;
+          extra =
+            file:
+            lib.optionalAttrs (baseNameOf file == "test_remote_tls.nim") {
+              # The independent TLS peer (DECISIONS G128): test only.
+              LCN_TLS_PEER_PYTHON = "${tlsPeerPython}/bin/python3";
+            };
+        }
+        // t.lintChecks {
+          src = tree.nimSources;
+          code = [
+            tree.src
+            tree.tests
+          ];
+          formatted = [
+            tree.src
+            tree.tests
+            tree.nimble
+            "config.nims"
+          ];
+          callbacks = [
+            tree.src
+            "${tree.tests}/kit"
+          ];
+        }
+        // {
+          no-test-hooks = t.noTestHooks (t.deployedOf packages apps);
+          lint-nostorage = lintNostorage;
+        }
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (kitChecks t nimDerivation);
+    in
+    {
+      inherit packages apps checks;
+    };
+
+  # [DECISIONS G341] The test kit libraries built with the switches the node's libraries build
+  # with (`LCN_KIT_SWITCHES`, `testing/kitbuild`), on this toolchain. Under each set, refc
+  # libraries in a refc host (`test_kit_dylib`, the confined sensor included) and in orc Runtimes
+  # and Module Hosts (`run.mixed`, and `test_kit_mixed`'s confined ledger), the node's pairing.
+  # [IMPL] One check per set, so CI can build them in parallel: as one check they took 57 minutes
+  # on x86_64 (run 44888184613), 35.5 for storage's set and 21.7 for delivery's.
+  # [IMPL; stepW2-X-plan §4 X0.6] In core's file, not the SDK's (§7 lists them under the SDK): two
+  # of the three suites are core's, and the third, test_kit_dylib, is the SDK's (xpkg.toml's blind
+  # case for this file).
+  kitChecks =
+    t: nimDerivation:
+    let
+      inherit (t) pkgs;
+      kitDylib = "${sdk.tree.tests}/test_kit_dylib.nim";
+      kitSuites = ''
+        nim c -r --mm:refc --outdir:build ${kitDylib}
+        nim c -r --mm:orc --outdir:build ${tree.tests}/test_hosted_routes.nim 'run.mixed:*::*'
+        nim c -r --mm:orc --outdir:build ${tree.tests}/test_kit_mixed.nim
+      '';
+      # logos-storage-nim 4fe02344's switches (`config.nims`; `-d:chronosHandleException`
+      # changes how `async` procs compile).
+      storageSwitches = "--threads:on --tlsEmulation:off --opt:speed --excessiveStackTrace:on -d:metrics -d:nimTypeNames --styleCheck:usages --styleCheck:error --fieldChecks:on --warningAsError:ProveField:on --legacy:procParamTypeBackendAliases -d:withoutPCRE -d:nimOldCaseObjects -d:chronosHandleException -d:release";
+      # logos-delivery d20ee361's library set (`config.nims`, `library/config.nims`).
+      deliverySwitches = "--threads:on --deepcopy:on -d:nimOldCaseObjects -d:nimTypeNames -d:metrics";
+      kitToolchains =
+        set: switches:
+        nimDerivation {
+          name = "kit-toolchains-${set}";
+          src = tree.nimSources;
+          buildPhase = ''
+            runHook preBuild
+            export LCN_KIT_SWITCHES=${lib.escapeShellArg switches}
+            echo "kit-toolchains-${set}: $LCN_KIT_SWITCHES"
+            ${kitSuites}
+            runHook postBuild
+          '';
+        };
+      # [DECISIONS G439] The same suites with the kit libraries built against a library's own
+      # chronos, and the stew, bearssl or httputils it locks at another revision than core's:
+      # the commits W2-P fetched under the owner's D-4 (tier5-plans/stepW2-P-downloads.md),
+      # from logos-storage-nim 4fe02344's and logos-delivery d20ee361's locks. `kept` is what
+      # the library locks at core's own revision; evaluation fails when core's lock moves it,
+      # since the variant would then need a fetch for it.
+      kitSource =
+        repo: pkg: rev: hash:
+        pkgs.fetchFromGitHub {
+          owner = "status-im";
+          inherit repo rev hash;
+          # The revision in the store path, so the kits' generated C names it.
+          name = "${pkg}-${builtins.substring 0 8 rev}";
+        };
+      kitVariants = [
+        {
+          set = "storage";
+          rev = "2d81a762";
+          switches = storageSwitches;
+          swapped = {
+            chronos = kitSource "nim-chronos" "chronos" "2d81a7625d74269581ba24c8bc40b69fccf27d47" "sha256-Lg125xjVtfhtnSDRvrn2QRSOnqoA58MYNcZv0TjPuK8=";
+            stew = kitSource "nim-stew" "stew" "85c6e3131f44bee0f4b9884754599be0d95aefb7" "sha256-g6zG0VEUwukTHXD6vyWgJtp4WwWY3z6akoDkGu2tk+g=";
+            bearssl = kitSource "nim-bearssl" "bearssl" "38a5622be728fb083f6fe55c124502995b2f4e3d" "sha256-sB5YN158rDkcOaSgpeVT5Rly2etp1gP+/bMSZG4xZl0=";
+          };
+          kept.httputils = "7d771ca337bd3bf563f6834569d2a06085ac21f1";
+        }
+        {
+          set = "delivery";
+          rev = "0de7b335";
+          switches = deliverySwitches;
+          swapped = {
+            chronos = kitSource "nim-chronos" "chronos" "0de7b335d0ad5557ad5ba71a4b7662f7b201750e" "sha256-FVQ1gf6/pRr7A06yL37ru7YRDUWDToaeV/gQhwKtSrw=";
+            stew = kitSource "nim-stew" "stew" "6a930214323f48d879015a1d2d68db6ace3446fb" "sha256-viiUZTlz3PNPgxccu1iIfBpwwEYmhEQ9iU7DajS7z6A=";
+            httputils = kitSource "nim-http-utils" "httputils" "97eafdb8852c52beeedcf49e1c8d16e4b559d331" "sha256-gDc60IW7/DaEGgO72Mpmv+X/utZ3reyr9Xw5UQKaZCU=";
+          };
+          kept.bearssl = "b6c9a38964a574f6bc51f69efaf8fb2fedea905e";
+        }
+      ];
+      lockedRevision = pkg: (lib.importJSON (tree.root + "/nimble.lock")).packages.${pkg}.vcsRevision;
+      # A `--path` in `LCN_KIT_SWITCHES` loses to `nimble.paths`, so the swap is the define
+      # `lcnKitVariant`, which only kit compiles get (through `LCN_KIT_SWITCHES`), read by this
+      # check's own copy of `config.nims`: the repository's never names it
+      # (`kit-toolchains-isolated`). The copy's paths file replaces the swapped packages'
+      # entries and adds none in front of them, so no module of core's copy can fill a gap in
+      # the library's (Fable, fable-checks/stepW2-P-plan.md §8). Asserted (Fable,
+      # fable-checks/stepN-1e-plan.md §8): a host compile of each suite has the same whole
+      # configuration under this `config.nims` as under the repository's, without the define;
+      # each kit build's own record (`-d:nimBetterRun`: every file it read) names the
+      # variant's chronos and no file of a swapped package of core's; the kits' generated C
+      # names the variant's chronos and never core's.
+      kitToolchainsVariant =
+        v:
+        let
+          name = "kit-toolchains-${v.set}-${v.rev}";
+          moved = lib.filterAttrs (pkg: rev: lockedRevision pkg != rev) v.kept;
+          hostSuites = [
+            "--mm:refc ${kitDylib}"
+            "--mm:orc ${tree.tests}/test_hosted_routes.nim"
+            "--mm:orc ${tree.tests}/test_kit_mixed.nim"
+          ];
+        in
+        assert lib.assertMsg (moved == { })
+          "${name}: core's lock moved ${lib.concatStringsSep ", " (builtins.attrNames moved)}, which ${v.set} locks at core's old revision: the variant needs a fetch for it";
+        nimDerivation {
+          inherit name;
+          src = tree.nimSources;
+          buildPhase = ''
+            runHook preBuild
+            fail() { echo "${name}: $*" >&2; exit 1; }
+            # The variant's paths: each swapped package's entry replaced, exactly once.
+            cp nimble.paths nimble-kit-variant.paths
+            ${lib.concatStrings (
+              lib.mapAttrsToList (pkg: src: ''
+                n=$(grep -c "^--path:\".*/pkgs2/${pkg}-[^\"]*\"$" nimble-kit-variant.paths || true)
+                [ "$n" = 1 ] || fail "nimble.paths has $n entries for ${pkg}"
+                sed -i "s#^--path:\".*/pkgs2/${pkg}-[^\"]*\"\$#--path:\"${src}\"#" nimble-kit-variant.paths
+              '') v.swapped
+            )}
+            # The define's branch, in this copy of config.nims only.
+            block='when withDir(thisDir(), system.fileExists("nimble.paths")):'
+            [ "$(grep -cxF "$block" config.nims)" = 1 ] || fail "config.nims's Nimble block changed"
+            cp config.nims config.nims.orig
+            sed -i "s/^when withDir(/when defined(lcnKitVariant):\n  include \"nimble-kit-variant.paths\"\nelif withDir(/" config.nims
+            cp config.nims config.nims.variant
+            grep -qx '  include "nimble-kit-variant.paths"' config.nims || fail "config.nims not patched"
+            # A host compile of each suite: the same configuration under either config.nims.
+            ${lib.concatMapStrings (h: ''
+              nim dump --hints:off ${h} > host.dump 2>&1 || fail "nim dump ${h}: $(cat host.dump)"
+              ! grep -qx lcnKitVariant host.dump || fail "the host of ${h} has lcnKitVariant"
+              cp config.nims.orig config.nims
+              nim dump --hints:off ${h} > host.orig.dump 2>&1 || fail "nim dump ${h}: $(cat host.orig.dump)"
+              cp config.nims.variant config.nims
+              cmp host.dump host.orig.dump || fail "the variant changed the host configuration of ${h}"
+            '') hostSuites}
+            export LCN_KIT_SWITCHES=${lib.escapeShellArg "${v.switches} -d:lcnKitVariant -d:nimBetterRun"}
+            echo "${name}: $LCN_KIT_SWITCHES"
+            ${kitSuites}
+            # What each kit build read.
+            records=$(ls build/kit-dylib/*/nimcache-*/*.json) || fail "no kit build record"
+            ! grep -l '"depfiles": \[\]' $records || fail "a kit build recorded no files"
+            grep -l "${v.swapped.chronos}/" $records > /dev/null || fail "no kit read ${v.swapped.chronos}"
+            ${lib.concatStrings (
+              lib.mapAttrsToList (pkg: src: ''
+                ! grep -l "/pkgs2/${pkg}-" $records || fail "a kit read core's ${pkg}"
+              '') v.swapped
+            )}
+            # The kits' generated C names the variant's chronos and never core's.
+            grep -rqs --include='*.c' "${v.swapped.chronos}/" build/kit-dylib || fail "no kit's C names ${v.swapped.chronos}"
+            ! grep -rls --include='*.c' "/pkgs2/chronos-" build/kit-dylib || fail "a kit's C names core's chronos"
+            runHook postBuild
+          '';
+        };
+      kitChecksFor =
+        variants:
+        {
+          kit-toolchains-storage = kitToolchains "storage" storageSwitches;
+          kit-toolchains-delivery = kitToolchains "delivery" deliverySwitches;
+        }
+        // lib.listToAttrs (
+          map (v: lib.nameValuePair "kit-toolchains-${v.set}-${v.rev}" (kitToolchainsVariant v)) variants
+        );
+      kits = kitChecksFor kitVariants;
+    in
+    kits
+    // {
+      # [DECISIONS G439] Only the variant checks see the variant. The other kit checks'
+      # derivations are those made without it (compared in this one check, so evaluating any
+      # other does not make them twice: a guard against later wiring), and no source every
+      # other check builds from names the define.
+      kit-toolchains-isolated =
+        let
+          bare = kitChecksFor [ ];
+        in
+        assert lib.assertMsg (lib.all (n: kits.${n}.drvPath == bare.${n}.drvPath) (
+          builtins.attrNames bare
+        )) "kit-toolchains-isolated: a kit check's derivation changes with the chronos variants";
+        pkgs.runCommand "kit-toolchains-isolated" { } ''
+          if grep -rl --include='*.nim' --include='*.nims' --include='*.nimble' --include='*.cfg' \
+            --include='*.paths' lcnKitVariant ${tree.nimSources}; then
+            echo "kit-toolchains-isolated: a source names lcnKitVariant" >&2
+            exit 1
+          fi
+          touch $out
+        '';
+    };
+
+  bySystem = forAllSystems perSystem;
+in
+{
+  inherit tree testFiles;
+  version = coreVersion;
+  packages = forAllSystems (system: bySystem.${system}.packages);
+  apps = forAllSystems (system: bySystem.${system}.apps);
+  checks = forAllSystems (system: bySystem.${system}.checks);
+}
