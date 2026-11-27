@@ -10610,7 +10610,150 @@ their history.
     would strand memberships.
 - **Status:** decided 2026-11-26 (plan §3.6), amended 2026-11-27. lez_rln_module's half built in N-5d.3
   (logos-rln-modules `bc26cf8`, local `logos-core-module`): `test_impl_home`, `test_impl_crate_home`, the contract
-  suite's configuration, re-point and L15 cases, and `live/public-send/`. rln_module's half is N-5d.4's.
+  suite's configuration, re-point and L15 cases, and `live/public-send/`. rln_module's half built in N-5d.4
+  (logos-rln-modules `6208312`): `test_contract_rln`'s configuration and environment cases (G553).
+
+### G550 — rln_module's results in the crate's two dialects
+- **Kind:** IMPL (Tier 5 step N-5d.4; plan §3.4, Q3 (a) the owner's).
+- **Description:** the rln crate answers its keystore and membership methods with compact JSON text, and carries a
+  failure in band as `{"error":{class,kind,message}}`. It answers its rate-limiting methods with a result envelope
+  `{"error":…,"success":…,"value":…}`. Both dialects are those of the crate's `.lidl` at logos-rln-modules
+  `d9f8b3d5`. Q3 (a) asks for typed results.
+- **Decision:** every method answers `{ value: tstr }` or `{ failure: { class, kind, ? message } }`.
+  - **A keystore or membership method:** its `value` is the crate's JSON text, unchanged. The crate's in-band error
+    is the failure arm.
+  - **A rate-limiting method** (`generate_proof`, `validate_proof`, `get_epoch_quota`, `get_registry_parameters`):
+    its `value` is the crate's whole success envelope. N-5d.5's bridge hands it to `logosdelivery_rln_response` as
+    it is. `success:false` is the failure arm.
+  - **`class`** is one of `not_ready`, `transient`, `budget_exhausted` and `permanent`.
+  - **`kind`** is one of the crate's 14 kinds, or `stopping`, `too_large` or `malformed_reply`. Both lists are
+    closed, and the dialect is pinned to `d9f8b3d5`, so a new crate kind is a contract change.
+  - **`message`** is at most 1024 bytes, cut at a UTF-8 boundary.
+  - **Bounds:** a value past its method's size bound is `too_large`. One that is not a single JSON object of its
+    method's dialect is `malformed_reply`.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in logos-rln-modules `6208312` (local
+  `logos-core-module`): `rln_module.cddl`, `src/module/replies.nim`, `test_impl_replies`, `test_contract_rln`.
+
+### G551 — lcn-rust-shim's no-client reply (`REPLY_NO_CLIENT`)
+- **Kind:** IMPL (Tier 5 step N-5d.4; F8.4, G539).
+- **Description:** the rln and lez crates read the SDK's no-client answer (`LogosError::Other`, "Failed to create
+  protocol client for …") as a cue to drop their client and build it again (F8.4). The shim's `lcn_shim_reply`
+  read `ok` as error or success only.
+- **Decision:** `lcn_shim_reply`'s `ok` takes three values, exported from the shim's root:
+  - `REPLY_ERROR` (0);
+  - `REPLY_OK` (1, and any value other than 0 and 2);
+  - `REPLY_NO_CLIENT` (2), mapped to `LogosError::Other(<text>)`.
+
+  rln_module answers `REPLY_NO_CLIENT` for:
+  - a call with no route;
+  - a route that failed to open;
+  - a call to any target but lez_rln_module, such as the gifter, which is not ported.
+
+  lez_rln_module is rebuilt against the shim, with no change of its own.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `lcn-rust-shim/src/transport.rs` and
+  `lib.rs`, `src/module/lezroute.nim`, `test_impl_replies`, `test_impl_scaffold`.
+
+### G552 — rln_module checks its registries at `_init`
+- **Kind:** IMPL (Tier 5 step N-5d.4; plan §3.8).
+- **Description:** the crate's `start` skips, without a word, a registry id it cannot parse. A configured registry
+  could then go untracked with no sign.
+- **Decision:** `_init` fails with `INVALID_PARAMS` when the crate's start envelope doesn't list every configured
+  registry. The comparison uses the crate's canonical form: for a `logos:` id, the reference and the account are
+  lowercased, and a `0x` prefix is stripped.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `src/rln_module.nim` (`checkStarted`),
+  `src/module/settings.nim` (`registryCanonical`), `test_contract_rln` (an unreadable id), `test_impl_replies`.
+
+### G553 — rln_module refuses a start while the crate's variable is set
+- **Kind:** IMPL (Tier 5 step N-5d.4; L11, Q7 (a) the owner's).
+- **Description:** the crate reads one variable, `LOGOS_RLN_DISABLE_AUTO_UNLOCK`, by its presence alone. When it is
+  set, it turns off the auto-unlock that Q7 (a) keeps.
+- **Decision:** `_init` refuses to start while the variable is present, even when it is empty, and names it in the
+  failure. This matches lez_rln_module's refusal of its five variables (G542).
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `src/module/settings.nim`;
+  `test_contract_rln` covers the variable set to "1" and set to "".
+
+### G554 — rln_module's lanes and `_destroy`
+- **Kind:** IMPL (Tier 5 step N-5d.4; G539, F8.2, Fable's recheck §11.3 item 4).
+- **Description:**
+  - The crate's handlers block: proofs, Argon2id, and registry reads of up to 80 s. So the scaffold runs them on
+    lanes.
+  - The crate's `stop()` waits 200 ms for its workers and detaches the rest.
+  - Its provisioning pass sleeps in 5 s steps that `stop()` cannot wake (upstream draft 236).
+- **Decision:**
+  - **Lanes:** fast 2 (`validate_proof`, `get_epoch_quota`), general 4.
+  - **`_destroy`, in Fable's order:**
+    1. CLOSED;
+    2. take the lanes;
+    3. the shim fails every outbound call (`ChannelClosed`);
+    4. the crate's `stop()`;
+    5. `about_to_unload`;
+    6. close the lanes;
+    7. wait up to 200 ms for the lane workers, counted from the close.
+  - **A provisioning pass** waiting for the wallet or for funding is detached by `stop()`.
+    - It ends on its own within one 5 s step (worst case).
+    - No lez call or post follows the stop.
+    - It is safe because no library is ever unloaded (RUNTIME §3.6, TF-03) and the Module Host exits right after
+      `_MODULE_destroy`. If either rule changes, this needs revisiting.
+- **Status:** decided 2026-11-27 (N-5d.4; planning accepted the pass as a wrap-as-is limit). Built in `6208312`
+  (`rust/provider_gen.rs`); the README's Limits section states the limit.
+  - **`test_impl_scaffold`:** with a lez read outstanding, the destroy takes 4–34 ms and leaves no lane worker.
+    The fast lane answers while the general one is held.
+  - **`test_impl_destroy_waiting`:** with the pass waiting for funding, the destroy takes 204–378 ms, with no lane
+    worker left. The pass's thread is gone 4.9–5.03 s later, and nothing is called or posted after the destroy.
+
+### G555 — the keychain guard on rln_module's macOS suites
+- **Kind:** IMPL (Tier 5 step N-5d.4; plan §8, recheck §11.3).
+- **Description:** on macOS the crate's keychain backend runs `/usr/bin/security`, and
+  `remember_keystore_password` writes through it. A suite run as the owner would write to the owner's keychain.
+- **Decision:**
+  - Every rln_module suite checks its effective user first, and refuses (exit 2, with the reason) unless that user
+    is a Nix build user (`_nixbld<N>`). On Linux the check does nothing. So the Mac leg of the merge gate is the
+    Nix run.
+  - The guard refuses on a single-user Nix install, and on one with build ids but no named build users.
+  - The crate's own suite is outside the guard: it only reads the keychain, for an item that is not there.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `tests/support/keychainguard.nim`, and the
+  README's Tests section.
+
+### G556 — rln_module's provisioning outcomes
+- **Kind:** IMPL (Tier 5 step N-5d.4; F8.7, D6; planning's first item for N-5d.4).
+- **Description:** with `provision: true`, the crate's `start` returns at once and provisions each registry on a
+  worker (`ensure.rs`):
+  1. wait for lez's wallet;
+  2. check the registry;
+  3. read the price and the fee reserve;
+  4. wait for funding;
+  5. register.
+
+  D6 dropped a wire `start`, so a pass begins only from `_init`.
+- **Decision:**
+  - **An unfunded payer is not an `_init` failure.** The pass waits in `awaiting_funding`, which
+    `get_membership_state` shows on its success arm. Funding clears it without a restart.
+  - **The limits, the crate's as it is:**
+    - no event on a step change: `membership_state_changed` fires for records only;
+    - no deadline on the wallet wait or the funding wait;
+    - `refused` ends the pass;
+    - a locked keystore at the registration ends it too, as `awaiting_funding` with the detail
+      "keystore locked".
+  - **After either end,** only a restart of the instance runs a new pass. `register_membership` still registers by
+    hand.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: the README's Configuration section, and
+  `test_impl_scaffold`.
+  - **The test's lez is a script, a stub of the chain:** first `awaiting_funding` "… it holds 0"; after the raise,
+    exactly one `register_member`, a membership, and the event.
+  - The chain path is N-5d.7's.
+
+### G557 — the signal that rln_module's validation works (L14)
+- **Kind:** IMPL (Tier 5 step N-5d.4; L14, addendum §10.5 item 4).
+- **Description:** a send made before rln_module's root window is warm fails for good (L14), so the e2e waits until
+  validation works. No method or state reports that:
+  - `validate_proof` does no registry I/O. It answers `not_ready` while a registry's root window is cold: never
+    filled, or not refreshed for 60 s. The window is refreshed every 10 s.
+  - A membership doesn't show it either.
+- **Decision:** a consumer (N-5d.7, N-6a's e2e) waits for one of two signs. Neither needs a crate change.
+  - Its own proof, from `generate_proof`, answers `valid` from `validate_proof`.
+  - Or, with no membership, `validate_proof` on a well-formed proof for the current epoch answers `invalid` rather
+    than `not_ready`.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). In the README's Readiness section; used by N-5d.7.
 
 ---
 
@@ -12665,6 +12808,14 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G505 | logosd's own instances take a new library (artifact adoption) | IMPL (owner, 2026-11-23 (a)) | 9 |
 | G506 | the cross-package lint, the lift's path map, and the pending-list gate | IMPL | 12 |
 | G542 | rln and lez configuration and wallet home; no payer key input in v1 | FREE (amended 2026-11-27) | 11 |
+| G550 | rln_module's results in the crate's two dialects | IMPL | 11 |
+| G551 | lcn-rust-shim's no-client reply (`REPLY_NO_CLIENT`) | IMPL | 11 |
+| G552 | rln_module checks its registries at `_init` | IMPL | 11 |
+| G553 | rln_module refuses a start while the crate's variable is set | IMPL | 11 |
+| G554 | rln_module's lanes and `_destroy`; a waiting pass ends within one 5 s step | IMPL | 11 |
+| G555 | the keychain guard on rln_module's macOS suites | IMPL | 11 |
+| G556 | rln_module's provisioning outcomes | IMPL | 11 |
+| G557 | the signal that rln_module's validation works (L14) | IMPL | 11 |
 | G560 | `logosctl daemon start` | IMPL (owner, 2026-11-26, G88's third follow-up) | 10 |
 
 ---
