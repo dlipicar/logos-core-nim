@@ -48,11 +48,14 @@ match the pinned specs.
 
 `<tree>/claims/<PFX>.toml` gives each section a status. Each unit is claimed by the package that implements
 its rule (DECISIONS R8). A spec two or three packages share (BCP, CFG, IFC, PKG, RUN, TRN) has a claims
-file in each, and each gives the other packages' units `out-of-scope:<package>`. `spectrace owners` holds
-that each unit has one owner, that every other file records that owner as `out-of-scope:<owner>`
-(stepW2-X-plan §4 X0.5), that a unit none claims has the same status in every file, and that a claimed
-unit's tests and inspection items are in its owner's trees. The longest matching section key wins, and
-`default` covers the rest. Section keys are `§4.4`, `App B.1`, or `§1/Heading` for an unnumbered
+file in each. **Who answers a unit is read from the file of the package that owns the spec's ledger**
+(G674): it gives every unit its status, and names a unit another package claims
+`out-of-scope:<claimant>`. Any other package's file holds only its own claims, `claimed` `[units]`
+entries, and `default = "out-of-scope:<owner>"`, its pointer to the ledger's owner. `spectrace owners`
+holds that each unit has one claimant, that the owner's file names it, that a package the owner's file
+names claims the unit wherever that package is seen, that no other file holds anything else, and that a
+claimed unit's tests and inspection items are in its claimant's trees. The longest matching section key
+wins, and `default` covers the rest. Section keys are `§4.4`, `App B.1`, or `§1/Heading` for an unnumbered
 heading under a numbered one.
 
 | Status | Meaning |
@@ -1994,8 +1997,11 @@ spectrace --package daemon --root daemon --sdk-root sdk --core-root . --spec-dir
   (`src/logos_<package>/…`, or for the SDK after the lift `logos_sdk/…` at its root). Core's run holds its
   sets against the SDK's (G459): the SDK's own `spec/` under `--sdk-root` once the two are apart, the SDK's
   tags in the shared `spec/` before. A core run that sees the SDK's set nowhere fails.
-- `owners` holds X0.4's and X0.5's rules over the packages it sees. The pending list is core's; the daemon
-  suite each entry names is checked where the daemon's tree is seen.
+- `owners` holds X0.4's and X0.5's rules, as G674 narrows them, over the packages it sees. Each file is
+  checked where it is seen, against the owner's file for its ledger. A double claim across the SDK and
+  the daemon fails in the run that sees both: core's run when core's file names the daemon and the SDK
+  claims, the daemon's run when core's file names the SDK and the daemon claims too. The pending list is
+  core's; the daemon suite each entry names is checked where the daemon's tree is seen.
 - `gate` checks the package's own claims, with evidence from its own tree only. Its tests and inspection
   items may name units only of the specs it can see: its own ledgers, its upstreams' and, for the SDK, its
   extract. Its ledgers, its extract and its upstreams' ledgers name one spec revision. Its own tree has a
@@ -2028,8 +2034,9 @@ lines, verbatim, for each unit the SDK claims or cites in a test or an inspectio
   differs.
 - **The SDK's gate** reads the extract where it cannot see core's ledger, so it checks its own claims and
   tags alone. A name the SDK's `[units]` claims with no line fails there.
-- **The SDK's other `[units]` names,** the statuses it records only for the owners rules, are checked by
-  the runs that hold core's ledger. Those runs check every claims file they see for a ledger they hold.
+- **The SDK's `[units]`** hold only its claims (G674). A name it does not claim could only repeat its
+  pointer to core; such names, and the rest of the file, are checked by the runs that hold core's ledger.
+  Those runs check every claims file they see for a ledger they hold.
 - **The cost:** a re-pin that changes a unit the SDK cites also needs an SDK commit.
 
 **A re-pin across the repositories.** Unit ids are assigned by core's `sync` from core's previous ledger,

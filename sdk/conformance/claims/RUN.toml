@@ -1,109 +1,16 @@
 # Claim status of each section of spec-module-runtime.md, for the SDK (`sdk/src/logos_sdk/`).
 # The spec's ledger and its main claims file are core's (conformance/). Each unit is claimed by the
-# package that implements its rule (restructure-in-place row 35, step R9): this file claims the units
-# sdk implements, and gives every other unit core's status, with `claimed` there as
-# `out-of-scope:core` here. `spectrace owners` checks that the two files agree and that each claimed
-# unit's evidence is in its owner's tree; tools/restructure/claim_split.tsv records the split.
-# The status vocabulary and the longest-match rule are as in the other file.
+# package that implements its rule (restructure-in-place row 35, step R9). This file holds the units
+# the SDK implements, `claimed`, and a default that points to core, the ledger's owner, and nothing
+# else (DECISIONS G674): who answers any other unit is read from core's file, which names the SDK for
+# each unit claimed here. `spectrace owners` checks that the two files agree and that each claimed
+# unit's evidence is in the SDK's tree; tools/restructure/claim_split.tsv records the split.
 # The SDK's gate reads the lines of the units it claims or cites from its extract of core's ledger,
-# ../extract/RUN.jsonl (DECISIONS G671); core's gate checks the extract and this file's other names.
+# ../extract/RUN.jsonl (DECISIONS G671); core's gate checks the extract and this file's names.
 
 default = "out-of-scope:core"
 
-[sections]
-"References" = "informative"
-"Copyright" = "informative"
-"App A" = "informative"
-"§5.2.1" = "out-of-scope:a MAY convenience mode not provided (singleton direct calls, l.1023)"
-
-
 [units]
-# core's own unit entries, as there.
-"RUN-1125" = "deferred:tier-5"
-"RUN-1167" = "deferred:tier-5"
-"RUN-1174" = "deferred:tier-5"
-"RUN-1175" = "deferred:tier-5"
-"RUN-1176" = "deferred:tier-5"
-"RUN-1190" = "deferred:tier-5"
-"RUN-0045" = "deferred:tier-5"
-"RUN-0995" = "deferred:tier-5"
-"RUN-0996" = "deferred:tier-5"
-"RUN-0997" = "deferred:tier-5"
-"RUN-1023" = "deferred:tier-5"
-"RUN-1024" = "deferred:tier-5"
-"RUN-1025" = "deferred:tier-5"
-"RUN-1000" = "deferred:tier-5"
-"RUN-0286" = "deferred:tier-5"
-"RUN-0337" = "deferred:tier-5"
-"RUN-0339" = "deferred:tier-5"
-"RUN-0341" = "deferred:tier-5"
-"RUN-0868" = "deferred:tier-5"
-"RUN-0869" = "out-of-scope:daemon"
-"RUN-0493" = "out-of-scope:daemon"
-"RUN-0494" = "out-of-scope:daemon"
-"RUN-0495" = "out-of-scope:daemon"
-"RUN-0496" = "out-of-scope:daemon"
-"RUN-0497" = "out-of-scope:daemon"
-"RUN-0498" = "out-of-scope:daemon"
-"RUN-0499" = "out-of-scope:daemon"
-"RUN-0500" = "out-of-scope:daemon"
-"RUN-0928" = "out-of-scope:daemon"
-"RUN-0929" = "out-of-scope:daemon"
-"RUN-0529" = "deferred:tier-5"
-"RUN-0530" = "deferred:tier-5"
-"RUN-0935" = "deferred:tier-5"
-"RUN-0936" = "deferred:tier-5"
-"RUN-0937" = "deferred:tier-5"
-"RUN-0532" = "deferred:tier-5"
-"RUN-0535" = "deferred:tier-5"
-"RUN-0538" = "deferred:tier-5"
-"RUN-0554" = "deferred:tier-5"
-"RUN-0560" = "deferred:tier-5"
-"RUN-0561" = "deferred:tier-5"
-"RUN-0562" = "deferred:tier-5"
-"RUN-0577" = "deferred:tier-5"
-"RUN-0578" = "deferred:tier-5"
-"RUN-0600" = "deferred:tier-5"
-"RUN-0601" = "deferred:tier-5"
-"RUN-0603" = "deferred:tier-5"
-"RUN-0604" = "deferred:tier-5"
-"RUN-0605" = "deferred:tier-5"
-"RUN-0607" = "deferred:tier-5"
-"RUN-0608" = "deferred:tier-5"
-"RUN-0609" = "deferred:tier-5"
-"RUN-0610" = "deferred:tier-5"
-"RUN-0611" = "deferred:tier-5"
-"RUN-0628" = "deferred:tier-5"
-"RUN-0992" = "deferred:tier-5"
-"RUN-1043" = "deferred:tier-5"
-"RUN-1044" = "deferred:tier-5"
-"RUN-1045" = "deferred:tier-5"
-"RUN-1046" = "deferred:tier-5"
-"RUN-1047" = "deferred:tier-5"
-"RUN-1048" = "deferred:tier-5"
-"RUN-1049" = "deferred:tier-5"
-"RUN-1050" = "deferred:tier-5"
-"RUN-1054" = "deferred:tier-5"
-"RUN-1058" = "deferred:tier-5"
-"RUN-1059" = "deferred:tier-5"
-"RUN-1061" = "deferred:tier-5"
-"RUN-1062" = "deferred:tier-5"
-"RUN-0158" = "out-of-scope:a MAY convenience mode not provided (singleton direct calls, l.1023)"
-"RUN-0318" = "out-of-scope:core"
-"RUN-0116" = "out-of-scope:a requirement on provider modules and their contracts"
-"RUN-0117" = "out-of-scope:a requirement on provider modules and their contracts"
-"RUN-0118" = "out-of-scope:a requirement on provider modules and their contracts"
-"RUN-0119" = "out-of-scope:a requirement on provider modules and their contracts"
-"RUN-0120" = "out-of-scope:a requirement on provider modules and their contracts"
-"RUN-0247" = "out-of-scope:a requirement on provider modules and their contracts"
-"RUN-0688" = "out-of-scope:a requirement on provider modules and their contracts"
-"RUN-0827" = "out-of-scope:a requirement on provider modules and their contracts"
-"RUN-0798" = "out-of-scope:a requirement on applications"
-"RUN-0489" = "out-of-scope:a requirement on specifications"
-"RUN-0527" = "out-of-scope:a requirement on specifications"
-# RUN-1079 is a requirement on deployments: logosd claims it (G568), so this file names the claimant.
-"RUN-1079" = "out-of-scope:daemon"
-
 # The units sdk implements (R9).
 "RUN-0074" = "claimed"
 "RUN-0242" = "claimed"

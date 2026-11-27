@@ -2,83 +2,15 @@
 # stepW2-X-plan §4.2, X0.4; DECISIONS G461). The spec's ledger and its main claims file are core's
 # (conformance/). Each unit is claimed by the package that implements its rule: this file claims the
 # one the SDK holds, BCP-0104 (every package keeps its own `logos.` names, and the SDK, the lowest
-# package, is its one claimant), and gives every other unit core's status, with `claimed` there as
-# `out-of-scope:core` here. `spectrace owners` checks that the files agree and that each claimed unit's
-# evidence is in its owner's tree. The status vocabulary and the longest-match rule are as in core's file.
+# package, is its one claimant), and its default points to core, the ledger's owner, and nothing else
+# (DECISIONS G674): who answers any other unit is read from core's file, which names the SDK for
+# BCP-0104. `spectrace owners` checks that the files agree and that each claimed unit's evidence is in
+# its owner's tree.
 # The SDK's gate reads the lines of the units it claims or cites from its extract of core's ledger,
-# ../extract/BCP.jsonl (DECISIONS G671); core's gate checks the extract and this file's other names.
+# ../extract/BCP.jsonl (DECISIONS G671); core's gate checks the extract and this file's names.
 
 default = "out-of-scope:core"
 
-[sections]
-"References" = "informative"
-"Copyright" = "informative"
-
 [units]
-# core's own unit entries, as there.
-"BCP-0004" = "out-of-scope:core"
-"BCP-0073" = "out-of-scope:core"
-"BCP-0084" = "out-of-scope:daemon"
-"BCP-0086" = "out-of-scope:daemon"
-"BCP-0087" = "out-of-scope:daemon"
-"BCP-0088" = "out-of-scope:core"
-"BCP-0089" = "out-of-scope:daemon"
-"BCP-0090" = "out-of-scope:daemon"
-"BCP-0094" = "out-of-scope:daemon"
-"BCP-0095" = "out-of-scope:daemon"
-"BCP-0096" = "out-of-scope:daemon"
-"BCP-0021" = "out-of-scope:core"
-"BCP-0022" = "out-of-scope:core"
-"BCP-0023" = "out-of-scope:core"
-"BCP-0024" = "out-of-scope:core"
-"BCP-0027" = "out-of-scope:core"
-"BCP-0028" = "out-of-scope:core"
-"BCP-0036" = "out-of-scope:core"
-"BCP-0049" = "out-of-scope:core"
-"BCP-0050" = "out-of-scope:core"
-"BCP-0061" = "out-of-scope:core"
-"BCP-0062" = "out-of-scope:core"
-"BCP-0063" = "out-of-scope:core"
-"BCP-0081" = "out-of-scope:core"
-"BCP-0026" = "out-of-scope:a requirement on specification authors"
-"BCP-0029" = "out-of-scope:a requirement on specification authors"
-"BCP-0052" = "out-of-scope:a requirement on specification authors"
-"BCP-0053" = "out-of-scope:a requirement on specification authors"
-"BCP-0054" = "out-of-scope:a requirement on specification authors"
-"BCP-0055" = "out-of-scope:a requirement on specification authors"
-"BCP-0056" = "out-of-scope:a requirement on specification authors"
-"BCP-0057" = "out-of-scope:a requirement on specification authors"
-"BCP-0058" = "out-of-scope:a requirement on specification authors"
-"BCP-0059" = "out-of-scope:a requirement on specification authors"
-"BCP-0060" = "out-of-scope:a requirement on specification authors"
-"BCP-0032" = "deferred:tier-5"
-"BCP-0033" = "out-of-scope:core"
-"BCP-0034" = "deferred:tier-5"
-"BCP-0035" = "out-of-scope:core"
-"BCP-0038" = "out-of-scope:daemon"
-"BCP-0039" = "out-of-scope:daemon"
-"BCP-0040" = "out-of-scope:daemon"
-"BCP-0041" = "out-of-scope:daemon"
-"BCP-0042" = "out-of-scope:daemon"
-"BCP-0043" = "out-of-scope:daemon"
-"BCP-0044" = "out-of-scope:daemon"
-"BCP-0045" = "out-of-scope:daemon"
-"BCP-0046" = "out-of-scope:daemon"
-"BCP-0047" = "out-of-scope:daemon"
-"BCP-0048" = "out-of-scope:daemon"
-"BCP-0074" = "out-of-scope:daemon"
-"BCP-0075" = "out-of-scope:daemon"
-"BCP-0076" = "out-of-scope:daemon"
-"BCP-0077" = "out-of-scope:daemon"
-"BCP-0078" = "out-of-scope:daemon"
-"BCP-0079" = "out-of-scope:daemon"
-"BCP-0080" = "out-of-scope:daemon"
-"BCP-0082" = "out-of-scope:daemon"
-"BCP-0083" = "out-of-scope:daemon"
-"BCP-0085" = "out-of-scope:daemon"
-"BCP-0091" = "out-of-scope:daemon"
-"BCP-0101" = "out-of-scope:daemon"
-"BCP-0102" = "out-of-scope:daemon"
-
 # The SDK's unit: its case is sdk/tests/test_logos_names.nim.
 "BCP-0104" = "claimed"

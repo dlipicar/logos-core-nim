@@ -1,51 +1,12 @@
 # Claim status of each section of the spec, for the daemon (logosd, logosctl, lcn_call; stepW2-X-plan
-# §3.3, §4.2, X0.4; DECISIONS G461). The rules are core's file's (conformance/claims/BCP.toml):
-# the longest matching section key wins, and a [units] entry overrides its section.
-#
-# A unit no package claims has the same status in every package's file (`spectrace owners`), so every
-# key of core's file is here with core's status, and a key core claims is out-of-scope:core. Below them,
-# the units the daemon implements, claimed here; core's file marks each out-of-scope:daemon.
+# §3.3, §4.2, X0.4; DECISIONS G461). The spec's ledger and its main claims file are core's
+# (conformance/claims/BCP.toml). This file holds the units the daemon implements, `claimed`, and a
+# default that points to core, the ledger's owner, and nothing else (DECISIONS G674): who answers any
+# other unit is read from core's file, which marks each unit claimed here out-of-scope:daemon.
+# BCP-0104's one claimant is the SDK (G461); the daemon's own case is test_deployment's (G672).
 default = "out-of-scope:core"
 
-[sections]
-"References" = "informative"
-"Copyright" = "informative"
-
 [units]
-"BCP-0004" = "out-of-scope:core"
-"BCP-0073" = "out-of-scope:core"
-"BCP-0088" = "out-of-scope:core"
-"BCP-0021" = "out-of-scope:core"
-"BCP-0022" = "out-of-scope:core"
-"BCP-0023" = "out-of-scope:core"
-"BCP-0024" = "out-of-scope:core"
-"BCP-0027" = "out-of-scope:core"
-"BCP-0028" = "out-of-scope:core"
-"BCP-0036" = "out-of-scope:core"
-"BCP-0049" = "out-of-scope:core"
-"BCP-0050" = "out-of-scope:core"
-"BCP-0061" = "out-of-scope:core"
-"BCP-0062" = "out-of-scope:core"
-"BCP-0063" = "out-of-scope:core"
-"BCP-0081" = "out-of-scope:core"
-"BCP-0026" = "out-of-scope:a requirement on specification authors"
-"BCP-0029" = "out-of-scope:a requirement on specification authors"
-"BCP-0052" = "out-of-scope:a requirement on specification authors"
-"BCP-0053" = "out-of-scope:a requirement on specification authors"
-"BCP-0054" = "out-of-scope:a requirement on specification authors"
-"BCP-0055" = "out-of-scope:a requirement on specification authors"
-"BCP-0056" = "out-of-scope:a requirement on specification authors"
-"BCP-0057" = "out-of-scope:a requirement on specification authors"
-"BCP-0058" = "out-of-scope:a requirement on specification authors"
-"BCP-0059" = "out-of-scope:a requirement on specification authors"
-"BCP-0060" = "out-of-scope:a requirement on specification authors"
-"BCP-0032" = "deferred:tier-5"
-"BCP-0033" = "out-of-scope:core"
-"BCP-0034" = "deferred:tier-5"
-"BCP-0035" = "out-of-scope:core"
-
-# One claimant, the SDK (G461); the daemon's own case is test_deployment's.
-"BCP-0104" = "out-of-scope:sdk"
 
 # The daemon's units (stepW2-X-plan §4.2 and the X0.4 table).
 "BCP-0038" = "claimed"

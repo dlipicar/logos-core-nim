@@ -432,12 +432,6 @@ def inspection_files(lay: Layout, packages=None) -> list[Path]:
     return sorted(files, key=lambda f: (f.name, str(f)))
 
 
-def claims_of(lay: Layout, prefix: str) -> list[dict]:
-    """The spec's claims, one per package that has a claims file."""
-    paths = [lay.conformance(p) / "claims" / f"{prefix}.toml" for p in lay.packages]
-    return [tomllib.loads(p.read_text(encoding="utf-8")) for p in paths if p.exists()]
-
-
 def load_ledger(path: Path) -> tuple[int, list[Unit]]:
     if not path.exists():
         return 1, []
@@ -1316,10 +1310,25 @@ def unit_status(claims: dict, unit) -> str:
     return claims.get("units", {}).get(unit.id) or section_status(claims, unit.section)
 
 
-def status_across(claim_sets: list[dict], unit) -> str:
-    """The unit's status over the packages' claims: `claimed` if one of them claims it."""
-    found = [unit_status(claims, unit) for claims in claim_sets]
-    return "claimed" if "claimed" in found else found[0]
+def ledger_owner(lay: Layout, prefix: str) -> str | None:
+    """[G674] The package whose conformance/ holds the spec's ledger; for a ledger seen only through the
+    SDK's extract, core, whose ledger it is (G671)."""
+    for package in lay.packages:
+        if (lay.conformance(package) / "requirements" / f"{prefix}.jsonl").exists():
+            return package
+    if any((lay.conformance(p) / EXTRACT_DIR / f"{prefix}.jsonl").exists() for p in lay.packages):
+        return "core"
+    return None
+
+
+def status_across(pclaims: list[tuple[str, dict]], unit, holder: str | None = None) -> str:
+    """The unit's status over the packages' claims: `claimed` if one of them claims it; else the status in
+    the file of the ledger's owner, `holder`, which alone holds an unclaimed unit's status (G674); else, with
+    the owner's file unseen, the first file's."""
+    found = [(package, unit_status(claims, unit)) for package, claims in pclaims]
+    if any(status == "claimed" for _, status in found):
+        return "claimed"
+    return next((status for package, status in found if package == holder), found[0][1])
 
 
 def statuses(claims: dict):
@@ -1418,6 +1427,7 @@ def gate_failures(lay: Layout, checked: list[str], closed_tiers, show: int) -> i
         if not mine and len(checked) == 1 and not holds:
             continue  # neither this package's ledger nor its claim
         claim_sets = [claims for _, claims in mine]
+        holder = ledger_owner(lay, prefix)
         bad_status = [
             s
             for claims in claim_sets
@@ -1430,6 +1440,7 @@ def gate_failures(lay: Layout, checked: list[str], closed_tiers, show: int) -> i
             print(f"{prefix}: missing claims file or invalid status {bad_status}")
             failures += 1
             claim_sets = claim_sets or [{}]
+            mine = mine or [("", {})]
         # [W1] A closed tier has nothing deferred to it.
         for claims in claim_sets:
             for key, value in statuses(claims):
@@ -1462,7 +1473,7 @@ def gate_failures(lay: Layout, checked: list[str], closed_tiers, show: int) -> i
         by_status: dict[str, int] = {}
         by_label: dict[str, int] = {}
         for u in live:
-            full = status_across(claim_sets, u)
+            full = status_across(mine, u, holder)
             st = full.split(":")[0]
             by_status[st] = by_status.get(st, 0) + 1
             if st == "deferred":
@@ -1592,6 +1603,8 @@ def gate_self_test() -> int:
         },
     }
     # Who claims what: core RUN-0001; the SDK IFC, RUN-0002 and BCP-0104; the daemon RUN-0003 and BCP-0001.
+    # The ledger owner's file names each claimant; another package's file holds its claims and its pointer
+    # to the owner (G674).
     claims = {
         "core": {
             "RUN": 'default = "claimed"\n[units]\n"RUN-0002" = "out-of-scope:sdk"\n"RUN-0003" = "out-of-scope:daemon"\n',
@@ -1600,12 +1613,12 @@ def gate_self_test() -> int:
         },
         "sdk": {
             "IFC": 'default = "claimed"\n',
-            "RUN": 'default = "out-of-scope:core"\n[units]\n"RUN-0002" = "claimed"\n"RUN-0003" = "out-of-scope:daemon"\n',
-            "BCP": 'default = "out-of-scope:core"\n[units]\n"BCP-0104" = "claimed"\n"BCP-0001" = "out-of-scope:daemon"\n',
+            "RUN": 'default = "out-of-scope:core"\n[units]\n"RUN-0002" = "claimed"\n',
+            "BCP": 'default = "out-of-scope:core"\n[units]\n"BCP-0104" = "claimed"\n',
         },
         "daemon": {
-            "RUN": 'default = "out-of-scope:core"\n[units]\n"RUN-0002" = "out-of-scope:sdk"\n"RUN-0003" = "claimed"\n',
-            "BCP": 'default = "out-of-scope:core"\n[units]\n"BCP-0104" = "out-of-scope:sdk"\n"BCP-0001" = "claimed"\n',
+            "RUN": 'default = "out-of-scope:core"\n[units]\n"RUN-0003" = "claimed"\n',
+            "BCP": 'default = "out-of-scope:core"\n[units]\n"BCP-0001" = "claimed"\n',
         },
     }
     tests = {
@@ -1722,6 +1735,12 @@ def gate_self_test() -> int:
         edit(r["sdk"] / "conformance" / "claims" / "IFC.toml", "\n", '\n[units]\n"IFC-0002" = "out-of-scope:core"\n'))
     core_rev = lambda r: [edit(r["core"] / "conformance" / "requirements" / f"{x}.jsonl", '"rev": "r"', '"rev": "q"') for x in ("RUN", "BCP")]  # noqa: E731
     two_claimants = lambda r: edit(r["core"] / "conformance" / "claims" / "RUN.toml", '"RUN-0002" = "out-of-scope:sdk"', '"RUN-0002" = "claimed"')  # noqa: E731
+    daemon_claims_two = lambda r: (  # noqa: E731
+        edit(r["daemon"] / "conformance" / "claims" / "RUN.toml", '"RUN-0003" = "claimed"\n', '"RUN-0003" = "claimed"\n"RUN-0002" = "claimed"\n'),
+        edit(r["daemon"] / "tests" / "test_daemon.nim", "[RUN-0003]", "[RUN-0003] [RUN-0002]"))
+    unbacked = lambda r: (  # noqa: E731
+        edit(r["core"] / "conformance" / "claims" / "RUN.toml", '"RUN-0002" = "out-of-scope:sdk"', '"RUN-0002" = "out-of-scope:sdk"\n"RUN-0001" = "out-of-scope:sdk"'),
+        edit(r["core"] / "tests" / "test_core.nim", "[RUN-0001] ", ""))
     sdk_names = lambda line: lambda r: edit(r["sdk"] / "conformance" / "claims" / "RUN.toml", '"RUN-0002" = "claimed"\n', '"RUN-0002" = "claimed"\n' + line + "\n")  # noqa: E731
     listed = lambda body: lambda r: (r["sdk"] / "conformance" / EVERY_PACKAGE).write_text(body, encoding="utf-8")  # noqa: E731
 
@@ -1794,7 +1813,19 @@ def gate_self_test() -> int:
         # The owners rules across roots (X0.4, X0.5).
         *everywhere("two claimants across roots", "core", two_claimants, run=owners),
         ("two claimants across roots: the SDK's owners alone do not see it", fails(owners, "sdk", two_claimants), False),
-        ("the SDK's file names core for a unit the daemon claims", fails(impl, "daemon", lambda r: edit(r["sdk"] / "conformance" / "claims" / "RUN.toml", '"RUN-0003" = "out-of-scope:daemon"', '"RUN-0003" = "out-of-scope:core"')), True),
+        # [G674] Another package's file holds its claims and its pointer to the ledger's owner; the owner's
+        # file names the claimant. A double claim across the SDK and the daemon fails in the run that sees
+        # both sides of it (Fable's review §8).
+        *everywhere("the SDK's file names the daemon for a unit the daemon claims", "sdk", sdk_names('"RUN-0003" = "out-of-scope:daemon"'), run=owners),
+        *everywhere("the SDK's default for core's ledger is not its pointer to core", "sdk", lambda r: edit(
+            r["sdk"] / "conformance" / "claims" / "RUN.toml", 'default = "out-of-scope:core"', 'default = "deferred:tier-5"'), run=owners),
+        *everywhere("core's file names the daemon for a unit the SDK claims, the daemon too", "core", lambda r: (
+            edit(r["core"] / "conformance" / "claims" / "RUN.toml", '"RUN-0002" = "out-of-scope:sdk"', '"RUN-0002" = "out-of-scope:daemon"'),
+            daemon_claims_two(r)), run=owners),
+        ("core's file names the SDK, the daemon claims it too: core's owners cannot see it", fails(owners, "core", daemon_claims_two), False),
+        *everywhere("core's file names the SDK, the daemon claims it too", "daemon", daemon_claims_two, run=owners),
+        ("core's file gives a unit to the SDK, which does not claim it: the SDK's owners cannot see it", fails(owners, "sdk", unbacked), False),
+        *everywhere("core's file gives a unit to the SDK, which does not claim it", "core", unbacked, run=owners),
         *everywhere("a ledger in two roots", "core", lambda r: save_ledger(r["sdk"] / "conformance" / "requirements" / "RUN.jsonl", "x", "r", 9, []), run=owners),
         # The pending list per package (G461).
         ("a pending unit: core's gate, without the daemon's tree", fails(gate, "core", pending_on_daemon), False),
@@ -1894,11 +1925,17 @@ def owner_pending(lay: Layout, evidence: dict[str, set[str]], lift: bool = False
 
 def owner_findings(lay: Layout, lift: bool = False) -> list[str]:
     """A ledger lives in one package, and each live gated unit of a spec is claimed by at most one of
-    the packages with a claims file for it; a unit none of them claims has the same status in each, and
-    each other package records a claimed unit's claimant, `out-of-scope:<claimant>` (stepW2-X-plan §4
-    X0.5). From R9, a claimed unit's evidence is its owner's: no unit is evidenced only by another
-    package's tests, and no package's inspection file covers a unit another package claims (`gate` then
-    counts the owner's tree alone)."""
+    the packages with a claims file for it. From R9, a claimed unit's evidence is its claimant's: no unit
+    is evidenced only by another package's tests, and no package's inspection file covers a unit another
+    package claims (`gate` then counts the claimant's tree alone).
+
+    [G674] Who answers a unit is read from the ledger owner's file. A file of a package that does not
+    own the ledger holds its own claims and `default = "out-of-scope:<owner>"`, and nothing else: its
+    pointer to the owner, never a claimant or a status of the owner's. The owner's file holds every
+    other unit's status, and names a unit's claimant, `out-of-scope:<claimant>`, when another package
+    claims it. An `out-of-scope:<package>` there that no claim backs fails where that package is seen:
+    a unit handed to a package that never took it up. The claimant itself is the package whose file
+    says `claimed`."""
     findings = []
     evidence, inspected = package_evidence(lay)
     pending, findings = owner_pending(lay, evidence, lift)
@@ -1909,6 +1946,17 @@ def owner_findings(lay: Layout, lift: bool = False) -> list[str]:
             findings.append(f"{prefix}: a ledger in {' and '.join(homes)}")
         pclaims = package_claims(lay, prefix)
         _, units = load_ledger(ledger_path(lay, prefix))
+        holder = ledger_owner(lay, prefix)
+        pointer = f"out-of-scope:{holder}"
+        held = dict(pclaims).get(holder) if holder else None
+        for package, claims in pclaims:
+            if holder is None or package == holder:
+                continue
+            for key, status in statuses(claims):
+                if key == "default" and status != pointer:
+                    findings.append(f"{prefix}: {package}'s claims file has default {status!r}: a file for {holder}'s ledger points to it, {pointer!r}")
+                elif key != "default" and status not in ("claimed", pointer):
+                    findings.append(f"{prefix}: {package}'s claims file gives {key} {status!r}: a file for {holder}'s ledger holds only its claims and {pointer!r}")
         for u in units:
             if u.retired or u.kind not in GATED_KINDS:
                 continue
@@ -1917,16 +1965,19 @@ def owner_findings(lay: Layout, lift: bool = False) -> list[str]:
             if len(claimants) > 1:
                 findings.append(f"{u.id}: claimed by {' and '.join(claimants)}")
                 continue
-            if len(pclaims) > 1 and not claimants and len(set(found)) > 1:
-                each = ", ".join(f"{package} {status}" for (package, _), status in zip(pclaims, found))
-                findings.append(f"{u.id}: claimed by none, with different statuses ({each})")
-            owner = owner_of(pclaims, u)
+            owner = claimants[0] if claimants else None
+            if held is not None:
+                truth = unit_status(held, u)
+                named = truth.removeprefix("out-of-scope:")
+                if owner is not None and owner != holder and truth != f"out-of-scope:{owner}":
+                    findings.append(f"{u.id}: claimed by {owner}, but {holder}'s claims file, the ledger owner's, says {truth!r}, not 'out-of-scope:{owner}'")
+                elif owner is None and truth.startswith("out-of-scope:") and named in MONOREPO_DIRS:
+                    if named == holder:
+                        findings.append(f"{u.id}: {holder}'s claims file gives it to {holder} itself ({truth!r}); claim it, or give its status")
+                    elif named in lay.dirs:
+                        findings.append(f"{u.id}: {holder}'s claims file gives it to {named} ({truth!r}), which does not claim it")
             if owner is None:
                 continue
-            want = f"out-of-scope:{owner}"
-            for (package, _), status in zip(pclaims, found):
-                if package != owner and status != want:
-                    findings.append(f"{u.id}: claimed by {owner}, but {package}'s claims file says {status!r}, not {want!r}")
             others = [p for p in lay.packages if p != owner and u.id in evidence[p]]
             if u.id not in evidence[owner] and others and not (owner == "core" and u.id in pending):
                 findings.append(f"{u.id}: claimed by {owner}, evidence only in {', '.join(others)}'s tree")
@@ -1950,9 +2001,16 @@ def owners_self_test() -> int:
         lifted: bool = False,
         pending: str = "",
         lift: bool = False,
+        seen: tuple[str, ...] = PACKAGE_ORDER,
+        sdk_default: str = "",
+        sdk_entry: str = "",
     ) -> list[str]:
         """A one-unit tree. `daemon` gives the daemon a claims file with that status; `lifted` puts a test
-        in core's tree that the lift map moves to the daemon's; `pending` is the pending list's text."""
+        in core's tree that the lift map moves to the daemon's; `pending` is the pending list's text;
+        `seen` the packages the run sees. CDE's ledger is core's, so core is the ledger's owner: its file's
+        default is the status given. Another package's `claimed` is a [units] entry under its pointer to
+        core (or `sdk_default` for the SDK); any other status is that file's default. `sdk_entry` gives the
+        SDK's file a [units] entry with that status under its pointer to core."""
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             lay = Layout.monorepo(root)
@@ -1963,7 +2021,15 @@ def owners_self_test() -> int:
             for package, status in zip(PACKAGE_ORDER, (core, sdk, daemon)):
                 if status:
                     (lay.conformance(package) / "claims").mkdir(parents=True, exist_ok=True)
-                    (lay.conformance(package) / "claims" / "CDE.toml").write_text(f'default = "{status}"\n', encoding="utf-8")
+                    text = f'default = "{status}"\n'
+                    if package != "core" and status == "claimed":
+                        pointer = sdk_default if package == "sdk" and sdk_default else "out-of-scope:core"
+                        text = f'default = "{pointer}"\n[units]\n"CDE-0001" = "claimed"\n'
+                    (lay.conformance(package) / "claims" / "CDE.toml").write_text(text, encoding="utf-8")
+            if sdk_entry:
+                (lay.conformance("sdk") / "claims").mkdir(parents=True, exist_ok=True)
+                (lay.conformance("sdk") / "claims" / "CDE.toml").write_text(
+                    f'default = "out-of-scope:core"\n[units]\n"CDE-0001" = "{sdk_entry}"\n', encoding="utf-8")
             for package in lay.packages:
                 if package in tested:
                     lay.tests(package).mkdir(parents=True, exist_ok=True)
@@ -1985,7 +2051,8 @@ def owners_self_test() -> int:
             if pending:
                 (root / OWNER_PENDING).parent.mkdir(parents=True, exist_ok=True)
                 (root / OWNER_PENDING).write_text(pending, encoding="utf-8")
-            return owner_findings(lay, lift)
+            view = Layout(root, {p: d for p, d in lay.dirs.items() if p in seen}, lay.spec, lay.lift_map)
+            return owner_findings(view, lift)
 
     out = "out-of-scope:other"
     # [X0.5] What a package records for a unit another one claims.
@@ -1996,9 +2063,8 @@ def owners_self_test() -> int:
     )
     cases = [
         ("one package claims it", tree("claimed", by_core), False),
-        ("neither claims it, alike", tree(out, out), False),
+        ("neither claims it, the SDK points to the ledger's owner", tree(out, by_core), False),
         ("both claim it", tree("claimed", "claimed"), True),
-        ("neither claims it, differently", tree(out, "informative"), True),
         ("a ledger in both packages", tree("claimed", by_core, both_ledgers=True), True),
         ("the owner's tree tests it", tree("claimed", by_core, tested=("core",)), False),
         ("both trees test it", tree(by_sdk, "claimed", tested=("core", "sdk")), False),
@@ -2006,20 +2072,50 @@ def owners_self_test() -> int:
         ("the owner's file inspects it", tree(by_sdk, "claimed", inspected_in="sdk"), False),
         ("the other package's file inspects it", tree(by_sdk, "claimed", tested=("sdk",), inspected_in="core"), True),
         # A third package (X0.4).
-        ("the daemon claims it, tested in its tree", tree(by_daemon, by_daemon, daemon="claimed", tested=("daemon",)), False),
+        ("the daemon claims it, tested in its tree", tree(by_daemon, by_core, daemon="claimed", tested=("daemon",)), False),
         ("core and the daemon claim it", tree("claimed", by_core, daemon="claimed", tested=("core",)), True),
-        ("none of three claims it, the daemon's status differs", tree(out, out, daemon="informative"), True),
-        ("the daemon claims it, its test one the lift map moves to it", tree(by_daemon, by_daemon, daemon="claimed", lifted=True), False),
+        ("the daemon claims it, its test one the lift map moves to it", tree(by_daemon, by_core, daemon="claimed", lifted=True), False),
         ("core claims it, its only test one the lift map moves away", tree("claimed", by_core, daemon=by_core, lifted=True), True),
         ("the daemon's file inspects a unit core claims", tree("claimed", by_core, daemon=by_core, tested=("core",), inspected_in="daemon"), True),
-        # Each other package records the claimant (X0.5).
-        ("core claims it, the SDK still defers it", tree("claimed", "deferred:tier-5", tested=("core",)), True),
+        # [G674] A file of a package that does not own the ledger holds its claims and its pointer to the
+        # owner, nothing else.
+        ("the SDK's file mirrors core's status", tree(out, out), True),
+        ("the SDK's file still defers a unit core claims", tree("claimed", "deferred:tier-5", tested=("core",)), True),
+        ("the SDK's file gives another status", tree(out, "informative"), True),
+        ("the daemon's file gives another status", tree(out, by_core, daemon="informative"), True),
+        ("a non-owner's file names a third package", tree(by_daemon, by_daemon, daemon="claimed", tested=("daemon",)), True),
+        ("a non-owner's entry names a third package", tree(by_daemon, "", daemon="claimed", tested=("daemon",), sdk_entry=by_daemon), True),
+        ("a non-owner's entry gives a status of the owner's", tree("deferred:tier-5", "", sdk_entry="deferred:tier-5"), True),
+        ("a non-owner's entry points to the owner", tree("deferred:tier-5", "", sdk_entry=by_core), False),
+        ("a non-owner's default that is not its pointer to the owner", tree(by_sdk, "claimed", tested=("sdk",), sdk_default="deferred:tier-5"), True),
+        ("the daemon claims it, the SDK points to core", tree(by_daemon, by_core, daemon="claimed", tested=("daemon",)), False),
+        # The owner's file names the claimant, and a package it names claims the unit where seen (G674).
         ("the SDK claims it, core gives another reason", tree(out, "claimed", tested=("sdk",)), True),
-        ("the daemon claims it, the SDK names core", tree(by_daemon, by_core, daemon="claimed", tested=("daemon",)), True),
+        ("neither claims it, the owner's file defers it", tree("deferred:tier-5", by_core), False),
+        ("the owner's file gives it to the SDK, which does not claim it", tree(by_sdk, by_core), True),
+        ("the owner's file gives it to itself", tree(by_core, by_core), True),
+        ("given to the daemon, not taken up: core's run cannot see that", tree(by_daemon, by_core, daemon=by_core, seen=("core", "sdk")), False),
+        ("given to the daemon, not taken up: the daemon's run fails it", tree(by_daemon, by_core, daemon=by_core), True),
+        # Double claims across the SDK and the daemon, each in the run that sees both sides (Fable §8).
+        ("core's file names the daemon, the SDK claims it: core's run fails it",
+         tree(by_daemon, "claimed", daemon="claimed", tested=("sdk", "daemon"), seen=("core", "sdk")), True),
+        ("core's file names the SDK, the daemon claims it too: core's run cannot see that",
+         tree(by_sdk, "claimed", daemon="claimed", tested=("sdk", "daemon"), seen=("core", "sdk")), False),
+        ("core's file names the SDK, the daemon claims it too: the daemon's run fails it",
+         tree(by_sdk, "claimed", daemon="claimed", tested=("sdk", "daemon")), True),
+        ("core's file names neither, the daemon claims it: core's run cannot see that",
+         tree(out, by_core, daemon="claimed", tested=("daemon",), seen=("core", "sdk")), False),
+        ("core's file names neither, the daemon claims it: the daemon's run fails it",
+         tree(out, by_core, daemon="claimed", tested=("daemon",)), True),
+        # A unit's status across the files: `claimed` if one claims it, else the ledger owner's file's.
+        ("an unclaimed IFC unit's status is the SDK's file's, not core's", status_across(
+            [("core", {"default": by_sdk}), ("sdk", {"default": "deferred:tier-5"})], Unit("kw", "1", "One", 1, "x"), "sdk") != "deferred:tier-5", False),
+        ("a claimed unit's status is claimed in every view", status_across(
+            [("core", {"default": by_sdk}), ("sdk", {"default": "claimed"})], Unit("kw", "1", "One", 1, "x"), "core") != "claimed", False),
         # The pending list (G461).
         ("core claims it, its only test the daemon's, listed pending", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry), False),
         ("listed pending, but core's tree tests it", tree("claimed", by_core, daemon=by_core, tested=("core",), lifted=True, pending=entry), True),
-        ("listed pending, but the daemon claims it", tree(by_daemon, by_daemon, daemon="claimed", lifted=True, pending=entry), True),
+        ("listed pending, but the daemon claims it", tree(by_daemon, by_core, daemon="claimed", lifted=True, pending=entry), True),
         ("listed pending, no tag in the suite it names", tree("claimed", by_core, daemon=by_core, tested=("daemon",), pending=entry), True),
         ("more entries than the maximum", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry.replace("maximum = 1", "maximum = 0")), True),
         ("an entry naming no step", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry.replace('step = "5-7a-3"', "")), True),
@@ -2137,7 +2233,7 @@ def deploydoc_failures(lay: Layout) -> int:
         unit = units.get(uid)
         if not unit or not pclaims:
             return None, unit, None
-        return status_across([c for _, c in pclaims], unit), unit, owner_of(pclaims, unit)
+        return status_across(pclaims, unit, ledger_owner(lay, prefix)), unit, owner_of(pclaims, unit)
 
     def check_claimed(where: str, uid: str) -> None:
         status, unit, owner = lookup(uid)
@@ -2375,11 +2471,11 @@ def unit_evidence(lay: Layout) -> set[str]:
 
 def claim_state(lay: Layout, uid: str) -> tuple[str, bool]:
     """The unit's status, and whether a claims file names the unit itself rather than its section."""
-    claim_sets = claims_of(lay, uid[:3])
+    pclaims = package_claims(lay, uid[:3])
     unit = next((u for u in load_ledger(ledger_path(lay, uid[:3]))[1] if u.id == uid), None)
     if unit is None:
         return "unknown", False
-    return status_across(claim_sets, unit), any(uid in c.get("units", {}) for c in claim_sets)
+    return status_across(pclaims, unit, ledger_owner(lay, uid[:3])), any(uid in c.get("units", {}) for _, c in pclaims)
 
 
 def decision_rows(root: Path) -> dict[str, str]:
