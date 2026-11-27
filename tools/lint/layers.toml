@@ -38,6 +38,9 @@ daemon_allowlist = [
   "loader/contract",
   "orchestration",
   "orchestration/needs",
+  # [G568, Tier 5 wave 3 step W3-S.3] P7's entry type and its one validator (daemon config
+  # check), the entries' packing for logosd's handoff, and P7's bounds for logosctl's wait
+  "orchestration/prepare",
   "orchestration/settings",
   # [G399, G443; stepW2-X-plan §4 X0.3] logosd's resolver preset, core's constants beside the
   # maxima; already in logosd's closure through pm/input

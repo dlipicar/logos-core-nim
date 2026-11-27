@@ -137,6 +137,7 @@ lcn.daemon_config = {
   ? modules: [* lcn.app_module],
   ? declarations: [* lcn.app_declaration],
   ? ordering: [* lcn.app_ordering],
+  ? stop_deadlines: [* lcn.app_stop_deadline],
   ? orchestration: lcn.dc_orchestration,
   ? call_audit: lcn.dc_call_audit,
   ? routing: [* lcn.app_routing_rule],
@@ -180,14 +181,56 @@ lcn.dc_policy =
     rules: [* lcn.ap_rule],
   }
 
+; stop_deadlines: the host rule, passed through as it is (DECISIONS G561; HOST-
+; CONFIG.md): an operator instance's explicit and enforcement stops take the
+; entry naming it, else its module's, else runtime.stop_deadline_ms; never
+; inside a Runtime shutdown. An entry naming a system instance or module is
+; refused: logosd's own take runtime.stop_deadline_ms.
+
 ; The orchestration module's value (decision 8): the operator instances it
 ; starts, and its restart policy. lcn.dc_restart and lcn.dc_override repeat
 ; lcn_orchestrator.restart and lcn_orchestrator.override (config.cddl).
+; preparations and prepare_grace_ms are not in that value (DECISIONS G562,
+; G569): logosd passes them with each preparation request it makes (G568), the
+; first signal's and logosctl daemon stop's before the shutdown request, and
+; logosctl module stop's before the stop. prepare_grace_ms bounds a shutdown's
+; preparation phase, 1-600000 (default 30000), outside the shutdown's own
+; grace (G563).
 lcn.dc_orchestration = {
   ? start: [* lcn.app_instance_id],
   ? restart: lcn.dc_restart,
   ? overrides: [* lcn.dc_override],
   ? resync_ms: uint32,
+  ? preparations: [* lcn.dc_preparation],
+  ? prepare_grace_ms: uint32,
+}
+
+; [G562, G568] One preparation: before an operator instance is stopped or the
+; Runtime shut down, the orchestrator calls method on it over a route of its
+; own and releases the answer unread. Exactly one of module (every instance of
+; it) and instance (this one; its entry wins), naming no system instance or
+; module, and an instance an operator instance in modules. contract: the
+; method's contract (absent: the module's primary_contract, which a
+; capability-authority policy then needs in modules or declarations, for the
+; grant logosd writes). request: one deterministic-CBOR value, at most 65536
+; bytes (absent: the empty map). deadline_ms: 1-600000. undo: the method that
+; reverses it, called after a stop refused or unanswered, or a shutdown request
+; refused (G564). The method's payloads must be unmarked (INTERFACE §1.4.1).
+; daemon/config.nim applies core's validatePreparations, which P7 applies again.
+lcn.dc_preparation = {
+  ? module: tstr .size (1..64),
+  ? instance: lcn.app_instance_id,
+  method: tstr .size (1..128),
+  ? contract: logos.schema_commitment,
+  ? request: bstr .size (1..65536),
+  deadline_ms: uint32,
+  ? undo: lcn.dc_preparation_undo,
+}
+
+lcn.dc_preparation_undo = {
+  method: tstr .size (1..128),
+  ? request: bstr .size (1..65536),
+  deadline_ms: uint32,
 }
 
 lcn.dc_restart =
@@ -329,7 +372,8 @@ them ([PACKAGE-MANAGER.md](../../docs/PACKAGE-MANAGER.md) for the last).
 | `modules` | Operator instances: `lcn.app_module` with `direct_dynamic` or `hosted_dynamic`. logosd registers no operator binding, so `direct_static` is refused. |
 | `declarations` | Modules `module create` may instantiate (RUNTIME l.3481-3490), with the same strategies. |
 | `ordering` | Start-order pairs between operator instances, and with a `package_manager` section the instance `package_manager` (DECISIONS G491). |
-| `orchestration` | `start`: the operator instances the orchestrator starts, in order; `restart`, `overrides`, `resync_ms`: its restart policy ([HOST-CONFIG.md](../../docs/HOST-CONFIG.md), "The reference orchestration module"). An override may name `logosctl` or `authority`, and with a `package_manager` section `package_manager`. `start` may not name `package_manager`: logosd starts it itself, after the operator's list (G491). |
+| `stop_deadlines` | Per-module and per-instance stop deadlines, the host rule as it is ([HOST-CONFIG.md](../../docs/HOST-CONFIG.md), `stop_deadlines`; DECISIONS G561): an operator instance's explicit and enforcement stops take the entry naming it, else its module's, else `runtime.stop_deadline_ms`, and none applies inside a Runtime shutdown, which `shutdown_grace_ms` alone bounds. An entry naming a system instance or module is refused (G568). |
+| `orchestration` | `start`: the operator instances the orchestrator starts, in order; `restart`, `overrides`, `resync_ms`: its restart policy ([HOST-CONFIG.md](../../docs/HOST-CONFIG.md), "The reference orchestration module"). An override may name `logosctl` or `authority`, and with a `package_manager` section `package_manager`. `start` may not name `package_manager`: logosd starts it itself, after the operator's list (G491). `preparations` and `prepare_grace_ms` are not part of the orchestrator's value: logosd passes them with each preparation request it makes (§7, §13; DECISIONS G562, G568). `preparations`: the calls the orchestrator makes before an operator instance is stopped or the Runtime shut down, each `lcn.dc_preparation`, checked by core's `validatePreparations` and logosd's rules: operator modules only, an `instance` in `modules`, and under `capability-authority` a contract, the entry's own or its module's `primary_contract`, for the grant logosd writes (S2). `prepare_grace_ms`: the bound of a shutdown's preparation phase, 1 to 600000, default 30000, before and outside `shutdown_grace_ms` (G563). |
 | `call_audit` | `call_records` and `evidence` as in the host configuration; `store` (§9) needs `evidence`. |
 | `routing`, `transport` | As in the host configuration. |
 | `remote` | The remote profile `logos.remote.tls-tcp` ([REMOTE.md](../../docs/REMOTE.md); DECISIONS G407-G410). `enabled`: logosd starts its remote side, which reads the remote trust input (§6a) and needs `runtime.runtime_instance_id` to be a lowercase UUID version 4 (RUNTIME l.2592-2593). `signing`: what signs the TLS handshakes with the Runtime's key, `logosd` (the default) or `key-holder`, the `logos_keyholder` program at `key_holder` (an absolute path, checked as `runtime.module_host` is); `process-copy` is refused except by a logosd built for tests. |

@@ -131,7 +131,7 @@ const
     "lcn.dc_restart", "lcn.dc_override", "lcn.dc_call_audit", "lcn.dc_evidence_store",
     "lcn.dc_permissions", "lcn.dc_ctl", "lcn.dc_cli", "lcn.dc_package_manager",
     "lcn.dc_test_hooks", "lcn.dc_test_diagnostics", "lcn.dc_remote",
-    "lcn.dc_remote_signing",
+    "lcn.dc_remote_signing", "lcn.dc_preparation", "lcn.dc_preparation_undo",
   ]
   TrustRules = ["lcn.trust_mark", "lcn.ev_key_binding"]
   TrustdocRules = [
@@ -1025,11 +1025,13 @@ type PolicyEnv = object
   sink: ChannelSink
   a: Authority
 
-proc openPolicy(diag: string, cli = false, pm = Opt.none(PmSettings)): PolicyEnv =
+proc openPolicy(
+    diag: string, cli = false, pm = Opt.none(PmSettings), prep: seq[PrepGrant] = @[]
+): PolicyEnv =
   let dc = dcOf(diag)
   let orch = orchestratorValue(dc).expect("an orchestration value")
-  let policy =
-    mergedPolicy(dc.policy.arm_Capability_authority, orch, cli, pm).expect("a policy")
+  let policy = mergedPolicy(dc.policy.arm_Capability_authority, orch, cli, pm, prep)
+    .expect("a policy")
   let dir = freshDir("ca")
   privateDir(dir)
   result.facts = daemonFacts()
@@ -2725,6 +2727,261 @@ suite "dc.init: logosctl init's session [IMPL-DECISION G192] [batch E 19] [U8]":
     check dirExists(s.endpointDir) and toSeq(walkDir(s.endpointDir)).len == 0
     check fileExists(s.workDir / "restart.lock")
     check getFilePermissions(s.runDir) == {fpUserRead, fpUserWrite, fpUserExec}
+
+# dc.prep ----------------------------------------------------------------------------
+
+const
+  RootA = "h'" & "11".repeat(32) & "'" ## a preparation's contract root
+  RootB = "h'" & "22".repeat(32) & "'" ## a module's primary_contract root
+
+proc commitmentText(root: string): string =
+  "{\"commitment_model\": \"logos.commitment-model.2026-10\", \"schema_root\": " & root &
+    ", \"hash_profile\": \"logos.hash-profile.2026-08.choice-index\", " &
+    "\"hash_suite\": \"logos.hash-suite.blake3-256\"}"
+
+proc prepText(
+    prep: openArray[string], grace = "", deadlines = "", policy = CaPolicy, primary = ""
+): string =
+  ## Operator instances `m1` (module `meter`, with `primary` as its
+  ## primary_contract when given) and `o1` (module `other`), the preparation
+  ## entries `prep`, and `grace` and `deadlines` when given.
+  var a = hostedModule("m1", "meter")
+  if primary.len > 0:
+    a = a[0 ..< a.len - 1] & ", \"primary_contract\": " & commitmentText(primary) & "}"
+  var orch = "\"preparations\": [" & prep.join(", ") & "]"
+  if grace.len > 0:
+    orch &= ", \"prepare_grace_ms\": " & grace
+  dcText(
+    policy = policy,
+    extra =
+      "\"modules\": [" & a & ", " & hostedModule("o1", "other") & "], " &
+      (if deadlines.len > 0: "\"stop_deadlines\": [" & deadlines & "], "
+      else: "") & "\"orchestration\": {" & orch & "}",
+  )
+
+proc entryText(who: string, extra = ""): string =
+  ## A preparation of `who` ("module": or "instance": with its name) calling
+  ## `prepare` with a 30 s deadline, and `extra` fields.
+  "{" & who & ", \"method\": \"prepare\", \"deadline_ms\": 30000" &
+    (if extra.len > 0: ", " & extra else: "") & "}"
+
+suite "dc.prep: stop_deadlines and the preparations, W3-S.3 [IMPL-DECISION G568] [IMPL-DECISION G561] [IMPL-DECISION G562]":
+  test "the fields: a checked entry is P7's Preparation, prepare_grace_ms defaults to 30000, and core's checks and logosd's own refuse with the reason":
+    let full = entryText(
+      "\"module\": \"meter\"",
+      "\"contract\": " & commitmentText(RootA) &
+        ", \"request\": h'a1616818c8', \"undo\": {\"method\": \"resume\", \"deadline_ms\": 5000}",
+    )
+    let c = checked(
+      prepText(
+        [
+          full,
+          entryText("\"instance\": \"o1\"", "\"contract\": " & commitmentText(RootB)),
+        ],
+        grace = "45000",
+      )
+    ).get
+    check c.prep.graceMs == 45000
+    check c.prep.entries.len == 2
+    let e = c.prep.entries[0]
+    check e.module == "meter" and e.instance == "" and e.methodName == "prepare"
+    check e.contract == newSeqWith(32, 0x11'u8)
+    check e.request == @[0xA1'u8, 0x61, 0x68, 0x18, 0xC8]
+    check e.deadlineMs == 30000
+    check e.undo.get.methodName == "resume" and e.undo.get.request.len == 0 and
+      e.undo.get.deadlineMs == 5000
+    check c.prep.entries[1].instance == "o1" and c.prep.entries[1].module == ""
+    let none = checked(dcText()).get
+    check none.prep.graceMs == 30000 and none.prep.entries.len == 0
+    # prepare_grace_ms: 1 to 600000 (core's `validatePrepareGrace`).
+    for g in ["0", "600001"]:
+      checkpoint g
+      check refusal(prepText([], grace = g)) ==
+        "orchestration.prepare_grace_ms: prepare_grace_ms must be 1 to 600000 milliseconds"
+    check checked(prepText([], grace = "600000")).isOk
+    # Core's `validatePreparations`, the one check P7 applies again.
+    let ca = "\"contract\": " & commitmentText(RootA)
+    check refusal(
+      prepText([entryText("\"module\": \"meter\", \"instance\": \"m1\"", ca)])
+    ) ==
+      "orchestration.preparations: a preparation names exactly one of module and instance"
+    check refusal(
+      prepText(
+        [entryText("\"module\": \"meter\"", ca), entryText("\"module\": \"meter\"", ca)]
+      )
+    ) == "orchestration.preparations: preparations name module meter twice"
+    check "orchestration.preparations: the preparation of module meter: undo names the preparation's own method" in
+      refusal(
+        prepText(
+          [
+            entryText(
+              "\"module\": \"meter\"",
+              ca & ", \"undo\": {\"method\": \"prepare\", \"deadline_ms\": 1}",
+            )
+          ]
+        )
+      )
+    check "deadline_ms" in
+      refusal(
+        prepText([entryText("\"module\": \"meter\"", ca).replace("30000", "600001")])
+      )
+    check "request" in
+      refusal(
+        prepText([entryText("\"module\": \"meter\"", ca & ", \"request\": h'a1'")])
+      )
+    # logosd's own: operator modules only, and an instance in modules.
+    for who in [
+      "\"instance\": \"logosctl\"", "\"instance\": \"lcn_call\"",
+      "\"instance\": \"package_manager\"", "\"module\": \"logosctl\"",
+      "\"module\": \"logos_capability_authority\"", "\"module\": \"logos_x\"",
+    ]:
+      checkpoint who
+      check "is logosd's own; only operator modules are prepared" in
+        refusal(prepText([entryText(who, ca)]))
+    check refusal(prepText([entryText("\"instance\": \"c\"", ca)])) ==
+      "orchestration.preparations: c is not an operator instance in modules"
+
+  test "under capability-authority an entry's contract is its own or its module's primary_contract; under allow-all none is needed":
+    let bare = entryText("\"module\": \"meter\"")
+    check "names no contract, and its module has no primary_contract" in
+      refusal(prepText([bare]))
+    check "names no contract" in refusal(prepText([entryText("\"instance\": \"m1\"")]))
+    check checked(prepText([bare], primary = RootB)).isOk
+    check checked(prepText([entryText("\"instance\": \"m1\"")], primary = RootB)).isOk
+    let c = checked(prepText([bare], primary = RootB)).get
+    check preparationContract(c.value, c.prep.entries[0]) ==
+      Opt.some(newSeqWith(32, 0x22'u8))
+    check checked(prepText([bare], policy = "{\"kind\": \"allow-all\"}"), trust = dev).isOk
+
+  test "stop_deadlines: passed to the host as written, which checks them; a system instance or module is refused":
+    let s = Session(dir: freshDir())
+    let ok = prepText(
+      [],
+      deadlines =
+        "{\"module\": \"meter\", \"deadline_ms\": 400}, {\"instance\": \"o1\", \"deadline_ms\": 300}",
+    )
+    let p = prepareDaemon(s, dcBytes(withHost(ok)), prod).get
+    let d = p.composition.appConfig.stop_deadlines.get
+    check d.len == 2
+    check d[0].module == Opt.some("meter") and d[0].deadline_ms == 400
+    check d[1].instance == Opt.some("o1") and d[1].deadline_ms == 300
+    check checked(dcText()).isOk and
+      prepareDaemon(s, dcBytes(dcText()), prod).get.composition.appConfig.stop_deadlines.isNone
+    for who in [
+      "\"instance\": \"logosctl\"", "\"module\": \"lcn_call\"",
+      "\"module\": \"logos_x\"",
+    ]:
+      checkpoint who
+      check refusal(prepText([], deadlines = "{" & who & ", \"deadline_ms\": 400}")) ==
+        "stop_deadlines: an entry names a system instance or module (logosd's own take runtime.stop_deadline_ms)"
+    # The host's own checks, when the composed configuration is parsed.
+    let r = prepareDaemon(
+      s,
+      dcBytes(
+        withHost(
+          prepText([], deadlines = "{\"instance\": \"c\", \"deadline_ms\": 400}")
+        )
+      ),
+      prod,
+    )
+    check r.isErr and "the derived host configuration is refused" in r.error
+
+  test "[IMPL-DECISION G569] the orchestrator's composed record is the same with preparations or without: they never enter its value":
+    let s = Session(dir: freshDir())
+    let ca = "\"contract\": " & commitmentText(RootA)
+    let without =
+      prepareDaemon(s, dcBytes(withHost(prepText([], grace = "45000"))), prod).get
+    let with = prepareDaemon(
+      s,
+      dcBytes(
+        withHost(
+          prepText(
+            [
+              entryText(
+                "\"module\": \"meter\"",
+                ca & ", \"undo\": {\"method\": \"resume\", \"deadline_ms\": 5000}",
+              )
+            ],
+            grace = "45000",
+          )
+        )
+      ),
+      prod,
+    ).get
+    let i =
+      with.composition.appConfig.modules.mapIt(it.instance).find(OrchestratorInstance)
+    check i >= 0
+    check with.composition.appConfig.modules[i].encode.get ==
+      without.composition.appConfig.modules[i].encode.get
+
+  test "S2, decided by the Capability Authority: per entry, discover on its contract with no provider, and establish_route and call at its module's or instance's providers only":
+    let ca = "\"contract\": " & commitmentText(RootA)
+    let text = prepText(
+      [
+        entryText("\"module\": \"meter\"", ca),
+        entryText("\"instance\": \"o1\"", "\"contract\": " & commitmentText(RootB)),
+      ]
+    )
+    let c = checked(text).get
+    let grants = preparationGrants(c)
+    check grants.len == 2
+    check grants[0].module == "meter" and grants[0].root == newSeqWith(32, 0x11'u8)
+    check grants[1].instance == "o1" and grants[1].root == newSeqWith(32, 0x22'u8)
+    let decl = newSeq[byte](32)
+    let access = LogosNSRuntimeControlRouteAccess(methods: Opt.some(@[decl])).encode.get
+    proc to(
+        action: AuthzAction, operation, provider, module: string, root: seq[byte]
+    ): AuthzRequest =
+      AuthzRequest(
+        action: action,
+        operation: operation,
+        consumer: OrchestratorInstance,
+        target: provider,
+        provider: provider,
+        route: "lprep-1",
+        module: module,
+        contract: root,
+        declaration: decl,
+        access: (if action == aaRoute: access else: @[]),
+      )
+
+    let rootA = newSeqWith(32, 0x11'u8)
+    let rootB = newSeqWith(32, 0x22'u8)
+    let rootC = newSeqWith(32, 0x33'u8)
+    for granted in [true, false]:
+      checkpoint "grants: " & $granted
+      var e = openPolicy(text, prep = (if granted: grants else: @[]))
+      check e.facts.putInstance("m1", InstanceFacts(module: "meter")).isOk
+      check e.facts.putInstance("o1", InstanceFacts(module: "other")).isOk
+      check e.facts.putInstance("o2", InstanceFacts(module: "other")).isOk
+      check e.facts.putProvider("p-m1", "m1").isOk
+      check e.facts.putProvider("p-o1", "o1").isOk
+      check e.facts.putProvider("p-o2", "o2").isOk
+      check e.allows(to(aaDiscover, "describe_provider", "", "", rootA)) == granted
+      check e.allows(to(aaRoute, "establish_route", "p-m1", "meter", rootA)) == granted
+      check e.allows(to(aaCall, "prepare", "p-m1", "meter", rootA)) == granted
+      check e.allows(to(aaRoute, "establish_route", "p-o1", "other", rootB)) == granted
+      check e.allows(to(aaCall, "prepare", "p-o1", "other", rootB)) == granted
+      # Not another instance of o1's module, another module, or another contract.
+      check not e.allows(to(aaCall, "prepare", "p-o2", "other", rootB))
+      check not e.allows(to(aaCall, "prepare", "p-o1", "other", rootA))
+      check not e.allows(to(aaRoute, "establish_route", "p-m1", "meter", rootC))
+      check not e.allows(to(aaDiscover, "describe_provider", "", "", rootC))
+      # Nobody else.
+      check not e.allows(
+        AuthzRequest(
+          action: aaCall,
+          operation: "prepare",
+          consumer: "m1",
+          target: "p-m1",
+          provider: "p-m1",
+          route: "r",
+          module: "meter",
+          contract: rootA,
+          declaration: decl,
+        )
+      )
+      e.close()
 
 suite "dc.docs: daemon/docs/DAEMON.md carries the schemas and the system rules verbatim":
   test "[PKG-0474] [IMPL-DECISION G503] every daemon CDDL file, the package trust file's and the launcher's, S1-S14 and logosd's preset of the resolver limits, word for word":
