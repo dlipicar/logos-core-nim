@@ -48,6 +48,28 @@ let
   problems =
     lib.filter (n: !(matches n locked.${n})) (builtins.attrNames locked)
     ++ lib.filter (n: !(locked ? ${n})) (builtins.attrNames pinned);
+
+  # [G651] A dependency's directory under nimbledeps/pkgs2/. An entry pinned by version keeps
+  # `<name>-<version>`. An entry pinned by revision has Nimble's VCS version `#<rev>`, and make
+  # reads a `#` in a path as the start of a comment (leopard's cmake build fails in it), so its
+  # directory is `<name>-rev-<vcsRevision>`: the same for the same lock, one per locked revision,
+  # and never a version-pinned name. A name a build cannot use as it is fails evaluation.
+  dirNameOf =
+    name: pkg:
+    let
+      d =
+        if lib.hasPrefix "#" pkg.version then
+          "${name}-rev-${pkg.vcsRevision}"
+        else
+          "${name}-${pkg.version}";
+    in
+    if builtins.match "[A-Za-z0-9._+-]+" d == null then
+      throw (
+        "nimble.lock: the directory for ${name}, `${d}`, would hold a character outside "
+        + "[A-Za-z0-9._+-]. Lock it by a plain version or by a revision."
+      )
+    else
+      d;
 in
 if problems != [ ] then
   throw (
@@ -59,7 +81,7 @@ else
   lib.mapAttrs (name: pkg: {
     inherit name;
     inherit (pkg) version;
-    dirName = "${name}-${pkg.version}";
+    dirName = dirNameOf name pkg;
     src = fetchgit {
       inherit (pinned.${name}) url rev hash;
       fetchSubmodules = true;
