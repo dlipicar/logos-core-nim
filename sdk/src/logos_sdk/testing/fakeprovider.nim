@@ -59,6 +59,12 @@ var
   fakePublish*: ContextPublish ## the context's `publish`; nil answers LOGOS_OK
   completionProbe*: proc(): int {.nimcall, gcsafe, raises: [].}
     ## read when an invocation completes, into `atCompletion`
+  onComplete*: proc(fi: ptr FakeInvocation) {.nimcall, gcsafe, raises: [].}
+    ## [IMPL; SDK-2a] When set, called on the completing thread at the end of
+    ## each `complete`, once the record is written and counted, while the
+    ## callback still counts in `inside`: a harness that stands in for the
+    ## Runtime makes its terminal decision there. Nil by default, and then
+    ## nothing changes.
 
 proc here(): uint64 =
   uint64(getThreadId())
@@ -165,6 +171,10 @@ proc fiComplete(
   if not probe.isNil:
     fi.atCompletion = probe()
   fi.completes += 1
+  {.cast(gcsafe).}:
+    let hook = onComplete
+  if not hook.isNil:
+    hook(fi)
 
 proc fiRelease(
     inv: ptr LogosProviderInvocation

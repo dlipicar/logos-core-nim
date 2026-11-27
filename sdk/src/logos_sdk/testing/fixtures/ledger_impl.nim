@@ -32,7 +32,8 @@
 ## As a consumer (DECISIONS G339), `probe` by channel: 10 wraps the route
 ## handle the test put in `routeToWrap` with the kit's dispatcher and
 ## subscribes to `meter.changed_event` through the generated meter helpers; 11
-## unsubscribes; 12 releases the handle; 13 prepares and submits `meter.read`
+## unsubscribes; 12 releases the handle (through the `RouteSet` when 18
+## opened it); 13 prepares and submits `meter.read`
 ## of channel `value`; 14 reports what its handlers recorded; 15 releases the
 ## prepared call; 16 sets the delivery bound to `value`; 17 prepares, submits
 ## and releases a call in one handler. Its handlers record on the instance,
@@ -613,7 +614,14 @@ proc `probe`(
   of 11:
     note = statusNote(m.sub.unsubscribe())
   of 12:
-    note = statusNote(m.route.release())
+    # Through the set when 18 opened the route: the set adopted the handle,
+    # and a handle released past it would be released again by its `close`.
+    note = statusNote(
+      if m.set.isNil:
+        m.route.release()
+      else:
+        m.set.release(m.route)
+    )
     m.route = nil
   of 13:
     let c = m.route.prepareInvoke(

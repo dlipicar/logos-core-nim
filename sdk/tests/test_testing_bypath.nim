@@ -103,6 +103,32 @@ when defined(posix):
     need(l.threads.len == 4 and l.threads.freshAndDistinct, $l.threads)
     echo "chronos: ", note.get.note
 
+  var
+    hooked: Atomic[int] ## `onComplete`'s calls
+    hookSaw: Atomic[int] ## what it saw: 1 for one completion counted and recorded
+    hookThread: Atomic[uint64]
+
+  proc hook(fi: ptr FakeInvocation) {.nimcall, gcsafe, raises: [].} =
+    hooked += 1
+    hookThread.store(fi.completeThread)
+    if fi.completes.load == 1 and fi.inside.load > 0 and fi.result.code == CErrorCode(0) and
+        not fi.response.isNil:
+      hookSaw.store(1)
+
+  childCase "completion hook":
+    var l = started(ledgerLib())
+    let before = l.call("probe", probe(27))
+    need(before.code == ecOk and hooked.load == 0, "a hook ran while none was set")
+    onComplete = hook
+    let p = l.call("probe", probe(27))
+    onComplete = nil
+    need(p.code == ecOk, $p.code & " " & p.message)
+    need(hooked.load == 1, "the hook ran " & $hooked.load & " times")
+    need(hookSaw.load == 1, "the hook ran before the record was written and counted")
+    need(hookThread.load == p.invocation.completeThread)
+    need(p.invocation.exactlyOnce)
+    l.stop()
+
   childCase "invalid descriptor":
     var lib = ledgerLib()
     lib.asyncApi = badAsyncApi
@@ -246,6 +272,9 @@ when defined(posix):
     test "a confined kit's valid descriptor: the deferred surface":
       let c = run("deferred")
       check c.passed and "chronos: " in c.output
+
+    test "fakeprovider.onComplete (SDK-2a): unset, nothing runs; set, once per completion, on its thread, after the record":
+      check run("completion hook").passed
 
     test "an invalid descriptor fails the case before init, with no fallback to dispatch (INTERFACE §2.9.2)":
       let c = run("invalid descriptor")
