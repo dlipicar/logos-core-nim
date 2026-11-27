@@ -44,7 +44,9 @@ type
     ## takes.
     runtime ## posted to workers in decision order
     endFirst ## [SPEC INTERFACE l.1465-1466] an end report before what was admitted
-    endLast ## [SPEC INTERFACE l.1465-1466] an end report after it
+    endLast
+      ## [SPEC INTERFACE l.1465-1466] an end report after it; at a consumer's
+      ## stop, none: destroy's release suppresses it (l.1461)
     endWithin ## [SPEC INTERFACE l.1467] on the thread of the next operation
     inline ## [SPEC INTERFACE l.2011] a completion before `submit` returns
 

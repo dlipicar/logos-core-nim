@@ -12,7 +12,9 @@
 ##   happens, scheduled by the stage's `Order`:
 ##   - `runtime` and `inline`: a lifecycle worker, in decision order;
 ##   - `endFirst`: before what was admitted, which waits until it returned;
-##   - `endLast`: once what was admitted has returned;
+##   - `endLast`: once what was admitted has returned, and at a consumer's
+##     stop never: destroy runs first and its release suppresses the report
+##     (INTERFACE l.1461; the outcome the Runtime's race sometimes gives);
 ##   - `endWithin`: on the thread of the next operation on the handle, or on a
 ##     worker past `WithinFallbackMs`.
 
@@ -101,6 +103,10 @@ proc runEnd*(h: int) =
     if stage.order == endLast:
       while r.endState == esScheduled and admittedRunning(h):
         waitStage()
+      if stage.consumers[r.consumer].stopping:
+        # [row 13, l.1461] Not begun before destroy: a release in destroy
+        # suppresses it.
+        return
     if r.endState != esScheduled:
       return
     if r.released:

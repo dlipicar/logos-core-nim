@@ -488,15 +488,19 @@ proc destroy(consumer: bool, i: int) =
   bypath.stop(inst)
 
 const StopEndBoundMs = 5_000
-  ## [IMPL] How long a stop waits for an end report to begin before destroy
-  ## (`endLast` holds one behind an admitted call that may not return).
+  ## [IMPL] How long a stop waits for an end report to begin before destroy.
 
 proc endsBegun(i: int) =
-  ## [row 13] The Runtime's commit dispatches each end report before the
-  ## destroy job, in the same FIFO (`engine.nim:1866-1870, 2700-2703`), so
-  ## destroy begins once they have begun, and a release in destroy waits for a
-  ## running one (row 11). Under `endWithin` the stopping thread, which saw the
-  ## end, runs them itself (l.1467).
+  ## [row 13] The Runtime's commit dispatches each end report's job before the
+  ## destroy job, to a pool of workers (`engine.nim:950-962`): dispatched
+  ## first, not begun first. Nothing makes destroy wait for it, and a release
+  ## in destroy suppresses one that has not begun (`bindings.nim:326-327`), so
+  ## a stopped consumer nearly always gets its end report and sometimes none
+  ## (INTERFACE l.1461 allows both). `runtime` takes the usual outcome: destroy
+  ## begins once the reports have begun, and a release in destroy waits for a
+  ## running one (row 11). `endLast` takes the other (`stopConsumer`). Under
+  ## `endWithin` the stopping thread, which saw the end, runs them itself
+  ## (l.1467).
   let until = getMonoTime() + initDuration(milliseconds = StopEndBoundMs)
   while true:
     var pending = -1
@@ -526,7 +530,9 @@ proc stopConsumer*(s: ptr Stage, c: ConsumerId) =
   ## reports none). Destroy begins once the end reports have begun
   ## (`endsBegun`), and runs with the attempt live: completions still run and
   ## releases still wait. Suppression starts once it returned; then the
-  ## witness's W6.
+  ## witness's W6. Under `endLast` destroy begins at once, and the end reports
+  ## do not begin before it: its releases suppress them (l.1461), the outcome
+  ## the Runtime's race sometimes gives.
   let i = int(c)
   locked:
     let x = addr stage.consumers[i]
@@ -542,7 +548,11 @@ proc stopConsumer*(s: ptr Stage, c: ConsumerId) =
       if x.consumer == i and x.handle < 0 and x.active:
         deactivate(s)
         x.ended = true
-  endsBegun(i)
+  var last = false
+  locked:
+    last = stage.order == endLast
+  if not last:
+    endsBegun(i)
   locked:
     stage.consumers[i].destroying = true
   destroy(true, i)
