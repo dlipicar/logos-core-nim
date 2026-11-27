@@ -20,20 +20,15 @@ import logos_sdk/base/perthread
 import logos_sdk/iface/[accept, provider]
 from logos_sdk/kit/rc_types import LogosNSModuleConfigurationConfigurationInput, encode
 import
-  logos_sdk/testing/[kitbuild, kitruntime, specdata, testroute, tunerconfig],
-  ./support/[fakeprovider, typedharness]
+  logos_sdk/testing/
+    [bypath, fakeprovider, kitbuild, kitruntime, specdata, testroute, tunerconfig],
+  ./support/typedharness
 import logos_sdk/testing/testdirs
 import
   logos_sdk/testing/generated/
     [ledger_module_types, meter_module_types, sensor_module_types, tuner_module_types]
 
 type
-  NameFn = proc(): cstring {.cdecl, gcsafe, raises: [].}
-  InitFn = proc(
-    input: ptr LogosModuleInitInput, outContext: ptr ptr LogosModuleContext
-  ): LogosResult {.cdecl, gcsafe, raises: [].}
-  DestroyFn = proc(module: ptr LogosModuleContext) {.cdecl, gcsafe, raises: [].}
-  CallSurfaceFn = proc(outLen: ptr csize_t): ptr uint8 {.cdecl, gcsafe, raises: [].}
   ApplyFn = proc(
     module: ptr LogosModuleContext, cbor: ptr UncheckedArray[uint8], len: csize_t
   ): LogosResult {.cdecl, gcsafe, raises: [].}
@@ -42,32 +37,8 @@ type
   ): LogosResult {.cdecl, gcsafe, raises: [].}
     ## `metrics_provider.snapshot`'s typed provider function (INTERFACE §2.4)
 
-  Library = object ## One kit module's exported symbols, as `dlsym` finds them.
-    handle: LibHandle
-    name: NameFn
-    init: InitFn
-    destroy: DestroyFn
-    callSurface: CallSurfaceFn
-    free: FreeFn
-    dispatch: DispatchFn
-
-proc load(path, module: string): Library =
-  let handle = loadLib(path)
-  doAssert handle != nil, "dlopen failed: " & path
-  template symbol(T: typedesc, suffix: string): untyped =
-    let p = handle.symAddr(cstring("logos_" & module & "_MODULE_" & suffix))
-    doAssert p != nil, "missing symbol " & module & " " & suffix
-    cast[T](p)
-
-  Library(
-    handle: handle,
-    name: symbol(NameFn, "name"),
-    init: symbol(InitFn, "init"),
-    destroy: symbol(DestroyFn, "destroy"),
-    callSurface: symbol(CallSurfaceFn, "call_surface"),
-    free: symbol(FreeFn, "free"),
-    dispatch: symbol(DispatchFn, "dispatch"),
-  )
+# `Library` and `load` are `logos_sdk/testing/bypath`'s (N-5d T1): the Runtime's
+# `dlopen` flags, and each kit module's exported symbols as `dlsym` finds them.
 
 proc build(source, name, module: string): Library =
   ## The kit library, linked with its kit's export list (DECISIONS G341).

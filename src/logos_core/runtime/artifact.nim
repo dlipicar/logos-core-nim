@@ -177,10 +177,16 @@ proc stage*(a: ArtifactRecord, dir, name: string): Result[string, StageError] =
     )
   ok(dest)
 
+when defined(posix):
+  let MapFlags* = RTLD_NOW or RTLD_LOCAL
+    ## [IMPL] What `mapLibrary` passes to `dlopen`: every symbol bound at load,
+    ## none made global. `logos_sdk/testing/bypath` loads with the same, and
+    ## `tests/test_bypath_flags.nim` compares the two (N-5d T1).
+
 proc mapLibrary*(path: string): LibHandle =
   ## [SPEC RUNTIME §2.1] Maps the staged copy; nil when the platform loader
   ## refuses it. Runs the library's load-time code.
   when defined(posix):
-    cast[LibHandle](dlopen(cstring(path), RTLD_NOW or RTLD_LOCAL))
+    cast[LibHandle](dlopen(cstring(path), MapFlags))
   else:
     loadLib(path)
