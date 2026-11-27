@@ -12081,7 +12081,7 @@ their history.
   `sdkSpecDirs` join; `test_lockcheck`'s temporary roots), pending X0.3 104, X0.5 186, X0.8 39 and the lift
   20; two blind cases, both X0.3's. Over `b823baa` it finds the seven reads X0.2 removes. Self-test: 14
   plants over the nine classes and 10 cases of the list rules.
-- **At X0.3**: 700 files, 267 findings: 12 allowed, pending X0.5 196, X0.8 39 and the lift 20; no entry
+- **At X0.3**: 700 files, 266 findings: 12 allowed, pending X0.5 195, X0.8 39 and the lift 20; no entry
   names X0.3. Its 104 pending reads are gone, and with them the X0.8 mirror read that moved to
   genfixtures_daemon, which X0.8 still owns. The new findings are the daemon's reads of core that X0.5
   places (its imports of core's test support, `daemon/config`'s of the resolver preset, genfixtures_daemon's

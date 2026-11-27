@@ -180,7 +180,7 @@ file = "tests/test_remote_trust.nim"
 class = "mirror"
 edge = "daemon->sdk"
 step = "X0.8"
-note = "new (5-7a-1): RNT 9.3.7 by path, through genfixtures_core's remoteEnrollmentMirror; a mirror() call"
+note = "new (5-7a-1): RNT 9.3.7 by path, through genfixtures_daemon's remoteEnrollmentMirror (X0.3); a mirror() call"
 
 [[pending]]
 file = "tests/test_host_dylib.nim"

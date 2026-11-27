@@ -17,7 +17,7 @@ when defined(posix):
   import ../src/logos_core/transport/tls/[p256, x509]
   from ../src/logos_core/durable import ensurePrivateDir, removeIfPresent, writeAtomic
   import
-    ./support/[daemonbuild, daemonproc, genfixtures_core],
+    ./support/[daemonbuild, daemonproc, genfixtures_daemon],
     ../src/logos_core/testing/[shortdir, slowdown]
   from logos_sdk/testing/kitbuild import kitVariant
 
