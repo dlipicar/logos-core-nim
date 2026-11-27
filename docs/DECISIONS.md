@@ -9234,8 +9234,11 @@ their history.
     line is the product's. logosd starts it with an empty environment (`remoteside.spawnKeyHolder`),
     so under logosd no variable reaches it: only a test that is the holder's parent selects the hook
     (D27, rule 4). A packaged holder has no hook code (the flake check `no-test-hooks`).
-  - The tests' holder (`tests/support/daemonbuild.keyholderProgram`) is now a test-hook build;
-    `test_remote_tls` and `test_remote_lifecycle`, which have logosd start it, never set the variable.
+  - *Two test builds [IMPL]* (Fable's check of the run-1 rulings, ruling 6):
+    `tests/support/daemonbuild.keyholderProgram` has no hooks, as packaged: logosd starts it in
+    `test_remote_tls` and `test_remote_lifecycle`, and `test_remote_signing` starts it for every
+    holder but one. `keyholderHookedProgram` (`-d:lcnTestHooks`, its own build directory) is only the
+    holder `test_remote_signing`'s key-holder mode case starts with the variable, for the burst.
 - **Status:** decided 2026-11-21 with the 5-7a plan; built 2026-11-22 (I117, part 5-7a-1), the spawn
   in 5-7a-2. `test_remote_signing`, `test_remote_tls` (handshakes signed through logosd's service, the
   relayed holder and the test copy).

@@ -106,7 +106,8 @@ when defined(posix):
 
   const FrozenLimitVariable = "LCN_TEST_HOLDER_LIMIT_FROZEN"
     ## The holder's test hook (`daemon/keyholder.nim`): its limit's clock held at
-    ## its start.
+    ## its start. Only the hooked build has it (`keyholderHookedProgram`); every
+    ## other holder here is the build with no hooks.
 
   proc startHolder(
       s: Session, name = "holder", args: seq[string] = @[], frozenLimit = false
@@ -117,13 +118,12 @@ when defined(posix):
         args
       else:
         @["--session=" & s.dir, "--parent=" & $getpid()]
-    let env =
+    let (program, env) =
       if frozenLimit:
-        @[(FrozenLimitVariable, "1")]
+        (keyholderHookedProgram(), @[(FrozenLimitVariable, "1")])
       else:
-        @[]
-    result.child =
-      spawnChild(keyholderProgram(), a, s.dir, name, env = env, channel = theirs)
+        (keyholderProgram(), newSeq[(string, string)]())
+    result.child = spawnChild(program, a, s.dir, name, env = env, channel = theirs)
     discard posix.close(theirs)
     result.e = endOf(ours)
 
