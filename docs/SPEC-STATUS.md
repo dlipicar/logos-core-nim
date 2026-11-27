@@ -1071,6 +1071,37 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
 
   No unit changes status.
 
+- 2026-11-27, Tier 5 restructure step X0.9's tooling (G680-G685, I123; stepW2-X-plan §4 row X0.9), built from
+  master 62f131e and rebased onto b276c149: the tools X0.9 runs once X0.6-X0.8 are in, and G569's pins.
+  - `tools/extract/lift.py` writes a package's tree from a monorepo commit by `tools/restructure/liftmap.toml`.
+    `apply.py` makes that tree a checkout's commit, and `compare.py` checks the commit against the source, file by
+    file (G680, G681). The mirrors, the CDDL documents, lcn-gen's output and Markdown ```cddl blocks are copied as
+    they are.
+  - `bump.py` moves a lifted package's pins of the others (G682). The flake templates (G683) and
+    `specgates.py` are also here: specgates runs each package's spec checks in both layouts and compares them
+    (G684).
+  - G569's pins (G685): `test_system_facts` pins how core encodes the declaration facts and the inputs core owns,
+    and `test_daemon_facts` pins logosd's five system records as compose builds them. Each table is written only
+    by its own suite's `--write`.
+  - A rehearsal on the Mac: the three packages lifted `--dry-run` from this branch on 62f131e, committed by
+    `apply.py` (0 compare findings), then their 127 suites under orc. Passing: the SDK 25 of 26, core 37 of 85,
+    the daemon 5 of 16.
+    - The failures from sites on X0.8's list are counted as "X0.8": the SDK 1, core 47, the daemon 11.
+    - Core's `test_pm_driver` is counted as "Mac TMPDIR". The dry run used run.sh's TMPDIR, on the Mac's exFAT
+      disk, and that explains this one suite. With TMPDIR on APFS it passes 36 of 36, its real result. X0.9's
+      real pass runs core's suites with TMPDIR on APFS.
+    - The rehearsal found what the tools now handle: CDDL respelled in the documents, in the kits that embed them
+      and in the guides that quote them (test_nimgen, test_kit, test_storage_fetch_contract). It also found a
+      climb from a path constant, `test_kit_dylib.nim:972`, an X0.8 item.
+  - specgates on X0.7's spectrace (stepX0-7 35d3c36 and 8a8283b): 17 of 17 checks the same.
+  - N-5d's Mac runs overlapped eight of core's rehearsal suites. At 13:44:35-13:45:41 -03 it was test_lgx_equiv.
+    At 14:07:29-14:09:06 and 14:09:49-14:10:24 it was test_system_binding through test_windows_profile.
+    test_lgx_equiv, test_transport_io, test_trustdoc and test_windows_profile passed. test_system_binding,
+    test_transfer, test_transport and test_transported fail at their X0.8 sites, which a missing file decides,
+    not the load. Nothing was rerun.
+
+  This step changes no claimed unit.
+
 ## Tiers at f4f83471 (the original plan)
 
 | Tier | Area | Verdict |
