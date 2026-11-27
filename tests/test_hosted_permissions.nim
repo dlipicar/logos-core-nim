@@ -520,6 +520,12 @@ when defined(posix):
       let (_, rc) = e.startClient("c")
       discard e.create(probe(), "p").tryGet
       check e.start("p").tryGet.state == msReady
+      let h = e.moduleHostForTests("p")
+      check h != nil
+      # As in S-24, the forced end is confirmed only when released, so the
+      # `cleanup-timeout` state is held for the check: unheld, it lasts only
+      # until the end is confirmed, which a poll can miss.
+      holdEnd(h, true)
       let began = getMonoTime()
       check rc.replace(e, "p", 1, @[]).status == "pending"
       check waitUntil(
@@ -528,6 +534,8 @@ when defined(posix):
           v.state == msStopping and v.failureOf == "cleanup-timeout"
       )
       check getMonoTime() - began < initDuration(seconds = 10 * Slow)
+      holdEnd(h, false)
+      dropHost(h)
       check rc.statusIs(e, "p", "applied")
       check noHostLeft()
       check lines(dir, "destroyed").len == 0 # ended inside destroy
