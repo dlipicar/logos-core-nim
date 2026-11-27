@@ -10830,6 +10830,36 @@ their history.
 - **Status:** decided 2026-11-27 (N-5d.4b; planning, with Fable's conditions). In nim-libp2p `n5d4b-libp2p`
   `146b6fe`: `logos_module/nix/libp2p-module.nix` and the module's README.
 
+### G650 — libp2p_module's unset connection limits are nim-libp2p's own
+- **Kind:** IMPL (Tier 5 step N-5d.4c; planning's ruling (a); G538).
+- **Description:** libp2p_module's configuration lets `limits.max_connections`, `max_in` with `max_out`, and
+  `max_conns_per_peer` be left out. The module filled the missing values with constants labelled
+  "nim-libp2p's own", and passed them to the switch. The per-peer one was 1, while nim-libp2p 2.4.1's own is 2
+  (`DefaultMaxConnectionsPerPeer`, `libp2p/connmanager.nim:28`).
+  - With 1, two nodes that dial each other at once lose one connection, and a node can hold neither for a
+    moment.
+  - Kademlia's admission probes of the other node then fail, one per routing table, and each counts
+    (upstream draft #237). So the peer is backed off for 10 s, and a lookup finds none of its records until
+    then.
+  - On framework.lan this was the nodes suite's extra ~10 s: 1 run in 8 at limit 1, 0 in 8 at 2.
+- **Decision:** a limit left out is not passed to the switch, so nim-libp2p's own applies. The module wraps the
+  library as it is.
+  - **The README names the pinned values**: 50 connections and 2 per peer (`connmanager.nim:27-28`). The
+    configuration schema's comment says the same, and the values are no longer the module's.
+  - **A configured limit is passed as given.** `max_conns_per_peer: 1` stays allowed; what it costs is limit L22
+    in the README.
+  - **The other defaults labelled the library's own were checked** against the pin, and they match:
+    `max_connections` 50, the lookup cap 30 (`Default_F_lookup`), service data 33 bytes (`MaxServiceDataSize`)
+    and refc.
+  - **A contract case pins it**, in `test_contract_discovery_nodes`. The first case's setup runs 8 times with the
+    limits unset. No connection is refused for the per-peer limit (the parent reads nim-libp2p's trace), `b`
+    finds `c` within 5 s, and each holds the other.
+  - **The version stays 0.1.0.** 0.1.0 is unreleased; its default changed before release (N-5d.4c). From the
+    first push on, a schema or default change bumps the version, as the README says.
+- **Status:** decided 2026-11-27 (N-5d.4c; planning). In nim-libp2p `n5d4c-limits` `0758850`:
+  `logos_module/src/module/config.nim`, `src/libp2p_module.nim`, the schema's comment, the README and the
+  nodes suite.
+
 ---
 
 ## 12. Platforms, build, CI and tooling
@@ -12894,6 +12924,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G558 | several instances of libp2p_module in one child, for its three-node cases | IMPL | 11 |
 | G559 | libp2p_module's strict library, a check-only derivation | IMPL | 11 |
 | G560 | `logosctl daemon start` | IMPL (owner, 2026-11-26, G88's third follow-up) | 10 |
+| G650 | libp2p_module's unset connection limits are nim-libp2p's own | IMPL | 11 |
 
 ---
 
