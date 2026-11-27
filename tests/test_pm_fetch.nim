@@ -7,7 +7,7 @@
 
 import std/[sequtils, strutils, tables]
 import unittest2
-import ./support/[pmfixture, pmworld]
+import ../src/logos_core/testing/pmfixture, ./support/pmworld
 
 # The fetcher ------------------------------------------------------------------------
 

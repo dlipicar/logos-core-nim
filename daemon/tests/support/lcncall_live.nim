@@ -11,7 +11,7 @@ import
   ]
 import std/posix except Time
 import unittest2
-import ../../../tests/support/sanitizerenv
+import logos_core/testing/sanitizerenv
 import logos_sdk/cbor
 import logos_sdk/crypto/blake3
 from logos_sdk/base/perthread import releasePerThread

@@ -3,7 +3,7 @@
 ## §8). The channel's messages and the snapshot message; logosd's signing
 ## service; the relay to the key holder and the holder's own checks, rate limit
 ## and count file; the test copy; no key on the channel by default; and, last,
-## the TLS handshakes signed this way (`support/tlsecho`), the TLS engine's
+## the TLS handshakes signed this way (`logos_core/testing/tlsecho`), the TLS engine's
 ## other cases being core's `test_remote_tls`.
 
 when defined(posix):
@@ -14,8 +14,8 @@ when defined(posix):
   import logos_core/transport/tls/[p256, testsigner, trustsnap]
   from logos_core/durable import ensurePrivateDir
   import ./support/[daemonbuild, daemonproc, rchannel], logos_core/testing/slowdown
-  from ../../tests/support/tls_fixtures import Party, free, freeContexts, newParty
-  from ../../tests/support/tlsecho import Seen, dial, listen, roundTrip, waitUntil
+  from logos_core/testing/tls_fixtures import Party, free, freeContexts, newParty
+  from logos_core/testing/tlsecho import Seen, dial, listen, roundTrip, waitUntil
   from logos_core/transport/tls import close
   from logos_sdk/testing/kitbuild import kitVariant
 

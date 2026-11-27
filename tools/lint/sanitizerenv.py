@@ -5,8 +5,8 @@
 directory (`tools/sanitizer/reports.sh`): the five variables carry `log_path`. A Module Host gets
 only the environment its spawn names (`runtime.module_host_env`, I91), so a test that starts
 hosts with a list that leaves them out gets hosts that report to stderr, and the check passes
-over their reports. The list is `SanitizerEnv` in `tests/support/sanitizerenv.nim`, and only
-there. In the test trees:
+over their reports. The list is `SanitizerEnv` in `src/logos_core/testing/sanitizerenv.nim`, a
+test helper core installs (X0.5), and only there. In the test trees and core's testing helpers:
 
   one-list   no other definition of `SanitizerEnv`
   host-env   each `moduleHostEnv =`, `module_host_env =`, `newSupervisor(` and `spawnProcess(`
@@ -17,7 +17,7 @@ A statement that rightly does neither carries `# [G442] sanitizer-env: <why>` on
 lines or on the comment line just above it (a configuration that is only parsed, the helper that
 adds the settings itself, a control case).
 
-  python3 tools/lint/sanitizerenv.py tests sdk/tests daemon/tests
+  python3 tools/lint/sanitizerenv.py tests sdk/tests daemon/tests src/logos_core/testing
   python3 tools/lint/sanitizerenv.py --self-test
 
 Prints `file:line: rule: ...` for each and exits 1 if there is any. A root that is not a
@@ -34,7 +34,7 @@ import re
 import sys
 import tempfile
 
-HOME = os.path.join("tests", "support", "sanitizerenv.nim")
+HOME = os.path.join("src", "logos_core", "testing", "sanitizerenv.nim")
 MARKER = re.compile(r"#.*\[G442\] sanitizer-env:\s*\S")
 DEFINITION = re.compile(r"^\s*((const|let|var)\s+)?SanitizerEnv\*?\s*(:[^=]*)?=(?!=)")
 HOST_ENV = re.compile(r"\b(moduleHostEnv|module_host_env)\s*=(?!=)|\b(newSupervisor|spawnProcess)\(")
@@ -84,7 +84,7 @@ def check_file(path, rel, out):
             continue
         code = code_of(line)
         if not home and DEFINITION.search(code):
-            out.append(f"{rel}:{i + 1}: one-list: a list of its own; import tests/support/sanitizerenv")
+            out.append(f"{rel}:{i + 1}: one-list: a list of its own; import logos_core/testing/sanitizerenv")
         m = HOST_ENV.search(code)
         if m:
             text, last = statement(lines, i, m.start())
@@ -132,9 +132,9 @@ def lint(roots, base="."):
 
 
 CLEAN = {
-    "tests/support/sanitizerenv.nim": 'const SanitizerEnv* = ["ASAN_OPTIONS"]\n',
+    "src/logos_core/testing/sanitizerenv.nim": 'const SanitizerEnv* = ["ASAN_OPTIONS"]\n',
     "tests/test_clean.nim": """
-import ./support/sanitizerenv
+import ../src/logos_core/testing/sanitizerenv
 proc config(): EngineConfig =
   result.moduleHostEnv = @SanitizerEnv
   dc.runtime.module_host_env = Opt.some(@SanitizerEnv & hostEnv)
@@ -157,6 +157,7 @@ proc config(): EngineConfig =
 PLANTS = [
     ("one-list", "tests/test_a.nim", "const\n  SanitizerEnv = [\"ASAN_OPTIONS\"]\n"),
     ("one-list", "sdk/tests/test_b.nim", "let SanitizerEnv*: seq[string] = @[]\n"),
+    ("one-list", "src/logos_core/testing/other.nim", "const SanitizerEnv* = [\"TSAN_OPTIONS\"]\n"),
     ("host-env", "tests/test_c.nim", "  result.moduleHostEnv = @[\"TSAN_OPTIONS\"]\n"),
     ("host-env", "tests/test_d.nim", "  dc.runtime.module_host_env =\n    Opt.some(@[\"X\"])\n  let y = 1\n"),
     ("host-env", "tests/test_e.nim", "  let s = newSupervisor(program, [\"LCN_SPAWN_PASSED\"])\n"),
@@ -164,6 +165,9 @@ PLANTS = [
     ("opt-out", "tests/test_g.nim", "  var r = startHost(\n    host, sanitizerEnv = false\n  )\n"),
     ("host-env", "tests/test_h.nim", "  # [G442] sanitizer-env: the line above only\n  let x = 1\n  let s = newSupervisor(p, [])\n"),
 ]
+
+# The test trees, and the testing helpers that hold the list.
+SELF_TEST_ROOTS = ["tests", "sdk/tests", "src/logos_core/testing"]
 
 
 def self_test():
@@ -173,7 +177,7 @@ def self_test():
             os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
             with open(os.path.join(tmp, rel), "w", encoding="utf-8") as f:
                 f.write(text)
-        found = run(["tests", "sdk/tests"], tmp)
+        found = run(SELF_TEST_ROOTS, tmp)
         if found:
             failures.append(f"the clean tree reports {found}")
         for rule, rel, text in PLANTS:
@@ -181,7 +185,7 @@ def self_test():
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
-            found = run(["tests", "sdk/tests"], tmp)
+            found = run(SELF_TEST_ROOTS, tmp)
             if not any(f": {rule}: " in x and x.startswith(rel) for x in found):
                 failures.append(f"{rule} not caught in {rel}: {found}")
             elif len(found) != 1:

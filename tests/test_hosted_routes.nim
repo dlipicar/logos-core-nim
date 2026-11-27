@@ -28,7 +28,7 @@ when defined(posix):
   import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
   import std/posix except Time
   import unittest2
-  import ./support/sanitizerenv
+  import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/[engine, hostsup]
   import logos_sdk/abi/types
   import logos_sdk/base/clock
@@ -47,8 +47,8 @@ when defined(posix):
     LogosNSRuntimeModuleProviderId, LogosNSRuntimeModuleStateAssignmentId,
     LogosNSRuntimeRouteId, LogosNSRuntimeRuntimeInstanceId
   import
-    ./support/[fakeca, signals],
-    ../src/logos_core/testing/[kittree, modulehostbuild, shortdir],
+    ./support/fakeca,
+    ../src/logos_core/testing/[kittree, modulehostbuild, shortdir, signals],
     logos_sdk/testing/[freshthread, kitbuild, kitruntime]
   import ../src/logos_core/testing/kit/bulk_impl, logos_sdk/testing/fixtures/meter_impl
   import

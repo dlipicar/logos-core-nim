@@ -1,19 +1,19 @@
 ## TRANSPORT §8.4.1; owner B1; I99, G323, G326, G328: the `logos.remote.tls-tcp`
 ## carrier's library: P-256 credentials, the signing seam, the sans-I/O engine
 ## and authenticated streams over loopback TCP (step 5-2b, with the fixture's
-## check that pins one SPKI per Runtime id, `support/tls_fixtures.nim`); the
+## check that pins one SPKI per Runtime id, `logos_core/testing/tls_fixtures.nim`); the
 ## trust snapshot and the enrollment checks, alone and through real handshakes
 ## (step 5-2a; G324, G325). Core's suite of the TLS library; the handshakes
 ## signed through logosd's control channel are the daemon's, in
 ## `test_remote_signing` (stepW2-X-plan §4 X0.3). The loopback echo server and
-## its client are `support/tlsecho.nim`.
+## its client are `logos_core/testing/tlsecho.nim`.
 
 import std/[sequtils, strutils, sysrand]
 import unittest2
 import results
 import logos_sdk/base/[wipe, wipeaudit]
 import ../src/logos_core/transport/tls/boring
-import ./support/tlsecho, ../src/logos_core/testing/slowdown
+import ../src/logos_core/testing/[slowdown, tlsecho]
 
 proc delayed(inner: Signer, ms: int): Signer =
   result = proc(

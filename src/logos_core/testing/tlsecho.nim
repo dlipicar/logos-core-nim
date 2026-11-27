@@ -3,7 +3,7 @@
 ## (stepW2-X-plan §4 X0.3) [IMPL]. Each party's certificate and the checks are `tls_fixtures`'.
 
 import results
-import ./tls_fixtures, ../../src/logos_core/testing/slowdown
+import ./tls_fixtures, ./slowdown
 
 export tls_fixtures
 

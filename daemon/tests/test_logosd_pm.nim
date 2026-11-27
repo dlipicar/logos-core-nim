@@ -2,7 +2,7 @@
 ## G399, G400, G402, G405, G490, G491; daemon/docs/DAEMON.md §3 and §5,
 ## docs/PACKAGE-MANAGER.md §4). logosd composes the Package Manager itself: the reserved
 ## instance `package_manager` of `logos_package_manager`, hosted in its own process (C1),
-## from `package_manager.artifact` (`support/pmbuild.nim`'s library, since a test logosd
+## from `package_manager.artifact` (`logos_core/testing/pmbuild.nim`'s library, since a test logosd
 ## has no companion library's hash) or, in the companion case, from the library beside a
 ## logosd built with that hash. The reference fake (`fetch_fake_module`) is its one
 ## storage provider, serving a catalog and signed archives from its state directory
@@ -38,7 +38,7 @@ when defined(posix):
   import
     logos_core/testing/[childbuild, modulehostbuild, shortdir, slowdown],
     ./support/[clibuild, daemonbuild, daemonproc],
-    ../../tests/support/[pmbuild, pmfixture, sanitizerenv, signals],
+    logos_core/testing/[pmbuild, pmfixture, sanitizerenv, signals],
     logos_sdk/testing/kitbuild
 
   import std/posix

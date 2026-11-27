@@ -2,7 +2,7 @@
 ## DECISIONS G410, G411; owner decision B3; 5-7a plan §3.1, "Ending with
 ## logosd"). As processes: logosd with a tls-tcp listener record, whose
 ## process serves an enrolled peer (a client built on the carrier,
-## `support/tls_fixtures`) with logosd's certificate and signer; logosd
+## `logos_core/testing/tls_fixtures`) with logosd's certificate and signer; logosd
 ## SIGKILLed with a connection open, wedged, or stopped in order; a restart
 ## lock held; a stopped process (PDEATHSIG on Linux, the lock as the backstop
 ## on macOS). And `logos_remote` under a harness: fd 3 closed, a parent
@@ -31,8 +31,7 @@ when defined(posix):
   from logos_core/runtime/hostsup import lcnHostSpawn
   import
     ./support/[daemonbuild, daemonproc, rchannel],
-    ../../tests/support/[signals, tls_fixtures],
-    logos_core/testing/[shortdir, slowdown]
+    logos_core/testing/[shortdir, signals, slowdown, tls_fixtures]
 
   var environ {.importc.}: cstringArray
 

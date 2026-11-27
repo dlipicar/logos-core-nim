@@ -16,7 +16,7 @@
 when defined(posix):
   import std/[json, monotimes, os, sequtils, strutils, times]
   import unittest2
-  import ../../tests/support/sanitizerenv
+  import logos_core/testing/sanitizerenv
   import logos_sdk/cbor
   import logos_sdk/crypto/blake3
   import
@@ -34,8 +34,7 @@ when defined(posix):
     acquire, ensurePrivateDir, release, removeIfPresent, writeAtomic
   import
     ./support/[clibuild, daemonbuild, daemonproc, evfixture, nossl],
-    ../../tests/support/signals,
-    logos_core/testing/[modulehostbuild, shortdir, slowdown],
+    logos_core/testing/[modulehostbuild, shortdir, signals, slowdown],
     logos_sdk/testing/[kitbuild, testdirs]
 
   import std/posix

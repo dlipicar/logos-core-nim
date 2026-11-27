@@ -46,8 +46,9 @@ when defined(posix):
   import logos_sdk/crypto/blake3
   import std/posix except Time, Clock
   import
-    ./support/[lgxbuild, pmbuild, pmfixture, sanitizerenv],
-    ../src/logos_core/testing/[modulehostbuild, shortdir]
+    ./support/lgxbuild,
+    ../src/logos_core/testing/
+      [modulehostbuild, pmbuild, pmfixture, sanitizerenv, shortdir]
   import ../src/logos_core/pm/input_types
   import ./support/trnowner except Provider, now, binding, issue, live, release, gate
   from ../src/logos_core/runtime/plumbing import MaxCallWorkers, MaxNestedCallWorkers

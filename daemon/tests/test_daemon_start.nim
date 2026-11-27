@@ -29,8 +29,7 @@ when defined(posix):
   from ../src/logos_daemon/cli/daemonstart import cleanTail, TailLines
   import
     ./support/[daemonbuild, daemonproc, procinfo],
-    ../../tests/support/[sanitizerenv, signals],
-    logos_core/testing/[modulehostbuild, shortdir, slowdown]
+    logos_core/testing/[modulehostbuild, sanitizerenv, shortdir, signals, slowdown]
 
   const
     ReadyMs = 120_000 * Slow

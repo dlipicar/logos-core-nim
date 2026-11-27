@@ -432,8 +432,10 @@ class Graph:
                 return out
             d = os.path.dirname(d)
 
-    def closure(self, start):
-        """Every file reachable from suite `start`, each with the file that first reached it."""
+    def closure(self, start, walks=True):
+        """Every file reachable from suite `start`, each with the file that first reached it.
+        With `walks=False`, without the trees a reached file walks: what the suite imports or
+        builds only (tools/sanitizer/dlopen_suites.py)."""
         seen, queue = {start: None}, collections.deque([start])
         for cfg in sorted(self.main_configs(start)):
             seen[cfg] = start
@@ -446,9 +448,10 @@ class Graph:
         # The trees the reached files walk: read, so reached, but not followed (a file read as
         # text builds nothing). After the imports, so a walked file that is also imported is
         # followed all the same.
-        for current in sorted(seen):
-            for target in sorted(self.walked(current)):
-                seen.setdefault(target, current)
+        if walks:
+            for current in sorted(seen):
+                for target in sorted(self.walked(current)):
+                    seen.setdefault(target, current)
         return seen
 
 

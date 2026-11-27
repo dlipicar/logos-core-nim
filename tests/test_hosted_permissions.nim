@@ -17,7 +17,7 @@
 when defined(posix):
   import std/[algorithm, atomics, monotimes, os, sequtils, strutils, tables, times]
   import unittest2
-  import ./support/sanitizerenv
+  import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/engine
   import ../src/logos_core/runtime/[hostlock, hostsup, settings, store]
   import logos_sdk/abi/types

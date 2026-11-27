@@ -79,7 +79,7 @@ daemon_allowlist = [
 # Besides the test trees, what may import logos_sdk/testing or logos_core/testing.
 testing_importers = [
   "tools/regen_nim.nim", "daemon/tools/regen_daemon.nim", "sdk/tools/regen_sdk.nim",
-  "tools/check_installs.nim",
+  "tools/check_installs.nim", "tools/pmbench.nim",
 ]
 
 # The Package Manager (DECISIONS G406): its sources, and the external packages their import

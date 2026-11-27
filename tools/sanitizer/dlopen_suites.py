@@ -16,8 +16,10 @@ library has no `-msan` check on aarch64, and x86_64 runs it. flake.nix reads the
 starts loading a library fails that check until the list is written again, not run 2's aarch64
 MemorySanitizer job.
 
-A suite loads a Nim library when a file it builds or reads (tools/affected_suites.py's reach,
-the suite itself included) builds one, outside the module that defines the builder: a call of
+A suite loads a Nim library when a file it builds or imports (tools/affected_suites.py's reach,
+the suite itself included, without the trees a file walks: a file read as text builds nothing, and
+a suite that walks core's sources reads pmbuild there) builds one, outside the module that defines
+the builder: a call of
 `buildKitLibrary` or `buildKitLibraryIn` (logos_sdk/testing/kitbuild, which every library a test
 loads comes from, a Module Host's or logosd's included), or `--app:lib` given to the compiler
 directly (test_host_dylib, test_kit_dylib, tests/support/hostbuild). Comments do not count. A
@@ -71,7 +73,7 @@ def dlopen_suites(tree):
     built = builders(tree)
     result = {}
     for suite in affected_suites.suites_of(tree):
-        hits = sorted(built & set(graph.closure(suite)))
+        hits = sorted(built & set(graph.closure(suite, walks=False)))
         if hits:
             result[os.path.basename(suite)[:-4]] = hits[0]
     return result
@@ -93,6 +95,9 @@ SELF_TREE = {
     "tests/test_c.nim": "import logos_sdk/testing/kitbuild\nbuildKitLibraryIn(\"x\")\n",  # directly
     "sdk/tests/test_d.nim": 'discard execCmd("nim c --app:lib --out:h.so h.nim")\n',  # the compiler
     "tests/test_e.nim": "import support/paths\n# buildKitLibrary(\"k\") is only named in a comment\n",
+    # A builder under a tree a suite walks: read as text, never run (X0.5 put pmbuild under src/).
+    "src/pkg/testing/libbuild.nim": "import logos_sdk/testing/kitbuild\nbuildKitLibrary(\"k_impl.nim\")\n",
+    "tests/test_f.nim": 'import std/os\nfor f in walkDirRec("src"): discard readFile(f)\n',
 }
 SELF_WANT = {"test_a", "test_c", "test_d"}
 # On this repository: the first four loaded libraries when I77 (8) was written; the next four
@@ -107,7 +112,8 @@ REPO_IN = {
     "test_persist",
     "test_pm_hosted",
 }
-REPO_OUT = {"test_routes", "test_routes_ca", "test_kit", "test_cbor"}
+# test_transport and test_logos_names_core walk core's sources, pmbuild among them since X0.5.
+REPO_OUT = {"test_routes", "test_routes_ca", "test_kit", "test_cbor", "test_transport", "test_logos_names_core"}
 
 
 def self_test(root):

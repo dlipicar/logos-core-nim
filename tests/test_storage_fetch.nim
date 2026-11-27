@@ -8,7 +8,7 @@
 
 import std/[atomics, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
-import ./support/sanitizerenv
+import ../src/logos_core/testing/sanitizerenv
 import ../src/logos_core/runtime/engine
 import logos_sdk/abi/[checks, types]
 import ../src/logos_core/runtime/routes

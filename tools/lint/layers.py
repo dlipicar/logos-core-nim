@@ -20,7 +20,9 @@ sit above it. Nine rules keep that shape:
   daemon-allowlist    the daemon and the CLI import only the reviewed core modules
   testing-test-only   only test code imports `logos_sdk/testing` or core's `logos_core/testing`
                       (DECISIONS G459): the test trees, the testing directories themselves and the
-                      recorded `testing_importers`
+                      recorded `testing_importers`. By name too: such an import that names no file
+                      here, as one from an installed package will after the lift, is judged all
+                      the same (Fable's X0.5 check, §4)
 
   python3 tools/lint/layers.py [--config tools/lint/layers.toml]
   python3 tools/lint/layers.py --self-test
@@ -277,6 +279,12 @@ def nim_files(root):
     return out
 
 
+# The places that are test code, which may import the testing helpers (`testing-test-only`), and
+# the package paths of those helpers, judged by name whether or not they name a file here.
+TEST_CODE = ("tests", "sdk_tests", "daemon_tests", "sdk_testing", "core_testing")
+TESTING_NAMES = ("logos_core/testing/", "logos_sdk/testing/")
+
+
 def resolve(root, importer, path):
     """The project file a module path names, None for a package, or `?` if it names nothing."""
     if path.startswith(("std/", "pkg/")):
@@ -347,7 +355,7 @@ def check(root, config):
     layers = config["layers"]
     strict = config.get("strict", False)
     files = nim_files(root)
-    edges, raw, sources, findings = {}, {}, {}, []
+    edges, raw, sources, findings, by_name = {}, {}, {}, [], []
     for path in files:
         with open(os.path.join(root, path), encoding="utf-8") as f:
             source = f.read()
@@ -360,6 +368,8 @@ def check(root, config):
                 findings.append((path, line, "unresolved", f"`{module}` names no file"))
             elif target:
                 edges[path].append((target, line))
+            elif module.removeprefix("pkg/").startswith(TESTING_NAMES):
+                by_name.append((path, line, module))
     place = {p: place_of(p, layers) for p in set(files) | {t for e in edges.values() for t, _ in e}}
 
     sdk = {"sdk_base", "sdk_binding", "sdk_testing", "sdk_tests"}
@@ -385,10 +395,13 @@ def check(root, config):
                     )
             if (
                 there in ("sdk_testing", "core_testing")
-                and here not in ("tests", "sdk_tests", "daemon_tests", "sdk_testing", "core_testing")
+                and here not in TEST_CODE
                 and path not in testing_importers
             ):
                 findings.append((path, line, "testing-test-only", f"imports {target}"))
+    for path, line, module in by_name:
+        if place[path] not in TEST_CODE and path not in testing_importers:
+            findings.append((path, line, "testing-test-only", f"imports {module}, by name"))
 
     for target in sorted(allowed - used_allowlist):
         findings.append(
@@ -568,7 +581,7 @@ CLEAN_TREE = {
     ),
     "daemon/tests/test_main.nim": (
         "import ../src/logos_daemon/main\nimport logos_sdk/testing/helper\n"
-        "import logos_core/testing/childbuild\n"
+        "import logos_core/testing/childbuild\nimport pkg/logos_core/testing/installed\n"
     ),
     "src/logos_core/pm/engine.nim": "import std/tables\nimport results\nimport ../package/lgx\n",
     "src/logos_core/package/lgx.nim": "import logos_sdk/base/hex\n",
@@ -605,6 +618,8 @@ PLANTS = [
     ("testing-test-only", "sdk/src/logos_sdk/kit/bad.nim", "import ../testing/helper\n"),
     ("testing-test-only", "src/logos_core/runtime/bad.nim", "import ../testing/childbuild\n"),
     ("testing-test-only", "daemon/src/logos_daemon/main.nim", "import logos_core/testing/childbuild\n"),
+    ("testing-test-only", "daemon/src/logos_daemon/main.nim", "import logos_core/testing/pmfixture\n"),
+    ("testing-test-only", "src/logos_core/runtime/bad.nim", "import pkg/logos_sdk/testing/installed\n"),
     ("sdk-closed", "sdk/tests/test_bad.nim", "import ../../src/logos_core/testing/childbuild\n"),
     ("core-below-daemon", "src/logos_core/testing/childbuild.nim", "import ../../../daemon/src/logos_daemon/main\n"),
     ("unresolved", "src/logos_core/runtime/bad.nim", "import ../no/such/module\n"),

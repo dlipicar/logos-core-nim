@@ -34,12 +34,11 @@ import ../src/logos_core/testing/authfixture except
   LogosNSRuntimeRouteId, LogosNSRuntimeRuntimeInstanceId
 import ./kit/[flaky_impl, stopper_impl]
 import ./generated/stopper_module_types
-import ./support/sanitizerenv
 import logos_sdk/crypto/blake3
 import logos_sdk/iface/accept
 import logos_sdk/testing/[kitbuild, specdata]
 import logos_sdk/testing/generated/meter_module_types
-import ../src/logos_core/testing/[modulehostbuild, shortdir]
+import ../src/logos_core/testing/[modulehostbuild, sanitizerenv, shortdir]
 
 let
   repo = currentSourcePath().parentDir.parentDir

@@ -30,7 +30,7 @@ when defined(posix):
   import std/[atomics, monotimes, os, strutils, times, typedthreads]
   import std/posix except Time
   import unittest2
-  import ./support/sanitizerenv
+  import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/engine
   import logos_sdk/abi/types
   import logos_sdk/base/perthread

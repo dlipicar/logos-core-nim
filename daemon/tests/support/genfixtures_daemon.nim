@@ -2,13 +2,14 @@
 ## and compared by daemon/tests/test_daemon_gen_current.nim: the types and kits of logosd's and the
 ## CLI's configuration, trust, evidence store, control socket and launcher formats (stepW2-X-plan
 ## §4 X0.3: genfixtures_core's daemon half). The daemon configuration reuses core's host
-## configuration and Package Manager input, from core's half.
+## configuration and Package Manager input, read only through `logos_core/testing/coredocs` (X0.5),
+## which an installed core serves too.
 
 import std/strutils
 import results
 import logos_sdk/iface/accept
 import logos_sdk/codegen/[kitgen, nimgen, sdkroot]
-import ../../../tests/support/genfixtures_core
+import logos_core/testing/coredocs
 
 const
   daemonConfigTypesPath* = "daemon/src/logos_daemon/daemon_config_types.nim"
@@ -21,8 +22,7 @@ proc daemonConfigDocument*(): string {.raises: [IOError].} =
   ## policy and Package Manager input schemas whose rules it reuses
   ## (DECISIONS G293, G399): one primary document, since all four use the
   ## `lcn` namespace.
-  readFile(daemonConfigPrimary) & "\n" & hostConfigDocument() & "\n" &
-    readFile(pmInputPrimary)
+  readFile(daemonConfigPrimary) & "\n" & hostConfigDocument() & "\n" & pmInputDocument()
 
 proc generatedDaemonConfigTypes*(): Result[string, string] =
   ## `logos-core-nim.daemon-config.v1`'s types (G293), for `daemon/`.

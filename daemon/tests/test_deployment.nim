@@ -15,7 +15,7 @@
 when defined(posix):
   import std/[algorithm, json, locks, monotimes, os, sequtils, strutils, tables, times]
   import unittest2
-  import ../../tests/support/sanitizerenv
+  import logos_core/testing/sanitizerenv
   import logos_sdk/crypto/blake3
   import logos_core/permissions
   import logos_core/runtime/[engine, host], logos_sdk/kit/[rc_arms, rc_types]

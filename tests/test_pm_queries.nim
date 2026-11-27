@@ -29,7 +29,7 @@ import logos_sdk/contracts/generated/lcn_storage_fetch_root
 import ../src/logos_core/pins as core_pins
 import ../src/logos_core/package/[manifest, records]
 import ../src/logos_core/pm/[cursors, linelimit, listing]
-from ./support/pmfixture import textOf
+from ../src/logos_core/testing/pmfixture import textOf
 
 let
   repo = currentSourcePath().parentDir.parentDir
@@ -291,8 +291,9 @@ when defined(posix):
   import logos_sdk/crypto/blake3
   import std/posix except Time
   import
-    ./support/[lgxbuild, pmbuild, pmfixture, sanitizerenv],
-    ../src/logos_core/testing/[modulehostbuild, shortdir]
+    ./support/lgxbuild,
+    ../src/logos_core/testing/
+      [modulehostbuild, pmbuild, pmfixture, sanitizerenv, shortdir]
   import ../src/logos_core/pm/input_types
   import ./support/trnowner except Provider, now, binding, issue, live, release, gate
   from logos_sdk/testing/generated/fetch_fake_module_calls import

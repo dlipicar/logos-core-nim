@@ -745,3 +745,30 @@ to = "daemon/contrib/"
 [[move]]
 from = "tools/artifact_hash.nim"
 to = "daemon/tools/artifact_hash.nim"
+
+# X0.5's last commit: six of core's test support files that the daemon's suites import become
+# installed test helpers in logos_core/testing/, by planning's ruling (DECISIONS G459).
+
+[[move]]
+from = "tests/support/signals.nim"
+to = "src/logos_core/testing/signals.nim"
+
+[[move]]
+from = "tests/support/sanitizerenv.nim"
+to = "src/logos_core/testing/sanitizerenv.nim"
+
+[[move]]
+from = "tests/support/tls_fixtures.nim"
+to = "src/logos_core/testing/tls_fixtures.nim"
+
+[[move]]
+from = "tests/support/tlsecho.nim"
+to = "src/logos_core/testing/tlsecho.nim"
+
+[[move]]
+from = "tests/support/pmbuild.nim"
+to = "src/logos_core/testing/pmbuild.nim"
+
+[[move]]
+from = "tests/support/pmfixture.nim"
+to = "src/logos_core/testing/pmfixture.nim"

@@ -97,8 +97,9 @@ when defined(posix):
   import std/random
   import std/posix except Time
   import
-    ./support/[lgxbuild, pmbuild, pmfixture, sanitizerenv],
-    ../src/logos_core/testing/[modulehostbuild, shortdir]
+    ./support/lgxbuild,
+    ../src/logos_core/testing/
+      [modulehostbuild, pmbuild, pmfixture, sanitizerenv, shortdir]
   import ../src/logos_core/pm/input_types
   import ./support/trnowner except Provider, now, binding, issue, live, release, gate
   from ./support/pmreply import inspectedBytes

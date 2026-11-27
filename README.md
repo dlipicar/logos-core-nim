@@ -155,7 +155,7 @@ Each sanitizer suite runs through `tools/sanitizer/reports.sh` (DECISIONS G442):
 the suite's own and any process's it starts, a Module Host's included, goes to a file under
 `build/tests/<sanitizer>/sanitizer-reports/<suite>/` (in the flake, the check's own directory),
 and the suite fails on any and prints them. A test that gives a Module Host its environment names
-`SanitizerEnv` (`tests/support/sanitizerenv.nim`); the flake's `lint-sanitizer-env` check
+`SanitizerEnv` (`src/logos_core/testing/sanitizerenv.nim`); the flake's `lint-sanitizer-env` check
 rejects one that does not. To run the script's own checks and the lint by hand:
 
 ```bash
@@ -163,7 +163,7 @@ bash tools/sanitizer/reports.sh self-test
 ```
 
 ```bash
-python3 tools/lint/sanitizerenv.py tests sdk/tests
+python3 tools/lint/sanitizerenv.py tests sdk/tests daemon/tests src/logos_core/testing
 ```
 
 A `?` inside a half-built constructor leaks under ORC on Nim 2.2.14 (I77). The flake's

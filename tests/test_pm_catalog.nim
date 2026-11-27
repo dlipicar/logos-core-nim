@@ -8,7 +8,7 @@ import unittest2
 import logos_sdk/commitment
 import logos_sdk/iface/accept
 import ../src/logos_core/pins
-import ./support/pmfixture
+import ../src/logos_core/testing/pmfixture
 
 const CatalogCddl = staticRead("../src/logos_core/pm/catalog.cddl")
 

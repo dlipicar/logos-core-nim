@@ -6,7 +6,7 @@ import std/strutils
 import unittest2
 import logos_sdk/cbor
 import ../src/logos_core/package/[lgx, resolver]
-import ./support/pmfixture
+import ../src/logos_core/testing/pmfixture
 
 proc encoded(v: LcnPmInput): seq[byte] =
   v.encode.get

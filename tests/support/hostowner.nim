@@ -7,7 +7,7 @@ import std/[monotimes, os, posix, times]
 import results
 import ../../src/logos_core/runtime/[carrier, hostsup]
 import ../../src/logos_core/transport/io/sock
-import ./[sanitizerenv, signals], ../../src/logos_core/testing/slowdown
+import ../../src/logos_core/testing/[sanitizerenv, signals, slowdown]
 
 export carrier, sanitizerenv, slowdown
 

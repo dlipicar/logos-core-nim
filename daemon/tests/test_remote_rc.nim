@@ -2,7 +2,7 @@
 ## G415; 5-7a plan §3.5, §3.8, §8). As processes: logosd with `tls-tcp`
 ## listener records and a capability-authority policy, and an enrolled
 ## source Runtime played by a test client built on the carrier
-## (`support/tls_fixtures`): it authenticates as that Runtime, sends the
+## (`logos_core/testing/tls_fixtures`): it authenticates as that Runtime, sends the
 ## Transport Hello for `logos_runtime_control` with a consumer reference as
 ## its token, and calls Runtime Control as that forwarded consumer (plan §5
 ## item 2: no target process yet).
@@ -37,8 +37,7 @@ when defined(posix):
   from logos_core/runtime/hostsup import nil # compiles hostspawn.c
   import
     ./support/[daemonbuild, daemonproc],
-    ../../tests/support/tls_fixtures,
-    logos_core/testing/[shortdir, slowdown]
+    logos_core/testing/[shortdir, slowdown, tls_fixtures]
 
   type RcOutcome = outcome.Outcome ## (not `choice.Outcome`)
 

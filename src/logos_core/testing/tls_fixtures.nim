@@ -7,8 +7,8 @@
 
 import std/[tables, times]
 import results
-import ../../src/logos_core/transport/tls
-import ../../src/logos_core/transport/tls/[boring, testsigner]
+import ../transport/tls
+import ../transport/tls/[boring, testsigner]
 
 export tls, testsigner
 
@@ -50,7 +50,9 @@ proc free*(p: Party) =
   p.key.free()
 
 proc pinnedCheck*(parties: openArray[Party]): PeerCheck =
-  ## The fixture check: exactly one certificate, whose SPKI is one party's.
+  ## The fixture check: exactly one certificate, whose SPKI is one party's. A fixture's check
+  ## only: it applies none of the enrollment rules (TRANSPORT §8.4.1; `verify.nim`), so only a
+  ## test may give it as a peer check.
   var pins = initTable[seq[byte], string]()
   for p in parties:
     pins[p.spki] = p.id

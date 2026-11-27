@@ -1,15 +1,19 @@
 ## Fixtures for the Package Manager suites (Tier 5 step 5-3b): trust files,
 ## protected inputs and catalog entries.
+##
+## [DECISIONS G459] Test keys only. `testKey` derives a signing key pair from one byte, and
+## `anchorOf` makes trust anchors of those keys or of a filled public key. Their private halves
+## are public, since anyone can derive them from this source, so no deployment's trust input may
+## name one of these keys.
 
 import std/[algorithm, os, sequtils, times]
 import results
 import logos_sdk/cbor
 import logos_sdk/crypto/blake3
-import ../../src/logos_core/crypto/slhdsa
-import ../../src/logos_core/package/[lgx, manifest, records, signing, trust, trustdoc]
-from ../../src/logos_core/package/resolver import
-  MaxResolverLimits, names, depth, candidates, attempts
-import ../../src/logos_core/pm/[input, catalog]
+import ../crypto/slhdsa
+import ../package/[lgx, manifest, records, signing, trust, trustdoc]
+from ../package/resolver import MaxResolverLimits, names, depth, candidates, attempts
+import ../pm/[input, catalog]
 
 export
   results, cbor, blake3, slhdsa, lgx, manifest, records, signing, trust, trustdoc,
@@ -36,7 +40,8 @@ proc treeOf*(dir: string): seq[string] =
   result.sort()
 
 proc testKey*(fill: byte): (SecretKey, PublicKey) =
-  ## A fixed SLH-DSA-SHA2-192s key pair (FIPS 205 `slh_keygen_internal`).
+  ## A fixed SLH-DSA-SHA2-192s key pair (FIPS 205 `slh_keygen_internal`): a test key, whose
+  ## private half is public (the header).
   var a, b, c: Seed
   for i in 0 ..< N:
     a[i] = byte(i * 3) xor fill

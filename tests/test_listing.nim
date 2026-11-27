@@ -8,7 +8,7 @@ import unittest2
 import results
 import ../src/logos_core/package/records
 import ../src/logos_core/pm/[catalog, listing]
-import ./support/pmfixture
+import ../src/logos_core/testing/pmfixture
 
 proc nixEntry(name, version: string): CatalogEntry =
   CatalogEntry(

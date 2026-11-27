@@ -23,7 +23,7 @@ import
     typedthreads,
   ]
 import unittest2
-import ./support/sanitizerenv
+import ../src/logos_core/testing/sanitizerenv
 import ../src/logos_core/runtime/[engine, routing]
 from ../src/logos_core/runtime/invoke import commitSync
 from ../src/logos_core/runtime/plumbing import CallTicket

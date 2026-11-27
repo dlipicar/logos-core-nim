@@ -6,13 +6,16 @@
 ## `LCN_PM_LIBRARY` may name a prebuilt one (`logosd-smoke` only). The
 ## `package_manager.artifact` value a test session gives logosd is test_logosd_pm's
 ## `pmArtifact` (stepW2-X-plan §4 X0.3).
+##
+## [DECISIONS G459] An installed helper of core's package since X0.5: the library's source is
+## core's own, from `coreSrcDir`, and it is built under the working directory's `build/`, the
+## suite's repository's, never inside an installed package.
 
 import std/os
 import logos_sdk/testing/kitbuild
+from ./childbuild import coreSrcDir
 
 export kitbuild
-
-const pmRepo = currentSourcePath().parentDir.parentDir.parentDir
 
 var built: string
 
@@ -34,9 +37,9 @@ proc pmLibrary*(): string =
     else:
       buildKitLibraryIn(
         KitTree(
-          sources: @[pmRepo / "src"],
-          generated: @[pmRepo / "src" / "logos_core" / "pm"],
-          build: pmRepo / "build" / "pm-lib",
+          sources: @[coreSrcDir],
+          generated: @[coreSrcDir / "logos_core" / "pm"],
+          build: absolutePath("build" / "pm-lib"),
         ),
         "logos_package_manager.nim",
         "logos_package_manager",
@@ -60,9 +63,9 @@ proc pmLibraryRebuilt*(): string =
       @[]
   rebuilt = buildKitLibraryIn(
     KitTree(
-      sources: @[pmRepo / "src"],
-      generated: @[pmRepo / "src" / "logos_core" / "pm"],
-      build: pmRepo / "build" / "pm-lib-b",
+      sources: @[coreSrcDir],
+      generated: @[coreSrcDir / "logos_core" / "pm"],
+      build: absolutePath("build" / "pm-lib-b"),
     ),
     "logos_package_manager.nim",
     "logos_package_manager_b",

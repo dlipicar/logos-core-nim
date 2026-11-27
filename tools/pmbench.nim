@@ -121,7 +121,9 @@ import ../src/logos_core/package/[manifest, records, resolver, signing, trust]
 import ../src/logos_core/pm/[engine, installed, vcache]
 when defined(posix):
   import ../src/logos_core/pm/store
-import ../tests/support/[lgxbuild, oracle_resolver, pmfixture, pmshapes]
+import
+  ../tests/support/[lgxbuild, oracle_resolver, pmshapes],
+  ../src/logos_core/testing/pmfixture
 import chronos
 import logos_sdk/base/wipe
 import logos_sdk/codegen/kitrt

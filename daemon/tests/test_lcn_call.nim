@@ -28,7 +28,7 @@
 when defined(posix):
   const LivePrefix = "lcc" ## the short directories' prefix
   include ./support/lcncall_live
-  import ../../tests/support/signals
+  import logos_core/testing/signals
 
   # How long this host takes for the stack [IMPL] ------------------------------------------
 

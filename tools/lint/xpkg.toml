@@ -10,8 +10,8 @@
 # An entry matches by `file` and `target` (globs, `*` crossing `/`), `class`, and `edge` when it
 # gives one. Paths are the monorepo's at this commit.
 
-steps = ["X0.4", "X0.5", "X0.6", "X0.7", "X0.8", "X0.9", "lift"]
-done = ["X0.1", "X0.2", "X0.3"]
+steps = ["X0.4", "X0.6", "X0.7", "X0.8", "X0.9", "lift"]
+done = ["X0.1", "X0.2", "X0.3", "X0.5"]
 
 # -- allow ----------------------------------------------------------------------------------------
 
@@ -55,26 +55,6 @@ target = "src"
 reason = """`daemonSrcDir`: "src" joined onto the daemon's directory (its own file's, climbed), so \
 daemon/src. The lint resolves a joined literal from the root (X0.5)."""
 
-# -- pending: X0.5, the daemon under its own directory ------------------------------------------
-
-# The daemon's suites import eight of core's test support files, which are not installed. No row
-# of §4.3 has them; X0.5's last commit places them, by planning's ruling.
-[[pending]]
-file = "daemon/*"
-class = "import"
-edge = "daemon->core"
-target = "tests/support/*"
-step = "X0.5"
-note = "new: signals, sanitizerenv, tls_fixtures, pmbuild, pmfixture, genfixtures_core and (X0.3) tlsecho and coretree, imported by the daemon's suites and support"
-
-[[pending]]
-file = "daemon/tests/support/genfixtures_daemon.nim"
-class = "path"
-edge = "daemon->core"
-target = "src/logos_core/pm/input.cddl"
-step = "X0.5"
-note = "X0.3: the daemon configuration's document reuses core's Package Manager input schema (G293, G399), through genfixtures_core's pmInputPrimary, one of the support files above; it goes with them"
-
 # -- pending: X0.8, the reads X0.2, X0.3 and X0.5 leave -----------------------------------------
 
 [[pending]]
@@ -89,7 +69,7 @@ file = "tests/support/genfixtures_core.nim"
 class = "mirror"
 edge = "core->sdk"
 step = "X0.8"
-note = "§4.3: by-path reads of the SDK's mirrors (RNT 9.2, 9.3, 9.3.7, CFG 9); mirror() calls"
+note = "§4.3: by-path reads of the SDK's mirrors (RNT 9.2, CFG 9); mirror() calls. X0.5 moved the RNT 9.3 read to coredocs, through mirror()"
 
 [[pending]]
 file = "tests/support/routefixture.nim"

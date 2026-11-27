@@ -906,11 +906,12 @@
             touch $out
           '';
           # [DECISIONS G442] Every environment a test gives a Module Host names the sanitizer
-          # variables (tests/support/sanitizerenv.nim), so a sanitizer check sees its hosts' reports.
+          # variables (src/logos_core/testing/sanitizerenv.nim), so a sanitizer check sees its hosts'
+          # reports.
           lint-sanitizer-env = s.pkgs.runCommand "lint-sanitizer-env" { nativeBuildInputs = [ s.pkgs.python3 ]; } ''
             cd ${s.nimSources}
             python3 -I ${./tools/lint/sanitizerenv.py} --self-test
-            python3 -I ${./tools/lint/sanitizerenv.py} tests sdk/tests daemon/tests
+            python3 -I ${./tools/lint/sanitizerenv.py} tests sdk/tests daemon/tests src/logos_core/testing
             touch $out
           '';
           # [DECISIONS G442] The sanitizer checks' report script over made-up directories and stub

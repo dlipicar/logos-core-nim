@@ -19,8 +19,8 @@ later write inside another loop leaves no value behind in 2.2.14 and is not flag
 
 A write in a local `template`'s body counts where the template is called: at the call's
 level when the write is at the body's top level, nested when it is inside a branch of the
-body (run1-san-remote: `genfixtures_core.cddlRules`' `flush()` after its loop reset `text`
-at the declaring level and dropped the loop's buffer).
+body (run1-san-remote: `cddlRules`' `flush()`, then genfixtures_core's and now coredocs', reset
+`text` after its loop at the declaring level and dropped the loop's buffer).
 
 Prints `file:line: ...` for each such local and exits 1 if there is any. A heuristic
 over the source text: scalar types are skipped, a write in a `when` branch counts at
@@ -329,7 +329,7 @@ LOOPNIL = ('proc f(xs: seq[Inst], c: bool): bool =\n  var x: Inst\n  for y in xs
            '    if y.id.len > 0:\n      x = y\n  if c:\n    x = nil\n  x.isNil\n')
 LOOPNIL_INITIALIZED = LOOPNIL.replace("var x: Inst\n", "var x: Inst = nil\n")
 LOOPNIL_LATER_LOOP = LOOPNIL.replace("  if c:\n    x = nil\n", "  for z in xs:\n    if c:\n      x = nil\n")
-# genfixtures_core.cddlRules' shape: the reset after the loop is a local template's call.
+# coredocs.cddlRules' shape: the reset after the loop is a local template's call.
 TEMPLATE_RESET = ('func f(doc: seq[string]): seq[string] =\n  var text: seq[string]\n'
                   '  template flush() =\n    if text.len > 0:\n      result.add(text[0])\n'
                   '    text = @[]\n  for line in doc:\n    if line.len == 0:\n      flush()\n'

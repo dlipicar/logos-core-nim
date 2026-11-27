@@ -10,7 +10,7 @@ import unittest2
 import logos_sdk/cbor
 import ../src/logos_core/package/[errors, manifest, records, resolver, signing]
 import ../src/logos_core/pm/vcache
-import ./support/[lgxbuild, pmfixture, valueinspection]
+import ./support/[lgxbuild, valueinspection], ../src/logos_core/testing/pmfixture
 
 let (orgKey, orgPub) = testKey(1)
 let (newKey, newPub) = testKey(2)
