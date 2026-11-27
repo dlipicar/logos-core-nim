@@ -39,8 +39,9 @@ root layout for the SDK and the daemon, core's own paths for core. Each file is 
 A directory the lift puts at the repository root has no name there: a repository-relative path
 naming it is left and reported. So is every path of another package, which xpkg's lists and the
 rehearsal judge; the lift does not change what a file reads, only how it spells it. `.py`, `.sh`,
-`.nix`, `.json`, `.yml` and `.ps1` files are copied unchanged, as are the mirrors and CDDL documents
-(a contract's bytes, which the generated kits and descriptors embed).
+`.nix`, `.json`, `.yml` and `.ps1` files are copied unchanged, as are the mirrors, the CDDL documents
+(a contract's bytes, which the generated kits and descriptors embed) and lcn-gen's output (a file
+whose first line says it is; `liftlib.LCN_GEN`).
 
 It refuses: an `<out>` that exists and is not empty, or that sits under a checkout or a directory
 holding a `config.nims` or `nimble.paths` (Nim and Nimble read every parent's; stepW2-X-spike §0);
@@ -71,7 +72,8 @@ NIM = (".nim", ".nims")
 C = (".c", ".h", ".S")
 # A CDDL document is not among them: its bytes are a contract's, embedded in the generated kits
 # and descriptors, so an edited comment makes those stale (the rehearsal's test_nimgen and
-# test_kit). Its paths are reworded in the monorepo to hold in both layouts instead.
+# test_kit). Its paths are reworded in the monorepo to hold in both layouts instead. For the same
+# reason `rewrite` leaves lcn-gen's output (liftlib.LCN_GEN) as it is.
 CITED = (".md", ".toml", ".txt", ".exports", ".map", ".nimble", ".cfg")
 # A path token where it starts: a name, then at least one `/name` (an optional leading `.`, as in
 # `.github/`); not inside a longer path, a URL or a relative path (`../x`).
@@ -381,6 +383,9 @@ class Lifter:
     def rewrite(self, path, text):
         """The text with its paths spelled for the lift, and how many changed."""
         edits = []
+        if liftlib.lcn_generated(text):
+            # lcn-gen's output, copied as it is like the documents it embeds (liftlib.LCN_GEN)
+            return text, 0
         if path.endswith(NIM):
             edits += self.import_edits(path, text)
             guarded = [(a, b) for a, b, _ in edits]

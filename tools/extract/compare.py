@@ -72,7 +72,8 @@ from liftlib import LiftError, norm  # noqa: E402
 layers = liftlib.layers
 
 # The files whose paths the lift keeps true; any other text file is copied as it is.
-# A CDDL document is copied as it is (lift.py's CITED): its bytes are a contract's.
+# A CDDL document is copied as it is (lift.py's CITED): its bytes are a contract's. So is lcn-gen's
+# output (liftlib.LCN_GEN), which embeds them.
 KEPT_TRUE = (".nim", ".nims", ".c", ".h", ".S", ".md", ".toml", ".txt", ".exports", ".map", ".nimble", ".cfg")
 NIM = (".nim", ".nims")
 C = (".c", ".h", ".S")
@@ -433,7 +434,8 @@ class Compare:
         if len(sa.lines) != len(sb.lines):
             self.finding(dst_path, "lines", f"{len(sa.lines)} lines at the source, {len(sb.lines)} lifted")
             return None
-        kept_true = dst_path.endswith(KEPT_TRUE)
+        # lcn-gen's output is copied as it is: a path left in it is a note, as in any copied file
+        kept_true = dst_path.endswith(KEPT_TRUE) and not liftlib.lcn_generated(a_text)
         respelled = 0
         for i in range(len(sa.lines)):
             respelled += self.line(sa, sb, i, i, src_path, dst_path, kept_true, check_unchanged) or 0
@@ -769,9 +771,9 @@ class Compare:
                 self.verdict(dst, "same", src)
                 self.note(dst, "monorepo-form", "its paths are the monorepo's, read through each package's root")
             return
-        # A file of a type the lift does not rewrite (KEPT_TRUE), and no edit names, is copied as it
-        # is: it may not differ at all, not even by a respelled path.
-        copied = not src.endswith(KEPT_TRUE) and not self.m.edits(self.name, src)
+        # A file of a type the lift does not rewrite (KEPT_TRUE), or lcn-gen's output (liftlib.LCN_GEN),
+        # and no edit names, is copied as it is: it may not differ at all, not even by a respelled path.
+        copied = (not src.endswith(KEPT_TRUE) or liftlib.lcn_generated(a)) and not self.m.edits(self.name, src)
         verbatim = src in self.kept or src.startswith(liftlib.MIRRORS) or mode_a == "120000" or not liftlib.is_text(a) or copied
         if verbatim:
             if a != b:

@@ -5,11 +5,11 @@
 # which tools/restructure/pathmap.toml keeps for branches in flight. A `take` or `drop` entry ending
 # in `/` (or "") covers a directory; `drop` wins over `take`. A file two packages take is `shared`,
 # as are the `[shared]` files: the root files each repository gets a copy of. A mirror under
-# `spec/mirrors/` is the package its `spec/mirrors.toml` entry names. The lift copies mirrors and
-# CDDL documents as they are, never rewriting a path in them: a document's bytes are a contract's
-# (the generated kits and descriptors embed them), so compare.py holds them byte for byte and
-# reports a monorepo path left in one, for X0.8 to reword so it holds in both layouts (planning,
-# 2026-11-27, on the rehearsal's test_nimgen and test_kit failures).
+# `spec/mirrors/` is the package its `spec/mirrors.toml` entry names. The lift copies mirrors, CDDL
+# documents and lcn-gen's output as they are, never rewriting a path in them: a document's bytes
+# are a contract's (the generated kits and descriptors embed them), so compare.py holds them byte
+# for byte and reports a monorepo path left in one, for X0.8 to reword so it holds in both layouts
+# (planning, 2026-11-27, on the rehearsal's test_nimgen and test_kit failures).
 #
 # A draft from the spike's map (w2x scratch, at c6f9ed4), derived again for what merged since
 # (5-6a, 5-6b, 5-7a-1, 5-7a-2): the remote programs by the owner's split (§3.5), and the support
