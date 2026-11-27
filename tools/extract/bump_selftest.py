@@ -7,8 +7,9 @@
 runs go with the SDK, so their self-test does too (lift.py's and compare.py's, selftest.py, stays
 with core). Lifted repositories side by side, with a stub `nimble` and `nim` (real git):
 
-  bump       the order of runs, the refusals, the D-5 stop, the address gate, the deps-list gate
-             and check_installs, each failure putting the lock and the installs back
+  bump       the order of runs, the refusals, the D-5 stop, the address gate, the O2 gate (the
+             daemon's SDK is the one its core locks; L-2's rule 5), the deps-list gate and
+             check_installs, each failure putting the lock and the installs back
   overrides  the flags for the sibling checkouts at each lock's revision, and the refusals
 
 Exits 1 with one line per failed case.
@@ -122,6 +123,13 @@ if args[0] == "install":
     d = os.path.join(nimble_dir, "pkgs2", f"{name}-{version}-{sha}")
     os.makedirs(d, exist_ok=True)
     json.dump({"url": url, "vcsRevision": rev, "version": version}, open(os.path.join(d, "nimblemeta.json"), "w"))
+    # As Nimble does, the package's locked dependencies of ours too (core's SDK into the daemon's).
+    if os.path.exists("nimble.lock"):
+        for n, e in json.load(open("nimble.lock"))["packages"].items():
+            if e["url"].startswith("https://github.com/"):
+                dep = os.path.join(nimble_dir, "pkgs2", f"{n}-{e['version']}-{hashlib.sha1(e['vcsRevision'].encode()).hexdigest()}")
+                os.makedirs(dep, exist_ok=True)
+                json.dump({"url": e["url"], "vcsRevision": e["vcsRevision"], "version": e["version"]}, open(os.path.join(dep, "nimblemeta.json"), "w"))
 elif args[0] == "lock":
     name, text = nimble_file(os.getcwd())
     third = json.load(open(os.path.join(nimble_dir, "third.json")))
@@ -203,7 +211,26 @@ def bump_part(tmp):
     rc, log = tool("bump.py", core, *stubs)
     entry = json.loads(lock(daemon))["packages"].get("logos_core", {})
     check("bump core relocks the daemon", rc == 0 and entry.get("url") == CORE_URL and entry.get("vcsRevision") == git(core, "rev-parse", "HEAD"), log)
+    sdk_locked = json.loads(lock(core))["packages"]["logos_sdk"]["vcsRevision"]
+    have = json.loads(lock(daemon))["packages"].get("logos_sdk", {}).get("vcsRevision")
+    check("the O2 gate passes a daemon whose logos_sdk is the one core locks", rc == 0 and have == sdk_locked, f"{have} vs {sdk_locked}: {log}")
     git(daemon, "commit", "-q", "-am", "relock")
+
+    # [O2] a leftover SDK install the daemon's lock takes (its directory sorts last)
+    stale = os.path.join(daemon, "nimbledeps", "pkgs2", "logos_sdk-0.1.0-" + "f" * 40)
+    os.makedirs(stale)
+    with open(os.path.join(stale, "nimblemeta.json"), "w") as fh:
+        json.dump({"url": SDK_URL, "vcsRevision": "1" * 40, "version": "0.1.0"}, fh)
+    before, before_installs = lock(daemon), installs(daemon)
+    rc, log = tool("bump.py", core, *stubs)
+    check(
+        "the O2 gate stops a daemon whose logos_sdk is not the one core locks",
+        rc == 1 and f"logos_sdk at {'1' * 40}, but logos_core " in log and f"lock names {sdk_locked} (O2)" in log,
+        log,
+    )
+    check("the O2 gate: the lock and the installs are put back", lock(daemon) == before and installs(daemon) == before_installs, f"{installs(daemon)} vs {before_installs}")
+    check("the O2 gate: the daemon stays clean", git(daemon, "status", "--porcelain", "--untracked-files=no") == "")
+    shutil.rmtree(stale)
 
     # a new SDK commit, then each gate's failure puts everything back
     plant(sdk, {"README.md": "x\n"})
@@ -264,6 +291,21 @@ def bump_part(tmp):
     check("bump refuses a commit-pinning dependent without its gated script", rc == 2 and "pins chronos#" in log, log)
     rc, log = tool("bump.py", sdk, "--only", "logos-core-nim", *stubs)
     check("bump --only takes one dependent", rc == 0 and "logos-x-module-nim" not in log, log)
+
+    # [O2] fail closed: without core's checkout, the daemon would be relocked against the SDK alone
+    nocore = os.path.join(tmp, "nocore")
+    os.makedirs(nocore)
+    for d in (sdk, daemon):
+        shutil.copytree(d, os.path.join(nocore, os.path.basename(d)), symlinks=True)
+    alone_daemon = os.path.join(nocore, "logosd-nim")
+    before = lock(alone_daemon)
+    rc, log = tool("bump.py", os.path.join(nocore, "logos-sdk-nim"), *stubs)
+    check(
+        "bump refuses a dependent that requires one of ours with no checkout here (O2)",
+        rc == 2 and "logosd-nim requires logos-core-nim, with no checkout in" in log,
+        log,
+    )
+    check("the refusal leaves the daemon's lock", lock(alone_daemon) == before)
 
 
 # -- overrides -----------------------------------------------------------------------------------------

@@ -1077,7 +1077,8 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
     `apply.py` makes that tree a checkout's commit, and `compare.py` checks the commit against the source, file by
     file (G680, G681). The mirrors, the CDDL documents, lcn-gen's output and Markdown ```cddl blocks are copied as
     they are.
-  - `bump.py` moves a lifted package's pins of the others (G682). The flake templates (G683) and
+  - `bump.py` moves a lifted package's pins of the others, and stops a lock whose SDK is not the one its core
+    locks (G682, O2). The flake templates (G683) and
     `specgates.py` are also here: specgates runs each package's spec checks in both layouts and compares them
     (G684).
   - G569's pins (G685): `test_system_facts` pins how core encodes the declaration facts and the inputs core owns,

@@ -25,6 +25,9 @@ Then the gates, each of which stops the dependent's bump and puts its lock and i
     the clone's commit (offline);
   - D-5: no third-party entry moved (version, revision, address, method, checksums, dependencies),
     none added and none dropped;
+  - O2: an entry of ours that another of ours in the new lock also locks names the revision that
+    package's own lock names at its locked commit, read from its checkout here (the daemon's
+    `logos_sdk` is the one its `logos_core` locks; L-2's rule 5);
   - `nix/nimble-deps.json` is current with the new lock, as the Nix reader checks it: each lock
     entry but ours (X0.6: our packages come from flake inputs) at the lock's url and revision,
     and nothing else (Fable's review §6.3). bump.py prefetches nothing: a list that is not
@@ -33,7 +36,9 @@ Then the gates, each of which stops the dependent's bump and puts its lock and i
 It never commits: it prints the commit message for the lock Nimble wrote, which no tool edits.
 
 It refuses: a base or dependent with tracked changes; a base whose `nimble.lock` is not committed
-(its own bump's lock commit comes first); a commit-pinning dependent without its gated script.
+(its own bump's lock commit comes first); a commit-pinning dependent without its gated script; a
+dependent that requires one of ours with no checkout here, since which bump relocks it is then
+unknown (O2: the daemon's SDK moves only with core's bump).
 `--dry-run` prints what it would do and changes nothing.
 """
 
@@ -130,9 +135,8 @@ def address_of(checkout):
     return f"https://github.com/{packaging.OWNER}/{checkout.name}"
 
 
-def dependents(base, address, workspace, only):
-    """The checkouts to relock, and those skipped with the reason."""
-    found, skipped = [], []
+def workspace_checkouts(base, workspace):
+    """{address: checkout} of the checkouts in `workspace`, the base's own excluded."""
     checkouts = {}
     for entry in sorted(os.listdir(workspace)):
         full = os.path.join(workspace, entry)
@@ -142,12 +146,29 @@ def dependents(base, address, workspace, only):
             checkouts[address_of_dir(full)] = Checkout(full)
         except BumpError:
             continue
+    return checkouts
+
+
+def dependents(base, address, checkouts, workspace, only):
+    """The checkouts to relock, and those skipped with the reason."""
+    found, skipped = [], []
     for c in checkouts.values():
         if only and c.name not in only:
             continue
         ours = c.ours()
         if address not in ours:
             continue
+        # [O2; L-2 rule 5] Fail closed: with one of ours absent, whether another bump relocks this
+        # one is unknown, and relocking it here could move its SDK ahead of its core's.
+        closure = set()
+        for a in ours:
+            closure |= reach(a, checkouts, set())
+        missing = sorted(a.rsplit("/", 1)[1] for a in closure if a != address and a not in checkouts)
+        if missing:
+            raise BumpError(
+                f"{c.name} requires {', '.join(missing)}, with no checkout in {workspace}: which bump "
+                "relocks it is unknown (O2); put the checkout beside the others"
+            )
         # The highest of our packages it requires: one no other requirement of it reaches.
         reached = set()
         for a in ours:
@@ -177,10 +198,11 @@ def reach(address, checkouts, seen):
 
 
 class Bump:
-    def __init__(self, base, address, args):
+    def __init__(self, base, address, args, checkouts):
         self.base = base
         self.address = address
         self.a = args
+        self.checkouts = {**checkouts, address: base}  # [O2] where each one of ours has its lock read
         self.env = dict(os.environ)
         if not args.online:
             self.env.update(OFFLINE)
@@ -231,6 +253,7 @@ class Bump:
                     raise BumpError(f"{dep.name}: nimble lock failed (rc {rc}); see {log}")
             new_lock = dep.lock()
             self.gate_addresses(dep, new_lock)
+            self.gate_shared(dep, new_lock)
             self.gate_third_party(dep, old_lock, new_lock)
             self.gate_deps_list(dep, new_lock)
             rc = self.run(nimble + ["setup", "-l"], dep.path, log)
@@ -244,9 +267,9 @@ class Bump:
         except (BumpError, OSError) as e:
             with open(lock_path, "wb") as fh:
                 fh.write(old_lock_bytes)
+            # Every install the bump added: the base's, and those Nimble installed with it (its lock's).
             for d in set(os.listdir(pkgs2)) - before:
-                if d.startswith(self.base.package + "-"):
-                    shutil.rmtree(os.path.join(pkgs2, d))
+                shutil.rmtree(os.path.join(pkgs2, d))
             for d in olds:
                 if not os.path.exists(os.path.join(pkgs2, d)):
                     shutil.move(os.path.join(moved, d), os.path.join(pkgs2, d))
@@ -286,6 +309,42 @@ class Bump:
                 problems.append(f"{name}: {packages[name].get('url')!r} names no address")
         if problems:
             raise BumpError(f"{dep.name}: the address gate: " + "; ".join(problems))
+
+    def gate_shared(self, dep, lock):
+        """[O2; L-2 rule 5] One revision of each of our packages per Nimble directory: an entry of ours
+        that another of ours in this lock also locks names the revision that package's own lock names
+        at its locked commit. So the daemon's SDK never runs ahead of (or behind) the one its core
+        locks, and its `spectrace owners` sees the SDK and core as core's CI did."""
+        ours = {n: e for n, e in lock.get("packages", {}).items() if packaging.ADDRESS.search(e.get("url", ""))}
+        problems = []
+        for upper, ue in sorted(ours.items()):
+            rev = ue.get("vcsRevision", "")
+            holder = self.checkouts.get(ue.get("url"))
+            if holder is None:
+                problems.append(f"{upper}: no checkout of {ue.get('url')} here to read its lock from")
+                continue
+            # The ones of ours in this lock that `upper` requires (its checkout's nimble file): only
+            # those can its own lock name. The SDK requires none, so its lock is never read.
+            lowers = [n for n, e in sorted(ours.items()) if n != upper and e.get("url") in holder.ours()]
+            if not lowers:
+                continue
+            try:
+                theirs = json.loads(git(holder.path, "show", f"{rev}:{LOCK}")).get("packages", {})
+            except (BumpError, ValueError):
+                problems.append(f"{upper}: no {LOCK} readable at {rev[:12]} in {holder.name}")
+                continue
+            for lower in lowers:
+                le = ours[lower]
+                if lower not in theirs:
+                    continue
+                want = theirs[lower].get("vcsRevision")
+                if le.get("vcsRevision") != want:
+                    problems.append(
+                        f"{lower} at {le.get('vcsRevision')}, but {upper} {rev[:12]}'s lock names {want} (O2); "
+                        f"an older {lower} install in nimbledeps/pkgs2 may be the one Nimble took"
+                    )
+        if problems:
+            raise BumpError(f"{dep.name}: the O2 gate: " + "; ".join(problems))
 
     def gate_deps_list(self, dep, lock):
         path = os.path.join(dep.path, DEPS_LIST)
@@ -348,7 +407,8 @@ def main():
             raise BumpError(f"{base.name} has tracked changes: bump from a commit")
         if not os.path.exists(os.path.join(base.path, LOCK)) or git(base.path, "ls-files", LOCK).strip() == b"":
             raise BumpError(f"{base.name} has no committed {LOCK}: its own lock commit comes first")
-        deps, skipped = dependents(base, address, workspace, a.only)
+        checkouts = workspace_checkouts(base, workspace)
+        deps, skipped = dependents(base, address, checkouts, workspace, a.only)
         for c, why in skipped:
             print(f"bump: skip {c.name}: {why}")
         if not deps:
@@ -368,7 +428,7 @@ def main():
             return 0
         work = tempfile.mkdtemp(prefix="bump-")
         failed = 0
-        bump = Bump(base, address, a)
+        bump = Bump(base, address, a, checkouts)
         for d in deps:
             try:
                 message = bump.one(d, work)

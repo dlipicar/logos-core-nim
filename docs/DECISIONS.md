@@ -13273,11 +13273,32 @@ their history.
     (change 8, part 3);
   - `nimble setup -l`, then `tools/check_installs.nim` (G436).
   It never commits; it prints the lock commit's message.
+- **O2, enforced** (planning, 2026-11-27, after Fable's `fable-checks/step5-7a-4-plan.md` §10 and L-2's rule
+  5). A repository that locks both the SDK and core must not move its SDK ahead of the one its core locks:
+  its `spectrace owners` would see the SDK name core for a claim its locked core does not have yet. Two
+  checks:
+  - **the O2 gate**, in each relock after the address gate: an entry of ours that another of ours in the new
+    lock requires (read from that package's checkout) names the revision that package's own `nimble.lock`
+    names at its locked commit, read with `git show` from the checkout here. Otherwise the bump stops with
+    "<lower> at X, but <upper> <rev>'s lock names Y (O2)" and puts the lock and installs back. Every install
+    the bump added goes, the base's and those Nimble installed with it from the base's lock;
+  - **fail closed:** a dependent that requires one of ours with no checkout in the workspace is refused
+    before anything runs. Which bump relocks it would be unknown: without core's checkout, `bump.py
+    logos-sdk-nim` would relock the daemon against the SDK alone.
+  The same check in each repository's own lock check, against a hand relock, is end-list item 10, for a
+  later lift step.
 - **overrides.py** prints, for each of our packages that a checkout's lock names and its flake takes as an
   input, `--override-input <repository> git+file://<sibling>?rev=<the lock's revision>`, then
   `--no-write-lock-file`. The revision is the lock's, because the reader asserts the input against it (S-X4). It
   is `git+file:`, never `path:`. It refuses a missing sibling, or one without that commit.
-- **Tests.** `tools/extract/bump_selftest.py`, with a stub Nimble over real git checkouts.
+- **Tests.** `tools/extract/bump_selftest.py`, with a stub Nimble over real git checkouts. Its install
+  also installs the clone's locked packages of ours, as Nimble does. For O2:
+  - a daemon whose new `logos_sdk` is the one core locks passes;
+  - a leftover SDK install that the daemon's lock takes is stopped by the O2 gate, with the lock and installs
+    put back;
+  - a workspace without core's checkout is refused.
+  Sabotage, not committed: without the gate, three of those checks fail; without the refusal, one does. The
+  daemon's lock still stays as it was, because the O2 gate, finding no core checkout to read, stops the relock.
 - **Status:** built in X0.9-tools; their flake apps come after X0.6 merges.
 
 ### G683 — Each repository's `flake.nix`, from a template around its unchanged body
