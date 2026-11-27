@@ -46,11 +46,12 @@ match the pinned specs.
 ## Claims
 
 `<tree>/claims/<PFX>.toml` gives each section a status. Each unit is claimed by the package that implements
-its rule (DECISIONS R8). A spec two packages share (IFC, RUN, CFG) has a claims file in each, and each
-gives the other package's units `out-of-scope:<package>`. `spectrace owners` holds that each unit has one
-owner, that a unit neither claims has the same status in both files, and that a claimed unit's tests and
-inspection items are in its owner's trees. The longest matching section key wins,
-and `default` covers the rest. Section keys are `§4.4`, `App B.1`, or `§1/Heading` for an unnumbered
+its rule (DECISIONS R8). A spec two or three packages share (BCP, CFG, IFC, PKG, RUN, TRN) has a claims
+file in each, and each gives the other packages' units `out-of-scope:<package>`. `spectrace owners` holds
+that each unit has one owner, that every other file records that owner as `out-of-scope:<owner>`
+(stepW2-X-plan §4 X0.5), that a unit none claims has the same status in every file, and that a claimed
+unit's tests and inspection items are in its owner's trees. The longest matching section key wins, and
+`default` covers the rest. Section keys are `§4.4`, `App B.1`, or `§1/Heading` for an unnumbered
 heading under a numbered one.
 
 | Status | Meaning |
