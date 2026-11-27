@@ -2004,7 +2004,8 @@ spectrace --package daemon --root daemon --sdk-root sdk --core-root . --spec-dir
   checked where it is seen, against the owner's file for its ledger. A double claim across the SDK and
   the daemon fails in the run that sees both: core's run when core's file names the daemon and the SDK
   claims, the daemon's run when core's file names the SDK and the daemon claims too. The pending list is
-  core's; the daemon suite each entry names is checked where the daemon's tree is seen.
+  core's; the daemon suite each entry names is checked where the daemon's tree is seen, and the core suite
+  to come must be a file (G677).
 - `gate` checks the package's own claims, with evidence from its own tree only. Its tests and inspection
   items may name units only of the specs it can see: its own ledgers, its upstreams' and, for the SDK, its
   extract. Its ledgers, its extract and its upstreams' ledgers name one spec revision. Its own tree has a
@@ -2020,9 +2021,9 @@ spectrace --package daemon --root daemon --sdk-root sdk --core-root . --spec-dir
   core's ledgers, and `--write` rewrites it.
 - `pending`, the re-pin's list, is core's record (G675): its files stay in core's `spec/` and name suites
   and code sites in their monorepo form, resolved through the roots (a path under a package's `src/` under
-  its declared source directory, G676). Core's run checks the files and what
-  core and the SDK hold, and counts the entries that rest on the daemon's tree; the daemon's run judges
-  every entry. The SDK's run is refused.
+  its declared source directory, G676). Every site names a file, guard or not (G677). Core's run checks
+  the files and what core and the SDK hold, and counts the entries that rest on the daemon's tree; the
+  daemon's run judges every entry. The SDK's run is refused.
 
 **What a package's own gate cannot see.** A package may mark a unit as another's: the SDK gives 143 IFC
 units to core, and core gives 54 units to the daemon. Whether the package below takes such a unit up is

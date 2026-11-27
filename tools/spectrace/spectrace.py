@@ -1745,11 +1745,14 @@ def gate_self_test() -> int:
     run_extract = sdk_extract("RUN")
     entry = 'maximum = 1\n[[pending]]\nunit = "RUN-0001"\nevidence = "daemon/tests/test_daemon.nim"\nsuite = "tests/test_soon.nim"\nstep = "x"\n'
 
-    def pending_on_daemon(roots, tagged: bool = True) -> None:
-        """RUN-0001 core's, its only evidence a daemon test, on the pending list."""
+    def pending_on_daemon(roots, tagged: bool = True, coming: bool = True) -> None:
+        """RUN-0001 core's, its only evidence a daemon test, on the pending list; `coming` plants the core
+        suite its entry names."""
         edit(roots["core"] / "tests" / "test_core.nim", "[RUN-0001] ", "")
         if tagged:
             edit(roots["daemon"] / "tests" / "test_daemon.nim", "[RUN-0003]", "[RUN-0003] [RUN-0001]")
+        if coming:
+            (roots["core"] / "tests" / "test_soon.nim").write_text("discard\n", encoding="utf-8")
         (roots["core"] / OWNER_PENDING).write_text(entry, encoding="utf-8")
 
     def everywhere(name: str, own: str, change, run=None) -> list[tuple[str, bool, bool]]:
@@ -1865,6 +1868,8 @@ def gate_self_test() -> int:
         # The pending list per package (G461).
         ("a pending unit: core's gate, without the daemon's tree", fails(gate, "core", pending_on_daemon), False),
         ("a pending unit: the implementation gate", fails(impl, "daemon", pending_on_daemon), False),
+        # [G677] The core suite to come names a file.
+        *everywhere("a pending unit whose suite to come names no file", "core", lambda r: pending_on_daemon(r, coming=False), run=owners),
         ("a pending unit whose daemon suite lost its tag: core's gate cannot see it", fails(gate, "core", lambda r: pending_on_daemon(r, tagged=False)), False),
         ("a pending unit whose daemon suite lost its tag: the implementation gate", fails(impl, "daemon", lambda r: pending_on_daemon(r, tagged=False)), True),
         *everywhere("an entry above maximum 0", "core", lambda r: (pending_on_daemon(r), edit(r["core"] / OWNER_PENDING, "maximum = 1", "maximum = 0")), run=owners),
@@ -1944,6 +1949,10 @@ def owner_pending(lay: Layout, evidence: dict[str, set[str]], lift: bool = False
         if uid in evidence["core"]:
             findings.append(f"{OWNER_PENDING}: {uid} is no longer needed: core's tree has its evidence")
             continue
+        # [G677] The core suite to come names a file: an entry pointing to none is a finding.
+        coming = monorepo_file(lay, str(e["suite"]))
+        if coming is not None and not coming.is_file():
+            findings.append(f"{OWNER_PENDING}: {uid}'s suite to come, {e['suite']}, names no file")
         # [G670] The suite is the daemon's: checked only where the daemon's tree is seen.
         suite = monorepo_file(lay, str(e["evidence"]))
         if suite is None:
@@ -2039,6 +2048,7 @@ def owners_self_test() -> int:
         seen: tuple[str, ...] = PACKAGE_ORDER,
         sdk_default: str = "",
         sdk_entry: str = "",
+        coming: bool = True,
     ) -> list[str]:
         """A one-unit tree. `daemon` gives the daemon a claims file with that status; `lifted` puts a test
         in core's tree that the lift map moves to the daemon's; `pending` is the pending list's text;
@@ -2086,6 +2096,9 @@ def owners_self_test() -> int:
             if pending:
                 (root / OWNER_PENDING).parent.mkdir(parents=True, exist_ok=True)
                 (root / OWNER_PENDING).write_text(pending, encoding="utf-8")
+                if coming:  # the core suite to come its entries name
+                    lay.tests("core").mkdir(parents=True, exist_ok=True)
+                    (lay.tests("core") / "test_core_soon.nim").write_text("discard\n", encoding="utf-8")
             view = Layout(root, {p: d for p, d in lay.dirs.items() if p in seen}, lay.spec, lay.lift_map)
             return owner_findings(view, lift)
 
@@ -2151,6 +2164,7 @@ def owners_self_test() -> int:
         ("core claims it, its only test the daemon's, listed pending", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry), False),
         ("listed pending, but core's tree tests it", tree("claimed", by_core, daemon=by_core, tested=("core",), lifted=True, pending=entry), True),
         ("listed pending, but the daemon claims it", tree(by_daemon, by_core, daemon="claimed", lifted=True, pending=entry), True),
+        ("listed pending, its suite to come names no file", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry, coming=False), True),
         ("listed pending, no tag in the suite it names", tree("claimed", by_core, daemon=by_core, tested=("daemon",), pending=entry), True),
         ("more entries than the maximum", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry.replace("maximum = 1", "maximum = 0")), True),
         ("an entry naming no step", tree("claimed", by_core, daemon=by_core, lifted=True, pending=entry.replace('step = "5-7a-3"', "")), True),
@@ -2684,10 +2698,11 @@ def baseline_findings(lay: Layout, deferred: dict, cleared: dict, state, left: l
             if str(e.get("reading", "")).strip():
                 site, kind = str(e.get("site", "")).strip(), e.get("kind")
                 path = site.split(":")[0]
-                judged = not (path.startswith(SITE_ROOTS) and unseen(path))  # else where its package is seen
+                judged = not (path and unseen(path))  # else where its package is seen
                 if not judged:
                     left.append(tid)
-                site_ok = judged and path.startswith(SITE_ROOTS) and monorepo_file(lay, path).exists()
+                target = monorepo_file(lay, path) if path and judged else None
+                site_ok = target is not None and path.startswith(SITE_ROOTS) and target.is_file()
                 if b["class"] == "behaviour" and tid not in lowered:
                     findings.append(f"{tid}: a behaviour entry clears only by a test")
                 if not str(e.get("compared", "")).strip():
@@ -2696,6 +2711,9 @@ def baseline_findings(lay: Layout, deferred: dict, cleared: dict, state, left: l
                     findings.append(f"{tid}: a reading has a kind, one of {sorted(READING_KINDS)}")
                 if b.get("guard") and (kind == "informative" or (judged and not site_ok)):
                     findings.append(f"{tid}: this entry names a code, state or table row: name the test or code site that was read")
+                elif target is not None and not target.is_file():
+                    # [G677] Every site names a file, guard or not (planning, 2026-11-27).
+                    findings.append(f"{tid}: its site {path} names no file")
                 old = next((x for x in base.get("text", []) if x["id"] == e.get("pair")), {})
                 paired = old.get("side") == "old" and old.get("spec") == b.get("spec") and e.get("pair") in done and e.get("pair") != tid
                 if kind == "reword" and (b.get("side") != "new" or not paired):
@@ -2906,6 +2924,7 @@ def pending_self_test() -> int:
     holds_sdk_src = "[[text]]\n" + read.replace("informative", "removed") + 'site = "sdk/src/logos_sdk/x.nim:1"\n'
     holds_daemon_src = holds_sdk_src.replace("sdk/src/logos_sdk/x.nim", "daemon/src/logos_daemon/x.nim")
     watch_old = watch + 'side = "old"\n'
+    reads_daemon_src = holds_daemon_src  # read for a removal; the base entry is not a guard
     lifted_src = {"sdk": ".", "daemon": "."}
     leaves_daemon = leaves.replace("tests/test_a.nim", "daemon/tests/test_d.nim")
     claimant = ("out-of-scope:daemon", True)
@@ -2962,6 +2981,11 @@ def pending_self_test() -> int:
         ("--core-src-dir in core's own run is refused", usage(package="core", sdk_root="sdk", core_src_dir="src"), True),
         ("--src-dir without --package is refused", usage(src_dir="."), True),
         ("--sdk-src-dir with the SDK's root is allowed", usage(package="core", sdk_root="sdk", sdk_src_dir="."), False),
+        # [G677] Every site names a file, guard or not, judged where its package is seen.
+        ("core's run leaves an unguarded site in the daemon's tree", per_package(frozen("", "[[text]]\n" + todo + 'side = "old"\n', reads_daemon_src), "core"), (True, True)),
+        ("the daemon's run fails an unguarded site it cannot find", per_package(frozen("", "[[text]]\n" + todo + 'side = "old"\n', reads_daemon_src), "daemon", src=lifted_src)[0], False),
+        ("the daemon's run finds that site where its layout puts it",
+         per_package(frozen("", "[[text]]\n" + todo + 'side = "old"\n', reads_daemon_src, files={"daemon/logos_daemon/x.nim": plain}), "daemon", src=lifted_src), (True, False)),
         ("pending from the SDK is refused", refused("sdk"), True),
         ("pending from core is allowed", refused("core"), False),
     ]
