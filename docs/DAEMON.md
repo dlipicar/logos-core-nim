@@ -2008,6 +2008,9 @@ logosd directly.
   `module_host` is (a regular executable file of this user or root, writable by its owner only). The
   flake's `logosctl` package has a link to its `logosd` there; a release archive has both in one
   directory. Never one found through `PATH`, and no variable names another.
+  *Testing note:* a Nix build sandbox shows the store as owned by nobody, which this check refuses, so
+  `logosd-smoke` checks the package's link and then starts from a copy of logosd's package with
+  `logosctl` in its `bin/`. The copy is on purpose; the owner rule stays (G272, G560).
 - **A session in use.** A directory that is no session is left as it was (exit 1, `not-a-session`): no lock
   file, no `logs/`, so `init` still takes it. Then logosctl takes the session lock. Held, it starts
   nothing and exits 1, code `session-locked`: "the session `<dir>` is held by logosd, pid `<pid>`". The pid
