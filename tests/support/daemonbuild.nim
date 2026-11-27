@@ -2,8 +2,10 @@
 ## built once per test process with the suite's memory manager, mode and
 ## sanitizer (`childbuild.buildChild`). logosd is a test build
 ## (`-d:lcnTestHooks`: the Loader-loss and delay cases select its hooks);
-## logosctl has no hooks. `LCN_LOGOSD` and `LCN_LOGOSCTL` may name prebuilt
-## binaries (`logosd-smoke` only).
+## logosctl has no hooks, and a link to that logosd beside it is the one its
+## `daemon start` runs (G560), as the flake's logosctl package has.
+## `LCN_LOGOSD` and `LCN_LOGOSCTL` may name prebuilt binaries (`logosd-smoke`
+## only).
 ##
 ## The key holder has two builds [IMPL] (G410's test hook):
 ## - `keyholderProgram`, with no hooks: the holder logosd starts in
@@ -15,6 +17,9 @@
 
 import std/os
 import ../../src/logos_core/testing/childbuild
+
+when defined(posix):
+  import std/posix
 
 var builtD, builtCtl, builtHolder, builtHookedHolder, builtRemote: string
 
@@ -29,6 +34,18 @@ proc logosdProgram*(): string =
       buildChild("src/logosd.nim", "logosd", "logosd", @["lcnTestHooks"])
   builtD
 
+proc linkLogosd(ctl: string): string =
+  ## [G560] `logosd` beside `ctl`, a link to this suite's logosd, replaced
+  ## atomically: suites of other modes build their own directories.
+  when defined(posix):
+    let link = ctl.parentDir / "logosd"
+    let fresh = link & ".tmp-" & $getCurrentProcessId()
+    discard unlink(cstring(fresh))
+    doAssert symlink(cstring(logosdProgram()), cstring(fresh)) == 0,
+      "linking logosd: " & osErrorMsg(osLastError())
+    moveFile(fresh, link) # rename(2): the link itself, replacing the old one
+  ctl
+
 proc logosctlProgram*(): string =
   if builtCtl.len > 0:
     return builtCtl
@@ -37,7 +54,7 @@ proc logosctlProgram*(): string =
     if given.len > 0 and fileExists(given):
       absolutePath(given)
     else:
-      buildChild("src/logosctl.nim", "logosctl", "logosctl")
+      linkLogosd(buildChild("src/logosctl.nim", "logosctl", "logosctl"))
   builtCtl
 
 proc keyholderProgram*(): string =
