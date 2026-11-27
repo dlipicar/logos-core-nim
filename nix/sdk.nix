@@ -97,6 +97,60 @@ let
     );
   testFiles = testFilesIn tree.root tree.tests;
   srcPaths = tree.srcPaths or [ tree.src ];
+  # [DECISIONS G670] What spectrace reads of a package, rooted at the package's directory: the
+  # files `paths` names (relative to the tree's root). A package's spec checks run in its own, with
+  # `--root .`, and a package below reads its upstreams' through `--sdk-root` and `--core-root`, so
+  # each sees only what it will see after the lift. `specDataOf`: its spec data (`tree.spec`:
+  # mirrors.toml, pins.toml, mirrors/), a source of its own, since inside the monorepo the one
+  # spec/ is outside sdk/ and daemon/. `specClosedTiers`: the tiers no status may defer to (Tiers 1
+  # to 4b are closed, docs/CONFORMANCE.md), for every package's gate.
+  specTreeOf =
+    tree: paths:
+    lib.fileset.toSource {
+      root = tree.root + "/${tree.dir}";
+      fileset = lib.fileset.unions (map (p: tree.root + "/${p}") paths);
+    };
+  # [DECISIONS G676] A package's source directory relative to its own directory, as its tree
+  # declares it: `src` in the monorepo and for core, `.` for the SDK and the daemon after the lift.
+  # Its spec checks pass it to spectrace (`--src-dir`, and `--sdk-src-dir`/`--core-src-dir` below).
+  srcDirOf =
+    tree:
+    if tree.src == tree.dir then
+      "."
+    else if tree.dir == "." then
+      tree.src
+    else
+      assert lib.hasPrefix "${tree.dir}/" tree.src;
+      lib.removePrefix "${tree.dir}/" tree.src;
+  specDataOf =
+    tree:
+    let
+      dir = tree.root + "/${tree.spec or "spec"}";
+    in
+    lib.fileset.toSource {
+      root = dir;
+      fileset = dir;
+    };
+  specClosedTiers = lib.concatMapStringsSep " " (t: "--closed-tier ${t}") [
+    "1"
+    "2"
+    "3"
+    "4"
+    "4b"
+  ];
+  # The SDK's: its conformance tree (ledgers, the extract of core's, claims, inspection), its suites
+  # and its sources (its two generated modules, and the code sites the re-pin's list names, G675);
+  # and its spec data. The sources are `srcPaths`, not `src`: after the lift `src` is the SDK's
+  # root (option (c)), which would bring its spec/ in a second time beside `specData`.
+  specTree = specTreeOf tree (
+    [
+      "${tree.dir}/conformance"
+      tree.tests
+    ]
+    ++ srcPaths
+  );
+  specData = specDataOf tree;
+  specSrcDir = srcDirOf tree;
   # [DECISIONS I77 (8)] A tree's suites that load a Nim library at run time, which get no -msan
   # check on aarch64: its own nix/msan-dlopen-suites.json, written by
   # tools/sanitizer/dlopen_suites.py and compared by the affected-suites check.
@@ -265,6 +319,18 @@ let
           exec python3 ${../tools/spectrace/spectrace.py} "$@"
         '';
       };
+      # [DECISIONS G670] A package's spec check: `command` run in `src`, its `specTree`.
+      specCheck =
+        src: name: command:
+        pkgs.runCommand name { nativeBuildInputs = [ spectrace python ]; } ''
+          cd ${src}
+          # A subshell: under `set -e` a failure before the last step of an
+          # `a && b` list would not stop the script, and the check would pass.
+          ( ${command} ) || exit 1
+          touch $out
+        '';
+      sdkSpec =
+        cmd: "spectrace --package sdk --root . --src-dir ${specSrcDir} --spec-dir ${specData} ${cmd}";
 
       # INTERFACE §2.1-§2.3, §2.5, §5.2 C type headers (types only, D29).
       lcnGen = nimDerivation {
@@ -615,6 +681,13 @@ let
                 runHook postBuild
               '';
             };
+          # [DECISIONS G670] The SDK's spec checks over its own tree; spectrace's self-tests run
+          # here, beside the tool.
+          spec-mirrors = specCheck specTree "spec-mirrors" "spectrace mirror --self-test && ${sdkSpec "mirror"}";
+          spec-pins = specCheck specTree "spec-pins" "spectrace pins --self-test && ${sdkSpec "pins"}";
+          spec-ledger = specCheck specTree "spec-ledger" (sdkSpec "check");
+          spec-owners = specCheck specTree "spec-owners" "spectrace owners --self-test && ${sdkSpec "owners"}";
+          spec-gate = specCheck specTree "spec-gate" "spectrace gate --self-test && ${sdkSpec "gate ${specClosedTiers}"}";
         };
     in
     {
@@ -636,6 +709,7 @@ let
           android
           ios
           spectrace
+          specCheck
           lcnGen
           ;
       };
@@ -677,13 +751,22 @@ in
       mkDeps
       testFilesIn
       dlopenSuitesIn
+      specTreeOf
+      specDataOf
+      srcDirOf
+      specClosedTiers
       ;
     # The toolchain and the check builders for one system.
     forSystem = system: bySystem.${system}.toolchain;
     ciLayout = import ./ci-layout.nix { inherit lib; };
   };
   overlays.default = import ./nim-overlay.nix;
-  inherit tree;
+  inherit
+    tree
+    specTree
+    specData
+    specSrcDir
+    ;
   version = sdkVersion;
   inherit testFiles;
   packages = forAllSystems (system: bySystem.${system}.packages);

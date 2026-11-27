@@ -64,6 +64,8 @@
         {
           root = ./.;
           inherit nimSources;
+          # [DECISIONS G670] The spec data, one directory for the three until the lift splits it.
+          spec = "spec";
         }
         // layout;
 
@@ -149,48 +151,19 @@
             inherit deps nimSources testFiles;
           };
 
-          # The checks that read every package's tree.
-          specSources = lib.fileset.toSource {
+          # [DECISIONS G670, G675] Each package's spec checks are its own (nix/sdk.nix, core.nix,
+          # daemon.nix): the SDK's, core's and the daemon's owners and gate, core's and the daemon's
+          # `pending`, and the daemon's deploydoc and implementation gate over all three trees. One
+          # stays the monorepo's: the oracle's self-test, which reads the SDK's and core's vectors and
+          # the spec data.
+          oracleSources = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
               ./spec
-              ./conformance
-              ./tests
-              ./sdk/tests
-              ./sdk/conformance
-              # The daemon's suites, claims and inspection items (stepW2-X-plan §4 X0.4, X0.5),
-              # and the lift map, which spectrace's package_tests reads.
-              ./daemon/tests
-              ./daemon/conformance
-              ./tools/restructure/liftmap.toml
               ./oracle
-              ./sdk/src/logos_sdk/pins.nim
-              ./src/logos_core/pins.nim
-              # spec-pins checks each package's mirrored names module against its mirrors
-              # (spectrace NAMES_NIM; stepW2-X-plan §4 X0.3).
-              ./sdk/src/logos_sdk/testing/sdk_mirrored_names.nim
-              ./src/logos_core/testing/core_mirrored_names.nim
-              ./sdk/src/logos_sdk/base/nfc_tables.nim
-              # spec-deploydoc checks the deployment document against the claims (G309).
-              ./daemon/docs/DEPLOYMENT.md
-            ];
-          };
-          # `spectrace pending` also reads the code a reading names and the decision rows (DECISIONS I104).
-          pendingSources = lib.fileset.toSource {
-            root = ./.;
-            fileset = lib.fileset.unions [
-              ./spec
-              ./conformance
               ./tests
               ./sdk/tests
-              ./sdk/conformance
-              ./daemon/tests
-              ./daemon/conformance
-              ./src
-              ./sdk/src
-              ./daemon/src
-              ./docs/DECISIONS.md
-              ./daemon/docs/DEPLOYMENT.md
+              ./sdk/src/logos_sdk/base/nfc_tables.nim
             ];
           };
           specCheckIn =
@@ -202,18 +175,8 @@
               ( ${command} ) || exit 1
               touch $out
             '';
-          specCheck = specCheckIn specSources;
-          # [stepW2-X-plan §4 X0.7] The spec checks over all three trees, until X0.7 gives each
-          # package its own, with the upstream ledgers through `--sdk-root` and `--core-root`.
           specChecks = {
-            spec-mirrors = specCheck "spec-mirrors" "spectrace mirror --self-test && spectrace mirror";
-            spec-pins = specCheck "spec-pins" "spectrace pins --self-test && spectrace pins";
-            spec-ledger = specCheck "spec-ledger" "spectrace check";
-            spec-owners = specCheck "spec-owners" "spectrace owners --self-test && spectrace owners";
-            spec-gate = specCheck "spec-gate" "spectrace gate --closed-tier 1 --closed-tier 2 --closed-tier 3 --closed-tier 4 --closed-tier 4b";
-            spec-deploydoc = specCheck "spec-deploydoc" "spectrace deploydoc";
-            spec-pending = specCheckIn pendingSources "spec-pending" "spectrace pending --self-test && spectrace pending";
-            oracle-selftest = specCheck "oracle-selftest" "python3 oracle/selftest.py && python3 oracle/gen_cddl_vectors.py --check && python3 oracle/gen_hash_vectors.py --check && python3 oracle/gen_cose_vectors.py --check && python3 oracle/gen_nfc_tables.py --check";
+            oracle-selftest = specCheckIn oracleSources "oracle-selftest" "python3 oracle/selftest.py && python3 oracle/gen_cddl_vectors.py --check && python3 oracle/gen_hash_vectors.py --check && python3 oracle/gen_cose_vectors.py --check && python3 oracle/gen_nfc_tables.py --check";
           };
           # The whole tree but build outputs: lint-packaging's address rule and lint-xpkg read
           # every file.

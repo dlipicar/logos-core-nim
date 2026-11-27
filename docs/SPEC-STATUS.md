@@ -1058,6 +1058,7 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
     claims stay.
   - In lifted trees each package's source directory is declared, not guessed, and core's `--base-spec` is its whole
     base set (G676). Every path the re-pin's list and the owners' pending list name must be a file (G677).
+  - In the flake each package's body runs its own spec checks; the root keeps only `oracle-selftest` (G670, G462).
 
   No unit changes status: the claimed units stay 3,903.
 

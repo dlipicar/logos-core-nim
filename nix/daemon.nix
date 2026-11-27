@@ -23,6 +23,21 @@ let
 
   daemonVersion = versionOf (tree.root + "/${tree.nimble}");
   testFiles = sdk.lib.testFilesIn tree.root tree.tests;
+  # [DECISIONS G670] What spectrace reads of the daemon (nix/sdk.nix's `specTreeOf`): its conformance
+  # tree, its suites, its sources and docs (the deployment document, and the code sites the re-pin's
+  # list names, G675), its sources as `srcPaths` (after the lift `src` is its root). It holds no
+  # ledger and no spec data.
+  specTree = sdk.lib.specTreeOf tree (
+    [
+      "${tree.dir}/conformance"
+      tree.tests
+      "${tree.dir}/docs"
+    ]
+    ++ srcPaths
+  );
+  daemonSpec =
+    cmd:
+    "spectrace --package daemon --root . --src-dir ${sdk.lib.srcDirOf tree} --sdk-root ${sdk.specTree} --sdk-src-dir ${sdk.specSrcDir} --core-root ${core.specTree} --core-src-dir ${core.specSrcDir} ${cmd}";
   # The daemon's sources for its lints (nix/sdk.nix's `tree`).
   srcPaths = tree.srcPaths or [ tree.src ];
 
@@ -335,6 +350,17 @@ let
           no-test-hooks = t.noTestHooks (t.deployedOf packages apps);
           logosd-smoke = logosdSmoke;
           logosd-no-ssl = logosdNoSsl;
+          # [DECISIONS G670, G672, G673] The daemon's spec checks, its upstreams through --sdk-root
+          # and --core-root: its owners and gate; the deployment document; and the implementation
+          # gate, the top package's, over all three trees.
+          spec-owners = t.specCheck specTree "spec-owners" (daemonSpec "owners");
+          spec-gate = t.specCheck specTree "spec-gate" (daemonSpec "gate ${sdk.lib.specClosedTiers}");
+          spec-deploydoc = t.specCheck specTree "spec-deploydoc" (daemonSpec "deploydoc");
+          spec-implementation = t.specCheck specTree "spec-implementation" (
+            daemonSpec "implementation ${sdk.lib.specClosedTiers}"
+          );
+          # [DECISIONS G675] The re-pin's list over all three trees.
+          spec-pending = t.specCheck specTree "spec-pending" (daemonSpec "pending");
         };
     in
     {
@@ -344,7 +370,7 @@ let
   bySystem = forAllSystems perSystem;
 in
 {
-  inherit tree testFiles;
+  inherit tree testFiles specTree;
   version = daemonVersion;
   packages = forAllSystems (system: bySystem.${system}.packages);
   apps = forAllSystems (system: bySystem.${system}.apps);

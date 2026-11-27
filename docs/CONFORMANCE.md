@@ -85,7 +85,7 @@ each keeps the ids and spec lines of the revision it was written at (4b-6's BCP-
 ### What is claimed at the end of Tier 4
 
 Tiers 1 to 4 are closed: `spectrace gate --closed-tier 1 --closed-tier 2 --closed-tier 3
---closed-tier 4` (the flake's `spec-gate` check) fails on any status that still defers to one of them
+--closed-tier 4` (the flake's `spec-implementation` check, `spec-gate` until X0.7) fails on any status that still defers to one of them
 (DECISIONS I88).
 
 - **RUNTIME** is claimed for the **Runtime engine** in direct mode. RUNTIME l.72 defines a Runtime
@@ -455,7 +455,7 @@ with a fresh state assignment of its own (G305), the state of an instance it rep
 ### What is claimed at the end of Tier 4b
 
 Tier 4b is closed (DECISIONS I97, 2026-11-16): `spectrace gate --closed-tier 1 --closed-tier 2
---closed-tier 3 --closed-tier 4 --closed-tier 4b` (the flake's `spec-gate` check) fails on any
+--closed-tier 3 --closed-tier 4 --closed-tier 4b` (the flake's `spec-implementation` check, `spec-gate` until X0.7) fails on any
 status that still defers to one of them. The sections above say what each step changed; this is the
 claim as it stands.
 
@@ -2024,6 +2024,18 @@ spectrace --package daemon --root daemon --sdk-root sdk --core-root . --spec-dir
   its declared source directory, G676). Every site names a file, guard or not (G677). Core's run checks
   the files and what core and the SDK hold, and counts the entries that rest on the daemon's tree; the
   daemon's run judges every entry. The SDK's run is refused.
+
+**In the flake** (G670). Each package's body runs its own checks, over its own spec tree:
+- the SDK's `sdk-spec-mirrors`, `sdk-spec-pins`, `sdk-spec-ledger`, `sdk-spec-owners` and `sdk-spec-gate`,
+  with the SDK's tree alone;
+- core's `spec-mirrors`, `spec-pins`, `spec-ledger`, `spec-owners`, `spec-gate` and `spec-pending`, with the
+  SDK's spec tree as `--sdk-root` and its spec data as `--base-spec`;
+- the daemon's `daemon-spec-owners`, `daemon-spec-gate`, `daemon-spec-pending`, `spec-deploydoc` and
+  `spec-implementation`, with both.
+
+The gates pass the closed tiers. spectrace's self-tests run once, in the SDK's mirrors, pins, owners and
+gate and in core's pending. The monorepo's root keeps only `oracle-selftest`. Where a package and core
+give a check the same name, the package's takes its prefix (G462).
 
 **What a package's own gate cannot see.** A package may mark a unit as another's: the SDK gives 143 IFC
 units to core, and core gives 54 units to the daemon. Whether the package below takes such a unit up is

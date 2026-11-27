@@ -12836,7 +12836,7 @@ their history.
   refuses a name that two packages give different outputs. A re-export is the same output, so it is
   taken once. The root keeps what only the monorepo has:
   - the checks that read all three trees:
-    - the seven spec checks and `oracle-selftest`, until X0.7 gives each package its own;
+    - `oracle-selftest`. The seven spec checks were here until X0.7, which gives each package its own (G670);
     - `lint-packaging`, `lint-xpkg`, `lint-layers` and `affected-suites`;
     - `lint-cimports` and `lint-sanitizer-env`, whose rules span the packages (a C function imported once
       in all of them; the one sanitizer list in `logos_core/testing`). The lift map gives their tools to
@@ -12945,6 +12945,16 @@ their history.
   taken up, until the next package bumps. The claim that every unit is accounted for is made by a daemon
   revision with its locks, and by nothing smaller.
 - **`pending`**, the re-pin's list, runs in core and in the daemon (G675).
+- **In the flake** (`nix/sdk.nix`, `nix/core.nix`, `nix/daemon.nix`; X0.6's interface). Each package's spec
+  tree is its directory's conformance files, its suites and its source paths (`DEPLOYMENT.md` for the
+  daemon), and each run passes the package's declared source directory (G676). Core's checks take the
+  SDK's spec tree as `--sdk-root` and its spec data as `--base-spec`; the daemon's take both upstreams'.
+  - The SDK's `sdk-spec-{mirrors,pins,ledger,owners,gate}`.
+  - Core's `spec-{mirrors,pins,ledger,owners,gate,pending}`.
+  - The daemon's `daemon-spec-{owners,gate,pending}`, `spec-deploydoc` and `spec-implementation`.
+  - The root keeps only `oracle-selftest` (G462).
+  The gates pass the closed tiers. The nine new names weigh their group's mean until the weights are
+  refreshed (`nix/ci-layout.nix`; 9 x 6.1 minutes in orc-spec).
 - **Status:** built in X0.7.
 
 ### G671 — The SDK's extract of core's ledgers (widens restructure-in-place §3.8)
