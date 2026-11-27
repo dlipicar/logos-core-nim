@@ -22,6 +22,8 @@ const
   storageFetchRootPath* = contractGeneratedDir & "/lcn_storage_fetch_root.nim"
   fetchFakeDocument* = fixtureDir & "/fetch_fake_module.cddl"
   ledgerDocument* = fixtureDir & "/ledger_module.cddl"
+  watchDocument* = fixtureDir & "/watch_module.cddl"
+    ## the stand-in's plain-kit consumer of `meter_module` (SDK-2a, I181)
   confinedSensorDir* = sdkGeneratedDir & "/confined"
     ## [DECISIONS G338] the §3.9.2 sensor as a confined kit with
     ## `_MODULE_async_api`, beside the plain one under testing/generated
@@ -232,6 +234,12 @@ const nimFixtures* = [
   ),
   NimFixture(module: "idle_module_types.nim", binding: "idle_module"),
   NimFixture(module: "idle_module_kit.nim", binding: "idle_module", kit: true),
+  NimFixture(
+    module: "watch_module_types.nim",
+    primary: watchDocument,
+    documents: "watchDocuments",
+  ),
+  NimFixture(module: "watch_module_kit.nim", primary: watchDocument, kit: true),
 ]
 
 type ExportFixture* = object
@@ -264,6 +272,8 @@ const exportFixtures* = [
   ExportFixture(kit: "tally_module_kit.nim", kind: elGnu),
   ExportFixture(kit: "idle_module_kit.nim", kind: elDarwin),
   ExportFixture(kit: "idle_module_kit.nim", kind: elGnu),
+  ExportFixture(kit: "watch_module_kit.nim", kind: elDarwin),
+  ExportFixture(kit: "watch_module_kit.nim", kind: elGnu),
 ]
 
 proc fixtureName(f: ExportFixture): string =
