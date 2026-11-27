@@ -22,8 +22,10 @@
 ## calling the host's publish callback), 26 publishes `meter.unknown_event`,
 ## `meter.changed_event` with a text value and then with value 260, and reads
 ## `ch26` with a value whose bits 0, 1 and 2 say that the callback refused the
-## first two with INVALID_PARAMS and took the third (INTERFACE l.3351);
-## 9001 to 9005 fail with a status provider code may not use (INTERFACE
+## first two with INVALID_PARAMS and took the third (INTERFACE l.3351), 27
+## does what 22 does but answers CANCELLED once it sees the invocation
+## cancelled (an answer to its own cancellation: a route's end makes it
+## TRANSPORT_ERROR, RUNTIME l.1271); 9001 to 9005 fail with a status provider code may not use (INTERFACE
 ## l.3306-3311): TIMEOUT, NOT_READY, NOT_AUTHORISED, TRANSPORT_ERROR, and
 ## CANCELLED for an invocation whose cancellation is not known;
 ## any other channel `c` reads `ch<c>` with value `10 c`.
@@ -88,13 +90,13 @@ proc `read`(
     err(failure(ecTransport, "channel 9004 lost its link"))
   of 9005:
     err(failure(ecCancelled, "channel 9005 was not cancelled"))
-  of 18, 19, 22, 23:
+  of 18, 19, 22, 23, 27:
     if c == 19:
       held += 1
       while gate.load:
         sleep(1)
       held -= 1
-    if c == 22 or c == 23:
+    if c == 22 or c == 23 or c == 27:
       let dir = m.stateDir.get("/nonexistent")
       try:
         let f = open(dir / "held", fmAppend)
@@ -117,6 +119,8 @@ proc `read`(
           except CatchableError:
             discard
         sleep(1)
+    if c == 27 and m.services.isCancelled:
+      return err(failure(ecCancelled, "channel 27 was cancelled"))
     let who = ?m.services.caller()
     ok(
       MeterReadResponse(

@@ -481,12 +481,15 @@ when defined(posix):
     p.s.stop()
 
   standinCase "watch stop":
-    # [row 13] the end report NOT_READY before destroy; the counts after it
+    # [row 13] the end report NOT_READY before destroy; the counts after it.
+    # Under `endLast` none: destroy's release suppresses it (l.1461).
     let p = pair(order, "stop")
     need(p.probe(6).code == 0)
     p.s.stop()
     let after = readFile(watchDir / "watch.counts").splitLines
-    need(after[0].field("ends") == "8:1", after[0])
+    need(
+      after[0].field("ends") == (if order == Order.endLast: "" else: "8:1"), after[0]
+    )
     need(after[0].field("subends") == "", after[0])
 
   standinCase "watch provider stop":
@@ -1183,7 +1186,8 @@ when defined(posix):
     # inside it; a call admitted at the stop completes (its invocation marked
     # cancelled, the meter answers 1), and destroy releases it once it has.
     # Under `inline` the call to the meter is decided inside `submit`, so the
-    # stop meets none in flight.
+    # stop meets none in flight. Under `endLast` no end report: destroy's
+    # release suppresses it (l.1461).
     let r = raw(order, "stop")
     hA = routes(1)[0]
     need(observe(hA) == cok())
@@ -1193,7 +1197,11 @@ when defined(posix):
       heldCalls(1)
     rawDestroyHook = destroyReleasing
     r.s.stop()
-    need(endCode.load == ord(ecNotReady) + 1, $endCode.load)
+    need(
+      endCode.load == (if order == Order.endLast: 0
+      else: ord(ecNotReady) + 1),
+      $endCode.load,
+    )
     need(destroyCode.load == ord(ecNotReady), $destroyCode.load)
     need(gCall.done.load == 1 and gCall.code.load == 0)
     need(gCall.value.load == (if order == Order.inline: 40'u64 else: 1'u64))
@@ -1619,7 +1627,7 @@ when defined(posix):
       check every("raw release waits")
     test "unsubscribe (row 12): waits on other threads, not from its own handler":
       check every("raw unsubscribe")
-    test "a consumer's stop (row 13): NOT_READY before destroy and inside it, an admitted call completing, none after":
+    test "a consumer's stop (row 13): NOT_READY before destroy and inside it, an admitted call completing, none after; under endLast the end report suppressed":
       check every("raw stop")
     test "a consumer's stop (row 13): a completion inside destroy":
       # Not under `endLast`, where an end report begins only after the
@@ -1721,7 +1729,7 @@ when defined(posix):
       check every("watch end while admitted")
     test "a route end while a handler runs":
       check every("watch end while a handler runs")
-    test "a consumer's stop (row 13): NOT_READY before destroy, the counts after it":
+    test "a consumer's stop (row 13): NOT_READY before destroy (none under endLast), the counts after it":
       check every("watch stop")
     test "a provider's stop (row 13): its routes end NOT_READY":
       check every("watch provider stop")

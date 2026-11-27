@@ -18,8 +18,16 @@
 ##   against it, never against the other. Each wait is for the expected count
 ##   with a deadline, followed by a quiet period, so a count that keeps moving
 ##   is seen.
-## - **Not covered:** the stand-in's other orders, its forced windows and its
-##   witness. The Runtime shows none of them.
+## - **A row with two results.** A consumer's stop: the Runtime dispatches the
+##   end report before destroy but does not wait for it to begin, and a release
+##   in destroy suppresses one not begun (INTERFACE l.1461), so either result
+##   is the Runtime's. The stand-in gives the first under `runtime` and the
+##   second under `endLast`; the Runtime's side may give either.
+## - **A revoked route** is the stage's `endRoute` with NOT_AUTHORISED on the
+##   stand-in's side, and on the Runtime's a renewal its policy denies, which
+##   revokes the route (DECISIONS G260).
+## - **Not covered:** the stand-in's other orders (but `endLast` at the stop),
+##   its forced windows and its witness. The Runtime shows none of them.
 ## - **After the lift (L-2)** these cases run against the pinned SDK. A
 ##   deliberate change of a copied choice is then two steps: the stand-in
 ##   first, as an option, then core with the new pin.
@@ -59,6 +67,7 @@ when defined(posix):
     ## state directories.
     probe: proc(r: WatchProbeRequest): WatchProbeResponse {.closure.}
     stopWatch, stopMeter: proc() {.closure.}
+    revoke: proc() {.closure.} ## revokes `watch`'s route to the meter
     meterDir, watchDir: string
 
   proc p(
@@ -112,7 +121,7 @@ when defined(posix):
       0
 
   proc holds(d: Driver): bool =
-    ## The meter's channel 22 or 23 holds a call.
+    ## The meter's channel 22, 23 or 27 holds a call.
     seen(
       proc(): bool =
         lines(d.meterDir / "held") >= 1
@@ -192,9 +201,42 @@ when defined(posix):
     result.add "ends " & d.counted("ends", "8:1")
     d.letGo()
 
+  proc caseClosureCancelled(d: Driver): seq[string] =
+    # [row 7] close_route while a call is admitted, and the meter's channel 27
+    # answers CANCELLED once it sees its invocation cancelled: an answer to
+    # the closure's own cancellation completes TRANSPORT_ERROR (RUNTIME
+    # l.1271); the end report NOT_READY
+    let a = d.p(3, channel = 27)
+    result.add "held " & $d.holds()
+    result.add "close " & $d.p(10).code
+    result.add "completed " & $d.settled(a.value).code
+    result.add "ends " & d.counted("ends", "8:1")
+    d.letGo()
+
+  proc caseRevoked(d: Driver): seq[string] =
+    # [row 7] a revoked route: the admitted call ends TRANSPORT_ERROR at once,
+    # while the meter's channel 23 still holds it, its invocation marked
+    # cancelled; the meter's answer, once the case lets it go, dropped; the
+    # end report NOT_AUTHORISED
+    let a = d.p(3, channel = 23)
+    result.add "held " & $d.holds()
+    d.revoke()
+    result.add "completed " & $d.settled(a.value).code
+    result.add "cancel seen " &
+      $seen(
+        proc(): bool =
+          fileExists(d.meterDir / "cancelled")
+      )
+    result.add "ends " & d.counted("ends", "4:1")
+    d.letGo()
+    sleep(Quiet)
+    result.add "after " & $d.p(14, slot = uint32(a.value)).code
+    result.add "done " & d.counted("done", "5:1")
+
   proc caseStop(d: Driver): seq[string] =
-    # [row 13] a consumer's stop: its end report NOT_READY before destroy, no
-    # subscription-end report; `watch` writes its counts as destroy ends
+    # [row 13] a consumer's stop: its end report NOT_READY before destroy, or
+    # none when destroy's release suppressed it (l.1461); no subscription-end
+    # report; `watch` writes its counts as destroy ends
     let sub = d.p(6)
     result.add "subscribe " & $sub.code
     d.stopWatch()
@@ -222,22 +264,46 @@ when defined(posix):
       "cancel first": caseCancelFirst,
       "publication": casePublication,
       "closure": caseClosure,
+      "closure cancelled": caseClosureCancelled,
+      "revoked": caseRevoked,
       "stop": caseStop,
       "provider stop": caseProviderStop,
     }
     Expected = {
-      "read": @["read 0 40", "prepare 0", "prepared 0 50", "done 0:1"],
-      "timeout": @["timeout 6", "cancel seen true", "after 6", "done 6:1"],
-      "release": @["held true", "release 0", "released 9", "done 9:1"],
-      "cancel first": @["early 9", "dispatched 0", "done 9:1"],
+      # Each case's results: the Runtime gives one of them; the stand-in, under
+      # the i-th of `ordersOf`, the i-th.
+      "read": @[@["read 0 40", "prepare 0", "prepared 0 50", "done 0:1"]],
+      "timeout": @[@["timeout 6", "cancel seen true", "after 6", "done 6:1"]],
+      "release": @[@["held true", "release 0", "released 9", "done 9:1"]],
+      "cancel first": @[@["early 9", "dispatched 0", "done 9:1"]],
       "publication": @[
-        "subscribe 0", "publish 0", "heard 1", "unsubscribe 0", "publish 0",
-        "heard after 1",
+        @[
+          "subscribe 0", "publish 0", "heard 1", "unsubscribe 0", "publish 0",
+          "heard after 1",
+        ]
       ],
-      "closure": @["held true", "close 0", "completed 0 1", "ends 8:1"],
-      "stop": @["subscribe 0", "ends 8:1", "subends ", "heard 0"],
-      "provider stop": @["ends 8:1", "read 8"],
+      "closure": @[@["held true", "close 0", "completed 0 1", "ends 8:1"]],
+      "closure cancelled": @[@["held true", "close 0", "completed 5", "ends 8:1"]],
+      "revoked": @[
+        @[
+          "held true", "completed 5", "cancel seen true", "ends 4:1", "after 5",
+          "done 5:1",
+        ]
+      ],
+      "stop": @[
+        @["subscribe 0", "ends 8:1", "subends ", "heard 0"],
+        @["subscribe 0", "ends ", "subends ", "heard 0"],
+      ],
+      "provider stop": @[@["ends 8:1", "read 8"]],
     }.toTable
+
+  proc ordersOf(name: string): seq[Order] =
+    ## The stand-in's orders for case `name`: `runtime`, and for the stop
+    ## `endLast` too, whose release in destroy suppresses the end report.
+    if name == "stop":
+      @[Order.runtime, Order.endLast]
+    else:
+      @[Order.runtime]
 
   proc hex(b: openArray[byte]): string =
     for x in b:
@@ -254,10 +320,12 @@ when defined(posix):
     ## A probe the stage's call refused: 1000 + its code.
     WatchProbeResponse(code: 1000'u32 + uint32(ord(code)))
 
-  proc onStage(name: string, body: proc(d: Driver): seq[string]): seq[string] =
-    let s = newStage(Order.runtime)
-    let mdir = getEnv(stateVar) / (name & "-m")
-    let wdir = getEnv(stateVar) / (name & "-w")
+  proc onStage(
+      name: string, order: Order, body: proc(d: Driver): seq[string]
+  ): seq[string] =
+    let s = newStage(order)
+    let mdir = getEnv(stateVar) / (name & "-" & $order & "-m")
+    let wdir = getEnv(stateVar) / (name & "-" & $order & "-w")
     for dir in [mdir, wdir]:
       createDir(dir)
       setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
@@ -277,6 +345,8 @@ when defined(posix):
         s.stopConsumer(w),
       stopMeter: proc() =
         s.stopProvider(m),
+      revoke: proc() =
+        s.endRoute(s.routeIds(w)[0], ecNotAuthorised),
       meterDir: mdir,
       watchDir: wdir,
     )
@@ -285,8 +355,12 @@ when defined(posix):
 
   for (name, run) in Cases:
     standinCase "parity " & name:
-      let saw = onStage(name.replace(' ', '-'), run)
-      need(saw == Expected[name], "the stand-in saw " & $saw)
+      let saw = onStage(name.replace(' ', '-'), order, run)
+      let k = ordersOf(name).find(order)
+      need(
+        k >= 0 and saw == Expected[name][k],
+        "the stand-in under " & $order & " saw " & $saw,
+      )
 
   if caseName().len > 0:
     failCase("no case is named " & caseName())
@@ -332,7 +406,10 @@ when defined(posix):
     )
 
   proc onRuntime(body: proc(d: Driver): seq[string]): seq[string] =
-    var cfg = config()
+    # [G260] A renewal the policy denies revokes the route: the revoked case's
+    # way in.
+    var cfg =
+      config(denying(deny(action = Opt.some(aaRoute), operation = "renew_route")))
     cfg.stateRoot = Opt.some(cfg.workDir / "state")
     let mdir = cfg.workDir / "state" / "m"
     let wdir = cfg.workDir / "state" / "w"
@@ -367,10 +444,15 @@ when defined(posix):
     proc stopMeter() =
       check e.stop("m").tryGet.state == msUnloaded
 
+    proc revoke() =
+      # `watch` renews its route; the policy denies it (NOT_AUTHORISED)
+      check probe(WatchProbeRequest(op: 11)).code == uint32(ord(ecNotAuthorised))
+
     let d = Driver(
       probe: probe,
       stopWatch: stopWatch,
       stopMeter: stopMeter,
+      revoke: revoke,
       meterDir: mdir,
       watchDir: wdir,
     )
@@ -394,13 +476,16 @@ when defined(posix):
 
     for (name, run) in Cases:
       test "parity, " & name &
-        ": the stand-in and the Runtime each see the table's results":
-        let (_, c) = runOrders("parity " & name, {Order.runtime}, env)[0]
-        checkpoint("the stand-in: " & c.describe)
-        check c.passed
+        ": the stand-in and the Runtime each see one of the table's results":
+        var orders: set[Order]
+        for o in ordersOf(name):
+          orders.incl o
+        for (o, c) in runOrders("parity " & name, orders, env):
+          checkpoint("the stand-in under " & $o & ": " & c.describe)
+          check c.passed
         let saw = onRuntime(run)
         checkpoint("the Runtime saw " & $saw)
-        check saw == Expected[name]
+        check saw in Expected[name]
 
   removeDir(stateBase)
 else:
