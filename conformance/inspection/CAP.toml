@@ -71,7 +71,7 @@ reason = "Not applicable: no permission definition is enforced by a module provi
 # cap-audit-ack (DECISIONS G376, re-pin P6)
 [[item]]
 ids = ["CAP-0439"]
-reason = "The deployment policy this repository ships defines the acknowledgement point: docs/AUTHORITY-POLICY.md, State, Audit retention says an evaluation's audit record is acknowledged when it is appended to the authority's log in memory while fewer than 4,096 records wait to be written and no write of audit state is failing, what a crash can lose (at most 4,096 acknowledged records), and that this is the one point offered. authority/core.nim `recordBehind` (bounded) and the evaluate entry check build it; tests [CAP-0438] and [IMPL-DECISION G376] in cap.persist show it. docs/DEPLOYMENT.md indexes it (CA l.1207-1208)."
+reason = "The deployment policy this repository ships defines the acknowledgement point: docs/AUTHORITY-POLICY.md, State, Audit retention says an evaluation's audit record is acknowledged when it is appended to the authority's log in memory while fewer than 4,096 records wait to be written and no write of audit state is failing, what a crash can lose (at most 4,096 acknowledged records), and that this is the one point offered. authority/core.nim `recordBehind` (bounded) and the evaluate entry check build it; tests [CAP-0438] and [IMPL-DECISION G376] in cap.persist show it. The daemon's deployment index (docs/DEPLOYMENT.md, row CA l.1207-1208) only points at that section (stepW2-X-plan §4.2, X0.4)."
 
 # cap-allowed-scopes (re-pin P6, M20)
 [[item]]

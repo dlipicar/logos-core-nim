@@ -310,3 +310,17 @@ default = "claimed"
 "RUN-1205" = "out-of-scope:sdk"
 "RUN-1206" = "out-of-scope:sdk"
 "RUN-1208" = "out-of-scope:sdk"
+
+# stepW2-X-plan §4.2, X0.4 (G461): claimed by the daemon, which implements it, in
+# daemon/conformance/claims/RUN.toml.
+"RUN-0493" = "out-of-scope:daemon"
+"RUN-0494" = "out-of-scope:daemon"
+"RUN-0495" = "out-of-scope:daemon"
+"RUN-0496" = "out-of-scope:daemon"
+"RUN-0497" = "out-of-scope:daemon"
+"RUN-0498" = "out-of-scope:daemon"
+"RUN-0499" = "out-of-scope:daemon"
+"RUN-0500" = "out-of-scope:daemon"
+"RUN-0869" = "out-of-scope:daemon"
+"RUN-0928" = "out-of-scope:daemon"
+"RUN-0929" = "out-of-scope:daemon"
