@@ -31,7 +31,7 @@
 ## Waits that only bound a test scale with `Slow`.
 
 when defined(posix):
-  import std/[os, posix, sequtils, strutils]
+  import std/[atomics, os, posix, sequtils, strutils]
   from std/times import initDuration
   import unittest2
   import logos_sdk/cbor
@@ -47,7 +47,12 @@ when defined(posix):
   from ../src/logos_core/runtime/authz import
     PolicyChangedName, AuthzAction, AuthzAnswer, AuthzOutcome
   from ../src/logos_core/runtime/forwarded import isForwarded, forwardedParts
-  from ../src/logos_core/runtime/remoterecords import addressKey
+  from ../src/logos_core/runtime/remoterecords import addressKey, isQuic
+  from ../src/logos_core/runtime/rcaddress import RemoteTlsTcp, RemoteQuic
+  from ../src/logos_core/runtime/host_config import
+    decodeHostConfig, HostConfig, ConfigError
+  from logos_sdk/abi/host import AppConfigFormat
+  import ../src/logos_core/runtime/host_config_types
   from ../src/logos_core/runtime/routes import selectContract, methodRoot
   from ../src/logos_core/runtime/hostsup import nil # compiles hostspawn.c
   import ../src/logos_core/remote/[carrier, failfold]
@@ -134,6 +139,30 @@ when defined(posix):
     note: noteHook,
   )
 
+  var
+    persistFails: Atomic[bool] ## [Q4] the test's exposure store refuses each write
+    persistedOff, persistedRemoved: Atomic[int] ## the writes it took, by kind
+    persistedByA: Atomic[int] ## of those, the ones naming a consumer of `a`
+
+  proc persistHook(
+      data: pointer,
+      listener: seq[byte],
+      provider: string,
+      off: set[ExposureField],
+      consumer: string,
+  ): Result[void, string] {.nimcall, gcsafe, raises: [].} =
+    ## [G412; Q4] As logosd's exposure store: takes what Runtime Control left
+    ## off, or its removal, unless `persistFails`.
+    if persistFails.load:
+      return err("the test's exposure store refuses the write")
+    if off.len > 0:
+      discard persistedOff.fetchAdd(1)
+    else:
+      discard persistedRemoved.fetchAdd(1)
+    if IdA in consumer:
+      discard persistedByA.fetchAdd(1)
+    ok()
+
   # The Runtime ---------------------------------------------------------------------------
 
   proc freePort(): uint16 =
@@ -212,13 +241,23 @@ when defined(posix):
         primaryContract: Opt.some(meterRoot),
       )
 
-  proc startFx(hosted, other: bool, snap = snapshot): Fx =
+  proc startFx(
+      hosted, other: bool, snap = snapshot, persist = false, rcSnap: seq[byte] = @[]
+  ): Fx =
     ## A started Runtime: the listener serving, the authority, the meter
     ## (`hosted`: in a Module Host) and the vault ready, nothing exported yet
     ## (`newFx` exports); with `other`, a second listener, through which
-    ## nothing is exported. `snap`: the trust snapshot of its start.
+    ## nothing is exported. `snap`: the trust snapshot of its start;
+    ## `persist`: an exposure store (`persistHook`). `rcSnap`, when given: the
+    ## snapshot the Hello is judged against, apart from the one the listener's
+    ## process verifies handshakes with (a test-only split: logosd gives both
+    ## the same).
     inc cases
     resetFake()
+    persistFails.store(false)
+    persistedOff.store(0)
+    persistedRemoved.store(0)
+    persistedByA.store(0)
     let port = freePort()
     let port2 = (if other: freePort() else: 0'u16)
     doAssert port2 != port
@@ -236,7 +275,10 @@ when defined(posix):
       cfg.moduleHost = Opt.some(hostProgram)
       cfg.moduleHostEnv = @SanitizerEnv
       cfg.shutdownGrace = initDuration(seconds = 10 * Slow)
-    let sup = newRemoteSupervisor(rExe, cfg.workDir, snap, hooks)
+    var h = hooks
+    if persist:
+      h.persist = persistHook
+    let sup = newRemoteSupervisor(rExe, cfg.workDir, snap, h)
     doAssert sup != nil
     var ls = @[
       LogosNSRuntimeControlRemoteListenerRecord(
@@ -251,7 +293,7 @@ when defined(posix):
       )
     cfg.remote = Opt.some(RemoteSetup(listeners: ls, driver: sup.driver))
     let e = newEngine(cfg)
-    let rrc = newRemoteRc(e, sup, snap)
+    let rrc = newRemoteRc(e, sup, (if rcSnap.len > 0: rcSnap else: snap))
     doAssert rrc != nil
     result = Fx(e: e, sup: sup, rrc: rrc, port: port, other: port2)
     live = result
@@ -378,9 +420,10 @@ when defined(posix):
   func code(o: RcOutcome): ErrorCode =
     if o.ok: ecOk else: o.failure.code
 
-  proc rcOpen(f: Fx, instance = Consumer): Conn =
-    ## Runtime Control as the forwarded consumer `instance` of `a`.
-    let s = f.dial()
+  proc rcOpen(f: Fx, instance = Consumer, port = 0'u16): Conn =
+    ## Runtime Control as the forwarded consumer `instance` of `a`, at the
+    ## listener at `port` (0: the first).
+    let s = f.dial(port = port)
     let token =
       LogosNSRuntimeModuleInstanceAddress(
         runtime_instance_id: a.id, module_instance_id: instance
@@ -455,14 +498,19 @@ when defined(posix):
     ).code
 
   proc newFx(
-      hosted = false, exports = @[MeterId, VaultId], other = false, snap = snapshot
+      hosted = false,
+      exports = @[MeterId, VaultId],
+      other = false,
+      snap = snapshot,
+      persist = false,
+      rcSnap: seq[byte] = @[],
   ): Fx =
     ## `startFx`, with the instances `exports` exported through the first
     ## listener. A provider id is made at `create`, from a prefix random per
     ## engine start, so no export of it can be in the configuration the
     ## engine starts with: they are set through Runtime Control as the
     ## forwarded consumer, which the fake authority allows.
-    result = startFx(hosted, other, snap)
+    result = startFx(hosted, other, snap, persist, rcSnap)
     if exports.len > 0:
       var rc = result.rcOpen()
       for p in exports:
@@ -1278,3 +1326,885 @@ when defined(posix):
         "remote listener h:1: 2 TLS handshakes failed (timeout)"
       check failedText("h:1", failure(fcOverBound), 1) ==
         "remote listener h:1: 1 connection closed unread over the handshake or connection bound"
+
+  # Inbound Runtime Control and the records (RUNTIME l.1685-1705, l.2696-2767,
+  # l.3156-3166, l.3289-3322; G412, G413, G415) --------------------------------------------
+  # The units of core's remote layer whose evidence was the daemon's
+  # test_remote_rc until this step (the owners' pending list), shown on this
+  # Runtime in process: the inbound Hello and its token, the authorization
+  # order, forwarded discovery and exports, and the listener and export
+  # records with their errors.
+
+  func rcAddress(
+      port: uint16, profile = "", serverName = ""
+  ): LogosNSRuntimeControlRemoteListenerAddress =
+    var t = LogosNSRuntimeControlTlsTcpRuntimeAddress(host: "127.0.0.1", port: port)
+    if profile.len > 0:
+      t.profile = Opt.some(profile)
+    if serverName.len > 0:
+      t.server_name = Opt.some(serverName)
+    LogosNSRuntimeControlRemoteListenerAddress(
+      kind:
+        LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
+      arm_logos_NS_runtime_control_Tls_tcp_runtime_address: t,
+    )
+
+  func quicAddress(
+      port: uint16, profile = "", alpn = "", serverName = ""
+  ): LogosNSRuntimeControlRemoteListenerAddress =
+    var q = LogosNSRuntimeControlQuicRuntimeAddress(host: "127.0.0.1", port: port)
+    if profile.len > 0:
+      q.profile = Opt.some(profile)
+    if alpn.len > 0:
+      q.alpn = Opt.some(alpn)
+    if serverName.len > 0:
+      q.server_name = Opt.some(serverName)
+    LogosNSRuntimeControlRemoteListenerAddress(
+      kind:
+        LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Quic_runtime_address,
+      arm_logos_NS_runtime_control_Quic_runtime_address: q,
+    )
+
+  func tlsOf(
+      a: LogosNSRuntimeControlRemoteListenerAddress
+  ): LogosNSRuntimeControlTlsTcpRuntimeAddress =
+    a.arm_logos_NS_runtime_control_Tls_tcp_runtime_address
+
+  func quicOf(
+      a: LogosNSRuntimeControlRemoteListenerAddress
+  ): LogosNSRuntimeControlQuicRuntimeAddress =
+    a.arm_logos_NS_runtime_control_Quic_runtime_address
+
+  proc boundListener(): (cint, uint16) =
+    ## A listening loopback socket and its port: what a bind at it then meets.
+    let fd = socket(posix.AF_INET, posix.SOCK_STREAM, 0)
+    doAssert fd.cint >= 0
+    var sa: Sockaddr_in
+    sa.sin_family = TSa_Family(posix.AF_INET)
+    sa.sin_addr.s_addr = htonl(0x7f000001'u32)
+    doAssert bindSocket(fd, cast[ptr SockAddr](addr sa), SockLen(sizeof(sa))) == 0
+    doAssert listen(fd, 16) == 0
+    var len = SockLen(sizeof(sa))
+    doAssert getsockname(fd, cast[ptr SockAddr](addr sa), addr len) == 0
+    (fd.cint, ntohs(sa.sin_port))
+
+  proc closedWithin(s: TlsStream, ms = EndMs): bool =
+    ## The connection ended within `ms`, with nothing more on it.
+    let f = s.readWithin(ms)
+    f.isOk and f.get.isNone
+
+  proc serves(f: Fx, port: uint16): bool =
+    ## A TLS connection from `a` to `port` is accepted and stays up: a
+    ## listener process serves the address.
+    let r = waitFor connect(
+      TlsTcpAddress(host: "127.0.0.1", port: port),
+      clientContext(a),
+      pinnedCheck([srv]),
+      keySigner(a.key, tlsClient),
+      tls_fixtures.fastConfig(),
+    )
+    if r.isErr:
+      return false
+    result = r.get.readWithin(300).isErr # nothing came, and it did not end
+    waitFor r.get.close()
+
+  proc tokenOf(runtime: string, instance = Consumer): seq[byte] =
+    LogosNSRuntimeModuleInstanceAddress(
+      runtime_instance_id: runtime, module_instance_id: instance
+    ).encode.get(@[])
+
+  proc helloOf(token: seq[byte], module = RcModule, schema = rcRoot): seq[byte] =
+    helloRequest(module, token, schema).tryGet
+
+  proc cborText(s: string): seq[byte] =
+    ## A text string's deterministic encoding (under 256 bytes).
+    if s.len < 24:
+      result = @[byte(0x60 + s.len)]
+    else:
+      result = @[0x78'u8, byte(s.len)]
+    for ch in s:
+      result.add(byte(ch))
+
+  proc swappedToken(runtime: string): seq[byte] =
+    ## The address with its keys in the wrong order: well-formed CBOR, not
+    ## deterministic.
+    result = @[0xA2'u8]
+    result.add(cborText("runtime_instance_id") & cborText(runtime))
+    result.add(cborText("module_instance_id") & cborText(Consumer))
+
+  proc longHeadToken(runtime: string): seq[byte] =
+    ## The address with a text length in a longer head than it needs.
+    result = @[0xA2'u8, 0x78, 18]
+    for ch in "module_instance_id":
+      result.add(byte(ch))
+    result.add(cborText(Consumer))
+    result.add(cborText("runtime_instance_id") & cborText(runtime))
+
+  proc instanceToken(runtime, instance: string): seq[byte] =
+    ## A deterministic address built here, past the encoder's own checks.
+    result = @[0xA2'u8]
+    result.add(cborText("module_instance_id") & cborText(instance))
+    result.add(cborText("runtime_instance_id") & cborText(runtime))
+
+  proc noTokenHello(): seq[byte] =
+    ## A Hello without its `token` field.
+    let v = toCbor(
+      envelope.Message(
+        kind: mkHello,
+        hello: Hello(module: RcModule, token: tokenOf(a.id), schema: rcRoot),
+      )
+    )
+    var entries: seq[CborEntry]
+    for (k, x) in v.entries:
+      if not (k.kind == ckText and k.text == "token"):
+        entries.add((k, x))
+    encodeCbor(cborMap(entries))
+
+  proc empty(): CborValue =
+    cborMap()
+
+  proc recordRequest(
+      address: LogosNSRuntimeControlRemoteListenerAddress, enabled = false, rcOn = false
+  ): CborValue =
+    toCbor(
+      LogosNSRuntimeControlSetRemoteListenerRequest(
+        listener: LogosNSRuntimeControlRemoteListenerRecord(
+          address: address, enabled: enabled, runtime_control_enabled: rcOn
+        )
+      )
+    )
+
+  proc behindHello(port: uint16): seq[byte] =
+    ## A Request for a listener record at `port`, sent right behind a Hello:
+    ## it must never run when the Hello is refused.
+    var conn = callerConn(rcB)
+    conn.request("set_remote_listener", recordRequest(rcAddress(port))).tryGet[1]
+
+  type Opened = object
+    s: TlsStream
+    code: ErrorCode ## ecOk: answered with a Hello
+    answer: seq[byte] ## the answer's frame
+    closed: bool ## after a refusal: the connection ended within `EndMs`
+
+  proc openWith(
+      f: Fx, body: seq[byte], after: openArray[seq[byte]] = [], port = 0'u16
+  ): Opened =
+    ## From `a`: sends the Hello `body` and `after` right behind it, then
+    ## reads the answer, a Hello echoing the Runtime Control contract or a
+    ## refusal.
+    let s = f.dial(port = port)
+    result.s = s
+    if (waitFor s.writeFrame(body)).isErr:
+      result.code = ecTransport
+      return
+    for x in after:
+      discard waitFor s.writeFrame(x)
+    let fr = s.readWithin(AnswerMs)
+    if fr.isErr or fr.get.isNone:
+      result.code = ecTransport
+      result.closed = fr.isOk
+      return
+    result.answer = fr.get.get
+    let r = acceptHelloResponse(Hello(module: RcModule, schema: rcRoot), result.answer)
+    if r.isOk:
+      result.code = ecOk
+      return
+    result.code = r.error.code
+    result.closed = s.closedWithin()
+
+  proc decoded[T](o: RcOutcome, _: typedesc[T]): T =
+    check o.ok
+    if o.ok:
+      result = T.decode(encodeCbor(o.response)).tryGet
+
+  func message(o: RcOutcome): string =
+    if o.ok:
+      ""
+    else:
+      o.failure.message.get("")
+
+  type Raw = object
+    code: ErrorCode ## the Response's, or the ProtocolError's
+    protocol: bool ## a ProtocolError, after which the connection ends
+    detail: bool ## the failed Response carries a detail
+
+  proc rawCall(
+      k: var Conn,
+      id: uint64,
+      methodName: string,
+      params: CborValue,
+      commitment: PayloadCommitment,
+  ): Raw =
+    ## A Request built here, past the caller's own checks: what a peer that
+    ## does not check its params sends. Its ids are not the caller's, so it
+    ## goes on a connection of its own (ids only increase, TRANSPORT §2.1).
+    let bytes = envelope.encodeMessage(
+      envelope.Message(
+        kind: mkRequest,
+        request: envelope.Request(
+          id: id, methodName: methodName, params: params, commitment: commitment
+        ),
+      )
+    ).tryGet
+    if (waitFor k.s.writeFrame(bytes)).isErr:
+      return Raw(code: ecTransport)
+    let fr = k.s.readWithin(AnswerMs)
+    if fr.isErr or fr.get.isNone:
+      return Raw(code: ecTransport)
+    let m = envelope.decodeMessage(fr.get.get).tryGet
+    case m.kind
+    of mkResponse:
+      check m.response.id == id
+      if m.response.ok:
+        Raw(code: ecOk)
+      else:
+        Raw(code: m.response.failure.code, detail: m.response.failure.detail.isSome)
+    of mkProtocolError:
+      Raw(code: m.protocolError.code, protocol: true)
+    else:
+      Raw(code: ecModule)
+
+  proc withAddressField(v: CborValue, key: string, x: CborValue): CborValue =
+    ## A `set_remote_listener` request whose address gains the field `key`.
+    result = v
+    for (k, l) in v.entries:
+      if k.text == "listener":
+        for (k2, a) in l.entries:
+          if k2.text == "address":
+            a.entries.add((cbor(key), x))
+
+  proc listeners(k: var Conn): seq[LogosNSRuntimeControlRemoteListenerRecord] =
+    let o = k.call("list_remote_listeners", empty())
+    check o.ok
+    if o.ok:
+      result = o.decoded(LogosNSRuntimeControlListRemoteListenersResponse).listeners
+
+  proc cborEach[T](xs: seq[T]): seq[seq[byte]] =
+    ## Each record's bytes, in the list's order.
+    for x in xs:
+      result.add(encodeCbor(toCbor(x)))
+
+  proc listenerAt(
+      k: var Conn, port: uint16
+  ): Opt[LogosNSRuntimeControlRemoteListenerRecord] =
+    for l in k.listeners:
+      if not l.address.isQuic and l.address.tlsOf.port == port:
+        return Opt.some(l)
+
+  proc exportsOf(k: var Conn): seq[LogosNSRuntimeControlProviderExportRecord] =
+    let o = k.call("list_provider_exports", empty())
+    check o.ok
+    if o.ok:
+      result = o.decoded(LogosNSRuntimeControlListProviderExportsResponse).exports
+
+  proc setRecord(
+      k: var Conn,
+      address: LogosNSRuntimeControlRemoteListenerAddress,
+      enabled: bool,
+      rcOn = false,
+  ): RcOutcome =
+    k.call("set_remote_listener", recordRequest(address, enabled, rcOn))
+
+  proc exportTo(
+      k: var Conn,
+      address: LogosNSRuntimeControlRemoteListenerAddress,
+      provider: string,
+      enabled: bool,
+      runtime = "",
+  ): RcOutcome =
+    ## `set_provider_export` for the provider id `provider`.
+    var p = LogosNSRuntimeModuleProviderAddress(provider: provider)
+    if runtime.len > 0:
+      p.runtime_instance_id = Opt.some(runtime)
+    k.call(
+      "set_provider_export",
+      toCbor(
+        LogosNSRuntimeControlSetProviderExportRequest(
+          `export`: LogosNSRuntimeControlProviderExportRecord(
+            listener: address, provider: p, enabled: enabled
+          )
+        )
+      ),
+    )
+
+  func forwardedBy(x: AuthzAnswer, runtime, instance: string): bool =
+    ## The decision was asked for the forwarded consumer `instance` of
+    ## `runtime`.
+    x.request.consumer.isForwarded and
+      x.request.consumer.forwardedParts.runtime == runtime and
+      x.request.consumer.forwardedParts.instance == instance
+
+  suite "run.remote-routes: inbound Runtime Control, the Hello (RUNTIME l.1685-1705, l.2741-2747) [IMPL-DECISION G413]":
+    teardown:
+      leftover()
+
+    test "[RUN-0338] [RUN-0340] [RUN-0342] [RUN-0344] [IMPL-DECISION G413] the token is one deterministic consumer address of a module instance, owned by the authenticated Runtime: a missing, empty, malformed, non-deterministic or trailing-byte one, another Runtime's consumer, no module instance, or a route ticket is ProtocolError NOT_AUTHORISED with no session, and the Request behind it is never run":
+      let f = newFx(exports = @[MeterId])
+      var rc = f.rcOpen()
+      let (made, routes) = rc.establish("k1")
+      check made == ecOk and routes.len == 1
+      let ticket = (if routes.len > 0: routes[0].ticketOf else: @[])
+      let probe = freePort()
+      let behind = behindHello(probe)
+      var trailing = tokenOf(a.id)
+      trailing.add(0x00'u8)
+      let refused = [
+        ("missing", noTokenHello()),
+        ("empty", helloOf(@[])),
+        ("not CBOR", helloOf(@[0xff'u8, 0x00])),
+        ("a text, not an address", helloOf(cborText(Consumer))),
+        (
+          "an address missing its Runtime",
+          helloOf(@[0xA1'u8] & cborText("module_instance_id") & cborText(Consumer)),
+        ),
+        ("keys out of order", helloOf(swappedToken(a.id))),
+        ("a longer head", helloOf(longHeadToken(a.id))),
+        ("trailing bytes", helloOf(trailing)),
+        # [RUN-0338] The reference's Runtime must be the authenticated one.
+        ("another enrolled Runtime's consumer", helloOf(tokenOf(c.id))),
+        ("a consumer of this Runtime", helloOf(tokenOf(srv.id))),
+        # [RUN-0344] No consumer reference without the module instance it
+        # names: Runtime-to-Runtime coordination is not a consumer.
+        ("no module instance", helloOf(instanceToken(a.id, ""))),
+        (
+          "an instance id over 128 bytes",
+          helloOf(instanceToken(a.id, repeat('x', 129))),
+        ),
+        # A route ticket is no consumer reference.
+        ("a route ticket", helloOf(ticket)),
+      ]
+      for (what, body) in refused:
+        checkpoint(what)
+        let o = f.openWith(body, after = [behind])
+        check o.code == ecNotAuthorised
+        check o.closed
+        waitFor o.s.close()
+      # [RUN-0342] No refused Hello ran the Request sent behind it.
+      check rc.listenerAt(probe).isNone
+      # [RUN-0338] The token of `c`'s own consumer, from `c`: accepted.
+      let s = f.dial(c)
+      check opened(s, helloOf(tokenOf(c.id)), RcModule, rcRoot) == ecOk
+      var mine = Conn(s: s, c: callerConn(rcB))
+      let me =
+        mine.call("get_self", empty()).decoded(LogosNSRuntimeControlGetSelfResponse)
+      check me.consumer.runtime_instance_id == c.id
+      mine.close()
+      rc.close()
+      f.finish()
+
+    test "[RUN-0343] [RUN-0508] [RUN-0513] [TRN-0206] [IMPL-DECISION G413] the accepted Hello is answered with the Runtime Control endpoint and contract and an empty token, and grants nothing: each method is still authorized; another contract is VERSION_MISMATCH; the peer checks that answer and the endpoint's trust, the listener the peer's, and nothing is served without TLS":
+      let f = newFx(exports = @[])
+      # [RUN-0343, RUN-0513] The answer: the endpoint, the same contract, an
+      # empty token.
+      let o = f.openWith(helloOf(tokenOf(a.id)))
+      check o.code == ecOk
+      let m = envelope.decodeMessage(o.answer)
+      check m.isOk and m.get.kind == mkHello
+      if m.isOk and m.get.kind == mkHello:
+        check m.get.hello.module == RcModule
+        check m.get.hello.schema == rcRoot
+        check m.get.hello.token.len == 0
+      # [RUN-0508] The peer's own check of that answer: another endpoint or
+      # contract than it asked for is not usable.
+      var other = rcRoot
+      other[0] = other[0] xor 1
+      check acceptHelloResponse(Hello(module: RcModule, schema: other), o.answer).isErr
+      check acceptHelloResponse(Hello(module: MeterModule, schema: rcRoot), o.answer).isErr
+      # [RUN-0343, RUN-0508] The token is no grant: a method the authority
+      # denies this consumer is NOT_AUTHORISED on the accepted session, which
+      # serves on.
+      setScript(rule(vDeny, "rc:list_remote_listeners"))
+      var k = Conn(s: o.s, c: callerConn(rcB))
+      check k.call("list_remote_listeners", empty()).code == ecNotAuthorised
+      check k.call("list_provider_exports", empty()).code == ecOk
+      k.close()
+      check f.e.answers().anyIt(
+        it.request.operation == "list_remote_listeners" and
+          it.forwardedBy(a.id, Consumer) and it.outcome == AuthzOutcome.azDeny
+      )
+      # [RUN-0513] Another contract: VERSION_MISMATCH, and no session.
+      let v = f.openWith(helloOf(tokenOf(a.id), schema = other))
+      check v.code == ecVersionMismatch
+      check v.closed
+      waitFor v.s.close()
+      # [RUN-0508] The peer's trust check of the endpoint: a Runtime it does
+      # not expect there fails the handshake, before any Hello.
+      let wrong = waitFor connect(
+        TlsTcpAddress(host: "127.0.0.1", port: f.port),
+        clientContext(a),
+        pinnedCheck([c]),
+        keySigner(a.key, tlsClient),
+        tls_fixtures.fastConfig(),
+      )
+      check wrong.isErr
+      if wrong.isOk:
+        waitFor wrong.get.close()
+      # The listener's trust check of the peer: an enrolled-nowhere Runtime's
+      # handshake is refused.
+      f.refusedDial(clientContext(stranger), keySigner(stranger.key, tlsClient))
+      check f.reaches(fcEnrollment, EnrollmentStep, 1)
+      # [TRN-0206] No unauthenticated carrier: a Hello sent without TLS is
+      # never answered, and the connection is closed.
+      let t = f.tcpTo()
+      discard waitFor t.write(helloOf(tokenOf(a.id)))
+      var got = 0
+      while true:
+        let n = t.readOne()
+        if n <= 0:
+          break
+        got += n
+      waitFor t.closeWait()
+      check f.reaches(fcTls, -1, 1)
+      # What came back, if anything, was the TLS alert of a refused handshake,
+      # never a Hello.
+      check got < 16
+      f.finish()
+
+    test "[RUN-0898] [RUN-0340] [IMPL-DECISION G413] get_self names the forwarded consumer with its own Runtime, not this one, and every decision on a connection is for that connection's consumer":
+      let f = newFx(exports = @[])
+      var r1 = f.rcOpen()
+      var r2 = f.rcOpen("m2")
+      let me =
+        r1.call("get_self", empty()).decoded(LogosNSRuntimeControlGetSelfResponse)
+      check me.consumer.runtime_instance_id == a.id
+      check me.consumer.runtime_instance_id != srv.id
+      check me.consumer.module_instance_id == Consumer
+      let me2 =
+        r2.call("get_self", empty()).decoded(LogosNSRuntimeControlGetSelfResponse)
+      check me2.consumer.runtime_instance_id == a.id
+      check me2.consumer.module_instance_id == "m2"
+      # [RUN-0340] A rule for `m2` decides on `m2`'s connection only.
+      setScript(rule(vDeny, "rc:list_remote_listeners", consumer = "m2"))
+      check r1.call("list_remote_listeners", empty()).code == ecOk
+      check r2.call("list_remote_listeners", empty()).code == ecNotAuthorised
+      let asked =
+        f.e.answers().filterIt(it.request.operation == "list_remote_listeners")
+      check asked.anyIt(
+        it.forwardedBy(a.id, Consumer) and it.outcome == AuthzOutcome.azAllow
+      )
+      check asked.anyIt(
+        it.forwardedBy(a.id, "m2") and it.outcome == AuthzOutcome.azDeny
+      )
+      r2.close()
+      r1.close()
+      f.finish()
+
+    test "[RUN-0338] [IMPL-DECISION G413] the forwarding check is made again at the Hello, against this start's trust snapshot: a Runtime with no record there, with a revoked record, or with an active record at another revision than its handshake presented is ProtocolError NOT_AUTHORISED with no session, and the Request behind it is never run":
+      # [RUN-0338] The forwarding permission is the Runtime's active enrollment
+      # (l.1678-1683; G413, G415): checked at the handshake by the listener's
+      # process, and again by the Hello's judge (l.1695-1696). Here the
+      # listener's process admits `a` (active at revision 1) and the judge is
+      # given another snapshot, so the handshake passes and only the Hello's
+      # own check refuses.
+      let probe = freePort()
+      let behind = behindHello(probe)
+      let judged = [
+        ("no record", snapshotOf([a, c], [activeRecord(c)])),
+        (
+          "a revoked record",
+          snapshotOf(
+            [a, c],
+            [
+              EnrollmentRecord(runtime: a.id, revision: 1, status: rsRevoked),
+              activeRecord(c),
+            ],
+          ),
+        ),
+        (
+          "an active record at another revision",
+          snapshotOf([a, c], [activeRecord(a, revision = 2), activeRecord(c)]),
+        ),
+      ]
+      for (what, t) in judged:
+        checkpoint(what)
+        let f = newFx(exports = @[], rcSnap = snapshotMessage(t).encode.get)
+        let o = f.openWith(helloOf(tokenOf(a.id)), after = [behind])
+        check o.code == ecNotAuthorised
+        let m = envelope.decodeMessage(o.answer)
+        check m.isOk and m.get.kind == mkProtocolError and
+          m.get.protocolError.message.isNone and m.get.protocolError.detail.isNone
+        check o.closed
+        waitFor o.s.close()
+        # `c`, actively enrolled in both: accepted, and the Request sent behind
+        # the refused Hello never ran.
+        let s = f.dial(c)
+        check opened(s, helloOf(tokenOf(c.id)), RcModule, rcRoot) == ecOk
+        var mine = Conn(s: s, c: callerConn(rcB))
+        check mine.listenerAt(probe).isNone
+        mine.close()
+        f.finish()
+
+  suite "run.remote-routes: inbound Runtime Control, authorization (RUNTIME l.1685-1689, l.1824-1835, l.3164-3166) [IMPL-DECISION G413] [IMPL-DECISION G415]":
+    teardown:
+      leftover()
+
+    test "[RUN-1124] [RUN-0338] [IMPL-DECISION G413] a method is authorized for the forwarded consumer, of its Runtime, before its payload is decoded or validated: denied, a bad payload is NOT_AUTHORISED and the session stays; allowed, the same payload is INVALID_PARAMS, and a commitment for another type closes the session":
+      let f = newFx(exports = @[])
+      setScript(rule(vDeny, "rc:list_remote_listeners"))
+      var r = f.rcOpen()
+      let bad = cborMap((cbor("limit"), cbor("ten")))
+      let goodListeners = rcB.commitRequest("list_remote_listeners", empty()).tryGet
+      let goodExports = rcB.commitRequest("list_provider_exports", empty()).tryGet
+      # Denied before the payload: schema-invalid params, then a commitment
+      # that names another type.
+      check r.rawCall(1, "list_remote_listeners", bad, goodListeners).code ==
+        ecNotAuthorised
+      var wrong = goodListeners
+      wrong.subtreeRoot[0] = wrong.subtreeRoot[0] xor 1
+      let w = r.rawCall(2, "list_remote_listeners", empty(), wrong)
+      check w.code == ecNotAuthorised and not w.protocol
+      check r.rawCall(3, "no_such_method", empty(), goodListeners).code ==
+        ecMethodNotFound
+      # [RUN-0338] What was asked: this Runtime's policy, for the forwarded
+      # consumer with its Runtime; the policy refused that Runtime's consumer.
+      # A list method is authorized once, as an observation ([I86]).
+      let asked =
+        f.e.answers().filterIt(it.request.operation == "list_remote_listeners")
+      check asked.len > 0
+      check asked.allIt(
+        it.request.action == AuthzAction.aaObserve and it.forwardedBy(a.id, Consumer) and
+          it.outcome == AuthzOutcome.azDeny
+      )
+      # Allowed: the payload checks run.
+      check r.rawCall(4, "list_provider_exports", bad, goodExports).code ==
+        ecInvalidParams
+      check r.rawCall(5, "list_provider_exports", empty(), goodExports).code == ecOk
+      var wrong2 = goodExports
+      wrong2.subtreeRoot[0] = wrong2.subtreeRoot[0] xor 1
+      let w2 = r.rawCall(6, "list_provider_exports", empty(), wrong2)
+      check w2.code == ecInvalidParams and w2.protocol
+      check r.s.closedWithin()
+      r.close()
+      f.finish()
+
+    test "[RUN-0598] [IMPL-DECISION G415] authority is not transitive: a forwarded consumer's stop of this Runtime's module instance is decided by this Runtime's policy for that consumer, never inferred from its own Runtime's; denied, it is NOT_AUTHORISED and the instance stays ready":
+      let f = newFx(exports = @[])
+      setScript(rule(vDeny, "rc:stop_module"))
+      var r = f.rcOpen()
+      let o = r.call(
+        "stop_module",
+        toCbor(
+          LogosNSRuntimeControlStopModuleRequest(
+            module: VaultModule, instance: Opt.some(VaultId)
+          )
+        ),
+      )
+      check o.code == ecNotAuthorised
+      check f.e.view(VaultId).get.state == msReady
+      let asked = f.e.answers().filterIt(it.request.operation == "stop_module")
+      check asked.len > 0
+      check asked.allIt(
+        it.forwardedBy(a.id, Consumer) and it.outcome == AuthzOutcome.azDeny
+      )
+      r.close()
+      f.finish()
+
+  suite "run.remote-routes: forwarded discovery and exports (RUNTIME l.2732-2767, l.3305-3312, l.3319-3322)":
+    teardown:
+      leftover()
+
+    test "[RUN-0092] [RUN-0516] [RUN-0517] [RUN-0618] [RUN-0985] [RUN-0510] [RUN-0622] [IMPL-DECISION G413] a provider is shown to a forwarded consumer only while an enabled export through an enabled listener names it; realization, registration and an allowed discover export nothing; an export of no listener record or of another Runtime's provider is INVALID_PARAMS, of an unknown provider NOT_AUTHORISED":
+      let f = newFx(exports = @[], other = true)
+      var r = f.rcOpen()
+      proc shown(r: var Conn): bool =
+        let o = r.call("list_modules", empty())
+        check o.ok
+        if o.ok:
+          for m in o.decoded(LogosNSRuntimeControlListModulesResponse).modules:
+            if m.provider.isSome and m.provider.get.provider == f.meterP:
+              return true
+
+      proc described(r: var Conn): ErrorCode =
+        r.call(
+          "describe_provider",
+          toCbor(
+            LogosNSRuntimeControlDescribeProviderRequest(
+              provider: LogosNSRuntimeModuleProviderAddress(provider: f.meterP)
+            )
+          ),
+        ).code
+
+      # [RUN-0622] Realizing the meter and the vault and registering their
+      # providers made no export, and the listeners are the configuration's.
+      check r.exportsOf.len == 0
+      check r.listeners.len == 2
+      # [RUN-0516, RUN-0517] Two enabled listeners and a discover the
+      # authority allows, and no export: hidden.
+      check not r.shown
+      check r.described == ecNotAuthorised
+      # [RUN-0618, RUN-0985] An export needs its listener's record and a
+      # provider of this Runtime.
+      check r.exportTo(tlsAt(freePort()), f.meterP, true).code == ecInvalidParams
+      check r.exportTo(tlsAt(f.port), f.meterP, true, runtime = c.id).code ==
+        ecInvalidParams
+      check r.exportTo(tlsAt(f.port), "p-unknown", true).code == ecNotAuthorised
+      # Through a disabled listener's record: allowed, and still hidden.
+      let off = freePort()
+      check r.setRecord(tlsAt(off), false).code == ecOk
+      check r.exportTo(tlsAt(off), f.meterP, true).code == ecOk
+      check not r.shown
+      check r.described == ecNotAuthorised
+      # [RUN-0092] Through an enabled listener: shown.
+      let e = r.exportTo(tlsAt(f.other), f.meterP, true)
+      check e.code == ecOk
+      if e.ok:
+        let x = e.decoded(LogosNSRuntimeControlSetProviderExportResponse).`export`
+        check x.provider.runtime_instance_id == Opt.some(srv.id) # [RUN-0510]
+      check r.shown
+      check r.described == ecOk # disclosed: the started meter is described
+      # Disabled again: hidden.
+      check r.exportTo(tlsAt(f.other), f.meterP, false).code == ecOk
+      check not r.shown
+      check r.described == ecNotAuthorised
+      # [RUN-0622] Another instance realized, its provider registered: no
+      # export or listener more.
+      let exportsBefore = r.exportsOf.cborEach
+      let listenersBefore = r.listeners.cborEach
+      discard f.e.create(
+        ModuleRecord(
+          module: VaultModule,
+          strategy: stDirectStatic,
+          binding: "vault",
+          primaryContract: Opt.some(vaultRoot),
+        ),
+        "vault-2",
+      ).tryGet
+      check f.e.start("vault-2").tryGet.state == msReady
+      check r.exportsOf.cborEach == exportsBefore
+      check r.listeners.cborEach == listenersBefore
+      r.close()
+      f.finish()
+
+  suite "run.remote-routes: listener and export records (RUNTIME l.2713-2716, l.3156-3158, l.3289-3322) [IMPL-DECISION G412]":
+    teardown:
+      leftover()
+
+    test "[RUN-0509] [RUN-0615] [RUN-0616] [RUN-0617] [RUN-0595] [RUN-0596] [IMPL-DECISION G412] two addresses serve one Runtime; turning Runtime Control off on a listener answers that change, then refuses later requests there and new Hellos; disabling the listener stops new connections; each change through Runtime Control is recorded with its consumer and the state it left, the configuration's never as one":
+      let f = newFx(exports = @[], other = true, persist = true)
+      var r = f.rcOpen()
+      # [RUN-0509] A second address of this Runtime, with Runtime Control
+      # turned on there: both serve the same Runtime's records.
+      check r.setRecord(tlsAt(f.other), true, rcOn = true).code == ecOk
+      var r2 = f.rcOpen(port = f.other)
+      check r2.listeners.cborEach == r.listeners.cborEach
+      check r.listeners.len == 2
+      # [RUN-0616, RUN-0617] Runtime Control off at that address, asked on its
+      # own session: the Runtime may finish that answer there (l.3303), and
+      # here ends the session as it commits, so the answer is OK or the
+      # connection's loss; either way the change is made, later requests on
+      # that session are refused and a new Hello there is NOT_AUTHORISED.
+      let rcOff = r2.setRecord(tlsAt(f.other), true, rcOn = false)
+      check rcOff.code in {ecOk, ecTransport}
+      let now = r.listenerAt(f.other)
+      check now.isSome and now.get.enabled and not now.get.runtime_control_enabled
+      check not r2.call("list_remote_listeners", empty()).ok
+      r2.close()
+      let o = f.openWith(helloOf(tokenOf(a.id)), port = f.other)
+      check o.code == ecNotAuthorised
+      waitFor o.s.close()
+      check f.serves(f.other) # the listener itself still serves
+      # [RUN-0615] Disabled: no new connection at the address.
+      check r.setRecord(tlsAt(f.other), false).code == ecOk
+      check waitUntil(
+        proc(): bool =
+          not f.serves(f.other)
+      )
+      # [RUN-0595] Each change through Runtime Control names its
+      # authenticated consumer and the state it left.
+      let at = "remote listener tls-tcp 127.0.0.1:" & $f.other & ": "
+      let by =
+        ", set by " & Consumer & " of Runtime " & a.id & " through Runtime Control"
+      check f.seen(at & "enabled true, runtime_control_enabled true" & by)
+      check f.seen(at & "enabled true, runtime_control_enabled false" & by)
+      check f.seen(at & "enabled false, runtime_control_enabled false" & by)
+      # [RUN-0596] The configuration's records are never recorded as changes
+      # through Runtime Control: no line for the first listener, and the
+      # exposure store took only Runtime Control's changes, each naming its
+      # consumer.
+      check not f.seen("remote listener tls-tcp 127.0.0.1:" & $f.port & ":")
+      check persistedOff.load == 2
+      check persistedByA.load == persistedOff.load + persistedRemoved.load
+      r.close()
+      f.finish()
+
+    test "[RUN-0502] [RUN-0503] [RUN-0984] [RUN-0986] [RUN-0987] [TRN-0206] [IMPL-DECISION G412] the records' errors: an address with path is INVALID_PARAMS with its schema detail; server_name, and alpn for quic, are kept; an address contradicting its profile is INVALID_PARAMS without detail; a quic record is kept disabled, its enable MODULE_ERROR and nothing served in its place; a bind failure is TRANSPORT_ERROR; each failure leaves the records as they were":
+      let f = newFx(exports = @[])
+      var r = f.rcOpen()
+      let before = r.listeners
+      # [RUN-0984, RUN-0986, TRN-0206] An address whose profile its transport
+      # does not select: INVALID_PARAMS, without detail.
+      for address in [
+        rcAddress(freePort(), profile = RemoteQuic),
+        quicAddress(freePort(), profile = RemoteTlsTcp),
+        quicAddress(freePort(), alpn = "h3"),
+      ]:
+        let bad = r.setRecord(address, false)
+        check bad.code == ecInvalidParams
+        check not bad.ok and bad.failure.detail.isNone
+      # [RUN-0502, RUN-0503, RUN-0986] An address with `path`: refused by the
+      # schema, with its detail, as an error Response; the session stays.
+      var raw = f.rcOpen()
+      for quic in [false, true]:
+        let address = (if quic: quicAddress(freePort()) else: rcAddress(freePort()))
+        let valid = recordRequest(address)
+        let commitment = rcB.commitRequest("set_remote_listener", valid).tryGet
+        let answer = raw.rawCall(
+          uint64(1 + ord(quic)),
+          "set_remote_listener",
+          withAddressField(valid, "path", cbor("/tmp/x")),
+          commitment,
+        )
+        check answer.code == ecInvalidParams
+        check answer.detail
+        check not answer.protocol
+      raw.close()
+      check r.listeners.cborEach == before.cborEach
+      # [RUN-0502] `server_name` on a tls-tcp address: kept.
+      let np = freePort()
+      check r.setRecord(rcAddress(np, serverName = "peer.example"), false).code == ecOk
+      let kept = r.listenerAt(np)
+      check kept.isSome and
+        kept.get.address.tlsOf.server_name == Opt.some("peer.example")
+      # [RUN-0503] `server_name` and `alpn` on a quic one: kept, disabled.
+      let qp = freePort()
+      let q = quicAddress(qp, alpn = RemoteQuic, serverName = "peer.example")
+      check r.setRecord(q, false).code == ecOk
+      # [TRN-0206] Its enable: MODULE_ERROR, and nothing serves in its place.
+      check r.setRecord(q, true).code == ecModule
+      var quics = 0
+      for l in r.listeners:
+        if l.address.isQuic:
+          inc quics
+          check not l.enabled
+          check l.address.quicOf.server_name == Opt.some("peer.example")
+          check l.address.quicOf.alpn == Opt.some(RemoteQuic)
+      check quics == 1
+      check not f.serves(qp)
+      let beforeBind = r.listeners
+      check beforeBind.len == before.len + 2
+      # [RUN-0987] A port another socket holds: TRANSPORT_ERROR, and the
+      # records unchanged.
+      let (held, hport) = boundListener()
+      check r.setRecord(tlsAt(hport), true, rcOn = true).code == ecTransport
+      check r.listeners.cborEach == beforeBind.cborEach
+      discard posix.close(held)
+      r.close()
+      f.finish()
+
+    test "[RUN-0988] [RUN-0989] [IMPL-DECISION G412] a disable whose record cannot be written: the listener is off for the run and the answer is MODULE_ERROR, which says it was not recorded; the Runtime serves on; once the write succeeds a repeat records it; an enable whose removal fails leaves the listener off":
+      let f = newFx(exports = @[], other = true, persist = true)
+      var r = f.rcOpen()
+      check r.setRecord(tlsAt(f.other), true, rcOn = true).code == ecOk
+      var r2 = f.rcOpen(port = f.other)
+      persistFails.store(true)
+      let o = r.setRecord(tlsAt(f.other), false)
+      check o.code == ecModule
+      check "not recorded" in o.message
+      # [RUN-0989] A failed write is no readiness failure: the Runtime serves
+      # on, here and on its other sessions.
+      check r.call("get_self", empty()).code == ecOk
+      check r.call("list_remote_listeners", empty()).code == ecOk
+      check r2.s.closedWithin()
+      r2.close()
+      check waitUntil(
+        proc(): bool =
+          not f.serves(f.other)
+      )
+      let off = persistedOff.load
+      persistFails.store(false)
+      check r.setRecord(tlsAt(f.other), false).code == ecOk
+      check persistedOff.load == off + 1
+      # The enable must first remove the record, and that write fails: the
+      # listener stays off.
+      persistFails.store(true)
+      check r.setRecord(tlsAt(f.other), true, rcOn = true).code == ecModule
+      check not f.serves(f.other)
+      persistFails.store(false)
+      check r.setRecord(tlsAt(f.other), true, rcOn = true).code == ecOk
+      check f.serves(f.other)
+      r.close()
+      f.finish()
+
+    test "[RUN-0621] [IMPL-DECISION G412] the configuration's records are refused as Runtime Control refuses the same records: an address contradicting its profile, an export of no listener record or of another Runtime's provider; the same valid records are taken by both":
+      let f = newFx(exports = @[])
+      var r = f.rcOpen()
+      proc configured(
+          ls: seq[LogosNSRuntimeControlRemoteListenerRecord],
+          es: seq[LogosNSRuntimeControlProviderExportRecord],
+      ): Result[HostConfig, ConfigError] =
+        ## A host configuration with these records, as the deployment's input.
+        var lcs: seq[LcnRcRemoteListenerRecord]
+        for l in ls:
+          lcs.add(LcnRcRemoteListenerRecord.decode(l.encode.get).get)
+        var ecs: seq[LcnRcProviderExportRecord]
+        for e in es:
+          ecs.add(LcnRcProviderExportRecord.decode(e.encode.get).get)
+        let cfg = LcnAppConfig(
+          runtime: LcnAppRuntime(
+            work_dir: work / "config",
+            store_dir: Opt.some(work / "config-store"),
+            runtime_instance_id: Opt.some(srv.id),
+          ),
+          policy: LcnAppPolicy(),
+          orchestration: "orch",
+          modules: @[
+            LcnAppModule(
+              instance: "orch",
+              module: "test_orchestrator",
+              implementation: LcnAppImplementation(
+                kind: LcnAppImplementationKind.Direct_static,
+                arm_Direct_static:
+                  LcnAppImplementationARDirectStaticMap(binding: "orchestrator"),
+              ),
+            )
+          ],
+          remote: Opt.some(
+            LcnAppRemote(
+              listeners: Opt.some(lcs), exports: Opt.some(ecs), snapshot: snapshot
+            )
+          ),
+        )
+        decodeHostConfig(AppConfigFormat, encodeCbor(toCbor(cfg)))
+
+      proc refuses(c: Result[HostConfig, ConfigError], fragment: string): bool =
+        if c.isOk:
+          checkpoint("the configuration was taken")
+          return false
+        checkpoint(c.error.message)
+        fragment in c.error.message
+
+      let p = freePort()
+      let record = LogosNSRuntimeControlRemoteListenerRecord(
+        address: tlsAt(p), enabled: false, runtime_control_enabled: false
+      )
+      var mismatched = record
+      mismatched.address = rcAddress(p, profile = RemoteQuic)
+      let theirs = LogosNSRuntimeControlProviderExportRecord(
+        listener: tlsAt(p),
+        provider: LogosNSRuntimeModuleProviderAddress(
+          provider: f.meterP, runtime_instance_id: Opt.some(c.id)
+        ),
+        enabled: true,
+      )
+      var unlisted = theirs
+      unlisted.listener = tlsAt(freePort())
+      unlisted.provider.runtime_instance_id = Opt.none(string)
+      var mine = theirs
+      mine.provider.runtime_instance_id = Opt.none(string)
+      # An address contradicting its profile.
+      check r.setRecord(mismatched.address, false).code == ecInvalidParams
+      check configured(@[mismatched], @[]).refuses(
+        "profile its transport does not select"
+      )
+      # An export of no listener record.
+      check r.exportTo(unlisted.listener, f.meterP, true).code == ecInvalidParams
+      check configured(@[record], @[unlisted]).refuses("names no listener here")
+      # An export of another Runtime's provider.
+      check r.exportTo(tlsAt(p), f.meterP, true, runtime = c.id).code == ecInvalidParams
+      check configured(@[record], @[theirs]).refuses("another Runtime's provider")
+      # The valid records: taken by both.
+      check configured(@[record], @[mine]).isOk
+      check r.setRecord(tlsAt(p), false).code == ecOk
+      check r.exportTo(tlsAt(p), f.meterP, true).code == ecOk
+      r.close()
+      f.finish()
