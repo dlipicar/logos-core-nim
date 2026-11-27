@@ -492,7 +492,7 @@ def lift(source, lmap, name, dry_run=False, keep_daemon=False):
             raise LiftError(f"{src} and {seen[dst]} both go to {dst}")
         seen[dst] = src
         data, mode = source.read(src), source.files[src]
-        kinds = ["same, monorepo form"] if src in form else []
+        kinds = ["same", "monorepo-form"] if src in form else []
         if src in own and src not in form and mode != "120000" and liftlib.is_text(data) and not src.startswith(liftlib.MIRRORS):
             text = data.decode("utf-8")
             if src in liftlib.SPLIT:

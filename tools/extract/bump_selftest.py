@@ -318,6 +318,9 @@ def main():
     a = ap.parse_args()
     VERBOSE = a.verbose
     tmp = tempfile.mkdtemp(prefix="bump-selftest-")
+    # bump.py keeps its clones and logs for the operator: here they go with the self-test's own.
+    os.environ["TMPDIR"] = os.path.join(tmp, "work")
+    os.makedirs(os.environ["TMPDIR"])
     try:
         bump_part(tmp)
         overrides_part(tmp)
