@@ -2,7 +2,7 @@
 ## tool for a session (Tier 4b step 4b-6; DECISIONS G88, G89, D26; decision
 ## 9). docs/DAEMON.md §7, §8.
 ##
-##   logosctl [--session-dir DIR] [--json | --text] [--timeout MS] <command> …
+##   logosctl [--session-dir DIR] [--json | --text] [--timeout DURATION] <command> …
 ##
 ## [G89] Output is JSON with `--json`, or when stdout is not a terminal;
 ## `--text` [IMPL] keeps text output in a pipe.
@@ -27,12 +27,19 @@
 ## `lcn_call` through the logosctl instance when its socket does not answer.
 ## SIGINT or SIGTERM cancels the command; a second one ends the shell at once.
 ##
+## `daemon start` starts logosd (G88's third follow-up, G560; DAEMON.md §13):
+## the logosd beside logosctl, detached in a session of its own, its log in
+## `<session>/logs/logosd.log`, then waits until that logosd answers `status`
+## on the socket (and, with `--wait-ready`, until each `orchestration.start`
+## instance is ready, failed or stopped: `cli/startwait.nim`). The waits are
+## this file's; the process part is `cli/daemonstart.nim`.
+##
 ## | Exit | Meaning |
 ## |---|---|
 ## | 0 | done |
-## | 1 | usage, a refused frame or command, an offline command that failed |
-## | 2 | no daemon, busy, or the outcome unknown |
-## | 4 | the Runtime Control call failed: its code and message |
+## | 1 | usage, a refused frame or command, an offline command that failed; `daemon start`: the session is held (`session-locked`), no usable logosd, or logosd ended with 1 |
+## | 2 | no daemon, busy, or the outcome unknown; `daemon start`: logosd did not answer in time (it still runs) or ended otherwise |
+## | 4 | the Runtime Control call failed: its code and message; `daemon start --wait-ready`: a start list instance failed (logosd still runs) |
 ## | 5 | `call`: the provider's error channel answered (G349) |
 ## | 6 | a stream `lcn_call` ended (N-2c) |
 ## | 130 | interrupted |
@@ -68,12 +75,17 @@ when defined(posix):
       compose, credential, ctlwire, evexport, evkey, evstore, remoteexposure,
       remotetrust, render, session, sessioninit, signsvc, trustfile,
     ]
-  import ./logos_core/cli/[cli_types, launcher]
+  import ./logos_core/cli/[cli_types, daemonstart, launcher, startwait]
+  from ./logos_core/transport/io/peercred import peerCred
+  from ./logos_core/daemon/logging import parseLevel
   from logos_sdk/codegen/nimrt import wipeTyped
 
   const
     Usage =
-      """usage: logosctl [--session-dir DIR] [--json | --text] [--timeout MS] <command> ...
+      """usage: logosctl [--session-dir DIR] [--json | --text] [--timeout DURATION] <command> ...
+
+starting logosd (detached; its log in <session>/logs/logosd.log):
+  daemon start [--wait-ready] [--log-level error|warn|info]
 
 online (through logosd's socket):
   status
@@ -152,6 +164,15 @@ remote credential: this Runtime's TLS key and self-signed certificate (valid
 --days, default 3650), and peer.cbor, the anchor and enrollment each peer
 imports; rotate writes the next one, taken up at the next start of logosd
 with remote.enabled (a cutover).
+DURATION is milliseconds, or a number with ms, s, m or h: each socket command's
+bound (default 65 s), and daemon start's whole wait (default 120 s).
+daemon start: runs the logosd beside logosctl, detached, its log in
+<session>/logs/logosd.log, and exits 0 once it answers status; 1 when the
+session is held (session-locked, naming its holder's pid), there is no usable
+logosd, or logosd ends with 1; 2 when it ends otherwise or does not answer in
+time, when it still runs (the log's last lines, and its pid). --wait-ready
+also waits for each orchestration.start instance: 4 when one failed (logosd
+still runs); one whose stored intent is stopped is named, not waited for.
 remote exposure: the listener and export fields Runtime Control turned off,
 which stay off across restarts until the configuration entry changes, Runtime
 Control enables them, or reset removes them (at the next start). ADDR is the
@@ -166,7 +187,7 @@ fields); --provider names an export of that listener."""
     MaxFileArgs = 14 ## [G344] 16 descriptors, stdout and stderr included
     NoValue = [
       "json", "text", "wait", "development", "remove", "print-template", "help",
-      "version", "yes", "all", "progress",
+      "version", "yes", "all", "progress", "wait-ready",
     ]
 
   type
@@ -217,12 +238,10 @@ fields); --provider names an export of that listener."""
     except ValueError:
       err(usage("--" & name & " takes a non-negative integer"))
 
-  proc durationOpt(c: Cli, name: string): Result[Opt[uint32], Fail] =
-    ## [G349] `--for`: milliseconds, or a number with `ms`, `s`, `m` or `h`.
-    let v = c.opt(name)
-    if v.isNone:
-      return ok(Opt.none(uint32))
-    var text = v.get
+  proc durationMs(name, value: string, most: uint64): Result[uint64, Fail] =
+    ## [G349] A duration: milliseconds, or a number with `ms`, `s`, `m` or
+    ## `h`; 1 ms to `most`.
+    var text = value
     var unit = 1'u64
     for (suffix, ms) in [
       ("ms", 1'u64), ("s", 1_000'u64), ("m", 60_000'u64), ("h", 3_600_000'u64)
@@ -236,9 +255,22 @@ fields); --provider names an export of that listener."""
       n = parseBiggestUInt(text).uint64
     except ValueError:
       return err(usage("--" & name & " takes a duration such as 500ms, 30s or 2m"))
-    if n == 0 or n > high(uint32).uint64 div unit:
-      return err(usage("--" & name & " is 1 ms to 49 days"))
-    ok(Opt.some(uint32(n * unit)))
+    if n == 0 or n > most div unit:
+      return err(
+        usage(
+          "--" & name & " is 1 ms to " &
+            (if most == high(uint32).uint64: "49 days"
+            else: $most & " ms")
+        )
+      )
+    ok(n * unit)
+
+  proc durationOpt(c: Cli, name: string): Result[Opt[uint32], Fail] =
+    ## [G349] `--for`: a duration (`durationMs`) of at most 49 days.
+    let v = c.opt(name)
+    if v.isNone:
+      return ok(Opt.none(uint32))
+    ok(Opt.some(uint32(?durationMs(name, v.get, high(uint32).uint64))))
 
   proc countOpt(c: Cli): Result[Opt[uint32], Fail] =
     let n = ?c.uintOpt("count")
@@ -960,6 +992,321 @@ fields); --provider names an export of that listener."""
       cl.cmdStop(c, s)
     else:
       err(usage("unknown command " & c.args[0]))
+
+  # Starting logosd (G88's third follow-up, G560) ------------------------------------
+
+  const DaemonStartMs = 120_000
+    ## [G560] `daemon start`'s wait without --timeout: the socket and, with
+    ## --wait-ready, the start list, as the Module Loader's startup wait (§14)
+
+  func msText(ms: int): string =
+    ## A wait as its user wrote it: whole seconds as "N s", else "N ms".
+    if ms >= 1000 and ms mod 1000 == 0:
+      $(ms div 1000) & " s"
+    else:
+      $ms & " ms"
+
+  proc connectWithin(s: Session, ms: int, deadline: MonoTime): Result[Client, Fail] =
+    ## `connect`, bounded by `ms` and, for busy retries, by `deadline`.
+    let path = socketOf(s)
+    let fd = connectCtl(path, ms).valueOr:
+      return err(fail(ExitUnreachable, "no daemon: " & error))
+    ok(
+      Client(
+        fd: fd, path: path, timeoutMs: ms, deadline: deadline, deployment: "unknown"
+      )
+    )
+
+  proc startFail(
+      s: Session,
+      exit: int,
+      code, message: string,
+      pid: Pid,
+      ended = Opt.none(int),
+      tail = true,
+  ): Fail =
+    ## [G560] A failed start: the log's last lines in the message and the
+    ## result, with logosd's pid and, once it has ended, its exit status.
+    var text = message
+    var t = ""
+    if tail:
+      t = logTail(s.logPath)
+      text.add(
+        if t.len > 0:
+          "\n" & s.logPath & " ends:\n" & t
+        else:
+          "\n" & s.logPath & " is empty"
+      )
+    result = fail(exit, text, code)
+    result.result = %*{"session": s.dir, "log": s.logPath}
+    if int(pid) > 0:
+      result.result["pid"] = %int(pid)
+    if tail:
+      result.result["log_tail"] = %t
+    if ended.isSome:
+      result.result["exit"] = %ended.get
+
+  # [G560] An interrupted wait: logosd is in a session of its own, so it goes on.
+  var startNote: array[1024, char]
+  var startNoteLen = 0
+
+  proc onStartSignal(
+      sig: cint
+  ) {.noconv, lcnOwnRuntime: "this program's signal handler".} =
+    discard posix.write(2, addr startNote[0], startNoteLen)
+    exitnow(ExitInterrupted)
+
+  proc noteOnInterrupt(pid: Pid, s: Session) =
+    ## SIGINT or SIGTERM during the wait print logosd's pid and log, and end
+    ## logosctl with 130.
+    let t =
+      "\nlogosctl: interrupted; logosd (pid " & $pid & ") goes on: logosctl daemon " &
+      "stop, or kill " & $pid & ", ends it; its log is " & s.logPath & "\n"
+    startNoteLen = min(t.len, startNote.len)
+    copyMem(addr startNote[0], unsafeAddr t[0], startNoteLen)
+    var sa: Sigaction
+    sa.sa_handler = onStartSignal
+    discard sigemptyset(sa.sa_mask)
+    for sig in [SIGINT, SIGTERM]:
+      discard sigaction(sig, sa, nil)
+
+  proc ours(cl: Client, pid: Pid): Result[void, string] =
+    ## [G560] The socket's listener is the logosd this command started: an
+    ## answer from another logosd on the same path is not this start's.
+    let c = peerCred(cl.fd).valueOr:
+      return err(error)
+    if c.pid.isNone:
+      return err("the listener's pid is not reported")
+    if int(c.pid.get) != int(pid):
+      return err("pid " & $c.pid.get & " answers on " & cl.path & ", not this logosd")
+    ok()
+
+  proc cmdDaemonStart(c: Cli, s: Session): Result[Done, Fail] =
+    ## [G560] `daemon start [--wait-ready] [--log-level L]`: exits 0 started;
+    ## 1 refused (usage, no session, the session held, no usable logosd,
+    ## logosd ended with 1); 2 not up (no answer within --timeout, logosd ended
+    ## otherwise); 4 a start list instance failed (--wait-ready).
+    if c.args.len > 2:
+      return err(usage("daemon start takes no argument " & c.args[2]))
+    var args = @["--session-dir=" & s.dir]
+    let level = c.opt("log-level")
+    if level.isSome:
+      if parseLevel(level.get).isErr:
+        return err(usage("--log-level is error, warn or info"))
+      args.add("--log-level=" & level.get)
+    let ms = if c.opts.hasKey("timeout"): c.timeoutMs else: DaemonStartMs
+    let deadline = getMonoTime() + initDuration(milliseconds = ms)
+    # A directory that is no session is left as it was: no lock file, no logs/.
+    checkSession(s).isOkOr:
+      return err(fail(ExitUsage, error, "not-a-session"))
+    let program = logosdProgram().valueOr:
+      return err(fail(ExitUsage, error, "logosd-unusable"))
+    # The session lock, held while the daemon-config is read and the log
+    # rotated: a session logosd holds is refused here, its log untouched.
+    # logosd's own lock decides a race with another writer between this
+    # release and its start (it exits 1).
+    var probe = lockSession(s).valueOr:
+      if error != SessionBusy:
+        return err(fail(ExitUsage, error))
+      let h = holderOf(s)
+      var f = fail(
+        ExitUsage, "the session " & s.dir & " is " & holderText(h), "session-locked"
+      )
+      f.result = %*{"session": s.dir}
+      if h.isSome:
+        f.result["holder"] = %*{"pid": h.get.pid, "program": h.get.program}
+      return err(f)
+    # What the daemon-config gives logosd's Module Hosts, and what it starts.
+    # [IMPL] One it cannot read is logosd's to refuse, in its log.
+    var hostEnv, starting: seq[string]
+    let dc = readDaemonConfig(s)
+    if dc.isOk:
+      hostEnv = dc.get[0].runtime.module_host_env.get(@[])
+      if dc.get[0].orchestration.isSome:
+        starting = dc.get[0].orchestration.get.start.get(@[])
+    let log = openLog(s)
+    probe.release()
+    let fd = log.valueOr:
+      return err(fail(ExitUsage, error))
+    let spawned = spawnDaemon(program, args, daemonEnv(hostEnv), s.dir, fd)
+    discard posix.close(fd)
+    let pid = spawned.valueOr:
+      return err(fail(ExitUsage, error, "logosd-unusable"))
+    noteOnInterrupt(pid, s)
+    let stopHint =
+      "logosctl --session-dir " & quoteShell(s.dir) &
+      " daemon stop --wait ends it, or kill " & $pid
+    template endedFail(phase: string, st: int): Fail =
+      startFail(
+        s,
+        (if st == 1: ExitUsage else: ExitUnreachable),
+        "logosd-ended",
+        "logosd ended " & phase & " (exit " & $st & ")",
+        pid,
+        Opt.some(st),
+      )
+
+    # [G560] Up: logosd alive, the socket answering `status`, and its
+    # listener this logosd.
+    var last = ""
+    var pause = 20
+    var status = Done() # the first answer's; with --wait-ready, the last one's
+    while true:
+      let ended = reaped(pid)
+      if ended.isSome:
+        return err(endedFail("during its start", ended.get))
+      let left = inMilliseconds(deadline - getMonoTime()).int
+      if left <= 0:
+        var f = startFail(
+          s,
+          ExitUnreachable,
+          "start-timeout",
+          "logosd (pid " & $pid & ") did not answer status within " & msText(ms) &
+            " (last: " & last & "); it still runs: " & stopHint,
+          pid,
+        )
+        f.result["phase"] = %"socket"
+        return err(f)
+      var cl = connectWithin(s, left, deadline)
+      if cl.isOk:
+        let mine = cl.get.ours(pid)
+        if mine.isOk:
+          let st = cl.get.cmdStatus()
+          cl.get.close()
+          if st.isOk:
+            status = st.get
+            break
+          last = st.error.message
+        else:
+          cl.get.close()
+          last = mine.error
+      else:
+        last = cl.error.message
+      sleep(min(pause, max(1, left)))
+      pause = min(pause * 2, 250)
+    var r = %*{
+      "pid": int(pid),
+      "program": program,
+      "session": s.dir,
+      "log": s.logPath,
+      "status": status.result,
+    }
+    var watch = watchList(starting)
+    if "wait-ready" in c.flags:
+      # [G560; startwait] The start list: ready, failed or stopped.
+      pause = 20
+      while true:
+        let ended = reaped(pid)
+        if ended.isSome:
+          return err(endedFail("before its start list was ready", ended.get))
+        var cl = connectWithin(
+          s, max(1, inMilliseconds(deadline - getMonoTime()).int), deadline
+        )
+        if cl.isOk:
+          let xs = cl.get.listModules(Opt.none(string), Opt.none(string))
+          cl.get.close()
+          if xs.isOk:
+            watch.observe(xs.get)
+          else:
+            last = xs.error.message
+        else:
+          last = cl.error.message
+        if watch.settled:
+          break
+        let left = inMilliseconds(deadline - getMonoTime()).int
+        if left <= 0:
+          var seen, hints: seq[string]
+          var records: seq[LogosNSRuntimeControlModuleRecord]
+          for w in watch:
+            if w.record.isSome:
+              records.add(w.record.get)
+            seen.add(
+              w.instance & " " &
+                (if w.record.isSome: stateText(w.record.get.state)
+                else: "not listed")
+            )
+            if w.unrecovered:
+              hints.add(
+                w.instance & " is still in error at the revision it had when logosd " &
+                  "answered: the orchestrator did not recover it (logosctl " &
+                  "--session-dir " & quoteShell(s.dir) & " module recover " &
+                  quoteShell(w.instance) & ")"
+              )
+          var f = startFail(
+            s,
+            ExitUnreachable,
+            "start-timeout",
+            "logosd (pid " & $pid & ") answered, but its start list was not ready " &
+              "within " & msText(ms) & " (" & seen.join(", ") & ")" &
+              (if hints.len > 0: "; " & hints.join("; ") else: "") & "; it still runs: " &
+              stopHint,
+            pid,
+          )
+          f.result["phase"] = %"instances"
+          f.result["instances"] = recordsJson(records)
+          return err(f)
+        sleep(min(pause, left))
+        pause = min(pause * 2, 250)
+      # The status once they are: its `failed` lists those in error.
+      var cl =
+        connectWithin(s, max(1, inMilliseconds(deadline - getMonoTime()).int), deadline)
+      if cl.isOk:
+        let st = cl.get.cmdStatus()
+        cl.get.close()
+        if st.isOk:
+          status = st.get
+      var records, failedRecs: seq[LogosNSRuntimeControlModuleRecord]
+      var stopped: seq[string]
+      for w in watch:
+        records.add(w.record.get)
+        case w.state
+        of ssFailed:
+          failedRecs.add(w.record.get)
+        of ssStopped:
+          stopped.add(w.instance)
+        else:
+          discard
+      r["status"] = status.result
+      r["instances"] = recordsJson(records)
+      r["failed"] = recordsJson(failedRecs)
+      r["stopped"] = %stopped
+      if failedRecs.len > 0:
+        # [G560] 4, as `module wait`: logosd keeps running.
+        var names: seq[string]
+        for x in failedRecs:
+          names.add(x.instance.get(x.module) & " (" & x.failure.get("error") & ")")
+        var f = startFail(
+          s,
+          ExitRc,
+          "instance-failed",
+          "logosd (pid " & $pid & ") started, but " & names.join(", ") &
+            (if names.len == 1: " is" else: " are") & " in error; it still runs\n\n" &
+            "orchestration.start:\n" & moduleRows(records),
+          pid,
+        )
+        for k, v in r:
+          if not f.result.hasKey(k):
+            f.result[k] = v
+        return err(f)
+    var text =
+      "logosd started: pid " & $pid & "\nlog: " & s.logPath & "\n\n" & status.text
+    if "wait-ready" in c.flags and watch.len > 0:
+      var records: seq[LogosNSRuntimeControlModuleRecord]
+      var stopped: seq[string]
+      for w in watch:
+        records.add(w.record.get)
+        if w.state == ssStopped:
+          stopped.add(w.instance)
+      text.add("\n\norchestration.start:\n" & moduleRows(records))
+      if stopped.len > 0:
+        text.add(
+          "\n\nnot waited for, their stored intent is stopped: " & stopped.join(", ")
+        )
+    ok(
+      Done(
+        deployment: status.deployment, command: "daemon start", result: r, text: text
+      )
+    )
 
   # The launcher (Tier 5 step N-2b; G344, G349) ---------------------------------------
 
@@ -2561,11 +2908,10 @@ fields); --provider names an export of that listener."""
     let sd = c.opt("session-dir")
     if sd.isSome:
       c.sessionFlag = sd.get
-    let t = ?c.uintOpt("timeout")
+    # [G560] A duration, as `--for` takes: a bare number is milliseconds.
+    let t = c.opt("timeout")
     if t.isSome:
-      if t.get < 1 or t.get > 3_600_000'u64:
-        return err(usage("--timeout is 1 to 3600000 ms"))
-      c.timeoutMs = int(t.get)
+      c.timeoutMs = int(?durationMs("timeout", t.get, 3_600_000'u64))
     ok(c)
 
   proc emit(c: Cli, d: Done) =
@@ -2632,13 +2978,17 @@ fields); --provider names an export of that listener."""
           cmdDaemonConfig(c, s)
         elif c.args.len > 1 and c.args[1] == "stop":
           online(c, s)
+        elif c.args.len > 1 and c.args[1] == "start":
+          cmdDaemonStart(c, s)
         else:
           Result[Done, Fail].err(usage("unknown daemon command"))
       else:
         online(c, s)
     if r.isErr:
       let deployment =
-        if c.args[0] in ["init", "trust", "remote", "audit", "state"]:
+        if c.args[0] in ["init", "trust", "remote", "audit", "state"] or
+            (c.args[0] == "daemon" and c.args.len > 1 and c.args[1] == "start"):
+          # [G560; D27] A failed start names the session's deployment too.
           offlineDeployment(s)
         else:
           "unknown"

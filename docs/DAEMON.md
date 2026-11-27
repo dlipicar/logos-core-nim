@@ -18,7 +18,8 @@ Decisions: DECISIONS I95, G293–G304; the CLI module `lcn_call`, I102 and G343�
 
 ```sh
 logosctl init                 # the session: daemon-config, trust file, evidence key
-logosd &                      # or under a service manager (§13)
+logosctl daemon start         # logosd, detached, logging to <session>/logs (§13); or logosd
+                              # in the foreground, under a service manager (§13)
 logosctl status
 logosctl module create my_module
 logosctl call my_module ping       # through the CLI module, lcn_call (§7a)
@@ -53,7 +54,7 @@ marked field, as the library does (G277).
 
 ```text
 <session>/                 0700  $HOME/.logos-core by default
-  lock                           held by logosd while it runs, and by offline writers
+  lock                           held by logosd while it runs, and by offline writers; names the holder
   daemon-config.cbor       0600  lcn.daemon_config (§3)
   trust.cbor               0600  lcn.package_trust (§6; absent: the compiled-in floor)
   keys/                    0700  evidence keys and their bindings (§9)
@@ -66,6 +67,8 @@ marked field, as the library does (G277).
   work/                    0700  runtime.work_dir; never emptied (restart locks; remote/ the
                                  listener processes' locks, §10)
   run/                     0700  recreated at each start: logosctl.sock, lcn_call.sock, ep/
+  logs/                    0700  made by `logosctl daemon start`: logosd.log and logosd.log.1 to .3, each
+                                 0600 (§13); `state purge` and a state restore leave it
 ```
 
 - Every directory is owner-only. A session directory that group or other can access is refused, as is a
@@ -76,7 +79,12 @@ marked field, as the library does (G277).
   `show`, `remote exposure reset`, `state purge`), and
   `state list`, which reads the
   Runtime's store under the store's own lock, takes it, and is refused while logosd runs: "another logosd
-  or an offline logosctl command holds this session" (exit 1). Other offline reads take no lock.
+  or an offline logosctl command holds this session" (exit 1). Other offline reads take no lock. Each
+  holder writes `<pid> <program>` into `lock` once it has it, through the lock's own descriptor (the
+  `flock` stays as it was), and `logosctl daemon start` names it when it finds the session held (§13).
+  The record is advisory: a hint for that message, parsed strictly, never used to signal a process. A
+  program that takes the lock some other way writes nothing, or leaves the record of the holder before it,
+  which then names no live holder.
 - `run/` is emptied and recreated at each start while logosd holds the lock, so a socket left by a killed
   daemon never blocks a new one. The Runtime's transport endpoints are under `run/ep/`. Each is
   `run/ep/<8 hex>/logos_<module>.sock`, the module's name cut when the path would not fit `sun_path`
@@ -1931,8 +1939,10 @@ This is the logging integration BCP l.557-559 describes, and it states what that
   Everything else in a `runtime:` line is the Runtime's.
 - **Who can read it.** The log is logosd's stderr, which only the service manager receives: the owner's
   user journal under systemd (`journalctl --user -u logosd`), `~/Library/Logs/logosd.log` under launchd
-  (§13). The session owner and whoever the host lets read that journal or file can read it; logosd serves
-  it to no one, and `logosctl` has no command for it.
+  (§13), or `<session>/logs/logosd.log` (0600 in a 0700 directory) when `logosctl daemon start` started
+  it. The session owner and whoever the host lets read that journal or file can read it; logosd serves
+  it to no one, and `logosctl` has no command for it: only `daemon start`, run by the session's owner,
+  prints the file's last lines when the logosd it started ends or does not answer.
 - **Sensitive data.** The logging rule above. No diagnostic carries a payload, a value root, a ticket, a
   key, record content or a marked method's failure text; a validation failure's message names no marked
   path (G278).
@@ -1960,9 +1970,9 @@ data puts it in logosd's log.
 | Exit | logosctl |
 |---|---|
 | 0 | done |
-| 1 | usage, a refused value or frame, an offline check or export (§9) |
-| 2 | no daemon, busy, or the outcome unknown |
-| 4 | the Runtime Control call failed (code and message on stderr) |
+| 1 | usage, a refused value or frame, an offline check or export (§9); `daemon start`: no session, the session held, no usable logosd, or logosd ended with 1 (§13) |
+| 2 | no daemon, busy, or the outcome unknown; `daemon start`: logosd ended otherwise, or did not answer in time and still runs (§13) |
+| 4 | the Runtime Control call failed (code and message on stderr); `daemon start --wait-ready`: an instance of the start list failed, logosd still runs (§13) |
 
 `--json` prints one envelope per command: `deployment`, `command`, `status` (`ok` or `error`), and
 `result`, or `code` and `message`. Bytes are hex; integers beyond 2^53 are strings.
@@ -1986,6 +1996,79 @@ restart it after a failure exit, exit 4 included; the systemd unit does not rest
 restart would repeat. Their stop timeouts (90 s) are above the shutdown logosd waits for with the default
 deadlines.
 
+### `logosctl daemon start`
+
+`logosctl daemon start [--wait-ready] [--log-level error|warn|info]` starts logosd for the session logosctl
+resolved and returns once that logosd answers (DECISIONS G560, G88's third follow-up). It gives a daemon
+for the length of a login session, and does not supervise it: nothing restarts a logosd that ends, after
+exit 4 included. A node that should outlive a logout or a crash runs under the unit above, which starts
+logosd directly.
+
+- **Which logosd.** The `logosd` beside logosctl's own program, once links are resolved, checked as
+  `module_host` is (a regular executable file of this user or root, writable by its owner only). The
+  flake's `logosctl` package has a link to its `logosd` there; a release archive has both in one
+  directory. Never one found through `PATH`, and no variable names another.
+  *Testing note:* a Nix build sandbox shows the store as owned by nobody, which this check refuses, so
+  `logosd-smoke` checks the package's link and then starts from a copy of logosd's package with
+  `logosctl` in its `bin/`. The copy is on purpose; the owner rule stays (G272, G560).
+- **A session in use.** A directory that is no session is left as it was (exit 1, `not-a-session`): no lock
+  file, no `logs/`, so `init` still takes it. Then logosctl takes the session lock. Held, it starts
+  nothing and exits 1, code `session-locked`: "the session `<dir>` is held by logosd, pid `<pid>`". The pid
+  is the holder's own record in `lock` (§2): a hint, shown only when it parses and that process lives, never
+  used to signal anything, and possibly the previous holder's for a moment after a new one takes the lock.
+  With no such record the message says the holder is an offline `logosctl` command, or a logosd starting or
+  stopping.
+  Free, logosctl reads the daemon-config and rotates the log while it holds the lock, releases it and
+  starts logosd, whose own lock decides a race with another writer (the loser exits 1).
+- **Detached.** logosd runs in a session of its own (`setsid`), with the session directory as its working
+  directory and the file mask 077, fd 0 from `/dev/null`, fds 1 and 2 the log, no other descriptor of the
+  shell's (a command substitution around `daemon start` returns), an empty signal mask and every signal at
+  its default action, whatever the shell ignored. Its arguments are `--session-dir=<session>` and the
+  `--log-level` given.
+- **The log.** `<session>/logs/logosd.log`, made new at each start; the three before it are kept as
+  `logosd.log.1` (the newest) to `.3`. A refused start never moves the running logosd's log. Module Hosts
+  write there too. The file only rotates at a start; logosd does not reopen it, so a long-running node
+  belongs under a unit, whose manager keeps its log.
+- **The environment.** What logosd takes from its environment: `HOME` and `LOGOSCTL_SESSION_DIR` (the
+  session, the table above); the names `runtime.module_host_env` lists, which it copies to its Module
+  Hosts ([HOST-CONFIG.md](HOST-CONFIG.md)); and the sanitizer settings (`ASAN_OPTIONS`, `LSAN_OPTIONS`,
+  `MSAN_OPTIONS`, `TSAN_OPTIONS`, `UBSAN_OPTIONS`), which it passes to its remote program (§10).
+  `daemon start` gives it `HOME`, those names (read under the lock) and those settings, each when set;
+  not `LOGOSCTL_SESSION_DIR`, since `--session-dir=` names the session; nothing else, `PATH` included. A
+  test-hook variable cannot reach logosd through this command, on purpose.
+- **Up.** It waits until three things hold together: the logosd it started is alive, the socket answers
+  `status`, and the socket's listener is that logosd (an answer from another logosd on the same path is
+  not this start's). It then prints logosd's pid, its log and the status.
+- **`--wait-ready`.** Then it waits until each `orchestration.start` instance is at its end: `ready`;
+  failed, an `error` at a newer execution revision than the first read's; or named and not waited for,
+  when its stored intent is `stopped` (nothing starts it again). An `error` at the first read's revision
+  is waited on: after an unclean end a restored instance comes back in `error` and the orchestrator
+  recovers it once, and a fresh failure is started again under the restart policy. The rule is the node
+  launcher's, in `src/logos_core/cli/startwait.nim`.
+- **Its bound and exits.** `--timeout`, a duration (`500ms`, `30s`, `2m`; a bare number is
+  milliseconds), 120 s by default, the Module Loader's own startup wait (§14), covers both waits. 0
+  started; 1 refused, where repeating gives the same answer (usage, `not-a-session`, `session-locked`,
+  `logosd-unusable`: no logosd beside logosctl or one failing its check, `logosd-ended` with logosd's exit
+  1); 2 not up (`logosd-ended` with another status, `start-timeout` with `result.phase` `socket` or
+  `instances`); 4 `instance-failed` under `--wait-ready`, as `module wait`. A failed start prints the
+  log's last 20 lines, control characters replaced and each line cut, and puts them in
+  `result.log_tail`. **Exit 2 after a timeout, or 4, does not mean nothing runs:** logosd still runs and
+  holds the session, and the message names its pid, its log and how to end it (`logosctl daemon stop
+  --wait`, or a signal to that pid when the socket never answered). logosctl does not end it on its own clock: a start
+  may be in the middle of a state transfer. Ctrl+C during the wait ends logosctl (130), not logosd, which
+  is in its own session; logosctl prints the pid and the log.
+- **Non-production.** The output names the deployment as every command's does (§12): the running daemon's
+  on success, the session's trust file on a failure, with the NON-PRODUCTION notice when the development
+  switch is on (D27).
+- **Platforms.** `setsid` takes logosd off the terminal, not out of the login session. On Linux it stays in
+  the login session's cgroup, where logind may end it at logout (a setting); a unit's script that runs
+  `daemon start` loses logosd when the unit stops; as a container's first process logosctl's exit ends the
+  container. A `ctl.socket_dir` under the user's runtime directory goes when the last login session ends,
+  unless lingering is on. On macOS a logosd started from Terminal belongs to the desktop login session and
+  ends at logout; one started over ssh has no unlocked login keychain. The system's privacy prompts, the
+  local network one included, are charged to the starter (Terminal), not to logosd as under the launchd
+  agent, so a pass under `daemon start` proves nothing about the agent.
+
 ## 14. Profiles and waits
 
 **Profiles** (BCP l.366). The local transport profile is `logos.local.unix-stream`, with endpoints under
@@ -2002,6 +2085,7 @@ back.
 | Destroy retries | `shutdown_grace_ms` plus 5 s |
 | Module Hosts gone after a Loader loss | 10 s |
 | A socket connection without a complete message | `ctl.idle_timeout_ms` |
+| `logosctl daemon start`: logosd answering, then (`--wait-ready`) the start list | `--timeout`, 120 s by default, over both (§13) |
 | One Runtime Control call through the socket | at most 60 s |
 | A service manager's stop | `TimeoutStopSec`, `ExitTimeOut`: 90 s |
 

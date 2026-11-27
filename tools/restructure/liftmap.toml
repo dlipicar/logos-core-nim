@@ -119,6 +119,15 @@ to = "daemon/tests/test_wipe_cli.nim"
 from = "tests/test_wipe_cli.nims"
 to = "daemon/tests/test_wipe_cli.nims"
 
+# `logosctl daemon start`'s suite (G560), and the process reader only it imports.
+[[move]]
+from = "tests/test_daemon_start.nim"
+to = "daemon/tests/test_daemon_start.nim"
+
+[[move]]
+from = "tests/support/procinfo.nim"
+to = "daemon/tests/support/procinfo.nim"
+
 # 5-7a's suites of logosd's remote side: its listener record, its signing service and key holder,
 # its trust input. test_remote_tls stays core's (core's TLS end); X0.3 moved its one suite of
 # logosd's signing channel to test_remote_signing.

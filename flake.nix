@@ -471,6 +471,9 @@
             '';
             meta.mainProgram = "logosd";
           };
+          # [G560] `logosctl daemon start` runs the logosd beside logosctl's resolved program:
+          # its package links logosd's here, so no PATH lookup and no store path compiled into
+          # the binary chooses one (G145's archives hold both in one directory).
           logosctl = nimDerivation {
             pname = "logosctl";
             version = daemonVersion;
@@ -482,12 +485,14 @@
             '';
             installPhase = ''
               install -Dm755 build/bin/logosctl $out/bin/logosctl
+              ln -s ${lib.getExe logosd} $out/bin/logosd
             '';
             meta.mainProgram = "logosctl";
           };
 
           # The packaged daemon and shell, run (step 4b-6 plan §4.6): init, start, status,
-          # module ls, stop; then test_hooks with the switch on, which this logosd refuses.
+          # module ls, stop; the same through `logosctl daemon start` (G560); then test_hooks
+          # with the switch on, which this logosd refuses.
           logosdSmoke =
             pkgs.runCommand "logosd-smoke"
               {
@@ -549,6 +554,34 @@
                 if ! wait $pid; then echo "logosd did not exit 0"; cat logosd.err; exit 1; fi
                 grep -q "ready: runtime " logosd.err
                 if grep -o '/nix/store/[^ ,:]*' logosd.err | grep -v "^${logosd}/"; then
+                  echo "the log names a store path outside logosd"; exit 1
+                fi
+                # [G560] Started by logosctl: the logosd beside it, detached, its log in the
+                # session. logosctl's package links the logosd it was built with. The sandbox
+                # shows the store as owned by nobody, which logosd's program check refuses as
+                # G272 does a Module Host's, so the start runs from a copy of logosd's package
+                # with logosctl in its bin/, as an archive lays the two out (G145). Its end is
+                # read from the log, since it is not this shell's child.
+                test "$(readlink ${logosctl}/bin/logosd)" = "${lib.getExe logosd}"
+                cp -r ${logosd} "$TMPDIR/pkg"
+                chmod -R u+w "$TMPDIR/pkg"
+                cp ${logosctl}/bin/logosctl "$TMPDIR/pkg/bin/logosctl"
+                "$TMPDIR/pkg/bin/logosctl" --session-dir "$s" --json daemon start --wait-ready \
+                  --timeout 120s > start.json \
+                  || { echo "daemon start failed"; cat start.json "$s/logs/logosd.log"; exit 1; }
+                grep -q '"status":"ok"' start.json
+                grep -q "\"program\":\"$TMPDIR/pkg/bin/logosd\"" start.json
+                ctl status > /dev/null
+                ctl daemon stop --wait
+                i=0
+                until grep -q "info: stopped" "$s/logs/logosd.log"; do
+                  i=$((i + 1))
+                  [ $i -le 600 ] || { echo "logosd did not stop"; cat "$s/logs/logosd.log"; exit 1; }
+                  sleep 0.1
+                done
+                grep -q "ready: runtime " "$s/logs/logosd.log"
+                if [ -e "$s/logs/logosd.log.1" ]; then echo "a first start rotated a log"; exit 1; fi
+                if grep -o '/nix/store/[^ ,:]*' "$s/logs/logosd.log" | grep -v "^${logosd}/"; then
                   echo "the log names a store path outside logosd"; exit 1
                 fi
                 ctl trust development on
