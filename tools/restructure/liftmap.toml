@@ -644,3 +644,30 @@ requires "results >= 0.5.0 & < 0.6.0"
 requires "@SDK_URL@ >= 0.1.0 & < 0.2.0"
 requires "@CORE_URL@ >= 0.1.0 & < 0.2.0"
 """
+
+[[daemon.lift.edit]]
+file = "daemon/tests/facts/daemon.tsv"
+old = "Written only by `nim c -r daemon/tests/test_daemon_facts.nim --write`;"
+new = "Written only by `nim c -r tests/test_daemon_facts.nim --write`;"
+
+[[daemon.lift.edit]]
+file = "daemon/tests/test_evidence_store.nim"
+old = """
+import
+  ../src/logos_daemon/
+    [config, daemon_config_types, evexport, evstore, session, sessioninit]
+"""
+new = """
+import
+  ../logos_daemon/[config, daemon_config_types, evexport, evstore, session, sessioninit]
+"""
+
+[[daemon.lift.edit]]
+file = "daemon/tests/support/genfixtures_daemon.nim"
+old = """
+  lcnCallConfigTypesPath* =
+    "daemon/src/logos_daemon/cli/lcn_call_configuration_types.nim"
+"""
+new = """
+  lcnCallConfigTypesPath* = "logos_daemon/cli/lcn_call_configuration_types.nim"
+"""
