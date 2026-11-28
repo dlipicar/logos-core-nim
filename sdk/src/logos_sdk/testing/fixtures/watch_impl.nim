@@ -148,7 +148,7 @@ proc onRead(
     c.value.store(outcome.get.reading.value)
     c.label.put(outcome.get.label)
   s.done.bump(codeOf(outcome))
-  c.code.store(codeOf(outcome))
+  c.code.store(codeOf(outcome), moRelease)
 
 proc onReport(
     outcome: Result[LogosNSRuntimeControlReportFailureResponse, InvocationFailure],
@@ -247,9 +247,9 @@ proc prepared(
     if s.nCalls >= MaxCalls:
       return err(failure(ecModule, "no call slot"))
     slot = s.nCalls
+    s.calls[slot].owner = s
+    s.calls[slot].code.store(Pending, moRelease)
     inc s.nCalls
-  s.calls[slot].owner = s
-  s.calls[slot].code.store(Pending)
   let user = cast[pointer](addr s.calls[slot])
   let c = h.prepareInvoke(
     MeterReadRequest(channel: request.channel), onRead, user, request.value
@@ -293,12 +293,18 @@ proc probe(
   of 3:
     s.prepared(request, cancelFirst = false)
   of 4:
-    if int(request.slot) >= s.nCalls:
+    var n: int
+    withLock s.lock:
+      n = s.nCalls
+    if int(request.slot) >= n:
       return err(failure(ecInvalidParams, "no slot"))
     s.calls[request.slot].call.cancel()
     ok(answer(0))
   of 5:
-    if int(request.slot) >= s.nCalls:
+    var n: int
+    withLock s.lock:
+      n = s.nCalls
+    if int(request.slot) >= n:
       return err(failure(ecInvalidParams, "no slot"))
     let r = s.set.release(s.calls[request.slot].call)
     ok(answer(codeOf(r)))
@@ -314,7 +320,10 @@ proc probe(
       inc s.nSubs
     ok(answer(0, uint64(slot)))
   of 7:
-    if int(request.slot) >= s.nSubs:
+    var n: int
+    withLock s.lock:
+      n = s.nSubs
+    if int(request.slot) >= n:
       return err(failure(ecInvalidParams, "no subscription"))
     ok(answer(codeOf(s.subs[request.slot].unsubscribe())))
   of 8:
@@ -355,10 +364,16 @@ proc probe(
   of 13:
     ok(answer(0, s.last.load, countsNote(s)))
   of 14:
-    if int(request.slot) >= s.nCalls:
+    var n: int
+    withLock s.lock:
+      n = s.nCalls
+    if int(request.slot) >= n:
       return err(failure(ecInvalidParams, "no slot"))
     let c = addr s.calls[request.slot]
-    ok(answer(c.code.load, c.value.load, text(c.label)))
+    let code = c.code.load(moAcquire)
+    if code == Pending:
+      return ok(answer(Pending))
+    ok(answer(code, c.value.load, text(c.label)))
   of 15:
     let h = ?s.routeAt(request.route)
     s.routes[request.route] = nil
