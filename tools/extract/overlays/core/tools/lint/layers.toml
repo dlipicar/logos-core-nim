@@ -1,0 +1,20 @@
+# The layer map of tools/lint/layers.py for logos-core-nim.
+
+strict = true
+scanned = ["src", "tests", "tools"]
+search_paths = ["src"]
+required_layers = ["core_testing"]
+
+testing_importers = [
+  "tools/regen_nim.nim",
+  "tools/check_installs.nim",
+  "tools/pmbench.nim",
+]
+
+# [DECISIONS G406] The Package Manager's import closure: external packages allowed in lifted core
+# (logos_sdk is an installed external package here).
+pm_roots = ["src/logos_core/pm/", "src/logos_core/package/"]
+pm_external_allowlist = ["chronos", "logos_sdk", "results", "zlib"]
+
+[layers]
+core_testing = ["src/logos_core/testing/"]
