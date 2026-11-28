@@ -1,9 +1,9 @@
 ## Step 7b (DECISIONS I86): Runtime Control subscriptions (INTERFACE §2.5,
-## applied to the Runtime Control contract by l.3837; RUNTIME §9.3
-## l.3415-3428, l.3496-3511, l.3732-3735).
+## applied to the Runtime Control contract by l.3868; RUNTIME §9.3
+## l.3273-3286, l.3360-3376, l.3589-3591).
 ##
 ## [IMPL-DECISION G178 (TF-22)] An event no module publishes has no publishing
-## thread to run its handlers on, so RUNTIME l.1182 (no Runtime
+## thread to run its handlers on, so RUNTIME l.1103 (no Runtime
 ## event-delivery thread) is knowingly not applied to these events. The
 ## Runtime thread fans each committed change out after it is exposed (so after
 ## its write) and judges each entry against the subscriber's authority; the
@@ -75,7 +75,7 @@ type
     owner: int ## the thread holding the gate; 0: none
 
 func qualified*(e: RcEvent): string =
-  ## [SPEC RUNTIME l.1217] The exact schema event identifier.
+  ## [SPEC RUNTIME l.1141] The exact schema event identifier.
   RcPrefix & $e & RcSuffix
 
 func rcEventOf*(name: string): Opt[RcEvent] =
@@ -102,7 +102,7 @@ proc drop*(s: ptr RcSub) =
 # The Runtime thread's side -----------------------------------------------------------
 
 proc activate*(s: ptr RcSub, id: LogosSubscriptionId) =
-  ## [SPEC INTERFACE l.1427-1429] The id is set (and written for the caller)
+  ## [SPEC INTERFACE l.1394-1397] The id is set (and written for the caller)
   ## before the subscription becomes active.
   withLock s.lock:
     s.id = id
@@ -136,7 +136,7 @@ proc leaveGate(s: ptr RcSub) =
     broadcast(s.cond)
 
 proc quiesce*(s: ptr RcSub) =
-  ## [SPEC INTERFACE l.1446-1449] Waits until no other thread is inside (or
+  ## [SPEC INTERFACE l.1416-1419] Waits until no other thread is inside (or
   ## admitting) the subscription's handler. Once it is inactive, none can
   ## begin.
   let me = getThreadId()
@@ -145,7 +145,7 @@ proc quiesce*(s: ptr RcSub) =
       wait(s.cond, s.lock)
 
 proc run(s: ptr RcSub, name: string, data: openArray[byte]) =
-  ## [SPEC INTERFACE l.1441-1444, l.2170] The event name and payload are
+  ## [SPEC INTERFACE l.1411-1414, l.2129] The event name and payload are
   ## borrowed for the invocation; the handler sees no provider entry.
   barrier:
     s.handler(
@@ -165,7 +165,7 @@ proc rcSubscribe*(
     userData: pointer,
     outId: ptr LogosSubscriptionId,
 ): LogosResult =
-  ## [SPEC INTERFACE §2.5 l.1417-1432, l.3837] Null arguments and a malformed
+  ## [SPEC INTERFACE §2.5 l.1384-1400, l.3868] Null arguments and a malformed
   ## name are INVALID_PARAMS before anything else, with `*outId` as it was;
   ## the rest is decided on the Runtime thread, which writes `*outId` before
   ## the subscription becomes active. No handler runs on this thread.
@@ -198,7 +198,7 @@ proc rcSubscribe*(
 proc rcUnsubscribe*(
     e: Engine, instance, attempt: string, id: LogosSubscriptionId
 ): LogosResult =
-  ## [SPEC INTERFACE §2.5 l.1446-1459, l.2004; RUNTIME l.622] LOGOS_OK once
+  ## [SPEC INTERFACE §2.5 l.1416-1428, l.1960; RUNTIME l.587] LOGOS_OK once
   ## the subscription is inactive and no handler of it runs on another
   ## thread; a subscription the Runtime already ended is LOGOS_OK too
   ## [G178, G225]. An unknown id is INVALID_PARAMS and changes nothing.

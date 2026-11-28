@@ -1,12 +1,12 @@
 ## The Runtime side of authority (step 8b; DECISIONS I85): the Capability
-## Authority binding (RUNTIME §9 l.1652-1680; CA §1, §8), evaluation off the
-## Runtime thread with parked operations (CA §5, §7; RUNTIME l.1737-1748),
+## Authority binding (RUNTIME §9 l.1568-1596; CA §1, §8), evaluation off the
+## Runtime thread with parked operations (CA §5, §7; RUNTIME l.1646-1653),
 ## the decision cache and its invalidation (CA §8), the bootstrap and
-## recovery rules (RUNTIME l.1635-1650, l.1674-1680), execution
+## recovery rules (RUNTIME l.1548-1566, l.1590-1596), execution
 ## authorization before realization (RUNTIME §3.6), route validity (RUNTIME
-## l.3157-3190; TL-03 interim), and execution authorization over time:
+## l.3060-3095; TL-03 interim), and execution authorization over time:
 ## renewal on the reserved lane, the retention rule, and the stops its
-## endings cause (CA §5.1, §8 l.828-866; RUNTIME §10.1).
+## endings cause (CA §5.1, §8 l.854-892; RUNTIME §10.1).
 ##
 ## The authority is `fakeca`: the real Capability Authority's name and call
 ## surface with a scripted `evaluate`. The orchestration instance and the
@@ -192,7 +192,7 @@ proc waitHanging(n = 1): bool =
 
 # Tests --------------------------------------------------------------------------------
 
-suite "run.authority: the binding (RUNTIME l.1652-1680; CA §1)":
+suite "run.authority: the binding (RUNTIME l.1568-1596; CA §1)":
   test "[RUN-0313] [RUN-0314] [RUN-0315] [RUN-0316] [RUN-0317] [RUN-0319] [RUN-0851] [CAP-0003] [CAP-0005] [CAP-0006] [CAP-0008] the configured authority is bound once ready, before its start is answered, under a fresh generation":
     fresh()
     let e = newEngine(caConfig())
@@ -224,7 +224,7 @@ suite "run.authority: the binding (RUNTIME l.1652-1680; CA §1)":
     check e.last.outcome == azEvaluationFailed
     e.finish()
 
-  test "[RUN-0015] [RUN-0016] an authority whose record declares no contract has no provider record and is never bound (l.165-169, l.1420-1421, l.1647; DECISIONS I88)":
+  test "[RUN-0015] [RUN-0016] an authority whose record declares no contract has no provider record and is never bound (l.156-160, l.1349-1350, l.1563; DECISIONS I88)":
     fresh()
     let e = newEngine(caConfig())
     var record = fakeCaRecord()
@@ -246,7 +246,7 @@ suite "run.authority: the binding (RUNTIME l.1652-1680; CA §1)":
     check v.isErr and v.error.code == ecInvalidParams
     e.finish()
 
-suite "run.authority: bootstrap and recovery rules (RUNTIME l.1635-1650, l.1674-1680)":
+suite "run.authority: bootstrap and recovery rules (RUNTIME l.1548-1566, l.1590-1596)":
   test "[RUN-0022] [RUN-0305] [RUN-0306] [RUN-0311] [RUN-0312] [RUN-0050] [RUN-0051] [RUN-0859] [CAP-0062] [TXT-0316] before the binding, orchestration starts the authority without an evaluation; everything else fails closed as an evaluation failure":
     fresh()
     let e = newEngine(caConfig())
@@ -336,7 +336,7 @@ suite "run.authority: bootstrap and recovery rules (RUNTIME l.1635-1650, l.1674-
     check not e.bound
     e.finish()
 
-suite "run.authority: evaluation (CA §5, §7; RUNTIME l.1737-1748)":
+suite "run.authority: evaluation (CA §5, §7; RUNTIME l.1646-1653)":
   test "[CAP-0011] [CAP-0012] [CAP-0013] [CAP-0014] [CAP-0428] [RUN-0322] [RUN-0324] [RUN-0811] [RUN-0858] [RUN-0823] [IFC-0781] [TXT-0293] evaluate runs off the Runtime thread with a system-service caller and no module-instance address; the consumer is the module, never the engine":
     let (e, orch) = ready()
     check orch.observe().code == ecOk
@@ -473,7 +473,7 @@ suite "run.authority: evaluation (CA §5, §7; RUNTIME l.1737-1748)":
     h.release()
     e.finish()
 
-suite "run.authority: the decision cache (CA §8 l.857-867)":
+suite "run.authority: the decision cache (CA §8 l.883-893)":
   test "[CAP-0119] [CAP-0120] [RUN-0867] [RUN-0571] [RUN-0572] [RUN-0799] an allow with a validity is reused until it ends; one without is asked each time":
     let (e, orch) = ready()
     setScript(allow("call", validMs = 1000))
@@ -506,7 +506,7 @@ suite "run.authority: the decision cache (CA §8 l.857-867)":
     h.release()
     e.finish()
 
-suite "run.authority: notices (CA §8 l.884-903)":
+suite "run.authority: notices (CA §8 l.910-928)":
   test "[CAP-0184] [CAP-0185] [CAP-0171] [CAP-0341] policy_changed clears every cached decision; a revoked grant only those listing it; issuance nothing":
     let (e, orch) = ready()
     setScript(allow("call", grants = @["g1"]))
@@ -602,7 +602,7 @@ suite "run.authority: notices (CA §8 l.884-903)":
     h.release()
     e.finish()
 
-suite "run.authority: losing the binding (CA §8 l.825-832; RUNTIME l.1652)":
+suite "run.authority: losing the binding (CA §8 l.851-858; RUNTIME l.1568)":
   test "[CAP-0344] [CAP-0345] [CAP-0346] [CAP-0347] [CAP-0348] [CAP-0172] [CAP-0173] [RUN-0853] [RUN-0854] a lost authority answers parked evaluations and closes admission; neither its late results nor its cache reach the next binding, whatever revision it reports [IMPL-DECISION G227]":
     fresh()
     let e = newEngine(caConfig(recovery = true))
@@ -682,7 +682,7 @@ suite "run.authority: losing the binding (CA §8 l.825-832; RUNTIME l.1652)":
     h.release()
     e.finish()
 
-  test "[RUN-0855] once binding authority ends, the old realization's notices no longer act; the recovered binding's are consumed (RUNTIME §9 l.1652)":
+  test "[RUN-0855] once binding authority ends, the old realization's notices no longer act; the recovered binding's are consumed (RUNTIME §9 l.1568)":
     fresh()
     let e = newEngine(caConfig(recovery = true))
     let orch = e.boot()
@@ -984,7 +984,7 @@ proc completed(d: ptr Completion): bool =
       d.count.load >= 1
   )
 
-suite "run.authority: route validity (RUNTIME l.3157-3190; TL-03 interim)":
+suite "run.authority: route validity (RUNTIME l.3060-3095; TL-03 interim)":
   test "[RUN-0566] [RUN-0938] [RUN-1159] [CAP-0049] a route allow without valid_until is refused; expires_at is the allow's valid_until, at establishment and at renewal":
     let (e, orch) = ready()
     setScript(rule(vNoValidity, "establish-route"))
@@ -1133,7 +1133,7 @@ proc recoverReq(e: Engine, instance: string): seq[byte] =
     )
   ).tryGet
 
-suite "run.authority: execution over time (CA §5.1, §8 l.828-866; RUNTIME §10.1)":
+suite "run.authority: execution over time (CA §5.1, §8 l.854-892; RUNTIME §10.1)":
   test "[CAP-0304] [CAP-0311] [CAP-0321] [CAP-0352] a renewal runs on its own lane with execution_renewal while the ordinary lane is saturated; its allow carries the execution past the old end":
     let (e, orch) = ready()
     check e.create(client(), "m1").isOk
@@ -1376,7 +1376,7 @@ proc ended(e: Engine, route: string, code: string): bool =
 proc isReady(e: Engine, route: string): bool =
   e.routeState(route).state.kind == LogosNSRuntimeControlRouteStateKind.Ready
 
-suite "run.authority: route re-authorization (CA l.869-914; S8b-2 interim)":
+suite "run.authority: route re-authorization (CA l.895-944; S8b-2 interim)":
   test "[RUN-0567] [RUN-0946] [RUN-1171] [CAP-0174] [CAP-0189] [CAP-0433] [CAP-0434] [TXT-0142] a renewal narrowed below the bound access revokes with authority-denied, as a denied one does (CA l.940); a failed one leaves the route ready and unusable until a later decision; a replay renews nothing":
     let (e, orch) = ready()
     var narrowed = allow("renew-route")
@@ -1543,7 +1543,7 @@ proc evalReq(e: Engine, consumer: string, renewal = false): seq[byte] =
     )
   ).tryGet
 
-suite "run.authority: routed calls to the authority (CA l.88-91, l.579; S8b-1 interim)":
+suite "run.authority: routed calls to the authority (CA l.89-94, l.571; S8b-1 interim)":
   test "[CAP-0013] [CAP-0429] [CAP-0305] [CAP-0248] [CAP-0306] [RUN-0324] [RUN-0852] a routed call naming another consumer, or an evaluate carrying execution_renewal, is NOT_AUTHORISED without dispatch and kept as a refusal; a matching call reaches the authority with a module caller":
     let (e, orch) = ready()
     let caSet = block:
@@ -1636,7 +1636,7 @@ proc exportsOf(
   LogosNSRuntimeControlListProviderExportsResponse.decode(r.response).tryGet
 
 suite "run.authority: remote listener and export records without remote transport (G412; G298 re-decided)":
-  test "[RUN-0346] [IMPL-DECISION G298] the four remote methods are authorized before anything else; a denied consumer is NOT_AUTHORISED (RUNTIME l.1626)":
+  test "[RUN-0346] [IMPL-DECISION G298] the four remote methods are authorized before anything else; a denied consumer is NOT_AUTHORISED (RUNTIME l.1540)":
     let (e, orch) = ready()
     let pid = e.view(Meter).tryGet.providerId
     check pid.len > 0
@@ -1660,13 +1660,13 @@ suite "run.authority: remote listener and export records without remote transpor
       check e.answers().len > before # an evaluation was made
       check e.last.request.operation == m
       check e.last.outcome == azDeny
-    # An unknown provider is the same non-revealing NOT_AUTHORISED (l.3439).
+    # An unknown provider is the same non-revealing NOT_AUTHORISED (l.3297).
     setScript()
     check rcCall(orch, "set_provider_export", exportReq("p-unknown")).code ==
       ecNotAuthorised
     e.finish()
 
-  test "[RUN-0346] [RUN-0336] [RUN-0518] [RUN-0613] [RUN-0614] [IMPL-DECISION G412] allowed: no record at first; a disabled listener is kept, enabling one is MODULE_ERROR here; an export needs its listener's record, may be enabled while the listener is off, and is listed normalized (RUNTIME l.2723-2735, l.3289-3312, l.3412)":
+  test "[RUN-0346] [RUN-0336] [RUN-0518] [RUN-0613] [RUN-0614] [IMPL-DECISION G412] allowed: no record at first; a disabled listener is kept, enabling one is MODULE_ERROR here; an export needs its listener's record, may be enabled while the listener is off, and is listed normalized (RUNTIME l.2723-2735, l.3289-3312, l.3271)":
     let (e, orch) = ready()
     setScript()
     let pid = e.view(Meter).tryGet.providerId
@@ -1742,7 +1742,7 @@ suite "run.authority: remote listener and export records without remote transpor
     check not exportsOf(orch).exports[0].enabled
     e.finish()
 
-  test "[RUN-0954] [IMPL-DECISION G412] listeners page in their address's deterministic-CBOR order, a continuation from one snapshot (RUNTIME l.3379-3392, l.3412)":
+  test "[RUN-0954] [IMPL-DECISION G412] listeners page in their address's deterministic-CBOR order, a continuation from one snapshot (RUNTIME l.3237-3250, l.3271)":
     let (e, orch) = ready()
     setScript()
     for port in [9000'u64, 23, 443]:

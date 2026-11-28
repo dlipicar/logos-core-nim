@@ -83,7 +83,7 @@ proc restartValue(
 func order(pre, dep: string): LcnOrchestratorOrder =
   LcnOrchestratorOrder(prerequisite: pre, dependent: dep)
 
-suite "orch: backoff and attempts (RUNTIME l.3786-3789) [IMPL-DECISION G289]":
+suite "orch: backoff and attempts (RUNTIME l.3648-3651) [IMPL-DECISION G289]":
   test "[RUN-0686] delay(n): initial, then times the multiplier, capped, saturating":
     let b = backoff(initial = 20, maxMs = 200, mult = 2).backoff
     check delay(b, 0) == 20
@@ -217,7 +217,7 @@ suite "orch: backoff and attempts (RUNTIME l.3786-3789) [IMPL-DECISION G289]":
     g.get.settle(answerCancelled)
     check g.get.pending == Opt.some(7'u64) # settled at the next start (rule 4e)
 
-suite "orch: the decision rules (RUNTIME l.3774-3790) [IMPL-DECISION G287] [IMPL-DECISION G288] [IMPL-DECISION G289] [IMPL-DECISION G291]":
+suite "orch: the decision rules (RUNTIME l.3631-3652) [IMPL-DECISION G287] [IMPL-DECISION G288] [IMPL-DECISION G289] [IMPL-DECISION G291]":
   test "[RUN-0684] [RUN-0686] [IMPL-DECISION G288] disabled: no recovery of a live error; unloaded probes still happen, spaced by the package default":
     var entry = Opt.none(Entry)
     var memo = Memo()
@@ -548,7 +548,7 @@ suite "orch: the decision rules (RUNTIME l.3774-3790) [IMPL-DECISION G287] [IMPL
     d = decideNow(view(lifeReady), ex, memo, backoff(), 0)
     check ex.isNone
 
-suite "orch: configuration (CONFIG l.52-53, l.132, l.142) [IMPL-DECISION G288]":
+suite "orch: configuration (CONFIG l.53-54, l.132, l.142) [IMPL-DECISION G288]":
   test "[RUN-0685] bounds and defaults; the package default equals the absent-restart constants":
     let s = settingsOf(OrchestratorSettings()).get
     check s.restart == packageRestart()
@@ -616,7 +616,7 @@ suite "orch: configuration (CONFIG l.52-53, l.132, l.142) [IMPL-DECISION G288]":
     check validateSettings(c).isOk
     check orchestratorDeclaration().isOk
 
-suite "orch: the state file (RUNTIME l.3789) [IMPL-DECISION G289]":
+suite "orch: the state file (RUNTIME l.3651) [IMPL-DECISION G289]":
   test "[RUN-0686] round trip; a corrupt file fails; another Runtime's file is discarded":
     let dir = work / "roundtrip"
     removeDir(dir)

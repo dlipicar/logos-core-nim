@@ -5,7 +5,7 @@
 ## Two mechanisms realize module instances (DECISIONS I89):
 ## - the bootstrap mechanism (`realizer.nim` on the Runtime thread's
 ##   lifecycle workers) realizes the Module Loader instance itself, and
-##   nothing else (BOOTSTRAP l.287-288, RUNTIME l.212);
+##   nothing else (BOOTSTRAP l.292-293, RUNTIME l.203);
 ## - the bound Module Loader realizes every other instance through its
 ##   contract.
 ##
@@ -32,10 +32,10 @@ type
     ## What one Module Loader call gave, as the engine applies it.
     lrNone ## [IMPL] no reply yet; never produced by `readReply`
     lrFailed
-      ## [SPEC LOADER l.633-634] the invocation failed: an Interface outcome,
+      ## [SPEC LOADER l.630-631] the invocation failed: an Interface outcome,
       ## never a Loader error (`invocation`)
     lrInvalid
-      ## [SPEC RUNTIME l.3823; plan §2.8] the response broke the contract or a
+      ## [SPEC RUNTIME l.3685; plan §2.8] the response broke the contract or a
       ## check (`reason`): the Loader has failed
     lrError ## [SPEC LOADER §10] a typed Loader error (`error`)
     lrActive ## an active realization record (`record`, `contracts`)
@@ -60,7 +60,7 @@ type
     mechanism*: Mechanism
     id*: string ## the realization id
     issuer*: string
-      ## [SPEC RUNTIME l.3818-3822 (RUN-1069)] the Module Loader realization
+      ## [SPEC RUNTIME l.3680-3684 (RUN-1069)] the Module Loader realization
       ## that issued it; empty for the bootstrap mechanism
     failed*: bool ## a retained failed record (an indeterminate live configuration)
     failure*: Opt[LoaderError] ## the typed error of a failed record
@@ -74,10 +74,10 @@ type
     context*: ptr LogosModuleContext
     live*: bool ## [SPEC LOADER §8] its startup handoff declared live reconfiguration
     initCommitment*: Opt[SchemaRoots]
-      ## [SPEC CONFIG §8 l.296] the commitment of the configuration it was
+      ## [SPEC CONFIG §8 l.301] the commitment of the configuration it was
       ## initialized with
     unresolved*: bool
-      ## [SPEC RUNTIME l.3823-3828] its cleanup ownership is kept after its
+      ## [SPEC RUNTIME l.3685-3692] its cleanup ownership is kept after its
       ## Loader was lost or its answer could not be resolved: never used,
       ## never released in this process
     lost*: bool
@@ -269,7 +269,7 @@ proc activeRecord(
 proc acceptSurface*(
     bytes: openArray[byte], module: string, system: bool
 ): Result[ModuleBinding, string] =
-  ## [SPEC LOADER l.481-490; RUNTIME §2.4] An active record's call surface,
+  ## [SPEC LOADER l.481-489; RUNTIME §2.4] An active record's call surface,
   ## accepted by the engine's own checks. [IMPL] On the Runtime thread, as
   ## the bootstrap mechanism's binding is (`realizer.storeBinding`): accepted
   ## contracts hold references shared with the thread's schema caches, which

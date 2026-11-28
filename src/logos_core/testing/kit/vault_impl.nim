@@ -5,11 +5,11 @@
 ##
 ## The vault keeps what it stores in fixed slots outside the Nim heap, so a
 ## handler on any thread may store under refc too, and the free scan of the
-## erasure tests never sees the module's own copies (INTERFACE l.388, l.399:
+## erasure tests never sees the module's own copies (INTERFACE l.368, l.379:
 ## what a participant keeps is its own). Behaviours:
 ##
 ## - `store` with the note `echo` fails with a message that holds the secret
-##   (a provider failure forwarded to the caller only, l.3366);
+##   (a provider failure forwarded to the caller only, l.3310);
 ## - `store` with the note `outside` fails NOT_AUTHORISED, a status outside the
 ##   provider set (l.3306-3311), with that message: the caller gets
 ##   MODULE_ERROR without it;

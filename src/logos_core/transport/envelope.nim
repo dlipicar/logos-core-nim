@@ -208,7 +208,7 @@ discard envelope()
 
 func wipe*(c: var PayloadCommitment) =
   ## [DECISIONS G276] A marked payload's value root is value-derived
-  ## (SECURITY-CONSIDERATIONS l.401-403): zeroed with the payload.
+  ## (SECURITY-CONSIDERATIONS l.402-404): zeroed with the payload.
   wipeObject(c.valueRoot)
 
 func envelopeSchema*(): ProtocolSchema =

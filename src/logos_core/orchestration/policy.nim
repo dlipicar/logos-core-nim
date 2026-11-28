@@ -1,5 +1,5 @@
 ## The reference orchestration module's decisions (DECISIONS I94; RUNTIME
-## §10.1 l.3774-3790): pure functions of one fresh view of an instance, its
+## §10.1 l.3631-3652): pure functions of one fresh view of an instance, its
 ## retry-accounting episode, its in-memory spacing and its restart policy. No
 ## I/O, no threads, no clock: the caller passes the time, monotonic for
 ## scheduling and wall-clock only for what the state file keeps.
@@ -9,10 +9,10 @@
 ## 1. The module's own instance and the Module Loader are left out; nothing
 ##    else is.
 ## 2. Intent `uninitialized`: only a startup default acts, by a request guarded
-##    with the revision just read (RUNTIME l.194, l.1832-1833, l.2247; a
+##    with the revision just read (RUNTIME l.185, l.1727-1728, l.2156; a
 ##    Reading, I94). A `start` default waits for its prerequisites (G287). A
 ##    default refused before acceptance is retried on the probe spacing.
-## 3. Intent `stopped`: the episode and its timers go (RUNTIME l.3790).
+## 3. Intent `stopped`: the episode and its timers go (RUNTIME l.3652).
 ## 4. Intent `requested`: (a) another intent revision opens a new episode;
 ##    (b) `loaded` or `stopping` waits; (c) `ready` closes the episode after
 ##    `stable_ms`; (d) a prerequisite not `ready` waits (G287); (e) a call whose
@@ -23,7 +23,7 @@
 ##    enforcement stop that overran its deadline, or a start or recovery the
 ##    authority or the permission settings refused), is probed uncharged and
 ##    never exhausts (G288, G291 as amended); (h) any other `error` is a live
-##    failure under the restart policy (RUNTIME l.3786-3789).
+##    failure under the restart policy (RUNTIME l.3648-3651).
 
 {.push raises: [], gcsafe.}
 
@@ -69,7 +69,7 @@ func resumable*(failure: Opt[string]): bool =
 type
   Backoff* = object ## `restart.backoff`, in milliseconds
     initialMs*, maxMs*, multiplier*: int64
-    maxAttempts*: int64 ## 0: no limit (RUNTIME l.3789 "MAY limit")
+    maxAttempts*: int64 ## 0: no limit (RUNTIME l.3651 "MAY limit")
     stableMs*: int64
 
   Restart* = object
@@ -153,7 +153,7 @@ type
   Answer* = enum
     answerAccepted ## OK: the attempt was accepted (it may have failed since)
     answerRefused ## refused before acceptance: no attempt (C-9)
-    answerLost ## no usable answer: charged once (C-9, RUNTIME l.3511)
+    answerLost ## no usable answer: charged once (C-9, RUNTIME l.3376)
     answerCancelled ## the module's own destroy cancelled it
 
 func packageBackoff*(): Backoff =
@@ -187,7 +187,7 @@ func delay*(b: Backoff, n: int64): int64 =
   min(d, cap)
 
 func classifyRecover*(code: ErrorCode, typedRefusal: bool): Answer =
-  ## [SPEC RUNTIME l.3537-3544; I94, plan §2.7] What a `recover_module`
+  ## [SPEC RUNTIME l.3402-3409; I94, plan §2.7] What a `recover_module`
   ## answer means for the accounting. Every code the table does not list is a
   ## lost answer. [RUNTIME l.1818-1822; re-pin P4a] `typedRefusal`: the
   ## response held its error arm (`stale-revision`), which is a refusal
@@ -305,7 +305,7 @@ proc decide*(
     now: int64,
     firstPass: bool,
 ): Decision =
-  ## [SPEC RUNTIME l.3774-3790; I94] The decision for one fresh view. `entry`
+  ## [SPEC RUNTIME l.3631-3652; I94] The decision for one fresh view. `entry`
   ## and `memo` are updated; `now` is monotonic ms. `firstPass` is true for
   ## the module's first decision on the instance since it started.
   result = Decision(step: stepNone)
@@ -314,7 +314,7 @@ proc decide*(
     return
   case v.intent
   of intentUninitialized:
-    # Rule 2 [SPEC RUNTIME l.194, l.1913; G287]
+    # Rule 2 [SPEC RUNTIME l.185, l.1819-1820; G287]
     drop(entry, result)
     memo.readySince = Opt.none(int64)
     if default == defaultNone:
@@ -328,7 +328,7 @@ proc decide*(
     result.step = (if default == defaultStart: stepStart else: stepStop)
     result.revision = v.revision
   of intentStopped:
-    # Rule 3 [SPEC RUNTIME l.3790]
+    # Rule 3 [SPEC RUNTIME l.3652]
     drop(entry, result)
     memo.resetSpacing()
     memo.readySince = Opt.none(int64)
@@ -378,7 +378,7 @@ proc decide*(
         result.step = stepRecover
         result.revision = v.revision
         return
-      # 4h [SPEC RUNTIME l.3786-3789]: a live failure.
+      # 4h [SPEC RUNTIME l.3648-3651]: a live failure.
       memo.see(waitingFailure, now)
       memo.hinted = false
       if not r.enabled:

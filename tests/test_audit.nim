@@ -35,7 +35,7 @@ createDir(work)
 include ./support/routefixture
 
 # The meter kit module behind a `_MODULE_dispatch` that records how the
-# Runtime left the response outputs on entry (INTERFACE §2.6 l.1754).
+# Runtime left the response outputs on entry (INTERFACE §2.6 l.1724).
 
 var recordedEntries, recordedDirty: Atomic[int]
 
@@ -281,7 +281,7 @@ proc callAsync(h: var LogosRouteHandle, params: seq[byte]): ErrorCode =
 
 # C1-C4: route calls ---------------------------------------------------------------------
 
-suite "run.audit: route call records (CA §4, §9 l.1172-1215; RUNTIME l.1762-1772)":
+suite "run.audit: route call records (CA §4, §9 l.1215-1260; RUNTIME l.1665-1674)":
   test "[RUN-0332] [RUN-0333] [CAP-0210] [CAP-0393] [IFC-0209] every call commits its request and successful response at the boundary, retained or not; a record holds the sides its decision retains, beside the call scope that binds them":
     let (e, orch) = ready()
     let route = orch.routeTo(e, Meter, "k")
@@ -449,7 +449,7 @@ suite "run.audit: route call records (CA §4, §9 l.1172-1215; RUNTIME l.1762-17
 
 # C5-C7 ---------------------------------------------------------------------------------------
 
-suite "run.audit: Runtime Control, logos.schema, sensitive payloads, retention (CA §9; INTERFACE l.395-397)":
+suite "run.audit: Runtime Control, logos.schema, sensitive payloads, retention (CA §9; INTERFACE l.375-377)":
   test "[CAP-0209] [RUN-0678] a Runtime Control call record has a runtime_control_scope with its one method, the selectors the operation determines and no events; a malformed request is a failure without commitments":
     let (e, orch) = ready()
     setScript(retaining("rc:get_readiness"))
@@ -531,7 +531,7 @@ suite "run.audit: Runtime Control, logos.schema, sensitive payloads, retention (
 # The Runtime as an ABI caller -----------------------------------------------------------------
 
 suite "run.audit: the Runtime calling _MODULE_dispatch (INTERFACE §2.6)":
-  test "[IFC-0249] the Runtime enters _MODULE_dispatch with the response outputs null and zero: a routed synchronous call, an asynchronous one and an authority evaluate (INTERFACE §2.6 l.1754)":
+  test "[IFC-0249] the Runtime enters _MODULE_dispatch with the response outputs null and zero: a routed synchronous call, an asynchronous one and an authority evaluate (INTERFACE §2.6 l.1724)":
     let (e, orch) = ready()
     let dirty = dirtyEntries.load
     let evaluations = dispatchEntries.load

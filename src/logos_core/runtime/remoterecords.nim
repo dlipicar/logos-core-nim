@@ -9,7 +9,7 @@
 ##   Runtime without `runtime.remote_program` (the library host), is
 ##   MODULE_ERROR "remote transport is not supported by this Runtime"
 ##   (`enableRefusal`), with the state unchanged (R l.3293).
-## - **Keys** (R l.2723-2727, l.3412): a listener is its complete address,
+## - **Keys** (R l.2723-2727, l.3271): a listener is its complete address,
 ##   kept as its deterministic-CBOR bytes; an export is its listener's
 ##   address and its provider, normalized to this Runtime. Lists order
 ##   listeners by those bytes and exports by them, then by the provider's
@@ -60,7 +60,7 @@ type
     exports*: Table[(seq[byte], string), ExportEntry]
 
 proc addressKey*(a: LogosNSRuntimeControlRemoteListenerAddress): seq[byte] =
-  ## [SPEC RUNTIME l.2723-2724, l.3412] The complete address, as its
+  ## [SPEC RUNTIME l.2723-2724, l.3271] The complete address, as its
   ## deterministic-CBOR bytes.
   encode(a).get(newSeq[byte]())
 
@@ -88,7 +88,7 @@ func stateText*(r: LogosNSRuntimeControlRemoteListenerRecord): string =
 func defaultListener*(
     a: LogosNSRuntimeControlRemoteListenerAddress
 ): LogosNSRuntimeControlRemoteListenerRecord =
-  ## [SPEC RUNTIME l.2768] Disabled by default.
+  ## [SPEC RUNTIME l.2769] Disabled by default.
   LogosNSRuntimeControlRemoteListenerRecord(
     address: a, enabled: false, runtime_control_enabled: false
   )
@@ -169,7 +169,7 @@ func cmpBytes(a, b: openArray[byte]): int =
   cmp(a.len, b.len)
 
 func listenerOrder*(rr: RemoteRecords): seq[ListenerEntry] =
-  ## [SPEC RUNTIME l.3412] By the address's deterministic-CBOR bytes.
+  ## [SPEC RUNTIME l.3271] By the address's deterministic-CBOR bytes.
   for e in rr.listeners.values:
     result.add(e)
   result.sort(
@@ -178,7 +178,7 @@ func listenerOrder*(rr: RemoteRecords): seq[ListenerEntry] =
   )
 
 func exportOrder*(rr: RemoteRecords): seq[ExportEntry] =
-  ## [SPEC RUNTIME l.3412] By the listener address's bytes, then the
+  ## [SPEC RUNTIME l.3271] By the listener address's bytes, then the
   ## normalized provider Runtime, then the provider id (every provider here
   ## is this Runtime's).
   for e in rr.exports.values:

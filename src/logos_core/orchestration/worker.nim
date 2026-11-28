@@ -1,5 +1,5 @@
 ## The reference orchestration module's worker thread (DECISIONS I94; RUNTIME
-## l.71-72, l.182-194, l.1640-1643, l.3425-3428, l.3774-3790, l.3801-3808).
+## l.65-66, l.173-185, l.1553-1556, l.3283-3286, l.3631-3652, l.3663-3670).
 ##
 ## One worker per orchestration instance makes every decision, every Runtime
 ## Control call and every state-file write. Other threads only hand it data:
@@ -24,7 +24,7 @@
 ##
 ## Lifecycle calls are asynchronous (`prepare_call`; G173): one per instance,
 ## 16 at once [IMPL]. Every answer is followed by a fresh `get_readiness` of
-## the instance before anything else is decided (RUNTIME l.3427).
+## the instance before anything else is decided (RUNTIME l.3376).
 ##
 ## **The preparation service** (W3-S; DECISIONS G562-G565; RUNTIME l.3738-3740;
 ## `prepare.nim`). A requester on another thread (P7) puts a request in one of
@@ -293,7 +293,7 @@ proc onEvent(
     cborDataLen: csize_t,
     userData: pointer,
 ) {.lcnCallback.} =
-  ## [SPEC RUNTIME l.3427] A hint only: the worker reads before it decides.
+  ## [SPEC RUNTIME l.3285] A hint only: the worker reads before it decides.
   let sh = cast[ptr Shared](userData)
   when defined(lcnTestHooks):
     if hintsSuppressed():
@@ -547,7 +547,7 @@ proc refund(w: var Worker, instance: string) =
   discard w.save()
 
 proc issue(w: var Worker, v: View, d: Decision, memo: var Memo): bool =
-  ## [SPEC RUNTIME l.1832-1833, l.3537-3544; G173] One asynchronous lifecycle
+  ## [SPEC RUNTIME l.1727-1728, l.3402-3409; G173] One asynchronous lifecycle
   ## call; false when no slot was free. A charged call is written first.
   let i = w.freeSlot()
   if i < 0:
@@ -667,7 +667,7 @@ proc issue(w: var Worker, v: View, d: Decision, memo: var Memo): bool =
 proc publishKept(w: var Worker)
 
 proc decideOne(w: var Worker, view: View) =
-  ## [SPEC RUNTIME l.3774-3790] One decision on one fresh view, acted on.
+  ## [SPEC RUNTIME l.3631-3652] One decision on one fresh view, acted on.
   if view.instance in w.inFlight:
     return # one lifecycle call per instance
   var v = view
@@ -724,7 +724,7 @@ proc decideOne(w: var Worker, view: View) =
 # Phases --------------------------------------------------------------------------------
 
 proc identity(w: var Worker) =
-  ## [SPEC RUNTIME l.2553-2560; I94] `get_self` first: the module's own id and
+  ## [SPEC RUNTIME l.2481-2488; I94] `get_self` first: the module's own id and
   ## the Runtime's, which the state file is checked against.
   w.counted("get_self", "")
   let r = call(
@@ -760,7 +760,7 @@ proc identity(w: var Worker) =
   w.nextTry = now
 
 proc bringUp(w: var Worker) =
-  ## [SPEC RUNTIME l.1640-1643, l.1674-1680; HOST-CONFIG "Who starts the
+  ## [SPEC RUNTIME l.1553-1556, l.1590-1596; HOST-CONFIG "Who starts the
   ## authority"] The authority, under the derived rules, until it is `ready`.
   let a = w.s.authority.get
   let now = monoMs()
@@ -802,7 +802,7 @@ proc subscribeAll(w: var Worker): seq[LogosSubscriptionId] =
     if r.isOk:
       result.add(r.get)
     else:
-      # [SPEC RUNTIME l.3428] No events; the resync still runs.
+      # [SPEC RUNTIME l.3286] No events; the resync still runs.
       w.notice("subscribe " & e, "subscribe " & e & ": " & $r.error)
 
 proc unsubscribeAll(w: var Worker, ids: seq[LogosSubscriptionId]) =
@@ -828,7 +828,7 @@ proc lostAuthority(w: var Worker) =
     w.nextResync = now + w.s.resyncMs
 
 proc traverse(w: var Worker): bool =
-  ## [SPEC RUNTIME l.3425-3428, l.3774] Every listed instance, read and
+  ## [SPEC RUNTIME l.3283-3286, l.3631] Every listed instance, read and
   ## decided: the topological order of `ordering` first, then listing order.
   var cursor = Opt.none(string)
   var listed: seq[View]
@@ -901,7 +901,7 @@ proc traverse(w: var Worker): bool =
   true
 
 proc probe(w: var Worker) =
-  ## [SPEC RUNTIME l.1643, l.1645-1657; G290] The first `list_modules` active
+  ## [SPEC RUNTIME l.1556, l.1561-1573; G290] The first `list_modules` active
   ## policy allows shows the binding.
   let now = monoMs()
   if w.s.authority.isSome:
@@ -939,7 +939,7 @@ proc probe(w: var Worker) =
   w.sh.operational.store(w.registered)
 
 proc resync(w: var Worker) =
-  ## [SPEC RUNTIME l.3426, l.3428; G225] Subscribe anew first, then end the
+  ## [SPEC RUNTIME l.3284, l.3286; G225] Subscribe anew first, then end the
   ## generation before the current one, then traverse everything.
   ##
   ## [IMPL; I94] The current generation stays until the next resync.
@@ -984,7 +984,7 @@ proc hinted(w: var Worker, instance: string) =
   w.queueRead(instance)
 
 proc applyHints(w: var Worker) =
-  ## [SPEC RUNTIME l.3427] Hints name what to read again.
+  ## [SPEC RUNTIME l.3285] Hints name what to read again.
   let (got, overflow) = w.takeHints()
   if overflow:
     # Hints the ring had no room for: the subscriptions themselves are intact.
@@ -1024,7 +1024,7 @@ proc applyHints(w: var Worker) =
         else:
           w.rescan = true
     of hintPermissionSettings:
-      # [SPEC RUNTIME l.3803; G288] A change of the instance's permission
+      # [SPEC RUNTIME l.3665; G288] A change of the instance's permission
       # settings brings its probe forward: a settlement after a
       # reconciliation stop, or a replacement that gives back what it lacked.
       let e = LogosNSRuntimeControlPermissionSettingsChangedEvent.decode(bytes)
@@ -1112,7 +1112,7 @@ proc takeAnswers(w: var Worker) =
       w.queueRead(k)
 
 proc runReads(w: var Worker) =
-  ## [SPEC RUNTIME l.3427] Each named instance read with `get_readiness`, then
+  ## [SPEC RUNTIME l.3285] Each named instance read with `get_readiness`, then
   ## decided.
   let names = w.reads
   w.reads = @[]
@@ -1579,7 +1579,7 @@ proc nextWake(w: Worker, now: int64): int64 =
     result = min(result, w.quiesceUntil)
 
 proc shutdown(w: var Worker) =
-  ## [SPEC RUNTIME l.3806; I94] Nothing stays armed: subscriptions end (each
+  ## [SPEC RUNTIME l.3668; I94] Nothing stays armed: subscriptions end (each
   ## waits for a running handler), calls in flight are cancelled and released
   ## (each waits for a running completion). A charged call keeps its
   ## `pending` for the next start. A preparation request being served is
@@ -1654,7 +1654,7 @@ proc runWorker(sh: ptr Shared) =
       if now >= w.nextResync:
         w.resync()
       elif w.rescan:
-        # [SPEC RUNTIME l.3424] A hint marked the readings stale, and the
+        # [SPEC RUNTIME l.3283] A hint marked the readings stale, and the
         # subscriptions stand: read everything again, without subscribing
         # anew (that is the periodic resync's, `resync`).
         w.rescan = false

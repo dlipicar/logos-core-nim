@@ -419,7 +419,7 @@ proc submit*(lp: Loop, cmd: sink IoCommand): SubmitResult =
 proc submitWait*(
     lp: Loop, cmd: sink IoCommand, timeout = Opt.none(int64)
 ): SubmitResult =
-  ## [SPEC TRANSPORT §5.2 l.806-807] `submit`, waiting while
+  ## [SPEC TRANSPORT §5.2 l.794-795] `submit`, waiting while
   ## `maxPendingOutputBytes` is full: up to `timeout` nanoseconds, then
   ## `sbBusy`; without a timeout the wait has no finite bound. `sbRefused` on
   ## the I/O thread or a registered owner thread, whose waiting could keep the

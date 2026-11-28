@@ -1,7 +1,7 @@
 ## The private handoffs between the Runtime and its Module Loader instance
 ## (Tier 4b step 4b-1; DECISIONS I89; D14, C-10) [IMPL].
 ##
-## LOADER l.304-316, l.427 and l.704 keep the instance-bound bindings and the
+## LOADER l.304-316, l.427 and l.703 keep the instance-bound bindings and the
 ## native results of a realization out of the contract: they cross "only
 ## through a private Runtime-to-Loader handoff". This is that handoff: one
 ## table per engine, in shared memory under one lock, holding plain pointers
@@ -13,7 +13,7 @@
 ##   invocation access; LOADER §6 steps 5-6). The Runtime puts it before it
 ##   sends `realize` and withdraws it when the reply arrives. The Loader writes
 ##   back one field, `failedPhase`: `fpInit` when the error it returns came
-##   from `_MODULE_init` itself (RUNTIME l.1566-1569; G250). A hosted attempt's
+##   from `_MODULE_init` itself (RUNTIME l.1486-1488; G250). A hosted attempt's
 ##   entry also names its Module Host (4b-3; `hostsup.Host`, C-10). An
 ##   instance with protected realization input (G400) has its bytes here too.
 ## - **Outbound**, keyed by realization id: what the Runtime needs to call an
@@ -87,7 +87,7 @@ type
     protectedInputLen*: int
 
   OutboundHandoff* = object
-    ## [SPEC LOADER l.704] What the Runtime calls an active direct
+    ## [SPEC LOADER l.703] What the Runtime calls an active direct
     ## realization through. Valid until the realization is released.
     dispatch*: ModuleDispatchFn ## nil for a consumer-only module
     free*: ModuleFreeFn

@@ -9,7 +9,7 @@
 ##   of the engine inbox, so ordinary traffic cannot hold back engine
 ##   evaluation (CAP-0382). A full module inbox refuses the request
 ##   (`authority-unavailable`) before evaluation: an admission failure, not
-##   audited (CA l.1170-1171).
+##   audited (CA l.1203-1205).
 ## - **Giving up** (D5). A module caller waits at most `moduleTimeoutMs`, and
 ##   any caller stops when cancelled. A request the CA thread has not claimed is
 ##   withdrawn (dropped unprocessed, no record) and answered
@@ -387,7 +387,7 @@ func auditOf(
   AuditRecord(kind: AuditKind.Policy_change_success, arm_Policy_change_success: x)
 
 func union(a, b: Opt[CommitmentRequirements]): Opt[CommitmentRequirements] =
-  ## [SPEC CA l.488-490] An allow decision keeps every retention requirement
+  ## [SPEC CA l.469-470] An allow decision keeps every retention requirement
   ## of the request and its support.
   var r = CommitmentRequirements()
   for c in [a, b]:
@@ -523,7 +523,7 @@ proc unwritten(ca: Ca): int =
     result += s.records.len - s.written
 
 proc enforceRetention(ca: var Ca) =
-  ## [SPEC CA l.1169; §0.1 U6] At most `policy.audit.records` segment records,
+  ## [SPEC CA l.1202; §0.1 U6] At most `policy.audit.records` segment records,
   ## across all consumers; the oldest whole segment goes first. [G376] Only a
   ## written one: an acknowledged record is never dropped before it is on
   ## disk, so while writes fail the backlog bound is reached instead.
@@ -687,7 +687,7 @@ proc subjectOf(ca: var Ca, a: Address): Opt[FactsSnapshot] =
     Opt.none(FactsSnapshot)
 
 proc resolveScopes(ca: Ca, scopes: openArray[Scope]): Result[void, CaError] =
-  ## [SPEC CA l.77, l.459] Every referenced instance and provider is
+  ## [SPEC CA l.76, l.453] Every referenced instance and provider is
   ## Runtime-known, and a module execution's module, package and version are
   ## its instance's own: `invalid-request` otherwise.
   let bad = caError(CaCode.Invalid_request, "unresolved")
@@ -882,7 +882,7 @@ proc doEvaluate(
     # [SPEC CA l.1421; G378] An ordinary consumer evaluates only for itself,
     # never with `execution_renewal` (the Runtime's, RUNTIME §9), and only
     # under a rule or grant naming `evaluate`. Not audited: refused before
-    # evaluation begins (l.94, l.1203).
+    # evaluation begins (CA l.94, l.1203).
     if req.consumer != caller.address or req.execution_renewal.isSome:
       return evaluateError(CaCode.Not_authorised)
     ca.refreshFacts()
@@ -949,7 +949,7 @@ proc doEvaluate(
     if s.kind != skPermission:
       op = s
   if op.kind == skProvider and op.pa.actions[0].kind == PaActionKind.Publish_event:
-    # [SPEC CA l.243; CAP-0288] The publisher is the consumer.
+    # [SPEC CA l.245; CAP-0288] The publisher is the consumer.
     let b = ca.view.backing(op.pa.providers.get[0].provider)
     if b.kind != flFound or b.instance != cf.facts.instance:
       fail(CaCode.Invalid_request)
@@ -1030,7 +1030,7 @@ proc doEvaluate(
   # [G207, amended by I93] Allow when one rule, or one active grant, contains
   # every requested scope. Permission scopes name no target (CA l.212-216):
   # they are tied to the start only by standing beside its scope in one rule
-  # or grant (l.489). No rule or grant contains a restricted operation
+  # or grant (l.481). No rule or grant contains a restricted operation
   # (l.1423): it goes on to the codes of steps 5 and 6. A call of `evaluate`
   # is contained only by one naming it (G378).
   let restricted = op.isRestrictedOperation
@@ -1043,7 +1043,7 @@ proc doEvaluate(
       commitment = union(commitment, r.commitment)
   if byRule:
     allow(Opt.none(string), now + ca.policy.validityMs, commitment)
-  # [SPEC CA l.1391-1392] A grant whose target is the consumer.
+  # [SPEC CA l.1436-1437] A grant whose target is the consumer.
   var best = Opt.none(string)
   var revoked, expired = false
   for gid in ca.grants.ids:
@@ -1152,7 +1152,7 @@ proc commitIssue(
     ca.degraded = true
     return err(CaCode.Authority_unavailable)
   if expiresAt.isSome and ca.now >= expiresAt.get:
-    # [SPEC CA l.722; §0.1 D7] It expired while it was written.
+    # [SPEC CA l.714; §0.1 D7] It expired while it was written.
     if ca.store.removeGrant(gid).isErr:
       ca.pendingRemovals.incl gid
       ca.degraded = true
@@ -1209,7 +1209,7 @@ proc doIssue(
   if form.isErr and form.error.code == CaCode.Invalid_request:
     fail(CaCode.Invalid_request)
   if req.expires_at.isSome and req.expires_at.get <= now:
-    fail(CaCode.Invalid_request) # [SPEC CA l.722]
+    fail(CaCode.Invalid_request) # [SPEC CA l.714]
   if form.isErr:
     fail(form.error.code)
   validated = true
@@ -1301,7 +1301,7 @@ proc doIssueProtected(
     expiresAt: Opt[uint64],
     commitment: Opt[CommitmentRequirements],
 ): Result[Grant, CaError] =
-  ## [SPEC CA l.696, l.1162] Issuance by the protected policy path: no
+  ## [SPEC CA l.688, l.1192] Issuance by the protected policy path: no
   ## consumer, no rule. Its failures name no consumer, so only its success is
   ## audited.
   let now = ca.now
@@ -1358,7 +1358,7 @@ proc revokeEntry(
   var e = ca.grants.byId.getOrDefault(gid)
   case e.grant.status(now)
   of GrantStatusKind.Expired:
-    return err(CaCode.Grant_not_active) # [SPEC CA l.745]
+    return err(CaCode.Grant_not_active) # [SPEC CA l.737]
   of GrantStatusKind.Revoked:
     # [SPEC CA l.736, l.811; G206] Idempotent: the current record, and no
     # second grant-revocation audit record.
@@ -1432,7 +1432,7 @@ proc doRevoke(
   if not ca.policy.canSeeGrant(
     caller.address, callerFacts, e.grant.target, e.targetFacts, issuer
   ):
-    fail(CaCode.Grant_not_found) # [SPEC CA l.1390] hidden reads as unknown
+    fail(CaCode.Grant_not_found) # [SPEC CA l.1435] hidden reads as unknown
   failTarget = Opt.some(e.grant.target)
   if not ca.policy.canRevoke(
     caller.address, callerFacts, e.grant.target, e.targetFacts, issuer
@@ -1520,7 +1520,7 @@ proc serveWatchers(ca: var Ca, ev: AuthorityEvent) {.gcsafe.} =
       if f.kind == flFound and ca.visible(x.consumer, snapshot(f.instance, f.facts), e):
         x.w.offer(payload)
   of aePolicyChanged:
-    # [CAP-0379; l.841] Only to `policy_changes` inspectors, and never with
+    # [CAP-0379; l.867] Only to `policy_changes` inspectors, and never with
     # `affected_executions`.
     let payload = encode(
       LogosNSCapabilityAuthorityObservedChangeEvent(
@@ -1644,7 +1644,7 @@ proc doQuery(
   if caller.kind != ckModule or req.consumer != caller.address:
     return queryError(CaCode.Not_authorised)
   if req.since.isSome and req.until.isSome and req.since.get > req.until.get:
-    return queryError(CaCode.Invalid_request) # [SPEC CA l.1132]
+    return queryError(CaCode.Invalid_request) # [SPEC CA l.1162]
   let cf = ca.readerFacts(caller, req.consumer).valueOr:
     return queryError(error)
   let q = AuditQuery(
@@ -1713,7 +1713,7 @@ proc addPolicyRecord(ca: var Ca, at: uint64): Result[void, string] =
   ok()
 
 proc doReplacePolicy(ca: var Ca, bytes: seq[byte]): Result[uint64, string] =
-  ## [SPEC CA l.829-848, l.884; §0.1 U4] A changed policy takes effect when
+  ## [SPEC CA l.855-874, l.910; §0.1 U4] A changed policy takes effect when
   ## this returns, after it is durable; an unchanged digest is a no-op.
   let p = ?loadPolicy(bytes, ca.profile, ca.runtimeId)
   if p.digest == ca.policy.digest:
@@ -2296,7 +2296,7 @@ proc issueProtected*(
     expiresAt: Opt[uint64] = Opt.none(uint64),
     commitment: Opt[CommitmentRequirements] = Opt.none(CommitmentRequirements),
 ): Result[Grant, CaError] =
-  ## [SPEC CA l.696] Issuance by the protected policy path (`source`), for
+  ## [SPEC CA l.688] Issuance by the protected policy path (`source`), for
   ## the deployment's own grants: no consumer and no `issue` rule.
   let r = a.submit(
     Request(

@@ -1,5 +1,5 @@
-## Permission definitions and profiles (CA §3.5 l.387-422; RUNTIME §9.3
-## l.2526-2604; DECISIONS D25, G110, G279, G280, G283, G286, I93;
+## Permission definitions and profiles (CA §3.5 l.383-421; RUNTIME §9.3
+## l.2450-2532; DECISIONS D25, G110, G279, G280, G283, G286, I93;
 ## docs/PERMISSIONS.md).
 ##
 ## A definition is a value: its name, its constraint CDDL (a supporting schema)
@@ -29,7 +29,7 @@ export results
 
 type
   Facility* = enum
-    ## [SPEC CA l.398-404] The classes of operating-system or platform access
+    ## [SPEC CA l.396-402] The classes of operating-system or platform access
     ## a profile may expose.
     fcNetwork
     fcFilesystem
@@ -40,7 +40,7 @@ type
     fcPlacement
 
   EnforcementPoint* = enum
-    ## [SPEC CA l.406, l.413-416] The component that enforces a definition.
+    ## [SPEC CA l.404, l.411-414] The component that enforces a definition.
     epRuntimeAdmission
       ## Runtime refuses a realization whose settings or decision lack the
       ## permission: the one active point in Tier 4b (G110)
@@ -49,11 +49,11 @@ type
     epOperatingSystem ## named, inactive
 
   Unenforceable* = enum
-    ## [SPEC CA l.364, l.417] When the enforcement point cannot enforce it.
+    ## [SPEC CA l.360, l.415] When the enforcement point cannot enforce it.
     ueFailOperation ## the operation fails (CAP-0084)
 
   Revoked* = enum
-    ## [SPEC CA l.915-916] When a required permission is revoked.
+    ## [SPEC CA l.945-946] When a required permission is revoked.
     rvStopExecution ## Runtime stops the execution form (CAP-0192)
 
   Containment* =
@@ -62,7 +62,7 @@ type
     ## conforming constraints values of the definition (CAP-0021).
 
   PermissionSetting* = object
-    ## `logos.runtime_control.permission_setting` (RUNTIME l.2348-2351).
+    ## `logos.runtime_control.permission_setting` (RUNTIME l.2265-2268).
     permission*: string
     constraints*: seq[byte]
 
@@ -77,7 +77,7 @@ type
     facilities*: set[Facility]
     containment*: bool
       ## whether the definition claims containment of the access it allows
-      ## (CA l.366); false for every shipped definition
+      ## (CA l.362); false for every shipped definition
 
   PermissionProfile* = object
     name*: string ## empty: no profile
@@ -85,7 +85,7 @@ type
     minimum*: seq[PermissionSetting]
       ## [G110, G279] the permissions every realization's settings must hold
       ## (by name), and the value a Module Loader is constructed with (G253).
-      ## Not CA l.345's "required permission scope", which is every saved
+      ## Not CA l.341's "required permission scope", which is every saved
       ## setting (TF-32 interim, G217)
 
   ProfileSource* = proc(): PermissionProfile {.nimcall, gcsafe, raises: [].}
@@ -120,7 +120,7 @@ func defines*(p: PermissionProfile, name: string): bool =
   p.index(name) >= 0
 
 func active*(d: PermissionDefinition): bool =
-  ## [SPEC CA l.362-364, l.417] Whether its enforcement point exists here.
+  ## [SPEC CA l.358-360, l.415] Whether its enforcement point exists here.
   d.enforcement == epRuntimeAdmission
 
 func activeIn*(p: PermissionProfile, name: string): bool =
@@ -156,7 +156,7 @@ proc validator(document: string): Result[GeneratedSchema, string] =
     err("no validator")
 
 proc conforms*(d: PermissionDefinition, constraints: openArray[byte]): bool =
-  ## [SPEC RUNTIME l.2535; CA l.390-392] `constraints` is exactly one Logos
+  ## [SPEC RUNTIME l.2461; CA l.386-388] `constraints` is exactly one Logos
   ## deterministic-CBOR item (D29), with no trailing bytes, that is a value of
   ## the definition's root.
   if constraints.len < 1 or constraints.len > MaxConstraintsBytes:
@@ -184,7 +184,7 @@ proc validate*(
   p.validate(s.permission, s.constraints)
 
 func checkOrder*(xs: openArray[PermissionSetting]): Result[void, PermissionError] =
-  ## [SPEC RUNTIME l.2461, l.2535] Names unique and ordered by their UTF-8
+  ## [SPEC RUNTIME l.2461, l.2463-2464] Names unique and ordered by their UTF-8
   ## bytes: the request's own validity, checked before its target (l.1828;
   ## re-pin P4 R3).
   for i in 1 ..< xs.len:
@@ -195,7 +195,7 @@ func checkOrder*(xs: openArray[PermissionSetting]): Result[void, PermissionError
 proc checkDefined*(
     p: PermissionProfile, xs: openArray[PermissionSetting]
 ): Result[void, PermissionError] =
-  ## [SPEC RUNTIME l.2462, l.2536-2537] Every setting defined by the profile
+  ## [SPEC RUNTIME l.2462, l.2462] Every setting defined by the profile
   ## and conforming.
   for s in xs:
     ?p.validate(s)
@@ -204,7 +204,7 @@ proc checkDefined*(
 proc checkSettings*(
     p: PermissionProfile, xs: openArray[PermissionSetting]
 ): Result[void, PermissionError] =
-  ## [SPEC RUNTIME l.2535-2537] Names unique and ordered by their UTF-8 bytes,
+  ## [SPEC RUNTIME l.2461-2463] Names unique and ordered by their UTF-8 bytes,
   ## then every setting defined and conforming.
   ?checkOrder(xs)
   p.checkDefined(xs)
@@ -212,7 +212,7 @@ proc checkSettings*(
 proc contained*(
     p: PermissionProfile, name: string, narrow, broad: openArray[byte]
 ): bool =
-  ## [SPEC CA l.129; CAP-0021] Whether constraints `narrow` are equal to or
+  ## [SPEC CA l.132; CAP-0021] Whether constraints `narrow` are equal to or
   ## narrower than `broad` under the definition `name`. False for an unknown
   ## name or a value that does not conform.
   let i = p.index(name)
@@ -263,7 +263,7 @@ proc sameValue(narrow, broad: openArray[byte]): bool {.nimcall, gcsafe, raises: 
   @narrow == @broad
 
 proc hostAmbient*(): PermissionDefinition =
-  ## [SPEC CA l.394-407; D25, G110, G283] `logos-core-nim.host-ambient`: every
+  ## [SPEC CA l.393-405; D25, G110, G283] `logos-core-nim.host-ambient`: every
   ## facility class the host exposes, under one name, with no per-class limit
   ## and no containment; enforced by Runtime admission.
   PermissionDefinition(

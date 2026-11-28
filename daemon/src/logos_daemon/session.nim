@@ -278,7 +278,7 @@ when defined(posix):
 
 proc resetRunDir*(s: Session): Result[void, string] =
   ## [IMPL] `run/` emptied and made again, 0700, while logosd holds the lock
-  ## and before the Runtime exists (TRANSPORT l.1120), so a socket left by a
+  ## and before the Runtime exists (TRANSPORT l.1101), so a socket left by a
   ## killed daemon never blocks a restart. No link is followed. `work/` is
   ## never emptied: it holds the Module Hosts' restart locks (G275).
   when defined(posix):

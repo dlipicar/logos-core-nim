@@ -54,7 +54,7 @@ func conflicting*(k: HeldKey): bool =
 func currentRecord*(k: HeldKey): Result[EnrollmentRecord, string] =
   ## [G324] What the verifier holds for one key: `active` with its anchor and
   ## keys, `revoked`, or `conflicting` with every key either record names, so
-  ## that an inbound key a conflicting identity holds fails (T l.1253-1254).
+  ## that an inbound key a conflicting identity holds fails (T l.1237-1238).
   if k.records.len == 0:
     return err("an enrollment key holds no record")
   let first = k.records[0]

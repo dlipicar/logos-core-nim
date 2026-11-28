@@ -1,10 +1,10 @@
 ## The Capability Authority's policy: load, validate, resolve, match [IMPL]
-## (BCP l.359-360; CA §5, §6, §10; DECISIONS I84; docs/AUTHORITY-POLICY.md).
+## (BCP l.364-365; CA §5, §6, §10; DECISIONS I84; docs/AUTHORITY-POLICY.md).
 ##
 ## The input is one deterministic-CBOR `lcn.authority_policy` value
 ## (`policy.cddl`). Loading checks what the schema cannot express and resolves
 ## every name to an exact root, so evaluation sees only exact roots and no
-## alias survives load (CA l.451-452). A permission pattern is checked against
+## alias survives load (CA l.448). A permission pattern is checked against
 ## the selected permission profile (DECISIONS I93): an undefined name or
 ## constraints that do not conform fail the load.
 ##
@@ -114,15 +114,15 @@ type
   Policy* = object
     bytes*: seq[byte]
     digest*: seq[byte] ## BLAKE3-256 of `bytes`
-    source*: string ## the protected-policy issuer source (CA l.696)
+    source*: string ## the protected-policy issuer source (CA l.688)
     validityMs*: uint64
     auditRecords*: uint64
     rules*: seq[Rule]
 
   FactsSnapshot* = object
     ## The facts of an instance when a grant or record was made: historical
-    ## addresses are filtered with it (CA l.78-79). It never authenticates
-    ## anything (l.80).
+    ## addresses are filtered with it (CA l.79-80). It never authenticates
+    ## anything (l.81).
     instance*: string
     runtime*: string
       ## [G415] a forwarded consumer's Runtime; empty: a local instance. A
@@ -209,7 +209,7 @@ func namesTarget(p: Pattern): bool =
 # Loading ----------------------------------------------------------------------------
 
 func validSource*(s: string): bool =
-  ## [SPEC CA l.696] `[a-z0-9][a-z0-9._-]{0,127}` [IMPL pattern].
+  ## [SPEC CA l.688] `[a-z0-9][a-z0-9._-]{0,127}` [IMPL pattern].
   if s.len < 1 or s.len > 128:
     return false
   for i, c in s:
@@ -422,7 +422,7 @@ proc compilePattern(
         m.incl ExecModeKind(ord(x.kind))
       r.modes = Opt.some(m)
     if p.placements.isSome:
-      # placements need local-transport, and direct execution has none (l.324-325)
+      # placements need local-transport, and direct execution has none (l.320-321)
       if r.modes.isNone or r.modes.get != {ExecModeKind.Local_transport}:
         return err(what & ": placements need modes [\"local-transport\"]")
       var m: set[PlacementKind]
@@ -432,7 +432,7 @@ proc compilePattern(
     ok(r)
   of LcnApScopeKind.lcn_Ap_permission:
     let p = s.arm_lcn_Ap_permission
-    # [SPEC CA l.388-392; I93] Checked as a requested permission scope is.
+    # [SPEC CA l.384-388; I93] Checked as a requested permission scope is.
     if not profile.defines(p.permission):
       return err(what & ": the permission " & p.permission & " is not defined")
     if p.constraints.isSome and profile.validate(p.permission, p.constraints.get).isErr:
@@ -572,7 +572,7 @@ proc patternContains*(
   ## Every address in `r` is local and resolved before this runs. A
   ## permission pattern contains a permission scope of the same name whose
   ## constraints conform and, when the pattern has constraints, are contained
-  ## in them (CA l.129; I93).
+  ## in them (CA l.132; I93).
   case p.kind
   of pkProvider:
     if r.kind != skProvider:
@@ -734,7 +734,7 @@ func targetMatches*(
     else:
       t.subject.matches(targetFacts)
 
-# Visibility (CA §10 l.1382-1390) ----------------------------------------------------
+# Visibility (CA §10 l.1427-1435) ----------------------------------------------------
 
 func canRevoke*(
     p: Policy,

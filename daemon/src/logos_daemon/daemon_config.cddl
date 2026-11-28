@@ -1,7 +1,7 @@
 ; logos-core-nim.daemon-config.v1: logosd's protected deployment input (Tier 4b
 ; step 4b-6; DECISIONS I95, G293). One Logos deterministic-CBOR
 ; lcn.daemon_config value in <session>/daemon-config.cbor. docs/DAEMON.md
-; documents each field (BCP l.359).
+; documents each field (BCP l.364).
 ;
 ; logosd derives one logos-core-nim.app-config.v1 value from it
 ; (daemon/compose.nim, G294) and hands that to logos_runtime_create; it is not a
@@ -51,7 +51,7 @@ lcn.dc_runtime = {
 ; allow-all needs the development switch in the trust file (decision 11).
 ; capability-authority: the authority instance is logosd's own; rules are the
 ; operator's, and logosd adds the system rules (DAEMON.md §5). recovery: absent
-; is off; logosctl init writes true (RUNTIME l.1676).
+; is off; logosctl init writes true (RUNTIME l.1592).
 lcn.dc_policy =
   { kind: "allow-all" } /
   {

@@ -7,9 +7,9 @@
 ## switch) and its mark, the daemon-config, checked as logosd checks it, and
 ## the Runtime's state store, holding that id and nothing else.
 ## The Runtime id is fixed for the session's life: a new id needs a new
-## session, and with it a new key and kid (CA l.1265, l.1290). The store is
+## session, and with it a new key and kid (CA l.1309, l.1334). The store is
 ## made here, never by logosd, so a session whose store was lost cannot start
-## a new one under the old id (RUNTIME l.2630-2632): logosd refuses a missing
+## a new one under the old id (RUNTIME l.2557-2559): logosd refuses a missing
 ## store (`assemble.nim`).
 ##
 ## The default daemon-config is `capability-authority` with source
@@ -101,7 +101,7 @@ proc makeSession(s: Session, opts: InitOptions): Result[InitResult, string] =
   discard
     ?prepareDaemon(s, bytes, trust, exe = opts.exe, pmCompanion = opts.pmCompanion)
   ?writeAtomic(s.dir, DaemonConfigName, bytes)
-  # [RUNTIME l.2630-2632; I95] The store, with the id and no instance: the
+  # [RUNTIME l.2557-2559; I95] The store, with the id and no instance: the
   # Runtime's first start finds it as any later start does.
   var (rs, _) = ?openStore(s.storeDir)
   let made = rs.write(Snapshot(runtimeInstanceId: runtimeId))

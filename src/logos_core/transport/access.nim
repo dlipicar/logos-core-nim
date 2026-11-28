@@ -1,4 +1,4 @@
-## RUNTIME §9.3 l.3013-3029, TRANSPORT §8.1 l.969-979: a route's access, given
+## RUNTIME §9.3 l.2922-2937, TRANSPORT §8.1 l.951-961: a route's access, given
 ## as declaration subtree roots under the selected contract, turned into the
 ## names the callee's boundary and session enforce.
 ##
@@ -6,7 +6,7 @@
 ## exposes, or the pinned common schema's `logos.schema` root; an event list
 ## item is the root of an event declaration (COMMITMENT §9.2
 ## `declarationRoot`). The Runtime validates a route's lists against the
-## selected contract (l.3019-3020), so a root that names nothing here cannot
+## selected contract (RUNTIME l.2929-2930), so a root that names nothing here cannot
 ## come from a validated route; it is left out, which narrows the scope (fails
 ## closed), and is reported in `unknown`. The same resolution as the Runtime's
 ## (`runtime/routes.nim`), kept here so the transport does not depend on the
@@ -69,7 +69,7 @@ func allNames(roots: Table[Digest, string]): seq[string] =
     result.add(name)
 
 func applyAccess*(b: Boundary, a: RouteAccess): RouteScope =
-  ## [SPEC TRANSPORT §8.1; RUNTIME §9.3 l.3013-3029] The boundary and the
+  ## [SPEC TRANSPORT §8.1; RUNTIME §9.3 l.2922-2937] The boundary and the
   ## publication scope of a session established under a route with access `a`.
   ## An absent list is the whole selected contract (with `logos.schema` for
   ## methods), an empty one nothing.

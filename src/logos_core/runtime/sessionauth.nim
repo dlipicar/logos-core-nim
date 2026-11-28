@@ -1,9 +1,9 @@
-## TRANSPORT §8.1, §8.1.1; RUNTIME §9.3 l.2073-2079, l.3004, l.3170-3183,
-## l.3471-3484; DECISIONS I90, G255: the Runtime's ticket authority for
+## TRANSPORT §8.1, §8.1.1; RUNTIME §9.3 l.1970-1976, l.2914, l.3074-3089,
+## l.3331-3344; DECISIONS I90, G255: the Runtime's ticket authority for
 ## transported local routes (plan §2.4).
 ##
 ## The store is the engine's `TicketStore[RouteBinding]`, on the Runtime thread
-## and in memory only (TRANSPORT l.1036-1037): records hold a ticket's BLAKE3
+## and in memory only (TRANSPORT l.1017-1018): records hold a ticket's BLAKE3
 ## digest, never the ticket. A successful `establish_route` or `renew_route` of
 ## a transported route issues one ticket, which only that answer carries, in
 ## the route record's `invocation` (the live answer). Everything else sees the
@@ -31,7 +31,7 @@ func roots(x: Opt[seq[seq[byte]]]): Opt[seq[Digest]] =
   Opt.some(r)
 
 func accessRoots*(a: LogosNSRuntimeControlRouteAccess): RouteAccess =
-  ## [SPEC TRANSPORT §8.1 l.969-979; RUNTIME §9.3 l.3013-3029] The route's
+  ## [SPEC TRANSPORT §8.1 l.951-961; RUNTIME §9.3 l.2922-2937] The route's
   ## access as the session enforces it: declaration subtree roots, none for a
   ## whole list. The roots were checked at establishment.
   RouteAccess(
@@ -45,7 +45,7 @@ func bindingOf*(r: Route, endpoint, module: string): RouteBinding =
   ## provider, selected contract, the endpoint path, the route, its access,
   ## its decision and its end on the engine's monotonic clock. A local route
   ## has no source Runtime. [IMPL-DECISION G257] The provider is bound as the
-  ## flat module name the Hello carries (TRANSPORT §3.1 l.451); the
+  ## flat module name the Hello carries (TRANSPORT §3.1 l.443); the
   ## provider instance and realization are bound by the endpoint, one per
   ## realization, and by the route.
   RouteBinding(
@@ -71,7 +71,7 @@ proc issueFor*(
     now: Nanos,
     rng: RandomSource = osRandom,
 ): Result[RouteTicket, string] =
-  ## [SPEC TRANSPORT §8.1.1 l.1031-1047] A fresh ticket for `r`: it expires
+  ## [SPEC TRANSPORT §8.1.1 l.1013-1028] A fresh ticket for `r`: it expires
   ## with the route and at most 60 s after `now`; a collision is redrawn.
   ## Renewal issues a fresh one and never reissues; an earlier unused one is
   ## left to expire [IMPL].
@@ -80,7 +80,7 @@ proc issueFor*(
 func descriptor*(
     path: string, t: RouteTicket
 ): LogosNSRuntimeControlInvocationDescriptor =
-  ## [SPEC RUNTIME l.2073-2079] The `local-transport` invocation descriptor;
+  ## [SPEC RUNTIME l.1970-1976] The `local-transport` invocation descriptor;
   ## its kind and profile literals are the generated defaults.
   LogosNSRuntimeControlInvocationDescriptor(
     kind: LogosNSRuntimeControlInvocationDescriptorKind.Case0,

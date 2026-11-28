@@ -5,7 +5,7 @@
 ## 1. The Runtime thread admits it, in the order of RUNTIME l.1824-1833:
 ##    the method resolves under the selected contract (METHOD_NOT_FOUND), it
 ##    is inside the route's method scope and the per-call decision allows it
-##    (NOT_AUTHORISED, RUNTIME l.1732, G52; a route revoked for its authority
+##    (NOT_AUTHORISED, RUNTIME l.1641, G52; a route revoked for its authority
 ##    is NOT_AUTHORISED too), then the route is ready, its consumer live and
 ##    the provider ready (NOT_READY, after the request has been validated as
 ##    in step 2), and the call joins the provider's in-flight count.
@@ -19,7 +19,7 @@
 ##    its commitment computed (MODULE_ERROR otherwise), copied into a buffer
 ##    the Runtime owns, and the provider's buffer is released at once with its
 ##    `_MODULE_free` (response copy), so a provider never waits on a
-##    consumer's buffers to stop (RUNTIME l.1581-1583).
+##    consumer's buffers to stop (RUNTIME l.1497-1499).
 ## 5. The result is committed only after the route's end cause is read under
 ##    the ticket's lock, the lock the Runtime thread takes to record it
 ##    (RUNTIME l.1212): a route revoked or expired while the provider ran ends
@@ -52,7 +52,7 @@ const RcNamespace = "logos.runtime_control."
 proc callerOp(
     invocation: ptr LogosInvocationContext, outCaller: ptr LogosCallerView
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §2.9.3; RUNTIME §4.1 l.869-873] The consumer of the route
+  ## [SPEC INTERFACE §2.9.3; RUNTIME §4.1 l.833-837] The consumer of the route
   ## the invocation came through: a module caller.
   bindingEnter()
   if invocation == nil or outCaller == nil:
@@ -76,7 +76,7 @@ proc callerOp(
   LogosResult()
 
 proc isCancelledOp(invocation: ptr LogosInvocationContext): bool {.cdecl.} =
-  ## [SPEC INTERFACE §2.9.3 l.2101-2102, l.2143] Sticky: set by the Runtime
+  ## [SPEC INTERFACE §2.9.3 l.2060-2061, l.2102] Sticky: set by the Runtime
   ## thread once the call's route or consumer has ended, or the asynchronous
   ## call was cancelled or timed out.
   bindingEnter()
@@ -94,7 +94,7 @@ proc publishOp(
     data: ptr UncheckedArray[uint8],
     dataLen: csize_t,
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §2.9.3 l.2187-2199; RUNTIME §7.3.1]
+  ## [SPEC INTERFACE §2.9.3 l.2148-2161; RUNTIME §7.3.1]
   bindingEnter()
   if invocation == nil:
     return status(ecInvalidParams, "a null invocation context")
@@ -119,13 +119,13 @@ proc initContext*(s: var InvocationState) =
 # Route calls ---------------------------------------------------------------------------
 
 proc record*(e: Engine, c: CallCapture, trail: var CallTrail) =
-  ## [SPEC CA l.1172-1174; I85] The call's record after its outcome, when the
+  ## [SPEC CA l.1216-1218; I85] The call's record after its outcome, when the
   ## decision applied to it requires one (`callaudit.nim`). The trail's value
   ## roots are zeroed afterwards [DECISIONS G276].
   if c.retains:
     let kept = e.audit.keep(c, trail, uint64(max(e.clock.wallMs, 0'i64)))
     if kept.isErr:
-      # [SPEC RUNTIME l.1770; I95 amended 2026-11-16] a failed requirement:
+      # [SPEC RUNTIME l.1672; I95 amended 2026-11-16] a failed requirement:
       # logosd logs it as a warning
       e.diagnose("a call record could not be kept: " & kept.error, warn = true)
   wipe(trail)
@@ -147,7 +147,7 @@ proc introspect*(
     schema: openArray[byte],
     trail: var CallTrail,
 ): Result[seq[byte], InvocationFailure] =
-  ## [SPEC INTERFACE §5.1; RUNTIME §9.3 l.2990-2992] `logos.schema`, from the
+  ## [SPEC INTERFACE §5.1; RUNTIME §9.3 l.2927-2928] `logos.schema`, from the
   ## provider's validated surface at admission (`callcheck.introspect`).
   let sel = selectedOf(b).valueOr:
     return err(failure(ecModule, "the selected contract cannot be loaded"))
@@ -189,7 +189,7 @@ func sameAddress(v: CborValue, runtimeId, instance: string): bool =
 proc authorityRefusal*(
     adm: Admission, engine: Engine, consumer, route, bare: string, request: CborValue
 ): Result[void, InvocationFailure] =
-  ## [SPEC CA l.88-91, §5.1 l.579; RUNTIME l.1716-1718; S8b-1 interim (TF-31)]
+  ## [SPEC CA l.89-92, §5.1 l.571; RUNTIME l.1626-1627; S8b-1 interim (TF-31)]
   ## After the call's own decision and before dispatch: a request to a
   ## Capability Authority method must name the authenticated caller as its
   ## `consumer`, which is validated, never replaced, and an `evaluate` from
@@ -285,7 +285,7 @@ proc systemCall*(
     bare: string,
     params: openArray[byte],
 ): Result[seq[byte], InvocationFailure] =
-  ## [SPEC RUNTIME l.1652-1667; CA l.88; plan §2.4] One call of a system
+  ## [SPEC RUNTIME l.1568-1583; CA l.89; plan §2.4] One call of a system
   ## service's method by the Runtime itself, on this thread, through the
   ## provider's generic dispatch, with a SYSTEM_SERVICE invocation context
   ## current (step 8b: the Capability Authority's `evaluate`). The caller
@@ -441,7 +441,7 @@ proc rcRequest(
         detail: Opt.some(invalidParamsDetail(iprSchemaMismatch, Opt.some(error))),
       )
     )
-  # [SPEC RUNTIME l.225-230] The binding keeps the commitment semantics.
+  # [SPEC RUNTIME l.216-221] The binding keeps the commitment semantics.
   let (subtree, root) = rcSchema().commitment(declaration, v).valueOr:
       return err(
         InvocationFailure(
@@ -606,7 +606,7 @@ proc rcRequest(
     )
 
 proc lifecycleResponse(m: RcMethod, v: InstanceView): Result[seq[byte], string] =
-  ## [SPEC RUNTIME §9.3 l.3496-3497] A local instance: its exact `instance`,
+  ## [SPEC RUNTIME §9.3 l.3360-3361] A local instance: its exact `instance`,
   ## no `provider`.
   let state = LogosNSRuntimeControlState(
     kind:
@@ -691,7 +691,7 @@ proc configResponse(
       LogosNSRuntimeControlGetConfigurationResponse(target: target, state: stateOf(s))
     )
   else:
-    # [SPEC CONFIG l.208] the complete staged record, if any
+    # [SPEC CONFIG l.211] the complete staged record, if any
     var r = LogosNSRuntimeControlUpdateConfigurationResponseARMapStateRevisionTargetMap(
       target: target, state_revision: s.revision
     )
@@ -702,7 +702,7 @@ proc configResponse(
 proc checkedResponse(
     bare: string, bytes: seq[byte], depth: int, trail: var CallTrail
 ): Result[seq[byte], string] =
-  ## [SPEC RUNTIME l.229, l.3747] A successful Runtime Control response is a
+  ## [SPEC RUNTIME l.220, l.3599] A successful Runtime Control response is a
   ## value of the method's response schema, and its commitment is computed
   ## and kept (RUN-0332).
   let declaration = RcNamespace & bare & "_response"
@@ -903,7 +903,7 @@ proc rcInvoke*(
     e: Engine, instance, attempt, bare: string, params: seq[byte], authorized = false
 ): Result[seq[byte], InvocationFailure] =
   ## [SPEC INTERFACE §5.2; RUNTIME §9, §9.3] One Runtime Control method through
-  ## the binding of `attempt`, synchronous or on a call worker. [CA l.1172-
+  ## the binding of `attempt`, synchronous or on a call worker. [CA l.1216-1218-
   ## 1174; I85] A call whose applied decision requires retention is recorded
   ## after its outcome, here. A forwarded consumer's call passes
   ## `rcAuthorizeMethod` first: here, unless the caller did (`authorized`).

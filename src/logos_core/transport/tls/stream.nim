@@ -6,9 +6,9 @@
 ## first; one acceptor per listening socket; a deadline on every handshake.
 ##
 ## A `TlsStream` exists only once its handshake completed and the peer check
-## passed, so no Transport frame is sent or read before (T l.1240-1241,
-## l.1297-1298). It carries TRANSPORT §2.1 frames, gives its channel binding
-## once, and carries one provider session (T l.1289-1290): its owner closes it
+## passed, so no Transport frame is sent or read before (T l.1224-1225,
+## l.1282-1283). It carries TRANSPORT §2.1 frames, gives its channel binding
+## once, and carries one provider session (T l.1274-1275): its owner closes it
 ## when that session ends.
 
 {.push raises: [].}
@@ -30,7 +30,7 @@ type
   StreamRegistry* = ref object
     ## The open streams of one process, so that every connection of a peer
     ## Runtime can be closed when its enrollment is revoked or conflicting
-    ## (T l.1276-1277).
+    ## (T l.1261-1262).
     streams: seq[TlsStream]
 
   TlsStream* = ref object
@@ -217,7 +217,7 @@ proc handshake(s: TlsStream) {.async: (raises: [CancelledError, TlsError]).} =
       raise newException(TlsError, why)
 
 proc wipePlaintext(s: TlsStream) =
-  ## [DECISIONS G276; INTERFACE l.381] The carrier's own copies of decrypted
+  ## [DECISIONS G276; INTERFACE l.361] The carrier's own copies of decrypted
   ## data, erased before they are released: the read buffer, a partial frame
   ## and frames read but not taken. A frame `readFrame` returned is the
   ## caller's.
@@ -284,7 +284,7 @@ proc establish(
 
 proc peer*(s: TlsStream): PeerIdentity =
   ## [SPEC TRANSPORT §8.4.1] who the peer authenticated as (5-7a checks it
-  ## against the route, l.1212-1213).
+  ## against the route, l.1195-1196).
   s.engine.peer
 
 proc engine*(s: TlsStream): TlsEngine =
@@ -295,10 +295,10 @@ proc isClosed*(s: TlsStream): bool =
   s.closed
 
 proc takeChannelBinding*(s: TlsStream): Result[seq[byte], string] =
-  ## [SPEC TRANSPORT §8.4.1] l.1279-1290: the connection's 32-byte
+  ## [SPEC TRANSPORT §8.4.1] l.1264-1275: the connection's 32-byte
   ## `tls-exporter` value, given once: to the provider's ticket redemption or
   ## the caller's route session. It lives in this stream only and is wiped at
-  ## close; nothing moves it to another connection (l.1284).
+  ## close; nothing moves it to another connection (l.1269).
   if s.closed:
     return err("closed")
   if s.bindingTaken:
@@ -468,8 +468,8 @@ proc connect*(
     registry: StreamRegistry = nil,
 ): Future[Result[TlsStream, string]] {.async: (raises: [CancelledError]).} =
   ## [SPEC TRANSPORT §8.4.1] A client stream to `address`, authenticated by
-  ## `peerCheck` (which names the Runtime it must be, l.1242-1243). Any TLS failure
-  ## ends the attempt: nothing else is tried (l.1219-1221).
+  ## `peerCheck` (which names the Runtime it must be, l.1226-1227). Any TLS failure
+  ## ends the attempt: nothing else is tried (l.1202-1204).
   ?config.check()
   ?address.check()
   if ctx == nil or ctx.role != tlsClient:
@@ -752,7 +752,7 @@ proc handshakesInProgress*(l: TlsListener): int =
 proc closePeer*(
     r: StreamRegistry, runtime: string
 ): Future[int] {.async: (raises: []).} =
-  ## [SPEC TRANSPORT §8.4.1] l.1276-1277: closes every open stream of
+  ## [SPEC TRANSPORT §8.4.1] l.1261-1262: closes every open stream of
   ## `runtime`; the number closed.
   if r == nil:
     return 0

@@ -2,13 +2,13 @@
 ##
 ## [SPEC INTERFACE §3, §3.1] The reverse mapping reads a source-level C profile
 ## without a preprocessor. This module performs the C17 translation phases that
-## the profile needs and nothing more: phase 1 without trigraphs (IF l.2564; one
+## the profile needs and nothing more: phase 1 without trigraphs (IF l.2529; one
 ## is rejected rather than replaced), phase 2 (a backslash-newline is deleted) and
 ## phase 3 (each comment becomes one space, and the text is split into
 ## preprocessing tokens). Macros are never expanded and includes are never read
 ## here; `cparse` interprets directive lines and `rmap` resolves includes.
 ##
-## [IMPL] The source must be UTF-8 (IF l.2563, IFC-0852) without NUL bytes; a
+## [IMPL] The source must be UTF-8 (IF l.2530, IFC-0852) without NUL bytes; a
 ## leading UTF-8 byte-order mark is skipped. Line ends are LF or CRLF. Bytes above
 ## ASCII may appear only in comments and in string or character literals.
 
@@ -87,7 +87,7 @@ func validUtf8(s: string): bool =
   true
 
 func isUtf8*(s: string): bool =
-  ## [SPEC INTERFACE §3.5 l.2562] well-formed UTF-8 (no surrogates, no overlongs).
+  ## [SPEC INTERFACE §3.5 l.2527] well-formed UTF-8 (no surrogates, no overlongs).
   validUtf8(s)
 
 proc splice(header, source: string): Result[(seq[char], seq[int]), Rejection] =
@@ -110,7 +110,7 @@ proc splice(header, source: string): Result[(seq[char], seq[int]), Rejection] =
           rkSourceEncoding,
           header,
           line,
-          "trigraph ??" & source[i + 2] & " (outside the profile, IF l.2564)",
+          "trigraph ??" & source[i + 2] & " (outside the profile, IF l.2529)",
         )
       )
     if c == '\r':

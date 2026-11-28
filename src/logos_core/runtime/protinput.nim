@@ -4,7 +4,7 @@
 ## An instance whose host configuration carries `protected_inputs` gets its
 ## bytes, at each realization attempt, in `<state_dir>/.lcn-protected-input`.
 ## The Loader writes the file once the state directory is established (LOADER
-## l.282) and before `_MODULE_init`, or before the Module Host starts. It
+## l.281-282) and before `_MODULE_init`, or before the Module Host starts. It
 ## removes the file when initialization returns and again at release, and the
 ## Runtime removes it when the instance is retired. An attempt without
 ## protected input removes a leftover first, so a module never reads a file

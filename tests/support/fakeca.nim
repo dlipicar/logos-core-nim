@@ -34,7 +34,7 @@ from ../../src/logos_core/runtime/authscopes import AuthorityModule
 from ../../src/logos_core/authority/logos_capability_authority_kit import nil
 
 static:
-  # [SPEC CA l.143] The Runtime's name for the authority module is the one
+  # [SPEC CA l.145] The Runtime's name for the authority module is the one
   # generated from the mirrored contract.
   doAssert AuthorityModule == logos_capability_authority_kit.moduleName
 
@@ -63,7 +63,7 @@ type
 
   RcNarrow* = object
     ## [I86] One allowed Runtime Control scope: the requested one with these
-    ## subject selectors; several are alternatives (CA l.565-567).
+    ## subject selectors; several are alternatives (CA l.557-559).
     modules*, instances*, providers*, routes*: Opt[seq[string]]
 
   Rule* = object
@@ -131,7 +131,7 @@ var
   dispatchEntries*: Atomic[int] ## `dispatch` calls
   dirtyEntries*: Atomic[int]
     ## `dispatch` calls entered with a response output not null or not zero
-    ## (INTERFACE §2.6 l.1754)
+    ## (INTERFACE §2.6 l.1724)
 
 initLock(lock)
 
@@ -450,7 +450,7 @@ proc whatOf(s: Scope): string =
 
 proc primary(scopes: openArray[Scope]): int =
   ## [I93] The request's one non-permission scope: a permission scope sorts
-  ## before it (CA l.130-138).
+  ## before it (CA l.133-140).
   for i, s in scopes:
     if s.kind != skPermission:
       return i
@@ -752,7 +752,7 @@ proc realSymbol(suffix: string): pointer =
   nil
 
 proc fakeCaRegistration*(binding = "fakeca"): StaticRegistration =
-  ## A Logos-defined system module (CA l.143), as the real one: its name, call
+  ## A Logos-defined system module (CA l.145), as the real one: its name, call
   ## surface and typed `_CALL_` symbols are the real ones (the Runtime calls
   ## through `dispatch`), its lifecycle and dispatch are the script's.
   var symbols = @[

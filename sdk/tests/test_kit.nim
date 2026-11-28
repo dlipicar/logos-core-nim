@@ -642,7 +642,7 @@ suite "ifc.kit: dispatch (INTERFACE §2.6, §2.7, §4.5, App A.3) [IMPL]":
       check sensor.limit.load == 9
     sensorDestroy(ctx)
 
-  test "[IFC-0204] a provider with one event and no method answers every dispatch METHOD_NOT_FOUND, its outputs null and zero (INTERFACE §2.6 l.1557)":
+  test "[IFC-0204] a provider with one event and no method answers every dispatch METHOD_NOT_FOUND, its outputs null and zero (INTERFACE §2.6 l.1534)":
     var i = input()
     var ctx: ptr LogosModuleContext = nil
     check checkOutcome(beaconInit(addr i, addr ctx), contextShape(ctx)).isOk

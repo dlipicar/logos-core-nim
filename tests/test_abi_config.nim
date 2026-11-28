@@ -54,7 +54,7 @@ suite "cfg.abi-init: the configuration a Runtime delivers (CONFIG §6, INTERFACE
     input.invocationAccess = armed(input.invocationAccess)
 
   test "one delivered configuration_input is one deterministic-CBOR value":
-    # [SPEC CONFIG §6 l.226] What a Runtime delivers: one configuration_input
+    # [SPEC CONFIG §6 l.226-227] What a Runtime delivers: one configuration_input
     # (DECISIONS I87).
     let good = @[0xA1'u8, 0x61, 0x61, 0x01] # {"a": 1}
     let value = newBlob(good)

@@ -5,7 +5,7 @@
 ##
 ## Pinned ids and roots are data, never hand-typed constants (CLAUDE.md): the
 ## engine compares a Loader instance's validated call surface with
-## `loaderRoots().contract` when it binds it (RUNTIME l.1649).
+## `loaderRoots().contract` when it binds it (RUNTIME l.1565).
 
 {.push raises: [].}
 
@@ -18,7 +18,7 @@ import ./logos_module_loader_types
 
 const
   LoaderModuleName* = "logos_module_loader"
-    ## [SPEC LOADER l.35] The canonical flat runtime module name; the test
+    ## [SPEC LOADER l.36] The canonical flat runtime module name; the test
     ## suites check it against the name generated from the mirrored contract.
   LoaderInstanceId* = LoaderModuleName
     ## [IMPL-DECISION G246] The module instance id of the Runtime's one Loader
@@ -59,7 +59,7 @@ proc loadRoots(): LoaderRoots =
 perThread(ldrRoots, LoaderRoots, loadRoots())
 
 proc loaderRoots*(): lent LoaderRoots =
-  ## [SPEC RUNTIME l.1645-1650; LOADER §13] The pinned Module Loader contract
+  ## [SPEC RUNTIME l.1561-1566; LOADER §13] The pinned Module Loader contract
   ## root and its method roots, recomputed from the mirrors once per thread.
   ldrRoots()
 

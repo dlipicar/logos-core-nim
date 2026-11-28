@@ -1,4 +1,4 @@
-## RUNTIME §9.3 l.2526-2604; DECISIONS I93 (part b), G281, G285: one module
+## RUNTIME §9.3 l.2450-2532; DECISIONS I93 (part b), G281, G285: one module
 ## instance's permission settings while a permission profile is selected. The
 ## pure parts: the state, what a replacement or a settlement makes of it, and
 ## the `prm` side record's codec. The engine (`engine.nim`) holds the glue:
@@ -19,16 +19,16 @@ const PrmSide* = "prm" ## [I93] the side-record kind of an instance's settings
 
 type
   SettingsApplication* = enum
-    ## [SPEC RUNTIME l.2591-2601] `permission_settings_state.application`.
+    ## [SPEC RUNTIME l.2519-2529] `permission_settings_state.application`.
     saPending = "pending" ## the saved settings are being reconciled
     saApplied = "applied" ## the saved settings are enforced
     saFailed = "failed" ## enforcement failed: `failure` is `enforcement-failed`
 
   SettingsState* = object
     ## One instance's saved settings and their application status. `failure`
-    ## is implied: `enforcement-failed` exactly when `saFailed` (R l.2549).
-    revision*: uint64 ## positive; advanced per accepted replacement (l.2584)
-    permissions*: seq[PermissionSetting] ## ascending by name, unique (l.2537)
+    ## is implied: `enforcement-failed` exactly when `saFailed` (R l.2478).
+    revision*: uint64 ## positive; advanced per accepted replacement (l.2474)
+    permissions*: seq[PermissionSetting] ## ascending by name, unique (l.2463)
     application*: SettingsApplication
 
   Remains* = enum
@@ -43,10 +43,10 @@ type
       ## or `cleanup-failed`, or a realization its Loader lost
 
 const EnforcementFailed* = "enforcement-failed"
-  ## [SPEC RUNTIME l.2549] the one defined `failure` value
+  ## [SPEC RUNTIME l.2450] the one defined `failure` value
 
 func initialSettings*(permissions: seq[PermissionSetting]): SettingsState =
-  ## [SPEC RUNTIME l.2541-2543; G281 (K25 (a))] A new instance's settings:
+  ## [SPEC RUNTIME l.2468-2470; G281 (K25 (a))] A new instance's settings:
   ## revision 1, `applied`; empty unless protected provisioning supplies
   ## them.
   SettingsState(revision: 1, permissions: permissions, application: saApplied)
@@ -69,10 +69,10 @@ func sameArray*(a, b: openArray[PermissionSetting]): bool =
   true
 
 func repeats*(s: SettingsState, xs: openArray[PermissionSetting]): bool =
-  ## [SPEC RUNTIME l.2584; RUN-0475] Repeating `pending` or `applied`
+  ## [SPEC RUNTIME l.2512; RUN-0475] Repeating `pending` or `applied`
   ## settings at the current revision returns the existing state: no update
   ## and no restart. A repeat of `failed` settings is a new replacement
-  ## (l.2585).
+  ## (l.2513).
   s.application != saFailed and s.permissions.sameArray(xs)
 
 func replaced*(
@@ -81,7 +81,7 @@ func replaced*(
     remains: Remains,
     profile: PermissionProfile,
 ): SettingsState =
-  ## [SPEC RUNTIME l.2583-2601; G281, G285] A new replacement: the next
+  ## [SPEC RUNTIME l.2511-2529; G281, G285] A new replacement: the next
   ## revision, and its application status. While a realization remains it is
   ## `pending`, to be reconciled by stopping it; when one may persist with
   ## the old access it is `failed` at once; with none it is `applied`, to be
@@ -100,7 +100,7 @@ func replaced*(
 func settled*(
     s: SettingsState, remains: Remains, profile: PermissionProfile
 ): Opt[SettingsApplication] =
-  ## [SPEC RUNTIME l.2591, l.2600; G281, G285] The status `pending` settings
+  ## [SPEC RUNTIME l.2519, l.2528; G281, G285] The status `pending` settings
   ## settle to now, if they settle: `applied` once no realization remains
   ## (`failed` for an inactive definition), `failed` once one may persist past
   ## its stop deadline; none while a stop or cleanup can still complete.
@@ -133,7 +133,7 @@ func fromRc*(
     result.add(PermissionSetting(permission: s.permission, constraints: s.constraints))
 
 func toRc*(s: SettingsState): LogosNSRuntimeControlPermissionSettingsState =
-  ## [SPEC RUNTIME l.2362-2367, l.2549] The reported state.
+  ## [SPEC RUNTIME l.2279-2284, l.2478] The reported state.
   type
     K = LogosNSRuntimeControlPermissionSettingsStateApplicationChoiceKind
     C = LogosNSRuntimeControlPermissionSettingsStateApplicationChoice
@@ -176,7 +176,7 @@ proc prmBytes*(s: SettingsState): Result[seq[byte], string] =
 
 proc settingsOf*(data: openArray[byte]): Result[SettingsState, string] =
   ## A `prm` side record read back: its revision positive and `failure`
-  ## present exactly with `failed` (l.2549, l.2583). Its names and
+  ## present exactly with `failed` (l.2478, l.2474). Its names and
   ## constraints are checked against the selected profile by the caller.
   type K = LcnPrmRecordApplicationChoiceKind
   let r = ?LcnPrmRecord.decode(data)

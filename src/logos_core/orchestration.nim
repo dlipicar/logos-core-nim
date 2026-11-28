@@ -18,7 +18,7 @@
 ##   P5's `preparationNeeds(entries)` lists their grants.
 ##
 ## The host's `orchestration` field gives the instance the role; the module's
-## name confers nothing (RUNTIME l.187-192, G53).
+## name confers nothing (RUNTIME l.178-183, G53).
 
 {.push raises: [], gcsafe.}
 

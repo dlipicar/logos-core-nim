@@ -770,7 +770,7 @@ proc reason(r: Result[PeerIdentity, PeerFailure]): string =
   f.reason
 
 suite "tls.trust":
-  test "[IMPL-DECISION I99] Runtime ids are lowercase UUIDv4 (RUNTIME l.2670); the snapshot refuses malformed protected input":
+  test "[IMPL-DECISION I99] Runtime ids are lowercase UUIDv4 (RUNTIME l.2593); the snapshot refuses malformed protected input":
     check isRuntimeId(IdA)
     check isRuntimeId(uuid(1))
     for bad in [

@@ -28,7 +28,7 @@ type
     bytes*: seq[byte] ## its deterministic-CBOR encoding
     subject*: Opt[FactsSnapshot]
       ## the facts of its consumer, else of its target, when recorded:
-      ## local detail (CA l.1349), for visibility
+      ## local detail (CA l.1393), for visibility
 
   Segment* = object
     first*: uint64
@@ -168,8 +168,8 @@ type AuditQuery* = object
   until*: Opt[uint64] ## exclusive
 
 func selects*(q: AuditQuery, r: AuditRecord): bool =
-  ## [SPEC CA l.1120-1135] The filters, each on a record field. Every one may
-  ## name a historical address (l.79).
+  ## [SPEC CA l.1150-1165] The filters, each on a record field. Every one may
+  ## name a historical address (l.80).
   let ts = r.timestamp
   if q.since.isSome and ts < q.since.get:
     return false

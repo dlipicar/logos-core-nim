@@ -15,7 +15,7 @@
 ## Cases with an external authority use the library's own Capability
 ## Authority with a policy that lets the orchestration module observe and
 ## start the flaky instances; it starts the authority itself under the derived
-## rules (RUNTIME l.1640-1643, l.1674-1680).
+## rules (RUNTIME l.1553-1556, l.1590-1596).
 
 import std/[atomics, locks, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2

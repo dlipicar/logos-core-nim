@@ -12,14 +12,14 @@
 ## - **Subscriptions** (G178, G225). The handler runs on a host event worker
 ##   (at most four), one delivery at a time per subscription as the Runtime
 ##   forwards them, and `rc_delivered` reports its return. The subscription id
-##   is written before any handler of it runs (INTERFACE l.1427-1429): a
+##   is written before any handler of it runs (INTERFACE l.1394-1397): a
 ##   delivery that overtakes the subscribe reply waits for it. An unsubscribe
 ##   from a handler names the delivery in progress, which the Runtime runs it
 ##   beside, so it does not wait for its own frame.
 ## - **Prepared calls** (INTERFACE §2.9.1). Submit and cancel are sent in
 ##   order; the completion runs on a host completion worker with a response
 ##   owner of its own; release waits for a completion already received,
-##   except from inside it (l.2085).
+##   except from inside it (l.2041-2043).
 ## - **Publications** (RUNTIME §7.3; plan §2.7, part 4b-3.2). The payload
 ##   stays here: the Runtime names the subscriber sessions (`rc_publish`),
 ##   the payload is checked under each one's selected contract, the Runtime
@@ -403,7 +403,7 @@ proc cancelOp(call: ptr LogosAsyncCall) {.cdecl.} =
     send(toMessage(LcnCarrierRcAsyncCancel(call: c.local)))
 
 proc releaseOp(call: ptr LogosAsyncCall) {.cdecl.} =
-  ## [SPEC INTERFACE l.2079-2087] The Runtime cancels or discards the call and
+  ## [SPEC INTERFACE l.2038-2046] The Runtime cancels or discards the call and
   ## waits for its completion; a completion already received here is waited
   ## for too, except from inside it.
   bindingEnter()
@@ -482,7 +482,7 @@ proc rcSubscribeOp(
     userData: pointer,
     outId: ptr LogosSubscriptionId,
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE l.3837; G178] As `rcevents.rcSubscribe`.
+  ## [SPEC INTERFACE l.3868; G178] As `rcevents.rcSubscribe`.
   bindingEnter()
   if eventName == nil or handler.isNil or outId == nil:
     return status(ecInvalidParams, "a null event name, handler or subscription output")
@@ -519,7 +519,7 @@ proc rcSubscribeOp(
 proc rcUnsubscribeOp(
     binding: ptr LogosRuntimeControlBinding, id: LogosSubscriptionId
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE l.3837; G178] As `rcevents.rcUnsubscribe`.
+  ## [SPEC INTERFACE l.3868; G178] As `rcevents.rcUnsubscribe`.
   bindingEnter()
   let rid = nextId()
   var u = LcnCarrierRcUnsubscribe(id: rid, sub: uint64(id))
@@ -551,7 +551,7 @@ proc rcMaterializeOp(
     schemaLen: csize_t,
     outRoute: ptr LogosRouteHandle,
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §5.2 l.3880-3911] A hosted consumer's handle
+  ## [SPEC INTERFACE §5.2 l.3901-3924] A hosted consumer's handle
   ## (`consumer.nim`, part 4b-3.3).
   bindingEnter()
   consumer.materialize(routeId, expectedRoot, schema, schemaLen, outRoute)
@@ -588,7 +588,7 @@ proc rcConnectRemoteOp(
 proc rcReleaseOp(
     binding: ptr LogosRuntimeControlBinding
 ) {.cdecl, lcnNoNimHeap: "does nothing".} =
-  ## [SPEC INTERFACE §5.2 l.3864] Borrowed; a release is ignored, as direct.
+  ## [SPEC INTERFACE §5.2 l.3899] Borrowed; a release is ignored, as direct.
   discard
 
 proc rcPrepareCallOp(
@@ -796,7 +796,7 @@ proc suppressReports*() =
 
 proc awaitCallbacks*() =
   ## Lifecycle thread, at the release, before `_MODULE_destroy` (DECISIONS
-  ## G267; INTERFACE l.1465, l.1503, l.1999): every event handler and
+  ## G267; INTERFACE l.1434, l.1484, l.1955): every event handler and
   ## completion the Runtime handed over has returned, as the Runtime waits
   ## for a direct module's (`engine.releaseRealization`). The main thread keeps
   ## serving their Runtime Control calls meanwhile; a callback that never

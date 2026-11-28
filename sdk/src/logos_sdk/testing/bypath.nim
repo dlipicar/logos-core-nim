@@ -492,7 +492,7 @@ when defined(posix):
     fi
 
   proc cancel*(inst: var Instance, fi: ptr FakeInvocation): bool =
-    ## As the host cancels (INTERFACE l.2109): the context says so first, then
+    ## As the host cancels (INTERFACE l.2102-2103): the context says so first, then
     ## `request_cancel` on a fresh thread with the invocation current. False when
     ## the descriptor's hook is null (l.2068): the flag alone is set.
     fi.cancelled.store(true)

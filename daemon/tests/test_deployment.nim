@@ -161,7 +161,7 @@ when defined(posix):
   proc chatterDeclaration(): LcnAppDeclaration =
     ## The same provider, declared so that logosctl may create instances of it
     ## (each with fresh persistent state) that the host configuration does not
-    ## name, and so may retire (RUNTIME l.3581-3582).
+    ## name, and so may retire (RUNTIME l.3446-3447).
     LcnAppDeclaration(
       module: "beacon_module",
       primary_contract: Opt.some(SchemaCommitment(schema_root: beaconRoot)),

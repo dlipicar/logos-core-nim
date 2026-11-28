@@ -5,31 +5,31 @@
 ##
 ## 1. **Classify.** Every item of every supplied body (`cinput`, `cparse`) is a
 ##    frame item, a constraint typedef, an item of one namespace group (by the
-##    C namespace component its identifier decodes to, §2.1 l.791-795) or an
+##    C namespace component its identifier decodes to, §2.1 l.758-762) or an
 ##    item of one module family (`logos_<module-C>_…`). Anything else is
-##    rejected (l.2224).
+##    rejected (l.2186).
 ## 2. **Select.** `--module` or `--subject`, an exact name that is mapper input
 ##    and never inferred (l.2244-2246). The reconstruction input is the selecting
 ##    header and its include closure; a group reached through a contract-header
-##    include is supplied as a dependency (l.2325, l.2385), and a group merely
+##    include is supplied as a dependency (l.2289, l.2349), and a group merely
 ##    present is another document (G318).
 ## 3. **Reconstruct.** Roles come from the role constants or the single-group
-##    inference (l.2337-2354). Each group's declarations are rebuilt top-down
-##    from aggregate containment and type use (l.2520-2531): a member's type is
+##    inference (l.2301-2318). Each group's declarations are rebuilt top-down
+##    from aggregate containment and type use (l.2485-2496): a member's type is
 ##    either the inline stem derived for its exact path, a named declaration, a
 ##    fixed common name or a scalar, and identifiers are never split below the
-##    owner (l.2528).
+##    owner (l.2493).
 ## 4. **Re-accept.** The documents are emitted as CDDL (`cddl/emit`) and
 ##    accepted (`accept.acceptContractSet`, `acceptBinding`), which computes the
 ##    roots; the identity checks, implements order and dependencies are checked
 ##    against them.
 ## 5. **Compare.** The forward mapping regenerates `H'` (`cmap.contractHeader`);
 ##    the input's selected items must equal `H'`'s, modulo the variations G319
-##    allows (IF l.642, l.893, l.2634). Then declare-before-use (G319).
+##    allows (IF l.612, l.865, l.2599). Then declare-before-use (G319).
 ##
 ## Each rejection the specification names has its reason (`creject`). The CDDL
 ## printed in step 4 is an intermediate in memory: nothing is returned before
-## every check has passed (IF l.2941).
+## every check has passed (IF l.2907).
 ##
 ## [SPEC INTERFACE §5.2 l.3324-3327] The fixed common types are mapping inputs:
 ## recognized by the names the copied §5.2 listing declares
@@ -140,7 +140,7 @@ const
   SensitivePrefix = "LOGOS_SENSITIVE_"
   LiteralPrefix = "LOGOS_LITERAL_"
   ArmPrefix = "LOGOS_ARM_"
-  # [SPEC INTERFACE §2.6 l.1645-1676, §5.2] [IMPL-DECISION G322] The lifecycle
+  # [SPEC INTERFACE §2.6 l.1617-1648, §5.2] [IMPL-DECISION G322] The lifecycle
   # family's declarations; parameter names are free, types are exact.
   LifecycleTemplates = """
 const char* logos_M_MODULE_name(void);
@@ -199,7 +199,7 @@ type Stem = object
   cns, owner, rest, ns, local: string
 
 proc splitStem(stem, header: string, line: int): Result[Stem, Rejection] =
-  ## [SPEC INTERFACE §2.1 l.791-795] The C namespace component (lowercase atoms
+  ## [SPEC INTERFACE §2.1 l.758-762] The C namespace component (lowercase atoms
   ## and `NS`), the owner (a capitalized atom and its lowercase atoms) and the
   ## path steps after it, which are compared, never parsed.
   let atoms = stem.split('_')
@@ -242,7 +242,7 @@ func tagFamily(tag: string): (string, string) =
   ("", "")
 
 proc unescaped(id, header: string, line: int): Result[string, Rejection] =
-  ## [SPEC INTERFACE §2.1, §3.4 l.2499-2502] The keyword escape reversed on a
+  ## [SPEC INTERFACE §2.1, §3.4 l.2465-2468] The keyword escape reversed on a
   ## complete identifier: an unescaped keyword and an unnecessary escape are
   ## both rejected.
   if id in CEscapedIdentifiers:
@@ -301,7 +301,7 @@ func signature(it: CItem): string =
 # The predefined environment ------------------------------------------------------
 
 proc commonEnv(): Common =
-  ## [SPEC INTERFACE §3.1 l.2217-2219, §3.2 l.2332-2335, §5.2] The names
+  ## [SPEC INTERFACE §3.1 l.2179-2181, §3.2 l.2296-2299, §5.2] The names
   ## `logos_types.h` declares and the common declarations they map to.
   let c = Common()
   let lay = commonLayout()
@@ -377,7 +377,7 @@ proc classify(
           rkRestatedFact,
           header,
           it.line,
-          n & " is no constant the mapping defines (INTERFACE §2 l.636)",
+          n & " is no constant the mapping defines (INTERFACE §2 l.606)",
         )
       )
     err(fail(rkOutsideSubset, header, it.line, "the macro " & n & " (INTERFACE §3.1)"))
@@ -397,7 +397,7 @@ proc classify(
           rkFixedType,
           header,
           it.line,
-          name & " is declared by logos_types.h (INTERFACE §3.2 l.2335)",
+          name & " is declared by logos_types.h (INTERFACE §3.2 l.2299)",
         )
       )
     if it.kind == ciFnTypedef:
@@ -465,7 +465,7 @@ proc view(c: Common, h: ParsedHeader, index: int): Result[HeaderView, Rejection]
             h.name,
             it.line,
             it.name &
-              ": provider-specific declarations are never guarded (INTERFACE §3.2 l.2326)",
+              ": provider-specific declarations are never guarded (INTERFACE §3.2 l.2290)",
           )
         )
       v.modules.mgetOrPut(key, @[]).add(it)
@@ -496,7 +496,7 @@ proc view(c: Common, h: ParsedHeader, index: int): Result[HeaderView, Rejection]
 # Frame checks ---------------------------------------------------------------------
 
 proc checkFrame(h: ParsedHeader): Result[void, Rejection] =
-  ## [SPEC INTERFACE §2 l.656-678] A supplied revision or context check must be
+  ## [SPEC INTERFACE §2 l.627-648] A supplied revision or context check must be
   ## the one this mapping and the pinned commitment context generate.
   let markers = contextMarkers()
   for it in h.items:
@@ -597,7 +597,7 @@ proc literalNode(v: CScalar): ENode =
 proc typeNode(
     b: var Builder, t: CType, stem: string, line: int
 ): Result[ENode, Rejection] =
-  ## [SPEC INTERFACE §3.4, §3.5 l.2520-2531] The schema node a value type
+  ## [SPEC INTERFACE §3.4, §3.5 l.2485-2496] The schema node a value type
   ## spells at the path whose stem is `stem`.
   let s = scalarName(t.base)
   if s.len > 0 and t.isPlain(t.base):
@@ -619,7 +619,7 @@ proc typeNode(
             rkCollision,
             b.header,
             line,
-            t.base & " is derived by two paths (INTERFACE §3.5 l.2531, §3.2 l.2387)",
+            t.base & " is derived by two paths (INTERFACE §3.5 l.2496, §3.2 l.2351)",
           )
         )
       b.used.incl(t.base)
@@ -639,7 +639,7 @@ proc typeNode(
             b.header,
             line,
             t.base & " is not the type of the path " & stem &
-              " (INTERFACE §3.5 l.2526-2531)",
+              " (INTERFACE §3.5 l.2491-2496)",
           )
         )
       let q = st.ns & "." & st.local
@@ -867,7 +867,7 @@ func isEmpty(ms: seq[cparse.CMember]): bool =
   ms.len == 1 and ms[0].name == "_empty" and ms[0].ctype.isPlain("uint8_t")
 
 proc choice(b: var Builder, d: Def, stem: string): Result[ENode, Rejection] =
-  ## [SPEC INTERFACE §2.3, §3.5 l.2518-2535] The `_KIND_t` discriminant, the
+  ## [SPEC INTERFACE §2.3, §3.5 l.2483-2500] The `_KIND_t` discriminant, the
   ## complete arm constants and the arms' payloads, from which acceptance
   ## derives the labels; the comparison with `H'` checks the form.
   let ms = d.item.members
@@ -1043,7 +1043,7 @@ proc params(
         rkFunction,
         b.header,
         it.line,
-        it.name & ": not the method pattern of INTERFACE §3.3 l.2400-2405",
+        it.name & ": not the method pattern of INTERFACE §3.3 l.2364-2369",
       )
     )
   var ins, outs: seq[RawMember]
@@ -1065,7 +1065,7 @@ proc params(
 proc half(
     b: var Builder, it: CItem, stem, which: string, ms: seq[RawMember], mode: Mode
 ): Result[ENode, Rejection] =
-  ## [SPEC INTERFACE §2.4 rules 4-7, §3.3 l.2420-2433] A choice-valued half is
+  ## [SPEC INTERFACE §2.4 rules 4-7, §3.3 l.2384-2397] A choice-valued half is
   ## exactly its wrapper over the named choice; a map-valued half is flattened.
   let choiceName = "logos_" & stem & "_" & which & "_t"
   let d = b.defs.getOrDefault(choiceName)
@@ -1111,7 +1111,7 @@ proc build(c: Common, o: Occ, header: string): Result[Builder, Rejection] =
         )
       fwd[it.tag] = it.name
   for it in o.items:
-    # an identical repeat conflicts with nothing (INTERFACE §3.2 l.2376)
+    # an identical repeat conflicts with nothing (INTERFACE §3.2 l.2340)
     var id = it.name
     if it.kind == ciStruct and id.len == 0:
       id = fwd.getOrDefault(it.tag)
@@ -1132,7 +1132,7 @@ proc build(c: Common, o: Occ, header: string): Result[Builder, Rejection] =
           rkConflictingDefinition,
           header,
           it.line,
-          id & " is defined twice differently (INTERFACE §3.2 l.2376)",
+          id & " is defined twice differently (INTERFACE §3.2 l.2340)",
         )
       )
     seenRender[id] = r
@@ -1173,7 +1173,7 @@ proc build(c: Common, o: Occ, header: string): Result[Builder, Rejection] =
           rkIncompleteGroup,
           header,
           0,
-          name & " is forward-declared and never defined (INTERFACE §3.2 l.2375)",
+          name & " is forward-declared and never defined (INTERFACE §3.2 l.2339)",
         )
       )
     if b.defs.getOrDefault(name).tag != tag:
@@ -1218,7 +1218,7 @@ proc build(c: Common, o: Occ, header: string): Result[Builder, Rejection] =
             rkHalfMissing,
             header,
             line,
-            q & " has no method typedef that consumes it (INTERFACE §3.2 l.2377)",
+            q & " has no method typedef that consumes it (INTERFACE §3.2 l.2341)",
           )
         )
       continue
@@ -1261,7 +1261,7 @@ proc build(c: Common, o: Occ, header: string): Result[Builder, Rejection] =
           rkPath,
           header,
           d.item.line,
-          name & " is reached by no containment path (INTERFACE §3.5 l.2526)",
+          name & " is reached by no containment path (INTERFACE §3.5 l.2491)",
         )
       )
   for name, it in b.kinds:
@@ -1277,7 +1277,7 @@ proc build(c: Common, o: Occ, header: string): Result[Builder, Rejection] =
           rkRestatedFact,
           header,
           it.line,
-          name & " names no literal node (INTERFACE §2 l.636, §2.1 l.794)",
+          name & " names no literal node (INTERFACE §2 l.606, §2.1 l.761)",
         )
       )
   for (q, line) in b.localRefs:
@@ -1287,13 +1287,13 @@ proc build(c: Common, o: Occ, header: string): Result[Builder, Rejection] =
           rkIncompleteGroup,
           header,
           line,
-          q & " is not declared in its group (INTERFACE §3.2 l.2375)",
+          q & " is not declared in its group (INTERFACE §3.2 l.2339)",
         )
       )
   ok(b)
 
 proc sensitiveNames(b: Builder): Result[seq[string], Rejection] =
-  ## [SPEC INTERFACE §2.1, §3.2 l.2365-2367] `LOGOS_SENSITIVE_<ns>_INDEX<i>`:
+  ## [SPEC INTERFACE §2.1, §3.2 l.2329-2331] `LOGOS_SENSITIVE_<ns>_INDEX<i>`:
   ## contiguous from 0, in ASCII order, each a local request or response.
   var byIndex: Table[uint64, (string, int)]
   for it in b.sensitive:
@@ -1494,7 +1494,7 @@ proc reconstruct*(
   let closure = hs.closure(subjectHeader)
   let subjectName = hs.headers[subjectHeader].name
 
-  # Groups of the reconstruction input; a repeat must agree (l.2300-2303)
+  # Groups of the reconstruction input; a repeat must agree (l.2264-2267)
   var groups: OrderedTable[string, Group]
   var modItems: seq[(int, CItem)] = @[]
   var families: OrderedSet[string]
@@ -1512,7 +1512,7 @@ proc reconstruct*(
               hs.headers[h].name,
               0,
               "the group " & o.ns & " differs from its repeat in " &
-                hs.headers[first.header].name & " (INTERFACE §3.2 l.2303)",
+                hs.headers[first.header].name & " (INTERFACE §3.2 l.2267)",
             )
           )
         groups.mgetOrPut(cns, Group()).occ.guards.add(o.guards)
@@ -1529,7 +1529,7 @@ proc reconstruct*(
         subjectName,
         0,
         "module families " & toSeq(families).join(", ") &
-          " in one reconstruction (INTERFACE §3.2 l.2380)",
+          " in one reconstruction (INTERFACE §3.2 l.2344)",
       )
     )
   if moduleC.len == 0 and families.len == 1:
@@ -1543,7 +1543,7 @@ proc reconstruct*(
   if moduleC.len > 0 and moduleC notin families:
     return err(fail(rkSelection, subjectName, 0, "no module family " & moduleC))
 
-  # Roles (l.2337-2354)
+  # Roles (l.2301-2318)
   var primaryCns = ""
   var implemented: seq[(uint64, string, int, int)] = @[] # index, cns, header, line
   for (h, it) in modItems:
@@ -1565,7 +1565,7 @@ proc reconstruct*(
             hn,
             it.line,
             it.name & ": " & v.text & " projects to " & cns &
-              ", which matches no declaration group (INTERFACE §3.2 l.2379)",
+              ", which matches no declaration group (INTERFACE §3.2 l.2343)",
           )
         )
       if primaryCns.len > 0 and primaryCns != cns:
@@ -1591,7 +1591,7 @@ proc reconstruct*(
             hn,
             it.line,
             it.name &
-              ": its value does not project to its own name (INTERFACE §3.2 l.2379)",
+              ": its value does not project to its own name (INTERFACE §3.2 l.2343)",
           )
         )
       roles.incl(
@@ -1605,7 +1605,7 @@ proc reconstruct*(
           rkRoleConstant,
           hn,
           0,
-          g.occ.ns & " has conflicting document-role constants (INTERFACE §3.2 l.2378)",
+          g.occ.ns & " has conflicting document-role constants (INTERFACE §3.2 l.2342)",
         )
       )
     for r in roles:
@@ -1620,7 +1620,7 @@ proc reconstruct*(
           hs.headers[g.occ.header].name,
           0,
           g.occ.ns &
-            " needs its document-role constant: the set has more than one group (INTERFACE §3.2 l.2349-2351)",
+            " needs its document-role constant: the set has more than one group (INTERFACE §3.2 l.2313-2315)",
         )
       )
   # Reconstruct every group of the input (structure first)
@@ -1646,7 +1646,7 @@ proc reconstruct*(
           hn,
           0,
           g.occ.ns &
-            " is a supporting schema with method or event declarations (INTERFACE §3.2 l.2384)",
+            " is a supporting schema with method or event declarations (INTERFACE §3.2 l.2348)",
         )
       )
     g.doc = EDocument(declarations: b.decls)
@@ -1659,7 +1659,7 @@ proc reconstruct*(
   if moduleC.len > 0 and primaryCns.len > 0 and primaryCns notin groups:
     return err(fail(rkRoleMismatch, subjectName, 0, "no primary group"))
 
-  # The module family (§3.7; IMPLEMENTS l.2356-2363)
+  # The module family (§3.7; IMPLEMENTS l.2320-2327)
   var moduleName = ""
   var implNs: seq[string] = @[]
   var provider = false
@@ -1686,7 +1686,7 @@ proc reconstruct*(
         return err(
           fail(
             rkDuplicateImplements, hn, line,
-            "an interface implemented twice (INTERFACE §3.2 l.2382)",
+            "an interface implemented twice (INTERFACE §3.2 l.2346)",
           )
         )
       seenNs.incl(cns)
@@ -1696,7 +1696,7 @@ proc reconstruct*(
             rkImplements,
             hn,
             line,
-            cns & ": no complete interface group (INTERFACE §3.2 l.2381)",
+            cns & ": no complete interface group (INTERFACE §3.2 l.2345)",
           )
         )
       implNs.add(cns)
@@ -1754,7 +1754,7 @@ proc reconstruct*(
             hn,
             it.line,
             it.name & ": a provider function of " & st.ns &
-              ", which is neither the primary document nor implemented (INTERFACE §3.2 l.2383)",
+              ", which is neither the primary document nor implemented (INTERFACE §3.2 l.2347)",
           )
         )
       let fnName = "logos_" & st.cns & "_" & st.owner & "_FN_t"
@@ -1804,7 +1804,7 @@ proc reconstruct*(
               subjectName,
               0,
               "the provider's logos_" & moduleC & "_MODULE_" & op &
-                " is missing (INTERFACE §2.6 l.1547)",
+                " is missing (INTERFACE §2.6 l.1526)",
             )
           )
     elif "async_api" in symbols:
@@ -1897,7 +1897,7 @@ proc reconstruct*(
       return err(
         fail(
           rkImplementsIndex, subjectName, 0,
-          "implements constants not in ascending raw root order (INTERFACE §3.2 l.2358)",
+          "implements constants not in ascending raw root order (INTERFACE §3.2 l.2325)",
         )
       )
     var refs: HashSet[string]
@@ -1954,7 +1954,7 @@ proc reconstruct*(
       selected.add(projectNamespace(x.model.namespace))
     referenced = g.refs
 
-  # Dependencies (l.2385): a supporting group reached through an include
+  # Dependencies (l.2349): a supporting group reached through an include
   for cns, g in groups:
     if g.occ.header != subjectHeader and g.role == roleSupporting and
         g.occ.ns notin referenced:
@@ -1976,7 +1976,7 @@ proc reconstruct*(
           hs.headers[g.occ.header].name,
           0,
           g.occ.ns & " is supplied as a dependency of " & subjectName &
-            " and not referenced (INTERFACE §3.2 l.2385)" & hint,
+            " and not referenced (INTERFACE §3.2 l.2349)" & hint,
         )
       )
 
@@ -2051,7 +2051,7 @@ proc reconstruct*(
   if firstMsg.len > 0:
     return err(fail(firstReason, subjectName, 0, firstMsg & " (INTERFACE §3.8; G319)"))
 
-  # Identity checks (l.2306-2311): every guard of an accepted group
+  # Identity checks (l.2270-2275): every guard of an accepted group
   for cns, g in groups:
     if g.contract.isNone:
       continue
@@ -2067,11 +2067,11 @@ proc reconstruct*(
                 hs.headers[g.occ.header].name,
                 gd.line,
                 "the identity of " & g.occ.ns & " disagrees with its reconstructed root " &
-                  "(INTERFACE §3.2 l.2309)",
+                  "(INTERFACE §3.2 l.2273)",
               )
             )
 
-  # Declare before use (G319, l.891-892), in the subject's translation order
+  # Declare before use (G319, l.863-864), in the subject's translation order
   var declared = c.predeclared
   var complete = c.predeclared
   var structNames: HashSet[string]
@@ -2131,7 +2131,7 @@ proc reconstruct*(
           subjectName,
           it.line,
           render(it) &
-            " uses a type before its declaration (INTERFACE §2.1 l.891; G319)",
+            " uses a type before its declaration (INTERFACE §2.1 l.863; G319)",
         )
       )
   ok(res)

@@ -1,5 +1,5 @@
 ## `logos-core-nim.cli.v1`'s wire (Tier 5 step N-2; DECISIONS G344;
-## BOOTSTRAP l.384-390): the launcher's request frame with its descriptors,
+## BOOTSTRAP l.389-395): the launcher's request frame with its descriptors,
 ## the replies, their bounds and checks, and the exit statuses both sides
 ## share. daemon/docs/DAEMON.md §7a.
 ##

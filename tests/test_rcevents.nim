@@ -1,6 +1,6 @@
 ## Runtime Control events (step 7b; DECISIONS I86): subscriptions through a
-## module's Runtime Control binding (INTERFACE §2.5, applied by l.3837), the
-## events of RUNTIME §9.3 (l.3415-3428, l.3496-3511, l.3715-3735) and their
+## module's Runtime Control binding (INTERFACE §2.5, applied by l.3868), the
+## events of RUNTIME §9.3 (l.3273-3286, l.3360-3376, l.3578-3591) and their
 ## delivery under G178's interim: per subscription, in committed order, after
 ## the change is exposed, on the Runtime's event workers.
 ##
@@ -377,7 +377,7 @@ when declared(caParity):
 
 # subscribe and unsubscribe ---------------------------------------------------------------
 
-suite "run.rc: subscribe and unsubscribe (INTERFACE §2.5, l.3837) [IMPL-DECISION G178]":
+suite "run.rc: subscribe and unsubscribe (INTERFACE §2.5, l.3868) [IMPL-DECISION G178]":
   setup:
     clearAll()
 
@@ -541,7 +541,7 @@ suite "run.rc: subscribe and unsubscribe (INTERFACE §2.5, l.3837) [IMPL-DECISIO
 
 # Lifetime ------------------------------------------------------------------------------
 
-suite "run.rc: subscriptions and their subscriber (INTERFACE l.1465, l.1999, l.2004) [IMPL-DECISION G178]":
+suite "run.rc: subscriptions and their subscriber (INTERFACE l.1434, l.1955, l.1960) [IMPL-DECISION G178]":
   setup:
     clearAll()
 
@@ -618,7 +618,7 @@ suite "run.rc: subscriptions and their subscriber (INTERFACE l.1465, l.1999, l.2
 
 # Events -------------------------------------------------------------------------------
 
-suite "run.rc: the events (RUNTIME §9.3 l.3496-3511, l.3715-3735)":
+suite "run.rc: the events (RUNTIME §9.3 l.3360-3376, l.3578-3591)":
   setup:
     clearAll()
 
@@ -899,7 +899,7 @@ suite "run.rc: the events (RUNTIME §9.3 l.3496-3511, l.3715-3735)":
     check evs[2].state.staged.isNone
     e.finish()
 
-suite "run.rc: event authority (RUNTIME l.3498, l.3732-3735) [IMPL-DECISION G161] [IMPL-DECISION G226]":
+suite "run.rc: event authority (RUNTIME l.3362, l.3589-3591) [IMPL-DECISION G161] [IMPL-DECISION G226]":
   setup:
     clearAll()
 
@@ -951,7 +951,7 @@ suite "run.rc: event authority (RUNTIME l.3498, l.3732-3735) [IMPL-DECISION G161
       check watches[1].execEv(i).module == "meter_module"
     e.finish()
 
-  test "[CFG-0109] `configuration_state_changed` is delivered only for a target the subscriber may observe (CONFIG §8 l.324)":
+  test "[CFG-0109] `configuration_state_changed` is delivered only for a target the subscriber may observe (CONFIG §8 l.335)":
     when declared(caParity):
       let e = fixtureEngine(rcConfig())
       setScript(
@@ -1012,7 +1012,7 @@ suite "run.rc: event authority (RUNTIME l.3498, l.3732-3735) [IMPL-DECISION G161
     e.finish()
 
 when declared(caParity):
-  suite "run.rc: a decision revoked mid-stream (RUNTIME l.3498; CA l.571) [IMPL-DECISION G161]":
+  suite "run.rc: a decision revoked mid-stream (RUNTIME l.3362; CA l.563) [IMPL-DECISION G161]":
     setup:
       clearAll()
 
@@ -1091,7 +1091,7 @@ when declared(caParity):
 
 # Inventory hints --------------------------------------------------------------------------
 
-suite "run.rc: inventory_changed (RUNTIME l.3415-3428) [IMPL-DECISION G178]":
+suite "run.rc: inventory_changed (RUNTIME l.3273-3286) [IMPL-DECISION G178]":
   setup:
     clearAll()
 

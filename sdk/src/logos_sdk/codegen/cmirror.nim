@@ -79,7 +79,7 @@ type
     errors: seq[string]
     tmp: int
     emitLiterals: bool
-      ## [SPEC INTERFACE §2.3 l.1096] the input converters encode a request (call
+      ## [SPEC INTERFACE §2.3 l.1065] the input converters encode a request (call
       ## helpers): a literal position emits the required literal instead of
       ## reading its C member, which a provider-side conversion reads so that
       ## validation rejects another value
@@ -1294,7 +1294,7 @@ proc markedKitCall(
   ## [DECISIONS G276] The generic body of a marked method's provider function:
   ## the request's bytes and tree, the typed values of its marked payloads,
   ## the response tree and the staged outputs are wiped once used, and a
-  ## failure's text once copied (INTERFACE l.380-386, l.3366).
+  ## failure's text once copied (INTERFACE l.360-366, l.3310).
   var body =
     "proc kitCall" & $k & "[T](" & params.join(", ") & "): LogosResult =\n" & "  ## `" &
     symbol & "` (INTERFACE §2.4): `" & methodName & "` (marked).\n" & "  mixin " &
@@ -1496,7 +1496,7 @@ proc markedInvoke(
 ): string =
   ## [DECISIONS G276] The Nim call helper of a marked method: the request tree
   ## and bytes, the response tree and a failure's intermediate copy are wiped
-  ## once used (INTERFACE l.380-386). The values it returns are the caller's.
+  ## once used (INTERFACE l.360-366). The values it returns are the caller's.
   result =
     "proc invoke*(route: ptr LogosRouteHandle, request: " & request & "): Result[" &
     response & ", InvocationFailure] =\n" & "  ## `" & methodName &

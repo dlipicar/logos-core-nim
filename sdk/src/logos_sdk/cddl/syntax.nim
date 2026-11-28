@@ -116,7 +116,7 @@ func isTopNoncharacter(s: string, j: int): bool =
 
 func skipComment(s: string, i: int): Result[int, Token] =
   ## `COMMENT = ";" *PCHAR CRLF` with RFC 8610's `PCHAR = %x20-7E /
-  ## %x80-10FFFD`: cdCDDLe §5 l.126-127 takes RFC 9682 for string literals
+  ## %x80-10FFFD`: cdCDDLe §5 l.119-120 takes RFC 9682 for string literals
   ## only, so a C1 control is admitted here. Returns the index of the line
   ## break.
   var j = i + 1
@@ -725,7 +725,7 @@ proc parseType2(p: var Parser): Result[SrcNode, CddlError] =
     err(p.unexpected())
 
 func checkRangeBound(p: Parser, n: SrcNode): Result[void, CddlError] =
-  ## [SPEC cdCDDLe §5.1 l.181] A range bound is an integer literal written
+  ## [SPEC cdCDDLe §5.1 l.172] A range bound is an integer literal written
   ## directly in the source: a name or a parenthesized bound is rejected.
   if n.kind == skLiteral and n.literal.isIntegerLiteral:
     return ok()

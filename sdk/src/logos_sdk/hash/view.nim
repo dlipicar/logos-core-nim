@@ -10,7 +10,7 @@
 ## only through a `choice-arm` segment naming the selected arm. A path crosses an
 ## imported reference without a segment (none is defined). [IMPL-DECISION G120]
 ## `verifyView` takes the schema document and recomputes its root (HASH §8
-## l.1214-1215). `verifyPhysicalProof` checks only the physical proof; it is not a
+## l.1084-1085). `verifyPhysicalProof` checks only the physical proof; it is not a
 ## §8 verification and cannot descend a branched map. The HASH App B.1 and B.2
 ## views name synthetic identities that no schema computes, so only a test build
 ## verifies them, through `verifySyntheticView` (App B l.1234-1237).
@@ -891,7 +891,7 @@ func verifyAgainst(
 func verifyView*(
     view: VerifiedView, schema: ViewSchema, profile = SpecProfile
 ): Result[void, ViewError] =
-  ## [SPEC HASH §8 l.1214-1215, l.1242] Checks `view` against its value root
+  ## [SPEC HASH §8 l.1084-1085, l.1108, l.1114] Checks `view` against its value root
   ## under `schema`, the schema construction input verification requires: its
   ## root must be the view's schema root and its subtree root a value
   ## declaration's [IMPL-DECISION G120]. Validity says nothing of whether that
@@ -902,7 +902,7 @@ func verifyPhysicalProof*(
     view: VerifiedView, profile = SpecProfile
 ): Result[void, ViewError] =
   ## Replays only the physical proof of `view`, with no schema. This is not a
-  ## HASH §8 verification (l.1214-1215 requires the schema construction input)
+  ## HASH §8 verification (l.1084-1085 requires the schema construction input)
   ## and it cannot descend a branched map. Production code calls `verifyView`.
   verifyAgainst(view, Opt.none(ViewSchema), profile)
 

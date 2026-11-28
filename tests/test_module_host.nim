@@ -338,7 +338,7 @@ when defined(posix):
       discard fdClose(ep.listener)
       removeDir(ep.dir.base)
 
-  suite "host.module: release and the carrier's end (LOADER §9; RUNTIME l.976)":
+  suite "host.module: release and the carrier's end (LOADER §9; RUNTIME l.911)":
     test "[LDR-0117] [LDR-0119] [LDR-0138] H-7 release: destroy exactly once, released, exit 0; a release before init breaks the protocol":
       let dir = stateDir()
       var r = startHost(host)

@@ -589,7 +589,7 @@ proc sourceRoot(
     discard
   if package.get(x.identity.package) != x.identity.package or
       root.version.get(x.identity.version) != x.identity.version:
-    # [SPEC PM §8 l.1074-1079] a manifest that conflicts with the selected
+    # [SPEC PM §8 l.1071-1075] a manifest that conflicts with the selected
     # package reference is an invalid package, not an invalid request
     return err(
       packageError(pecInvalidPackage, "the source's manifest declares " & $x.identity)

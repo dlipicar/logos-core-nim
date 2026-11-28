@@ -233,7 +233,7 @@ const
 
 # Tests ----------------------------------------------------------------------------------
 
-suite "run.persist: execution state across a restart (RUNTIME §9.3 l.3500-3507)":
+suite "run.persist: execution state across a restart (RUNTIME §9.3 l.3364-3371)":
   test "[RUN-0631] [RUN-1183] [RUN-1196] a change is in the store before it is exposed or its attempt runs":
     let base = freshBase()
     var e = openAt(base)
@@ -363,7 +363,7 @@ suite "run.persist: execution state across a restart (RUNTIME §9.3 l.3500-3507)
       check e.view("k2").tryGet.failure.get.reason == Unclean
       e.finish()
 
-  test "[IMPL] [I95 amended 2026-11-16] diagnostics read with a cursor: numbered, one line each, text the Runtime did not write cut and attributed, and those the ring dropped counted (RUNTIME l.1227)":
+  test "[IMPL] [I95 amended 2026-11-16] diagnostics read with a cursor: numbered, one line each, text the Runtime did not write cut and attributed, and those the ring dropped counted (RUNTIME l.1149)":
     let base = freshBase()
     var e = openAt(base)
     discard e.create(keeper(), "k2").tryGet

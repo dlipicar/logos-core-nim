@@ -25,7 +25,7 @@ type
   Frame* = object
     ## One provider entry active on this thread, or a barrier (`context` nil)
     ## that hides every entry below it from `current` while a consumer
-    ## callback runs (INTERFACE l.2170).
+    ## callback runs (INTERFACE l.2129).
     context*: ptr LogosInvocationContext
     access*: pointer
     previous*: ptr Frame
@@ -94,7 +94,7 @@ proc setRuntimeOwned*(owned: bool) =
   runtimeOwned = owned
 
 proc inRuntimeCallback*(): bool =
-  ## [SPEC RUNTIME l.4083] Whether this thread is one the Runtime owns, or is
+  ## [SPEC RUNTIME l.3950] Whether this thread is one the Runtime owns, or is
   ## inside a provider entry or a consumer callback: module code whose
   ## completion shutdown may require.
   runtimeOwned or active != nil
@@ -107,7 +107,7 @@ proc pop*(f: var Frame) =
   active = f.previous
 
 template barrier*(body: untyped) =
-  ## [SPEC INTERFACE l.2170] A consumer callback (an event handler) never sees
+  ## [SPEC INTERFACE l.2129] A consumer callback (an event handler) never sees
   ## the invocation context of a provider entry below it on this thread.
   var fence = Frame()
   push(fence)
@@ -117,7 +117,7 @@ template barrier*(body: untyped) =
 proc currentOp*(
     state: pointer
 ): ptr LogosInvocationContext {.cdecl, lcnNoNimHeap: "reads this thread's frame list".} =
-  ## [SPEC INTERFACE §2.9.3, l.2166-2170] The context of the innermost provider
+  ## [SPEC INTERFACE §2.9.3, l.2125-2129] The context of the innermost provider
   ## entry active on this thread for the instance `state` belongs to, so a
   ## nested entry into another instance hides nothing; none outside one, and
   ## none past a consumer callback's barrier.

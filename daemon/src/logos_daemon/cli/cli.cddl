@@ -1,6 +1,6 @@
 ; logos-core-nim.cli.v1: the protocol between the logosctl launcher and the
 ; lcn_call instance's socket (Tier 5 step N-2; DECISIONS G344; BOOTSTRAP
-; l.384-390). BOOTSTRAP assigns no interoperable activation encoding or
+; l.389-395). BOOTSTRAP assigns no interoperable activation encoding or
 ; terminal protocol, so this one is the implementation's own; docs/DAEMON.md
 ; §7a documents it.
 ;
@@ -100,7 +100,7 @@ lcn.cli_events_command = {
 }
 
 ; Runtime Control at a named node, through lcn_call's binding for it (RUNTIME
-; l.238; G347): reserved for Tier 5 step 5-7a, refused until then. params is
+; l.229; G347): reserved for Tier 5 step 5-7a, refused until then. params is
 ; the method's deterministic-CBOR request.
 lcn.cli_rc_command = {
   op: "rc",

@@ -6,14 +6,14 @@
 ## then applied to each subject they observe. A Capability Authority allow
 ## admits a subject when one of its allowed scopes covers, whole, the exact
 ## scope of observing that subject: the method or event, and one selector per
-## fact the observation exposes (CA l.306-308, l.565-567; alternatives are
+## fact the observation exposes (CA l.299-301, l.557-559; alternatives are
 ## never combined, CAP-0117). The internal policy admits a subject when its
 ## rules allow the request naming it (`Authorizer.permits`).
 ##
 ## [G226 interim (TF-34)] The facts are those the observation itself
 ## exposes: a module record's module, instance and, when the record carries
 ## it, provider; an instance event's module and instance, never a provider
-## (RUNTIME l.3496); a route record's route, provider module, provider
+## (RUNTIME l.3360); a route record's route, provider module, provider
 ## instance and target provider, never its consumer; a route event's route,
 ## module and provider. A selector naming a fact the observation lacks does
 ## not match it.
@@ -28,7 +28,7 @@ import ./[authscopes, authz, plumbing]
 type Subject* = object
   ## The facts kept with an observed record or event, so a later page or
   ## delivery can be judged after the record ceased to be current (RUNTIME
-  ## l.3402, l.3420; RUN-0969, RUN-0980).
+  ## l.3258, l.3278; RUN-0969, RUN-0980).
   module*: string
   instance*: string
   provider*: string ## a provider id, only when the observation exposes it
@@ -68,7 +68,7 @@ proc subjectScope(s: Subject, runtimeId: string, methods, events: seq[Root]): Sc
 
 proc methodScope*(operation: string, s: Subject, runtimeId: string): Scope =
   ## Observing `s` through one Runtime Control method, and no event (an
-  ## empty event list permits none, CA l.126).
+  ## empty event list permits none, CA l.129).
   subjectScope(s, runtimeId, @[rcMethodRoot(operation)], @[])
 
 proc eventScope*(event: string, s: Subject, runtimeId: string): Scope =
@@ -93,7 +93,7 @@ proc subjectRequest*(q: AuthzRequest, s: Subject): AuthzRequest =
       s.provider
 
 proc admitsScope*(x: AuthzAnswer, exact: Scope, runtimeId: string): bool =
-  ## [SPEC CA l.565-567] A Capability Authority allow: one allowed scope
+  ## [SPEC CA l.557-559] A Capability Authority allow: one allowed scope
   ## covers the exact observation whole.
   for a in x.allowedScopes:
     if covers(a, exact, runtimeId):
@@ -108,7 +108,7 @@ func reasonText*(s: string): string =
   clipUtf8(s, 512)
 
 func disclosedReason*(f: Failure): Opt[string] =
-  ## [SPEC RUNTIME l.1901-1904; RUN-0870 to RUN-0873; IMPL] The `reason` an
+  ## [SPEC RUNTIME l.1793-1796; RUN-0870 to RUN-0873; IMPL] The `reason` an
   ## observation discloses with a failure: none for a realizer error, whose
   ## message may name host paths; otherwise the Runtime's or the module's
   ## text, cut at 512 bytes.

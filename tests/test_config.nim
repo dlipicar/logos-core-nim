@@ -1,4 +1,4 @@
-## Module configuration (CONFIG §1-§9; RUNTIME §9.3 l.2394-2457, l.2606-2612;
+## Module configuration (CONFIG §1-§9; RUNTIME §9.3 l.2313-2380, l.2536-2542;
 ## DECISIONS I87): the CFG and Runtime Control configuration types, declaration
 ## acceptance (`runtime/configcheck.nim`), configuration state and its
 ## transitions (`runtime/config.nim`), the five Runtime Control operations,
@@ -832,7 +832,7 @@ suite "cfg.startup: sources, selection, delivery and promotion (CONFIG §4, §6;
       ecInvalidParams
     e.finish()
 
-  test "[CFG-0133] [CFG-0135] a new instance of the same module inherits no configuration, under a changed declaration or the same one; the old instance is unchanged (CONFIG §7 l.251, l.261)":
+  test "[CFG-0133] [CFG-0135] a new instance of the same module inherits no configuration, under a changed declaration or the same one; the old instance is unchanged (CONFIG §7 l.255, l.266)":
     let e = tunerEngine()
     let (_, rc) = e.startClient()
     let a = tunerAccepted(default = Opt.some(tunerValue()))
@@ -885,7 +885,7 @@ suite "cfg.startup: sources, selection, delivery and promotion (CONFIG §4, §6;
 
 # Runtime Control operations ---------------------------------------------------------------
 
-suite "cfg.operations: the configuration methods (CONFIG §5; RUNTIME §9.3 l.2394-2457)":
+suite "cfg.operations: the configuration methods (CONFIG §5; RUNTIME §9.3 l.2313-2380)":
   setup:
     resetTuner()
     let blobs = liveConfigBlobs()
@@ -954,7 +954,7 @@ suite "cfg.operations: the configuration methods (CONFIG §5; RUNTIME §9.3 l.23
     check staged.staged.get.value_revision == 1
     check provenanceOf(staged.staged.get.provenance) == pvRuntimeControlUpdate
     check staged.target == t
-    # An equal value is staged again, at a new revision (l.205).
+    # An equal value is staged again, at a new revision (l.208).
     check rc.stage(t, 1, v).updated.state_revision == 2
     # [re-pin P4a] A stale revision is the typed `stale-revision` with the
     # current state revision, and no detail.
@@ -967,7 +967,7 @@ suite "cfg.operations: the configuration methods (CONFIG §5; RUNTIME §9.3 l.23
     check r.code == ecVersionMismatch and r.detail.len == 0
     let d = rc.discardStaged(t, 2).updated
     check d.state_revision == 3 and d.staged.isNone
-    # Nothing staged: nothing changes (l.207).
+    # Nothing staged: nothing changes (l.210).
     check rc.discardStaged(t, 3).updated.state_revision == 3
     check rc.summary(t).state_revision == 3
     check rc.discardStaged(t, 2, refusal = true).refused.get.stale == Opt.some(3'u64)
@@ -1570,7 +1570,7 @@ suite "cfg.apply: live reconfiguration (CONFIG §8; LOADER §8, §11; I87)":
     check rc.applyOf(t, 3).applied.state_revision == 4
     e.finish()
 
-  test "[CFG-0149] a caller's timeout or cancellation does not decide the application; the hook's outcome does (CONFIG §8 l.315)":
+  test "[CFG-0149] a caller's timeout or cancellation does not decide the application; the hook's outcome does (CONFIG §8 l.330)":
     let e = tunerEngine()
     let (_, rc) = e.startClient()
     for (id, timeoutMs) in [("t1", 50), ("t2", -1)]:

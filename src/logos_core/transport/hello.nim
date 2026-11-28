@@ -15,7 +15,7 @@ export results, envelope, limits, ticket
 
 type
   RouteAccess* = object
-    ## [SPEC RUNTIME §9.3 l.3013-3029; TRANSPORT §8.1] The route's scope, as
+    ## [SPEC RUNTIME §9.3 l.2922-2937; TRANSPORT §8.1] The route's scope, as
     ## `route_access` gives it: declaration subtree roots under the selected
     ## contract. none: the whole selected contract (and `logos.schema` for
     ## methods); some(@[]): nothing.
@@ -32,12 +32,12 @@ type
     contract*: Digest ## the selected contract
     endpoint*: string ## the target endpoint
     route*: string ## the Runtime route
-    access*: RouteAccess ## [SPEC TRANSPORT §8.1 l.969-979; CA §11]
+    access*: RouteAccess ## [SPEC TRANSPORT §8.1 l.951-961; CA §11]
     decision*: string
       ## the authority decision id: a correlation value, never a credential
-      ## (CAPABILITY-AUTHORITY l.1396)
+      ## (CAPABILITY-AUTHORITY l.1441)
     expires*: Opt[Nanos]
-      ## the route's end on the issuer's monotonic clock (§8.1 l.987); the
+      ## the route's end on the issuer's monotonic clock (§8.1 l.1017); the
       ## owner turns it into the session's end timer at admission
     validUntil*: Opt[int64] ## the decision's `valid_until`, Unix milliseconds (F12)
     leg*: string
@@ -120,7 +120,7 @@ type
   HelloCheck* = proc(b: RouteBinding): Result[void, HelloFailure] {.gcsafe, raises: [].}
     ## [E4; DECISIONS I90] The owner's checks of the current state behind a
     ## valid binding, run after every Hello check and before redemption, so a
-    ## refusal consumes nothing (TRANSPORT l.945-946).
+    ## refusal consumes nothing (TRANSPORT l.928-929).
 
 const NotAuthorisedMessage* = "not authorised"
   ## [SPEC TRANSPORT §8.1] The one diagnostic for every NOT_AUTHORISED Hello
@@ -349,7 +349,7 @@ proc acceptSystemHello*(
     limits = defaultLimits(),
     check: SystemHelloCheck = nil,
 ): Result[SystemEstablished, HelloFailure] =
-  ## [SPEC TRANSPORT §8.1.2 l.1072-1077; DECISIONS G492] The system-service
+  ## [SPEC TRANSPORT §8.1.2 l.1072-1078; DECISIONS G492] The system-service
   ## acceptor's Hello: §3.1's order with the system ticket store alone
   ## (TRN-0331, TRN-0332). Invalid, stale, expired, replayed or wrong-purpose
   ## material is NOT_AUTHORISED and no session (TRN-0342); the remaining

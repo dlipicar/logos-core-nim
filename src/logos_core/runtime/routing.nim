@@ -1,18 +1,18 @@
-## RUNTIME §4.2 l.895-946: routing selection, the input that decides whether a
+## RUNTIME §4.2 l.842-881: routing selection, the input that decides whether a
 ## route between two modules of this Runtime is direct or uses local transport
 ## [IMPL-DECISION G254; DECISIONS I90].
 ##
-## The host supplies the rules (`lcn.app_config.routing`, R l.910-911 allows a
+## The host supplies the rules (`lcn.app_config.routing`, R l.855-856 allows a
 ## host-supplied input). A rule names a callee (the provider's module name), a
 ## mode, and optionally a caller (the consumer's module name); a rule naming the
 ## caller beats a rule for any caller, and nothing else orders them (the
-## R l.901-905 table). With no matching rule a route is direct, so every
+## R l.846-850 table). With no matching rule a route is direct, so every
 ## configuration without rules behaves as before. The mode is fixed per route
-## at `establish_route`; renewal never changes it (R l.940).
+## at `establish_route`; renewal never changes it (R l.879).
 ##
 ## [Rev R12] `RouteEnds` is everything selection may look at. In 4b-2 only the
 ## rules decide; 4b-3 adds the hosted ends (a hosted end with no rule selects
-## local transport, R l.3007) in `selectMode` alone.
+## local transport, R l.2916) in `selectMode` alone.
 
 {.push raises: [].}
 
@@ -23,7 +23,7 @@ from ./authscopes import AuthorityModule
 export results
 
 const RuntimeControlModule* = "logos_runtime_control"
-  ## [SPEC RUNTIME l.168-173] the Runtime Control binding's name: it is no
+  ## [SPEC RUNTIME l.159-164] the Runtime Control binding's name: it is no
   ## provider, so no rule may route to it
 
 type
@@ -49,7 +49,7 @@ func selectMode*(rules: openArray[RoutingRule], ends: RouteEnds): RouteMode =
   ## [IMPL-DECISION G254] The mode of a route from `ends.consumerModule`
   ## to `ends.providerModule`: the rule naming both wins, then the rule for any
   ## caller, else direct.
-  ## [Rev R10 (4b-3); RUNTIME l.3006-3007] With no rule, a route with an end
+  ## [Rev R10 (4b-3); RUNTIME l.2916] With no rule, a route with an end
   ## in a Module Host is local-transport: a direct route needs one address
   ## space. A `direct` rule meeting a hosted end is the caller's to refuse
   ## (`hostedConflict`).

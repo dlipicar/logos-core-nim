@@ -71,7 +71,7 @@ func transportOf*(words: openArray[uint64]): Result[TransportConfig, string] =
 # Shared pieces ---------------------------------------------------------------------------
 
 func clipped(s: string): string =
-  ## A carrier I/O event's `message` (`carrier.cddl` l.475, l.482, l.497:
+  ## A carrier I/O event's `message` (`carrier.cddl` l.489, l.496, l.511:
   ## `tstr .size (0..512)`), cut at a UTF-8 boundary: the strict decoder
   ## rejects a tstr that is not valid UTF-8 [IMPL; DECISIONS I135].
   clipUtf8(s, MessageCapacity)

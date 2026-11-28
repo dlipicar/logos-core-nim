@@ -1,5 +1,5 @@
-## The Runtime's persistent state store (RUNTIME §9.2 l.2623-2641, §9.3
-## l.3504-3507, l.3537-3543, l.3585-3588, l.3627-3633). [IMPL] (DECISIONS I82)
+## The Runtime's persistent state store (RUNTIME §9.2 l.2551-2568, §9.3
+## l.3368-3371, l.3402-3408, l.3450-3453, l.3496-3502). [IMPL] (DECISIONS I82)
 ##
 ## One snapshot, `<store_dir>/runtime-state.cbor`: one Logos deterministic-CBOR
 ## `lcn.rs_state` value (`store.cddl`, codecs generated into `store_types.nim`).
@@ -483,7 +483,7 @@ func fromRs(x: LcnRsInstance): Result[StoredInstance, string] =
   elif x.intent_revision.isSome or x.origin.isSome:
     return err("instance " & x.instance & ": intent fields without requested intent")
   if s.state == msError and s.failure.isNone:
-    return err("instance " & x.instance & ": error without a failure") # l.3758
+    return err("instance " & x.instance & ": error without a failure") # l.3612
   let expects = s.record.primaryContract.isSome or s.record.implements.len > 0
   if expects != (s.providerId.len > 0):
     return
@@ -734,7 +734,7 @@ proc reapSides*(
   ## [IMPL] Removes the side records of instances that are not known (retired,
   ## or a crash between a side write and the snapshot commit); returns their
   ## instances. A side record that does not decode fails the open.
-  ## [I96; RUNTIME l.3588] An `xfer` record of a `retired` instance is kept
+  ## [I96; RUNTIME l.3453] An `xfer` record of a `retired` instance is kept
   ## with its tombstone: retirement erases no audit history.
   var reaped: seq[string]
   for name in s.sideNames:

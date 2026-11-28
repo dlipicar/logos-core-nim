@@ -1036,7 +1036,7 @@ when defined(posix):
       let r = c.ctl("trust", "anchor", "remove", "--kid", "hex:ab")
       check r.code == 1 and "no anchor has kid ab" in r.stderr
 
-    test "[IMPL-DECISION G192] a session whose state store was lost does not start again under its Runtime id (exit 1; RUNTIME l.2630-2632)":
+    test "[IMPL-DECISION G192] a session whose state store was lost does not start again under its Runtime id (exit 1; RUNTIME l.2557-2559)":
       let c = newCase()
       check c.initDefault().code == 0
       let d = c.start()
@@ -1151,14 +1151,14 @@ when defined(posix):
       check "the Module Loader failed; termination required" in log
       check "exiting with 4" in log
       # [I95 amended 2026-11-16] Drained before the exit: the Runtime's line,
-      # the Loader's own words quoted and attributed (BCP l.551).
+      # the Loader's own words quoted and attributed (BCP l.558).
       check (
         "info: runtime: the Module Loader has failed: reported-by-module: " &
         "\"a failure injected by the test\" (text from logos_module_loader)"
       ) in log
       check c.lockFree
 
-    test "[IMPL] [I95 amended 2026-11-16] the Runtime's diagnostics in logosd's log: text it did not write one line and attributed, and a wrap of its ring counted in one line (DAEMON.md §12; BCP l.551)":
+    test "[IMPL] [I95 amended 2026-11-16] the Runtime's diagnostics in logosd's log: text it did not write one line and attributed, and a wrap of its ring counted in one line (DAEMON.md §12; BCP l.558)":
       # test_hooks.diagnostics records count lines once the start's own
       # diagnostics are logged, before the drain's thread first reads: past the
       # ring's size, its next read finds the oldest dropped.

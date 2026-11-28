@@ -572,7 +572,7 @@ when defined(posix):
         let path = e.hostedEndpointForTests("hm")
         check path.isSocket
         e.requestShutdown()
-        # [SPEC RUNTIME l.3846-3849] Shutdown's first step: no endpoint serves.
+        # [SPEC RUNTIME l.3713-3716] Shutdown's first step: no endpoint serves.
         check waitUntil(
           proc(): bool =
             not path.isSocket
@@ -639,7 +639,7 @@ when defined(posix):
         forged.ticket[i] = byte(i)
       check o.refusal(forged) == ecNotAuthorised
       check o.refusal(inv, storageInput()) == ecVersionMismatch
-      # [Rev R24; TRANSPORT l.960] h1's ticket at h2's endpoint: refused, and
+      # [Rev R24; TRANSPORT l.942] h1's ticket at h2's endpoint: refused, and
       # still live for its own.
       var elsewhere = inv
       elsewhere.path = e.hostedEndpointForTests("h2")
@@ -865,7 +865,7 @@ when defined(posix):
       block closing:
         # Channel 23: the provider goes on after its invocation is marked
         # cancelled, as every route's end marks its admitted calls (INTERFACE
-        # l.2101).
+        # l.2060).
         let rec = rc.establish("k2").recordOf
         let conn = o.session(rec.invocationOf.get)
         let tag = o.send(conn, 23)
@@ -952,7 +952,7 @@ when defined(posix):
       discard e.started(hostedMeter(), "hm")
       let (_, rc) = e.startClient("c")
       # A call decision that retains a side, so the call is recorded (CA
-      # l.1176-1180).
+      # l.1219-1224).
       var retained = allow("call", validMs = 0)
       retained.retainRequest = true
       setScript(
@@ -1456,7 +1456,7 @@ when defined(posix):
         let route = (if rec.isSome: rec.get.route else: "")
         # A route with a hosted end is local-transport (R10), also to a direct
         # provider: the answer carries its `invocation`, as a direct consumer's
-        # local-transport route's does (RUNTIME l.3004, l.3009). The host keeps
+        # local-transport route's does (RUNTIME l.2914, l.2918). The host keeps
         # it (RUN-0174) and connects with it to the peer identity the Runtime
         # names (TRN-0187).
         check rec.isSome and rec.get.invocationOf.isSome
@@ -1482,11 +1482,11 @@ when defined(posix):
         check c.linesOf("deliveries").len == 1
         check codeIn(c.run("release 0")) == Opt.some(ecOk)
         # The route stays ready after the handle's release; the end handler
-        # is not called (INTERFACE l.1461-1468).
+        # is not called (INTERFACE l.1486).
         check e.routeOf(route).get.state.kind ==
           LogosNSRuntimeControlRouteStateKind.Ready
         check c.linesOf("ends").len == 0
-        # `renew_route` gives the host a fresh invocation too (RUNTIME l.3468),
+        # `renew_route` gives the host a fresh invocation too (RUNTIME l.3328),
         # which it keeps for the next materialization.
         let renewed = c.renewLine("r", route)
         check codeIn(renewed) == Opt.some(ecOk)
@@ -1726,7 +1726,7 @@ when defined(posix):
       check codeIn(c.run("sub-end rc s1")) == Opt.some(ecInvalidParams)
       let route = c.establishVia("k")
       check c.materializeVia(0, route) == Opt.some(ecOk)
-      # A second handle on the route needs a fresh ticket (RUNTIME l.3468).
+      # A second handle on the route needs a fresh ticket (RUNTIME l.3328).
       check codeIn(c.renewLine("r", route)) == Opt.some(ecOk)
       check c.materializeVia(1, route) == Opt.some(ecOk)
       check codeIn(c.run("sub-end 0 null")) == Opt.some(ecInvalidParams)
@@ -1956,7 +1956,7 @@ when defined(posix):
       check noHostLeft()
 
     test "[IMPL-DECISION G244] [IMPL-DECISION G277] C-10 a route with a hosted end to a contract that marks a payload is made (G244 lifted, step 4b-3b); on a path kind without erasure, and in a refc build, it is refused MODULE_ERROR before readiness, as a direct one, and the host keeps no material":
-      # [SPEC INTERFACE l.388] The host erases marked payloads (step 4b-3b),
+      # [SPEC INTERFACE l.368] The host erases marked payloads (step 4b-3b),
       # so a route with a hosted end is made; `erasureMissing` stands for a
       # path kind without erasure, refused in `establish_route`. A refc build
       # refuses every marked route itself (`ChannelsMove`), with no hook.
@@ -2212,7 +2212,7 @@ when defined(posix):
 
   proc reads(r: ptr Reader) {.thread.} =
     ## Reads every channel from 30 on through the thread's own handle (one
-    ## handle per thread: INTERFACE l.1980).
+    ## handle per thread: INTERFACE l.1935).
     for i in 0 ..< ReadsPerThread:
       let c = uint32(30 + i)
       let got = r.handle.read(c)

@@ -1,8 +1,8 @@
 ## The Capability Authority as a module (step 8a.2; DECISIONS I84): the
-## `direct_static` module `logos_capability_authority` (CA l.143), built with
+## `direct_static` module `logos_capability_authority` (CA l.145), built with
 ## its lcn-gen kit over `core.nim`, and the embedded wiring that gives an
-## instance its policy, Runtime id, facts and clock (RUNTIME l.1681,
-## l.3075-3077; §2.3, §2.15 of the plan).
+## instance its policy, Runtime id, facts and clock (RUNTIME l.1597,
+## l.2981; §2.3, §2.15 of the plan).
 ##
 ## - `wireAuthority(stateDir, wiring)` records the inputs for the instance whose
 ##   state directory is `stateDir`. The instance's `initModule` reads them; a
@@ -297,7 +297,7 @@ proc `watch_changes`(
     let item = w.nextChange()
     if item.isSome:
       if m.services.publishScopedEncoded(ObservedChange, item.get).isErr:
-        break # the destination is gone (l.956)
+        break # the destination is gone (l.986)
       continue
     w.waitChange(getMonoTime() + initDuration(milliseconds = 50))
   m.authority.unwatch(w)
@@ -308,7 +308,7 @@ exportLogosCapabilityAuthority(CaModule)
 proc caStaticRegistration*(): StaticRegistration =
   ## [SPEC RUNTIME §13.3] The CA's symbol table, for a `direct_static`
   ## declaration with binding `logos_capability_authority`. [SPEC INTERFACE
-  ## §1.3; CA l.143] A Logos-defined system module: its call surface uses the
+  ## §1.3; CA l.145] A Logos-defined system module: its call surface uses the
   ## reserved `logos` names.
   result = checkStaticRegistration(moduleName, logosCapabilityAuthorityStaticSymbols())
     .expect("the capability authority's symbol table")

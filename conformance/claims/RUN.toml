@@ -13,7 +13,7 @@
 # local-transport mode, with hosted realizations through the Module Host (I91). A host embedding
 # liblogos_runtime that names another orchestration module claims jointly with it (BCP l.286;
 # docs/HOST-CONFIG.md "Orchestration duties"; docs/CONFORMANCE.md "Claims"). The Runtime binds a
-# `logos_module_loader` instance (I89), so the Loader-conditional rules (l.1554, l.3607,
+# `logos_module_loader` instance (I89), so the Loader-conditional rules (RUNTIME l.1554, l.3607,
 # l.3682-3689, l.3729) are claimed with it.
 
 default = "claimed"
@@ -75,9 +75,9 @@ default = "claimed"
 # readiness and calls; G267, G273, G274), RUN-0200 (§5.1, the endpoint made before the host
 # starts) and RUN-0284 (§8, a hosted record names an artifact) are claimed; the gates were parts
 # 4b-3.1a to 4b-3.3, the claims part 4b-3.4. RUN-0173 and RUN-0179 are also inspection items.
-# RUN-0501 (l.2698), RUN-1161, RUN-0543, RUN-0544 and RUN-1179 are claimed with step 4b-2a
+# RUN-0501 (RUNTIME l.2698), RUN-1161, RUN-0543, RUN-0544 and RUN-1179 are claimed with step 4b-2a
 # (DECISIONS I90; RUN-1161 and RUN-1179 since re-pin P4c). RUN-1161: a replayed establish or renew
-# answer carries no `invocation`, so its retained bytes hold no ticket (G255, l.2914 at 6cac8335);
+# answer carries no `invocation`, so its retained bytes hold no ticket (G255, RUNTIME l.2914 at 6cac8335);
 # the consumer renews. RUN-0800 to RUN-0806
 # (materializing a transported route) are claimed with step 4b-2b (G164, G258, G259). RUN-0192,
 # RUN-0234, RUN-0246 and RUN-0832 (subscriptions, delivery and scoped publication over a session)

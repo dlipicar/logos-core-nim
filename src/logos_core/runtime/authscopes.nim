@@ -8,7 +8,7 @@
 ## - One request is one operation: exactly one non-permission scope, naming
 ##   only the action being evaluated (CAP-0096, CAP-0097; 8a's G207 shape). A
 ##   `stop_module` is two requests decided together: its Runtime Control scope
-##   and its `module_execution` `stop` scope (CA l.335).
+##   and its `module_execution` `stop` scope (CA l.331).
 ## - Every array the Runtime builds is a set in deterministic-CBOR order
 ##   (CAP-0022 to CAP-0024), and every provider address carries the Runtime id
 ##   (CAP-0038, CAP-0039). Contract commitments and declaration roots are the
@@ -17,15 +17,15 @@
 ## - [IMPL] A Runtime Control scope carries every selector the operation
 ##   determines (`modules` and `instances` for an instance target, `providers`
 ##   for a provider target, `routes` for a route), so a grant on any one of
-##   them covers it (CA l.119-131). 8a's policy matcher then needs
+##   them covers it (CA l.122-134). 8a's policy matcher then needs
 ##   Runtime Control rules that target `modules` or nothing.
 ## - No `commitment` is sent: the Runtime adds no retention of its own.
 ## - [TF-32 interim; G217 amended; I93] Under a selected permission profile
 ##   the execution decision carries one permission scope per saved setting
-##   beside its execution scope (CA l.345); without one, the execution scope
+##   beside its execution scope (CA l.341); without one, the execution scope
 ##   alone.
 ##
-## Decisions (CA §5, l.554-573), checked off the Runtime thread. Every failure
+## Decisions (CA §5, l.546-565), checked off the Runtime thread. Every failure
 ## is an evaluation failure, never a deny (CAP-0118, CAP-0260, CAP-0261,
 ## RUN-0327): the consumer and the requested scopes match the request; every
 ## received set is ordered; the allow and deny arms carry only their fields;
@@ -89,7 +89,7 @@ proc controlScope(q: AuthzRequest, runtimeId: string): Result[Scope, string] =
   var s: RuntimeControlScope
   if q.action == aaObserveEvent:
     # [G161 extension (TF-09); I86] The event's own entry and no method (an
-    # empty method list permits none, CA l.126); a subscription asks without
+    # empty method list permits none, CA l.129); a subscription asks without
     # selectors and the allow is applied to each subject (`observe.admits`).
     if q.operation notin rcContractInfo().events:
       return err("no Runtime Control event " & q.operation)
@@ -141,7 +141,7 @@ proc executionScope(
             )
           ]
         ),
-        # [SPEC CA l.324-325; plan §2.11; G272] A hosted execution names its
+        # [SPEC CA l.320-321; plan §2.11; G272] A hosted execution names its
         # placement, which needs `local-transport`.
         placements: (
           if q.hosted:
@@ -240,7 +240,7 @@ proc encodeRequest*(q: AuthzRequest, runtimeId: string): Result[seq[byte], strin
   encode(?evaluateRequest(q, runtimeId))
 
 proc enforcedScope*(q: AuthzRequest, runtimeId: string): Result[seq[byte], string] =
-  ## [SPEC CA l.1176-1188; I85] The enforced scope of a call `q` authorizes, as
+  ## [SPEC CA l.1219-1232; I85] The enforced scope of a call `q` authorizes, as
   ## deterministic CBOR: its one request scope, which already names one route,
   ## one provider, the selected contract and one method (a Runtime Control
   ## call: the Runtime, the contract, one method and the selectors the
@@ -274,7 +274,7 @@ proc keepsRoute(scopes: openArray[Scope]): bool =
   false
 
 proc enforceable(s: Scope, profile: PermissionProfile): bool =
-  ## [SPEC CA l.413; CAP-0084, CAP-0068] What this Runtime can enforce. [I93;
+  ## [SPEC CA l.411; CAP-0084, CAP-0068] What this Runtime can enforce. [I93;
   ## G280] A permission scope whose definition the selected profile has, with
   ## its active point (Runtime admission).
   case s.kind
@@ -303,7 +303,7 @@ proc enforceable(s: Scope, profile: PermissionProfile): bool =
 proc checkDecision*(
     request: EvaluateRequest, d: Decision, localRuntime: string, profile = NoProfile
 ): Result[void, string] =
-  ## [SPEC CA l.554-573; plan §2.6] The checks of one decision against the
+  ## [SPEC CA l.546-565; plan §2.6] The checks of one decision against the
   ## request it answers.
   if d.consumer.runtime_instance_id != request.consumer.runtime_instance_id or
       d.consumer.module_instance_id != request.consumer.module_instance_id:
@@ -322,11 +322,11 @@ proc checkDecision*(
     return err("the grant ids are not a set")
   case d.result.kind
   of LogosNSCapabilityAuthorityDecisionResultKind.Allow:
-    # [SPEC CA l.556-560; CAP-0108, CAP-0110]
+    # [SPEC CA l.548-552; CAP-0108, CAP-0110]
     if d.allowed_scopes.isNone or d.denial.isSome:
       return err("an allow without allowed scopes or with a denial")
   of LogosNSCapabilityAuthorityDecisionResultKind.Deny:
-    # [SPEC CA l.561-563; CAP-0109]
+    # [SPEC CA l.547; CAP-0109]
     if d.denial.isNone or d.allowed_scopes.isSome or d.valid_until.isSome or
         d.grant_ids.isSome or d.commitment.isSome:
       return err("a deny without a denial or with allow fields")
@@ -335,7 +335,7 @@ proc checkDecision*(
   if d.allowed_scopes.isSome:
     let allowed = d.allowed_scopes.get
     for a in allowed:
-      # [SPEC CA l.565-567; CAP-0113, CAP-0116, CAP-0117]
+      # [SPEC CA l.557-559; CAP-0113, CAP-0116, CAP-0117]
       var covered = false
       for q in request.scopes:
         if covers(q, a, localRuntime, profile):
@@ -354,7 +354,7 @@ proc checkDecision*(
       if not any:
         return err("a requested scope covers no allowed scope")
     if keepsRoute(request.scopes) and d.valid_until.isNone:
-      # [SPEC CA l.291; RUNTIME l.3157-3166; S8b-2 interim (TF-33)]
+      # [SPEC CA l.284; RUNTIME l.3066-3070; S8b-2 interim (TF-33)]
       return err("a route allow without valid_until")
   ok()
 
@@ -364,7 +364,7 @@ proc readDecision*(
     localRuntime: string,
     profile = NoProfile,
 ): EvalResult =
-  ## [SPEC RUNTIME l.1737-1748; CA §5, §7] The verdict one `evaluate`
+  ## [SPEC RUNTIME l.1646-1653; CA §5, §7] The verdict one `evaluate`
   ## response gives: an `error` arm or anything malformed is an evaluation
   ## failure (RUN-0329, CAP-0098), never a deny.
   let r = EvaluateResponse.decode(response).valueOr:
@@ -410,7 +410,7 @@ proc allowedScopes*(x: AuthzAnswer): seq[Scope] =
 proc fits*(
     x: AuthzAnswer, request: EvaluateRequest, localRuntime: string, profile = NoProfile
 ): bool =
-  ## [SPEC CA l.565-567; CAP-0115] The operation fits one allowed scope whole:
+  ## [SPEC CA l.557-559; CAP-0115] The operation fits one allowed scope whole:
   ## alternatives are never combined. [IMPL-DECISION G282] A requested
   ## permission scope fits an allowed one of the same name it contains: a
   ## narrowed permission scope is accepted, and installed narrowed.
@@ -430,7 +430,7 @@ proc fits*(
 proc allowedAccess*(
     x: AuthzAnswer, request: EvaluateRequest, localRuntime: string
 ): Opt[Opt[RouteAccess]] =
-  ## [SPEC RUNTIME l.3164-3166; CA l.288; RUN-0567, CAP-0051] For an
+  ## [SPEC RUNTIME l.3068-3070; CA l.283-287; RUN-0567, CAP-0051] For an
   ## establish-route allow: the access of the allowed scope that fits the
   ## operation in everything but its access, which becomes the route's; none
   ## when no allowed scope fits.
@@ -449,7 +449,7 @@ proc allowedAccess*(
 proc allowedProviders*(
     x: AuthzAnswer, request: EvaluateRequest, localRuntime: string
 ): Opt[Opt[seq[string]]] =
-  ## [SPEC CA l.247-248; CAP-0041] For a discover allow: the providers it
+  ## [SPEC CA l.249; CAP-0041] For a discover allow: the providers it
   ## discloses (none inside: unconstrained); none when no allowed scope fits
   ## the operation in everything but its providers.
   if request.scopes.len != 1 or request.scopes[0].kind != skProvider:
@@ -512,7 +512,7 @@ proc installedOf*(x: AuthzAnswer): seq[PermissionSetting] =
   ## [IMPL-DECISION G282] The permission scopes an execution allow installs:
   ## a Capability Authority allow's allowed permission scopes, each possibly
   ## narrower than asked; any other source allows what was asked, the saved
-  ## settings at admission (RUNTIME l.1677 for the derived rules). Ascending
+  ## settings at admission (RUNTIME l.1593 for the derived rules). Ascending
   ## by name.
   if x.source != psAuthority:
     return x.request.permissions
@@ -571,11 +571,11 @@ proc providersOf*(
   p.get
 
 const AuthorityModule* = "logos_capability_authority"
-  ## [SPEC CA l.143] The Capability Authority's module name; the test suites
+  ## [SPEC CA l.145] The Capability Authority's module name; the test suites
   ## check it against the name generated from the mirrored contract.
 
 proc caRoots*(): tuple[contract, evaluate, grantChanged, policyChanged: seq[byte]] =
-  ## [SPEC RUNTIME l.1652-1667; CAP-0089] The pinned Capability Authority
+  ## [SPEC RUNTIME l.1568-1583; CAP-0089] The pinned Capability Authority
   ## contract and the declaration roots the binding needs, recomputed from the
   ## mirrored contract.
   (
@@ -604,7 +604,7 @@ type
 proc readNotice*(
     name: string, payload: openArray[byte], localRuntime: string
 ): Result[Notice, string] =
-  ## [SPEC CA §8 l.884-903] One `grant_changed` or `policy_changed` payload.
+  ## [SPEC CA §8 l.910-928] One `grant_changed` or `policy_changed` payload.
   if name == GrantChangedName:
     let e = GrantChanged.decode(payload).valueOr:
       return err("a grant_changed payload does not decode: " & error)

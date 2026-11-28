@@ -1,7 +1,7 @@
 ## Permissions (Tier 4b step 4b-4; DECISIONS I93, G279-G286). Part a: the
 ## registry and the shipped profile; the Capability Authority's side is the
 ## `cap.permissions` suite of `test_authority.nim`. Part b, direct mode: an
-## instance's settings (RUNTIME §9.3 l.2526-2604), their reconciliation by stop
+## instance's settings (RUNTIME §9.3 l.2450-2532), their reconciliation by stop
 ## and re-realize, restoration, admission (the precheck and the execution
 ## decision's permission scopes), the installed snapshot, and the event.
 ##
@@ -291,7 +291,7 @@ func lone(): ModuleRecord =
 
 # Settings --------------------------------------------------------------------------------
 
-suite "run.permissions: settings under a selected profile (RUNTIME l.2526-2587)":
+suite "run.permissions: settings under a selected profile (RUNTIME l.2450-2515)":
   teardown:
     leftover()
 
@@ -456,7 +456,7 @@ suite "run.permissions: settings under a selected profile (RUNTIME l.2526-2587)"
 
 # Reconciliation --------------------------------------------------------------------------
 
-suite "run.permissions: reconciliation by stop and re-realize (RUNTIME l.2590-2601)":
+suite "run.permissions: reconciliation by stop and re-realize (RUNTIME l.2518-2529)":
   teardown:
     leftover()
 
@@ -638,7 +638,7 @@ when not declared(caParity):
     result = st.getSide(PrmSide, id).tryGet
     st.close()
 
-  suite "run.permissions: restoration (RUNTIME l.2541-2544, l.2590, l.2637)":
+  suite "run.permissions: restoration (RUNTIME l.2468-2471, l.2518, l.2564)":
     setup:
       inc stores
     teardown:
@@ -770,7 +770,7 @@ when not declared(caParity):
 
 # Admission ---------------------------------------------------------------------------------
 
-suite "run.permissions: admission (CA l.343-345, l.364, l.417; RUNTIME l.2538)":
+suite "run.permissions: admission (CA l.339-341, l.360, l.415; RUNTIME l.2465)":
   teardown:
     leftover()
 
@@ -813,7 +813,7 @@ suite "run.permissions: admission (CA l.343-345, l.364, l.417; RUNTIME l.2538)":
       check asked[0].request.permissions == @[setting(Quota, quota(3)), ambient()]
       let req = evaluateRequest(asked[0].request, e.runtimeInstanceId).tryGet
       check req.scopes.len == 3
-      # A set: ascending by encoded bytes, no two equal (CA l.364).
+      # A set: ascending by encoded bytes, no two equal (CA l.135-139).
       let bytes = req.scopes.mapIt(encodeCbor(toCbor(it)))
       for i in 1 ..< bytes.len:
         check bytes[i - 1].ascending(bytes[i])
@@ -895,7 +895,7 @@ proc events(): seq[(string, uint64, string)] =
     let ev = LogosNSRuntimeControlPermissionSettingsChangedEvent.decode(b).tryGet
     result.add((ev.target.module_instance_id, ev.state.revision, ev.state.status))
 
-suite "run.permissions: permission_settings_changed (RUNTIME l.2603-2604)":
+suite "run.permissions: permission_settings_changed (RUNTIME l.2531-2532)":
   teardown:
     leftover()
 
@@ -981,7 +981,7 @@ when declared(caParity):
       ]
     )
 
-  suite "run.permissions: decisions with an authority bound (CA l.343-345, l.568-569)":
+  suite "run.permissions: decisions with an authority bound (CA l.339-341, l.560-561)":
     setup:
       setScript()
       forget()

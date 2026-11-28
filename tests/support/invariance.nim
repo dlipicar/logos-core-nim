@@ -1,6 +1,6 @@
 ## The boundary-invariance case table (Tier 4b step 4b-3, part 4b-3.4; plan
-## §4.3 `test_boundary_invariance`; INTERFACE Abstract l.52-66; RUNTIME l.51-53,
-## l.161, l.970): what `probe_module`'s `serve` thread does through one route
+## §4.3 `test_boundary_invariance`; INTERFACE Abstract l.47-59; RUNTIME l.48-50,
+## l.153, l.905): what `probe_module`'s `serve` thread does through one route
 ## handle (slot 0) to a kit provider, as lines of its commands
 ## (`tests/kit/probe_impl.nim`). `test_boundary_invariance` runs each script in
 ## four placements and compares every answer, delivery and completion with the

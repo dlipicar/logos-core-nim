@@ -8,7 +8,7 @@
 ##   proc initModule(_: type T, init: ModuleInit, config: TunerConfig): Result[T, InvocationFailure]
 ##   proc destroyModule(m: T) # optional
 ##   proc applyConfiguration(m: T, config: TunerConfig): Result[void, InvocationFailure]
-##     # [SPEC CONFIG §8 l.258-266] succeed only once the new value
+##     # [SPEC CONFIG §8 l.308-317] succeed only once the new value
 ##     # governs; on failure leave the previous value in force
 ##   proc `now`(m: T, request: RadioNowRequest): Result[RadioNowResponse, InvocationFailure]
 ##

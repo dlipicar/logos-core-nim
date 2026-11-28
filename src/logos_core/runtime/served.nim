@@ -58,7 +58,7 @@ type
     ## One accepted connection, from its Hello verdict until `evClosed`.
     conn*: ConnId
     endpoint*: EndpointId
-    route*: string ## the route its ticket named (TRANSPORT l.1055)
+    route*: string ## the route its ticket named (TRANSPORT l.930-935)
     consumer*: string ## the ticket record's consumer, never the caller's word
     consumerAttempt*: string ## the attempt that established the route
     generation*: uint64 ## its own invocation-path generation (G177)
@@ -123,7 +123,7 @@ proc openEndpoint*(
   ## on this thread, then hands a duplicate of its listener to the I/O thread.
   ## The socket is listening in the kernel before this returns, and `cmdServe`
   ## precedes any later `cmdConnect` in the loop's order, so a route can be
-  ## returned `ready` at once (RUNTIME l.3118).
+  ## returned `ready` at once (RUNTIME l.3014).
   let ep = createEndpoint(sv.base, module, sv.tport.config.listenBacklog).valueOr:
     return err("the endpoint cannot be created: " & error.msg)
   validateEndpoint(ep).isOkOr:
@@ -142,7 +142,7 @@ proc openEndpoint*(
     module: module,
     ep: ep,
     callee: CalleeEndpoint(
-      # [IMPL-DECISION G257] the Hello's `module` (TRANSPORT l.451): the
+      # [IMPL-DECISION G257] the Hello's `module` (TRANSPORT l.443): the
       # flat module name; the realization is bound by the endpoint itself
       endpoint: ep.path,
       provider: module,
@@ -236,7 +236,7 @@ proc adoptHosted*(
   ok()
 
 proc maybeRemove(sv: Served, e: ServedEndpoint) =
-  ## [SPEC RUNTIME l.1166] Removed once it no longer serves and its last
+  ## [SPEC RUNTIME l.1088] Removed once it no longer serves and its last
   ## session has closed.
   if e.state == esServing or e.sessions.len > 0:
     return
@@ -268,7 +268,7 @@ proc stopServing*(sv: Served, id: EndpointId) =
   sv.maybeRemove(e)
 
 proc stopServingAll*(sv: Served) =
-  ## [SPEC RUNTIME l.3846-3849] Shutdown, step 1.
+  ## [SPEC RUNTIME l.3713-3716] Shutdown, step 1.
   var ids: seq[EndpointId]
   for id in sv.endpoints.keys:
     ids.add(id)
@@ -402,7 +402,7 @@ proc session*(sv: Served, conn: ConnId): Session =
   sv.sessions.getOrDefault(conn)
 
 func subscribed*(s: Session, event: string): bool =
-  ## [SPEC RUNTIME l.1236-1237] The session has an active subscription to
+  ## [SPEC RUNTIME l.1159] The session has an active subscription to
   ## `event`: an ordinary publication of it is one Event to this connection.
   for e in s.subs.values:
     if e == event:

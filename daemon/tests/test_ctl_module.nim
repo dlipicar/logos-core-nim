@@ -1,5 +1,5 @@
 ## The logosctl module and logosd's assembly, in-process (Tier 4b step 4b-6;
-## DECISIONS G296, G302, G304; D13(a); K20; BOOTSTRAP l.384-390;
+## DECISIONS G296, G302, G304; D13(a); K20; BOOTSTRAP l.389-395;
 ## daemon/docs/DAEMON.md §4, §7, §15).
 ##
 ## Each case makes a session with `logosctl init`'s library function, runs
@@ -529,7 +529,7 @@ when defined(posix):
         proc(): bool =
           e.view("orchestrator").expect("a view").state == msError
       )
-      # [RUNTIME l.613, l.3538] The instance is `error` before its realization's
+      # [RUNTIME l.578, l.3403] The instance is `error` before its realization's
       # cleanup ends, and that cleanup commits again: a revision read before it
       # would be stale (`stale-revision`), and a recovery before it NOT_READY.
       check waitUntil(
@@ -547,7 +547,7 @@ when defined(posix):
       )
       check r.rcCode == ecOk
 
-    test "list_routes through the socket: no record carries an invocation (RUNTIME l.3365)":
+    test "list_routes through the socket: no record carries an invocation (RUNTIME l.3223)":
       l = boot(newSession())
       let fd = l.client
       defer:

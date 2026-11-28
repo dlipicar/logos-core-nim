@@ -59,7 +59,7 @@ const
     ## queued call is refused (`EngineLimits.refuseDelay`)
   MaxAsyncCalls* = 4096
     ## [IMPL] asynchronous calls prepared and not yet released, per engine;
-    ## preparing another is MODULE_ERROR (INTERFACE l.2040-2041)
+    ## preparing another is MODULE_ERROR (INTERFACE l.1997-1998)
   MaxRetainedChanges* = 4096 ## [IMPL] committed state changes kept for observation
   MaxDiagnostics* = 4096 ## [IMPL] diagnostics kept for observation, oldest dropped
   DefaultRevisionBudget* = (1'u64 shl 32) - (1'u64 shl 16)
@@ -67,7 +67,7 @@ const
     ## for the commits that follow them, which must still advance (I82)
   MaxInstances* = 1024
     ## [IMPL] Runtime-known instances, retained ones included, past which
-    ## `create_module` is MODULE_ERROR (BCP l.369; I82)
+    ## `create_module` is MODULE_ERROR (BCP l.375; I82)
   EvalWorkers* = 4
     ## [IMPL] threads of the ordinary evaluation lane (I85): they call the
     ## Capability Authority's `evaluate`, apart from the lifecycle and call
@@ -78,16 +78,16 @@ const
     ## admission failure, answered as an evaluation failure at once
   DefaultEvaluationDeadline* = initDuration(seconds = 5)
     ## [IMPL] how long an operation waits for its decisions (I85)
-  DefaultListLimit* = 100 ## [SPEC RUNTIME l.3379] a list page without `limit`
+  DefaultListLimit* = 100 ## [SPEC RUNTIME l.3237] a list page without `limit`
   DefaultTransferBytes* = 1'u64 shl 30
-    ## [IMPL-DECISION I96; BCP l.369-370] a `copy` transfer's `max_bytes`
+    ## [IMPL-DECISION I96; BCP l.375] a `copy` transfer's `max_bytes`
     ## when the entry gives none: 1 GiB
   MaxTransferBytes* = 1'u64 shl 40 ## [IMPL] the largest `max_bytes`: 1 TiB
   MaxEventWorkers* = 64
     ## [IMPL-DECISION G178] threads that run Runtime Control event handlers,
     ## apart from the lifecycle, call and evaluation workers, so a slow
     ## handler never delays a start or a call; more drains wait in their queue
-  MaxListLimit* = 1000 ## [SPEC RUNTIME l.3379]
+  MaxListLimit* = 1000 ## [SPEC RUNTIME l.3237]
 
 when not defined(lcnTestHooks) and
     (MaxCallWorkers != FixedCallWorkers or MaxNestedCallWorkers != FixedCallWorkers):
@@ -261,7 +261,7 @@ type
     intent*: Intent
     intentRevision*: Opt[uint64] ## exactly when intent is `requested`
 
-  InstanceView* = object ## One committed snapshot of an instance (§9.1 l.1849-1850).
+  InstanceView* = object ## One committed snapshot of an instance (§9.1 l.1747-1748).
     instance*: string
     module*: string
     state*: ModuleState
@@ -274,13 +274,13 @@ type
     extends*: seq[Digest] ## [G394 r13] the record's earlier contracts
     provider*: bool ## a provider view passed the §3.3 checks
     providerId*: string
-      ## [SPEC RUNTIME §9.3 l.2862-2871] the instance's provider record, kept
+      ## [SPEC RUNTIME §9.3 l.2799-2806] the instance's provider record, kept
       ## across stop and start; empty when its record expects no contract
     attempt*: string
       ## the current execution attempt; Runtime Control bindings for this
       ## realization are associated with it (report_failure)
     orchestration*: bool
-      ## [SPEC RUNTIME l.187-192; G53] the instance holds the orchestration
+      ## [SPEC RUNTIME l.178-183; G53] the instance holds the orchestration
       ## role; observation only, it grants nothing (RUN-0785)
 
   StateChange* = object ## one committed transition, in commit order
@@ -320,12 +320,12 @@ type
 
   TransferMode* = enum
     ## [IMPL-DECISION I96; G305] How a transfer fills the replacement's fresh
-    ## state assignment from the source's preserved storage (RUNTIME l.3550).
+    ## state assignment from the source's preserved storage (RUNTIME l.3415).
     tmMove = "move" ## the source's directory is renamed to the target's
     tmCopy = "copy" ## the source's directory is copied and left as it was
 
   StateTransfer* = object
-    ## [SPEC RUNTIME l.3546-3553; IMPL-DECISION I96; G306] One entry of the
+    ## [SPEC RUNTIME l.3411-3418; IMPL-DECISION I96; G306] One entry of the
     ## protected `state_transfers` input: the deployment's authorization of a
     ## migration from `source` (retained or retired, not configured) into
     ## `target` (configured, new to the Runtime), applied once by bootstrap.
@@ -343,27 +343,27 @@ type
       ## [IMPL] how long an operation waits for its decisions; 0 is
       ## `DefaultEvaluationDeadline`
     recovery*: bool
-      ## [SPEC RUNTIME l.1674-1680] the derived rules also apply after a
+      ## [SPEC RUNTIME l.1590-1596] the derived rules also apply after a
       ## binding loss, so orchestration can recover the authority
 
   ModuleDeclaration* = object
     ## [G55] The one accepted declaration for a module name that
-    ## `create_module` selects: protected deployment input (BCP l.367; RUNTIME
-    ## l.3614-3621), a direct record.
+    ## `create_module` selects: protected deployment input (BCP l.372; RUNTIME
+    ## l.3481-3490), a direct record.
     record*: ModuleRecord ## with no state assignment
     configuration*: Opt[AcceptedConfiguration]
       ## [SPEC CONFIG §2] the accepted declaration, never a provisioned value
       ## (RUN-0923); its digest is `record.configuration`
     persistentState*: bool
       ## [IMPL] each created instance gets a fresh state assignment
-      ## (RUNTIME §8 l.1451)
+      ## (RUNTIME §8 l.1383)
 
   EngineLimits* = object
     ## [IMPL; I86] The engine's limits that are not host-tunable, documented
     ## in docs/HOST-CONFIG.md; 0 is the default (`effective`). Tests set them
     ## small.
     listResponseBytes*: int
-      ## the records of one list page (RUNTIME l.3381); default 4 MiB
+      ## the records of one list page (RUNTIME l.3239); default 4 MiB
     snapshotsPerConsumer*: int ## retained list snapshots per consumer; default 8
     snapshotBytesPerConsumer*: int ## their storage per consumer; default 8 MiB
     snapshotsTotal*: int ## retained list snapshots in all; default 256
@@ -372,7 +372,7 @@ type
     snapshotLifetime*: Duration
       ## a snapshot expires this long after it was made; default 1 h
     endRegsPerConsumer*: int
-      ## `observe_end` registrations per consumer instance (INTERFACE l.1483);
+      ## `observe_end` registrations per consumer instance (INTERFACE l.1451);
       ## default 1024
     endRegsTotal*: int ## `observe_end` registrations in all; default 16384
     rcQueue*: int
@@ -382,7 +382,7 @@ type
     eventQueue*: int
       ## [G176] direct deliveries one subscription's queue holds while its
       ## handler runs on another thread; one more ends the subscription with
-      ## MODULE_ERROR (INTERFACE l.1469-1470); default 1024
+      ## MODULE_ERROR (INTERFACE l.1472-1473); default 1024
     eventQueueBytes*: int
       ## [G176] their copied event data; the first queued delivery is taken
       ## whatever its size; default 16 MiB
@@ -414,7 +414,7 @@ type
     proc(data: pointer, unresolved: seq[string]) {.nimcall, gcsafe, raises: [].}
     ## [IMPL-DECISION G249; plan §2.11 step 6] Called once, on the Runtime
     ## thread, when the Module Loader failed owning realizations the process
-    ## must end to clean (RUNTIME l.3823): their instance ids. It must not
+    ## must end to clean (RUNTIME l.3685): their instance ids. It must not
     ## call into the engine.
 
   ExposureField* = enum
@@ -490,7 +490,7 @@ type
       ## driver once committed
 
   InitialSettings* = object
-    ## [SPEC RUNTIME l.2543; G110; I93] Protected provisioning of a new
+    ## [SPEC RUNTIME l.2470; G110; I93] Protected provisioning of a new
     ## instance's permission settings: the entry naming the instance, else
     ## its module's entry (`instance` empty).
     module*: string
@@ -508,7 +508,7 @@ type
 
   EngineConfig* = object
     runtimeInstanceId*: string
-      ## [SPEC RUNTIME §9.2 l.2665-2672] this Runtime's identity, assigned by
+      ## [SPEC RUNTIME §9.2 l.2586-2594] this Runtime's identity, assigned by
       ## the host (`newRuntimeInstanceId`). Without `storeDir` nothing
       ## persists, so a host gives each engine start a fresh one and instance
       ## addresses and execution revisions never repeat under one identity
@@ -521,7 +521,7 @@ type
       ## none: nothing persists
     revisionBudget*: uint64
       ## [IMPL] accepting commits per instance and engine start before the
-      ## execution revision counts as exhausted (RUNTIME l.3507); 0 is
+      ## execution revision counts as exhausted (RUNTIME l.3371); 0 is
       ## `DefaultRevisionBudget`
     statics*: seq[StaticRegistration] ## protected static bindings (§2.3, §13.3)
     packageManager*: Opt[string]
@@ -549,12 +549,12 @@ type
       ## (prerequisite instance, dependent instance)
     declarations*: seq[ModuleDeclaration]
       ## [G55] what `create_module` may create, one per module name; a change
-      ## affects only later creations (RUNTIME l.3621)
+      ## affects only later creations (RUNTIME l.3490)
     startupDeadline*: Duration
       ## [G61, revised by A18] each module realization's, the Module Loader's
       ## excepted
     loaderStartupDeadline*: Duration
-      ## [IMPL-DECISION G61, amended 2026-11-14; SPEC RUNTIME l.664] the Module
+      ## [IMPL-DECISION G61, amended 2026-11-14; SPEC RUNTIME l.628] the Module
       ## Loader's start, from the open through its binding checks: above zero
       ## and at most `MaxLoaderStartupDeadline`, or the open is INVALID_PARAMS
     stopDeadline*: Duration
@@ -566,13 +566,13 @@ type
       ## [G61, fourth deadline; I87] `apply_configuration`, from acceptance
       ## to the hook's result; zero is `DefaultApplyDeadline`
     endedRoutes*: int
-      ## [SPEC RUNTIME §9.3 l.3249] retention selection: how many ended route
+      ## [SPEC RUNTIME §9.3 l.3135] retention selection: how many ended route
       ## records each consumer keeps once nothing reaches them (`engine.nim`)
     callRecords*: int
       ## [IMPL] how many call audit records are retained (`callaudit.nim`); 0
       ## is `DefaultCallRecords`
     maxPayloadDepth*: int
-      ## [SPEC INTERFACE §4.5.1 l.3150; IF-02, I88] the one payload depth
+      ## [SPEC INTERFACE §4.5.1 l.3104; IF-02, I88] the one payload depth
       ## setting: arrays and maps counted from each payload's root, for every
       ## validator and decoder the engine builds (route calls, events,
       ## asynchronous calls, Runtime Control, configuration values); 128 to
@@ -612,7 +612,7 @@ type
       ## the evaluation workers); nil: none, and permission settings keep the
       ## constant form (G229)
     initialSettings*: seq[InitialSettings]
-      ## [SPEC RUNTIME l.2543; I93] with `permissions`: the protected initial
+      ## [SPEC RUNTIME l.2470; I93] with `permissions`: the protected initial
       ## settings of new instances; unused without it
     remote*: Opt[RemoteSetup]
       ## [G411, G412] the remote listener and export records and the driver;
@@ -665,7 +665,7 @@ type
       ## its bound: the subscription ends with MODULE_ERROR
     rqDiagnostics ## the retained diagnostics
     rqBootstrap
-      ## [SPEC RUNTIME l.1640, §13.2] the configured instances, then the
+      ## [SPEC RUNTIME l.1553, §13.2] the configured instances, then the
       ## orchestration instance realized to `ready` (l.3838-3840, l.3939)
     rqRequestShutdown ## [SPEC RUNTIME §13.2] accept shutdown and answer at once
     rqAwaitShutdown ## wait for shutdown without initiating it (RUN-0728)
@@ -675,7 +675,7 @@ type
       ## publication, from the publishing thread (`events.publishOp`)
     rqAuthorityState ## the binding (observation for the host and tests)
     rqStopForAuthority
-      ## [SPEC RUNTIME §10.1 l.3801-3804] an execution authorization ended
+      ## [SPEC RUNTIME §10.1 l.3663-3666] an execution authorization ended
       ## outside the Runtime's own checks (`engine.stopForAuthority`)
     rqRefusal
       ## [S8b-1 interim] a routed Capability Authority call refused at the
@@ -848,7 +848,7 @@ type
   CallTicket* = object
     ## One admitted route call, on the shared heap: the Runtime thread marks
     ## it cancelled when its route or consumer ends, or the asynchronous call
-    ## is cancelled or times out (INTERFACE l.2101-2102), and frees it when the
+    ## is cancelled or times out (INTERFACE l.2060-2061), and frees it when the
     ## call has left the provider.
     id*: uint64
       ## [P3 F1] a route call's number, set before admission and never reused:
@@ -857,7 +857,7 @@ type
     cancelled*: Atomic[bool]
     closed*: Atomic[bool]
       ## its invocation-scoped destination is closed: a terminal outcome was
-      ## decided (RUNTIME l.1275-1283)
+      ## decided (RUNTIME l.1194-1202)
     lock*: Lock
     endCode*: int
       ## under `lock`: the termination code of the route the call came
@@ -873,7 +873,7 @@ type
     schema*: seq[byte]
       ## introspection: the selected contract's deterministic
       ## `logos.schema_response`, from the provider's validated surface
-      ## (RUNTIME l.432-434); empty: it has no such contract
+      ## (RUNTIME l.407-409); empty: it has no such contract
     dispatch*: ModuleDispatchFn
     free*: ModuleFreeFn
     context*: ptr LogosModuleContext
@@ -888,18 +888,18 @@ type
     asyncApi*: ptr LogosAsyncProviderApi
       ## the provider's deferred surface (INTERFACE §2.9.2); nil: synchronous
     authority*: bool
-      ## [SPEC CA l.88-91, l.579] the route selects the Capability Authority
+      ## [SPEC CA l.89-92, l.571] the route selects the Capability Authority
       ## contract: the caller checks the request before dispatch
       ## (`invoke.authorityRefusal`)
     capture*: CallCapture
-      ## [SPEC CA l.1176-1177] what the applied call decision requires the
+      ## [SPEC CA l.1219-1220] what the applied call decision requires the
       ## boundary to record (`callaudit.nim`); empty: nothing
     host*: pointer
       ## [G273] the provider's Module Host (a retained `hostsup.Host`), which
       ## runs the call (`hostcall.nim`); nil: the provider is in this process
 
   Diagnostic* = object
-    ## [SPEC RUNTIME l.1227; I95 amended 2026-11-16] One retained diagnostic.
+    ## [SPEC RUNTIME l.1149; I95 amended 2026-11-16] One retained diagnostic.
     serial*: uint64 ## its position among every diagnostic since start, from 1
     warn*: bool
       ## a failed requirement it reports (a call record not kept, state not
@@ -1075,7 +1075,7 @@ type
       discard
 
   LoaderJob* = object
-    ## [SPEC RUNTIME l.1652-1667; plan §2.6] One Module Loader method called by
+    ## [SPEC RUNTIME l.1568-1583; plan §2.6] One Module Loader method called by
     ## the Runtime with a SYSTEM_SERVICE context on a lifecycle worker, which
     ## then reads and checks the response (`loaderbinding.readReply`).
     meth*: LoaderMethod
@@ -1291,7 +1291,7 @@ type
     rcSpawned*: int ## written by the Runtime thread only
     outstanding*: Atomic[int] ## asynchronous calls prepared and not yet freed
     finished*: bool ## the Runtime thread has left its loop
-    audit*: AuditLog ## [SPEC CA l.1169, l.1330] the retained call records
+    audit*: AuditLog ## [SPEC CA l.1202, l.1374] the retained call records
     clock*: Clock ## the configured clock, for call-record timestamps
     payloadDepth*: int
       ## [IF-02, I88] `EngineConfig.maxPayloadDepth`, filled in; written before
@@ -1301,7 +1301,7 @@ type
       ## thread starts and freed after every thread has left, so a Loader
       ## thread still running never reads a freed table
     loaderLost*: Atomic[bool]
-      ## [SPEC RUNTIME l.1657; plan §2.11 step 1] the Module Loader has
+      ## [SPEC RUNTIME l.1573; plan §2.11 step 1] the Module Loader has
       ## failed: a queued Loader job is answered as an invocation failure
       ## without a call
     tport*: TransportPorts
@@ -1371,7 +1371,7 @@ when defined(lcnTestHooks):
 
 const AuthorityEndings* = {
   fkAuthorityDenied, fkAuthorityExpired, fkAuthorityRevoked, fkAuthorityEvaluationFailed
-} ## [SPEC RUNTIME l.3753; G168 extended] what an authority stop leaves
+} ## [SPEC RUNTIME l.3605; G168 extended] what an authority stop leaves
 
 func classification*(f: Failure): string =
   ## [SPEC RUNTIME §9.3] The failure code reported for `f`.
@@ -1418,7 +1418,7 @@ proc ticketCancelled*(t: ptr CallTicket): bool =
 
 proc newRuntimeInstanceId*(): string =
   ## A lowercase canonical UUID version 4 (RFC 9562), the form the remote
-  ## profiles require (RUNTIME l.2669-2670).
+  ## profiles require (RUNTIME l.2592-2593).
   var b: array[16, byte]
   doAssert urandom(b), "no system randomness"
   b[6] = (b[6] and 0x0F'u8) or 0x40'u8
@@ -1497,7 +1497,7 @@ proc post*(s: ptr Shared, m: sink Msg) =
   s.bell.ring()
 
 proc diagnose*(s: ptr Shared, text: string, warn = false) =
-  ## [SPEC RUNTIME l.1227] Records a diagnostic from any thread.
+  ## [SPEC RUNTIME l.1149] Records a diagnostic from any thread.
   s.post(Msg(kind: mkDiagnostic, text: text, warn: warn))
 
 proc takeSlot(e: Engine): ptr ReplySlot =

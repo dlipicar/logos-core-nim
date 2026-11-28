@@ -198,7 +198,7 @@ proc admit*(io: Io, c: Conn, v: AdmitVerdict) =
       )
     )
     if scope.unknown.len > 0:
-      # Cannot come from a route the Runtime validated (RUNTIME l.3019-3020):
+      # Cannot come from a route the Runtime validated (RUNTIME l.2929-2930):
       # the scope narrowed, failing closed.
       io.emit(
         IoEvent(
@@ -564,7 +564,7 @@ proc publishScoped*(io: Io, c: Conn, cmd: IoCommand) =
   ## per active subscription to `event` on the invocation's connection, while
   ## the request is in flight. [E2; DECISIONS I90] Every one is answered by an
   ## `evPublishResult`, committed or not, so its publisher learns the outcome
-  ## (INTERFACE l.2189-2196). A too-large Event under `tlClose` closes the
+  ## (INTERFACE l.2150-2158). A too-large Event under `tlClose` closes the
   ## connection after its failure is reported.
   if c.isNil or c.role != roCallee or not c.established:
     io.publishResult(

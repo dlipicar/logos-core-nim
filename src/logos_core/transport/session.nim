@@ -174,7 +174,7 @@ func code*(e: PublishError): ErrorCode =
   ## (TRANSPORT §2.1) [IMPL]. On the ordinary path (`logos_publish_fn`) a
   ## failure for one subscriber route does not change the publisher's result
   ## (RUNTIME §7.3 l.1149); an oversized Event follows TRANSPORT §2.1 for that
-  ## destination (l.1150): ProtocolError TRANSPORT_ERROR and close (G165).
+  ## destination (RUNTIME l.1150): ProtocolError TRANSPORT_ERROR and close (G165).
   case e.kind
   of peClosed: ecTransport
   of peEnded: e.ended
@@ -356,9 +356,9 @@ proc onRequest(c: var CalleeConn, r: Request, size: int): seq[CalleeAction] =
     c.inFlight[r.id] = r.methodName
     c.take(r.id)
     return @[c.dispatch(r)]
-  # [SPEC TRANSPORT §8.6 l.1350-1351; I52 as revised by A21] No slot: the
+  # [SPEC TRANSPORT §8.6 l.1336-1337; I52 as revised by A21] No slot: the
   # Request waits, in flight, in the bounded delayed-admission queue. A full
-  # queue closes the connection; there is no overload response (l.1357).
+  # queue closes the connection; there is no overload response (l.1343).
   if c.delayed.len >= c.limits.maxDelayedRequests or
       c.delayedBytes + size > c.limits.maxDelayedBytes:
     c.dropParams(r)
@@ -372,8 +372,8 @@ proc onCancel(c: var CalleeConn, id: uint64): seq[CalleeAction] =
   ## [SPEC TRANSPORT §6] Before the terminal Response: commit exactly one
   ## CANCELLED Response at once, without waiting for the provider to stop, and
   ## try to stop the operation; its scoped publication ends. A queued Request
-  ## is never dispatched and holds no slot (§8.6 l.1351); a dispatched one
-  ## keeps its slot until `workEnded` (l.889). Otherwise ignore it, with no
+  ## is never dispatched and holds no slot (§8.6 l.1337); a dispatched one
+  ## keeps its slot until `workEnded` (l.874). Otherwise ignore it, with no
   ## reply and no state change.
   if id notin c.inFlight:
     return @[]
@@ -668,7 +668,7 @@ func checkOpen(c: CalleeConn): Result[void, PublishError] =
     ok()
 
 func checkScope(c: CalleeConn, event: string): Result[void, PublishError] =
-  ## [SPEC TRANSPORT §8.1; RUNTIME §9.3 l.3014] The route's `publish_events`.
+  ## [SPEC TRANSPORT §8.1; RUNTIME §9.3 l.2923] The route's `publish_events`.
   if c.publishScope.isSome and event notin c.publishScope.get:
     return err(
       publishError(peNotInContract, event & " is outside the route's publish scope")

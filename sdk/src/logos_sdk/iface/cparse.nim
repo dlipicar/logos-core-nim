@@ -2,23 +2,23 @@
 ##
 ## [SPEC INTERFACE §3.1] The reverse mapper accepts the canonical declaration
 ## forms of §2 and rejects anything outside that subset rather than treating it as
-## a helper (l.2223-2224). This module reads one header body's tokens (`clex`) as
+## a helper (l.2185-2186). This module reads one header body's tokens (`clex`) as
 ## a sequence of items: includes, object-like macros, the C mapping revision and
-## commitment-context checks (§2 l.656-678), document guard blocks with their
-## identity checks (§3.2 l.2306-2322), typedefs, struct definitions, method
+## commitment-context checks (§2 l.627-648), document guard blocks with their
+## identity checks (§3.2 l.2270-2286), typedefs, struct definitions, method
 ## typedefs and function prototypes. The conditional C++ linkage wrapper (§2
-## l.612-629) is accepted as non-schema syntax and recorded (l.2255).
+## l.580-599) is accepted as non-schema syntax and recorded (l.2221).
 ##
 ## It checks shape only. Which types, names and values are allowed, and what they
 ## mean, is `rmap`'s work. Nothing is evaluated: a directive is recognized by its
 ## token shape, and any other conditional, function-like macro or directive is
-## rejected (l.2270-2273, l.2567-2569).
+## rejected (l.2232-2235, l.2532-2534).
 ##
 ## [IMPL-DECISION G317] A file-level include guard (`#ifndef G` / `#define G` ...
-## `#endif`, with `G` not a `LOGOS_` name) may differ (IF l.642). It may enclose
+## `#endif`, with `G` not a `LOGOS_` name) may differ (IF l.612). It may enclose
 ## declarations, the fixed `logos_types.h` include and the standard headers, but
 ## no contract-header dependency include, no mapping or context check and no
-## document guard with its identity check (l.2325).
+## document guard with its identity check (l.2289).
 
 {.push raises: [].}
 
@@ -51,9 +51,9 @@ type
   CItemKind* = enum
     ciInclude ## `#include "name"` or `#include <name>`
     ciDefine ## an object-like macro
-    ciRevisionCheck ## §2 l.660-664
-    ciContextCheck ## §2 l.668-678
-    ciDocumentGuard ## §3.2 l.2313-2322, with its group as `children`
+    ciRevisionCheck ## §2 l.630-634
+    ciContextCheck ## §2 l.638-648
+    ciDocumentGuard ## §3.2 l.2277-2286, with its group as `children`
     ciAlias ## `typedef T name;`
     ciForward ## `typedef struct tag name;`
     ciStruct ## `typedef struct tag { ... } name;` or `struct tag { ... };`
@@ -100,7 +100,7 @@ const NeverAllowed = [
   "_Complex", "_Imaginary", "_Alignas", "_Thread_local", "_Noreturn", "_Static_assert",
   "_Generic", "__attribute__", "__declspec", "alignas", "static_assert", "thread_local",
   "char8_t", "wchar_t", "char16_t", "char32_t", "goto", "return", "sizeof", "typeof",
-] ## [SPEC INTERFACE §3.1 l.2261-2268] never part of an accepted declaration
+] ## [SPEC INTERFACE §3.1 l.2223-2230] never part of an accepted declaration
 
 func isP(t: Token, p: string): bool =
   t.kind == tkPunct and t.text == p
@@ -548,7 +548,7 @@ proc parseBlock(
           return err(
             reject(
               rkConditional, p.header, u.line,
-              "an include inside a document guard (INTERFACE §3.2 l.2325)",
+              "an include inside a document guard (INTERFACE §3.2 l.2289)",
             )
           )
         var item = CItem(kind: ciInclude, line: u.line)
@@ -580,7 +580,7 @@ proc parseBlock(
               rkStandardMacro,
               p.header,
               u.line,
-              "a header must not redefine " & t[1].text & " (INTERFACE §3.5 l.2569)",
+              "a header must not redefine " & t[1].text & " (INTERFACE §3.5 l.2534)",
             )
           )
         if t.len > 2 and t[2].isP("(") and not t[2].spaceBefore:
@@ -659,7 +659,7 @@ proc parseBlock(
             return err(
               reject(
                 rkConditional, p.header, body.line,
-                "declarations that vary with the language (INTERFACE §3.1 l.2272)",
+                "declarations that vary with the language (INTERFACE §3.1 l.2234)",
               )
             )
         elif m.startsWith("LOGOS_DOCUMENT_") and m.endsWith("_DEFINED"):
@@ -682,7 +682,7 @@ proc parseBlock(
                   p.header,
                   chk.line,
                   "the identity check of " & c &
-                    " is not the four-root form (INTERFACE §3.2 l.2319-2321)",
+                    " is not the four-root form (INTERFACE §3.2 l.2283-2285)",
                 )
               )
             item.roots[r] = value[0].text
@@ -693,7 +693,7 @@ proc parseBlock(
           if def.toks.len != 3 or not def.toks[1].isId(m) or def.toks[2].text != "1":
             return err(
               reject(
-                rkIdentity, p.header, def.line, m & " must be defined as 1 (l.2321)"
+                rkIdentity, p.header, def.line, m & " must be defined as 1 (l.2286)"
               )
             )
           for r in 0 .. 3:
@@ -705,7 +705,7 @@ proc parseBlock(
                   rkIdentity,
                   p.header,
                   rd.line,
-                  "root macro " & $r & " of " & c & " expected (l.2321)",
+                  "root macro " & $r & " of " & c & " expected (l.2286)",
                 )
               )
             item.defined[r] = rd.toks[2].text
@@ -739,10 +739,10 @@ proc parseBlock(
   ok("")
 
 proc guardedFrameItem(items: seq[CItem]): int =
-  ## [SPEC INTERFACE §3.2 l.2325] The first item a file-level include guard must
+  ## [SPEC INTERFACE §3.2 l.2289] The first item a file-level include guard must
   ## not enclose: a contract-header dependency include, or a mapping, context or
   ## document identity check. The fixed `logos_types.h` include and the standard
-  ## headers are not contract-header includes (l.2298). -1 when there is none.
+  ## headers are not contract-header includes (l.2262). -1 when there is none.
   for k, it in items:
     case it.kind
     of ciInclude:
@@ -791,7 +791,7 @@ proc parseHeader*(name, source: string): Result[ParsedHeader, Rejection] =
           name,
           items[k].line,
           "a file-level include guard around a contract-header include or a check " &
-            "(INTERFACE §3.2 l.2325)",
+            "(INTERFACE §3.2 l.2289)",
         )
       )
   ok(ParsedHeader(name: name, items: items, linkage: p.sawLinkage, includeGuard: guard))

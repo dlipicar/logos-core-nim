@@ -613,10 +613,10 @@ proc probeDestroy(
   p.note("destroyed", "destroyed")
   # Freed when nothing can reach it any more: no handler of a subscription is
   # inside (the Runtime destroys a context only once its handlers have
-  # returned, INTERFACE l.1465, l.1999) and no route callback holds one of its
+  # returned, INTERFACE l.1434, l.1955) and no route callback holds one of its
   # tags. A probe that made tags keeps its memory, in `kept`: its commands
   # need not release the handles their callbacks were registered on before
-  # this returns (INTERFACE l.3860 asks a module to), so the Runtime may still
+  # this returns (INTERFACE l.3891 asks a module to), so the Runtime may still
   # hold pointers into it. A direct probe's memory is the test process's.
   if p.inside.load == 0 and p.tagCount == 0:
     deallocShared(p)

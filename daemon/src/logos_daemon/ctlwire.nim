@@ -1,5 +1,5 @@
 ## `logos-core-nim.ctl.v1`'s wire (Tier 4b step 4b-6; DECISIONS G296;
-## BOOTSTRAP l.390): the frames, their bounds and the codecs, shared by the
+## BOOTSTRAP l.395): the frames, their bounds and the codecs, shared by the
 ## logosctl module and the shell. daemon/docs/DAEMON.md §7.
 ##
 ## A frame is a 4-byte big-endian length and one deterministic-CBOR value of

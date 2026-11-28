@@ -13,8 +13,8 @@
 ## boundary, `transport/boundary.nim`). An access list item is the schema
 ## subtree root of a method or event declaration under that contract
 ## (COMMITMENT §9.2 `declarationRoot`); a method list may also hold the root of
-## the pinned common schema's well-known `logos.schema` method (§9.3
-## l.2988-2994).
+## the pinned common schema's well-known `logos.schema` method (RUNTIME §9.3
+## l.2926-2930).
 
 {.push raises: [].}
 
@@ -30,7 +30,7 @@ export rc_types, routing
 
 const MaxRetainedKeys* = 4096
   ## [IMPL] successful route-operation results kept per consumer for
-  ## `request_key` replay (§9.3 l.3176-3183); the oldest is dropped first, and
+  ## `request_key` replay (§9.3 l.3072-3076); the oldest is dropped first, and
   ## a dropped key is evaluated afresh
 
 type
@@ -49,14 +49,14 @@ type
 
   RouteState* = enum
     ## [SPEC RUNTIME §9.3] `route_state`, the values a direct route takes:
-    ## established routes are `ready` at once (§9.3 l.3144-3146).
+    ## established routes are `ready` at once (§9.3 l.3047-3049).
     rtReady = "ready"
     rtClosed = "closed"
     rtFailed = "failed"
     rtRevoked = "revoked"
 
   RouteFailureCode* = enum
-    ## [SPEC RUNTIME §9.3 l.2499-2519] `route_failure.code`.
+    ## [SPEC RUNTIME §9.3 l.2424-2442] `route_failure.code`.
     rfAuthorityDenied = "authority-denied"
     rfAuthorityEvaluationFailed = "authority-evaluation-failed"
     rfAuthorityExpired = "authority-expired"
@@ -77,7 +77,7 @@ type
 
   RouteReauth* = enum
     ## [S8b-2 interim (TF-33), I85] Where a Capability Authority route stands
-    ## after its decision was invalidated (CA l.869-873, l.906-911): it stays
+    ## after its decision was invalidated (CA l.895-899, l.931-936): it stays
     ## `ready` and is unusable for protected operations until a new
     ## `renew-route` decision allows it again (CAP-0174).
     raNone ## usable under its decision
@@ -105,7 +105,7 @@ type
       ## authority, otherwise NOT_READY; the first cause is kept
     decisionId*: string ## the provider-access decision (§9.3 `decision_id`)
     expiresAt*: Opt[uint64]
-      ## [SPEC RUNTIME l.3157-3166; I85] a Capability Authority route allow's
+      ## [SPEC RUNTIME l.3060-3070; I85] a Capability Authority route allow's
       ## `valid_until`, wall-clock milliseconds; none under internal policy
     monoDeadline*: Opt[int64]
       ## [RUN-0939] the engine clock's monotonic nanoseconds at which it
@@ -122,11 +122,11 @@ type
     nextSub*: uint64 ## the last subscription id issued on it
     pins*: seq[Pin]
       ## its unreleased handles; one whose attempt's context is destroyed no
-      ## longer counts (INTERFACE l.2004-2006)
+      ## longer counts (INTERFACE l.1960-1962)
     pending*: int ## asynchronous calls submitted through it and still recorded
     mode*: RouteMode
       ## [IMPL-DECISION G254; I90] fixed at establishment; renewal keeps
-      ## it (RUNTIME l.940)
+      ## it (RUNTIME l.879)
     consumerAttempt*: string
       ## [I90] the consumer attempt that established it: served calls are
       ## admitted against it, there being no handle (plan §2.5)
@@ -148,7 +148,7 @@ type
     response: seq[byte]
 
   RequestKeys* = object
-    ## [SPEC RUNTIME §9.3 l.3176-3183] `request_key` values, scoped to the
+    ## [SPEC RUNTIME §9.3 l.3072-3082] `request_key` values, scoped to the
     ## authenticated consumer (this Runtime instance is the only one here).
     entries: Table[(string, string), KeyEntry]
     order: Table[string, Deque[string]]
@@ -156,7 +156,7 @@ type
 # The selected contract -------------------------------------------------------------
 
 func wellKnownRoots*(ctx: SchemaContext): Table[string, Digest] =
-  ## [SPEC INTERFACE §1.4; RUNTIME §9.3 l.2990-2992] The pinned common schema's
+  ## [SPEC INTERFACE §1.4; RUNTIME §9.3 l.2927-2928] The pinned common schema's
   ## well-known methods by bare name, with their declaration roots.
   for (name, kind, _) in ctx.common:
     if kind == dkMethod:
@@ -177,7 +177,7 @@ func addContract(s: var SelectedContract, c: Contract) =
 func selectContract*(
     b: ModuleBinding, root: Digest, ctx: SchemaContext
 ): Opt[SelectedContract] =
-  ## [SPEC RUNTIME §4.2, §9.3 l.2924-2928] The contract `root` selects on a
+  ## [SPEC RUNTIME §4.2, §9.3 l.2846-2848] The contract `root` selects on a
   ## provider with the validated binding `b`: its primary concrete contract,
   ## one implemented interface or one earlier contract it extends, else none.
   var s = SelectedContract(root: root, module: b.module, wellKnown: wellKnownRoots(ctx))
@@ -242,7 +242,7 @@ func ascending(list: seq[seq[byte]]): bool =
   true
 
 func checkAccessOrder*(a: LogosNSRuntimeControlRouteAccess): Result[void, string] =
-  ## [SPEC RUNTIME §9.3 l.2999-3001] Every present list strictly ascending,
+  ## [SPEC RUNTIME §9.3 l.2932-2933] Every present list strictly ascending,
   ## without duplicates; nothing is sorted or deduplicated for the caller.
   for (name, list) in [
     ("methods", a.methods),
@@ -256,7 +256,7 @@ func checkAccessOrder*(a: LogosNSRuntimeControlRouteAccess): Result[void, string
 func checkAccessRoots*(
     a: LogosNSRuntimeControlRouteAccess, s: SelectedContract
 ): Result[void, string] =
-  ## [SPEC RUNTIME §4.3, §9.3 l.2993-2994] Every listed root is a declaration
+  ## [SPEC RUNTIME §4.3, §9.3 l.2929-2930] Every listed root is a declaration
   ## of the selected contract (a method list may also hold a well-known
   ## method's root).
   var methodRoots, eventRoots: HashSet[Digest]
@@ -280,7 +280,7 @@ func checkAccessRoots*(
   ok()
 
 func allowsMethod*(r: Route, bare: string): bool =
-  ## [SPEC RUNTIME §9.3 l.3003-3004] An absent list permits every method of the
+  ## [SPEC RUNTIME §9.3 l.2935-2937] An absent list permits every method of the
   ## selected contract and the well-known `logos.schema`; an empty one none.
   let root = r.selected.methodRoot(bare)
   if root.isNone:
@@ -301,14 +301,14 @@ func listed(list: Opt[seq[seq[byte]]], root: Digest): bool =
   false
 
 func allowsPublish*(r: Route, eventId: string): bool =
-  ## [SPEC RUNTIME §9.3 l.3014-3016] `publish_events` restricts what the
+  ## [SPEC RUNTIME §9.3 l.2923-2925] `publish_events` restricts what the
   ## provider may deliver on the route: absent permits every event of the
   ## selected contract, empty none.
   let root = r.selected.eventRoot(eventId)
   root.isSome and listed(r.access.publish_events, root.get)
 
 func allowsSubscribe*(r: Route, eventId: string): bool =
-  ## [SPEC RUNTIME §9.3 l.3027-3030] `subscribe_events` restricts what the
+  ## [SPEC RUNTIME §9.3 l.2935-2938] `subscribe_events` restricts what the
   ## consumer may subscribe to and receive.
   let root = r.selected.eventRoot(eventId)
   root.isSome and listed(r.access.subscribe_events, root.get)
@@ -319,14 +319,14 @@ func isTerminal*(r: Route): bool =
   r.state != rtReady
 
 func reachable*(r: Route): bool =
-  ## [SPEC RUNTIME §7.5 l.1346] Whether something can still reach the record
+  ## [SPEC RUNTIME §7.5 l.1266] Whether something can still reach the record
   ## by its route: an unreleased handle, a handle observing its end, an
   ## admitted call, or a submitted call. A handle's subscriptions go with it.
   r.pins.len > 0 or r.handles.len > 0 or r.calls.len > 0 or r.pending > 0 or
     r.sessions.len > 0
 
 func terminate*(r: Route, state: RouteState, failure: Opt[RouteFailureCode]) =
-  ## [SPEC RUNTIME §7.5, §9.3 l.3226-3229] The route takes no new calls. Only
+  ## [SPEC RUNTIME §7.5, §9.3 l.3122-3123] The route takes no new calls. Only
   ## the first terminal transition counts.
   if r.isTerminal:
     return
@@ -354,9 +354,9 @@ func schemaCommitmentOf*(root: Digest): SchemaCommitment =
 
 func record*(r: Route, runtimeId: string): LogosNSRuntimeControlRouteRecord =
   ## [SPEC RUNTIME §9.3] The route as Runtime Control exposes it. A direct
-  ## route never carries `invocation` (l.3469). Internal policy has no
-  ## validity end, so no `expires_at` (l.2954-2955); a Capability Authority
-  ## route carries its allow's `valid_until` (l.3157-3166; RUN-0938). [G414]
+  ## route never carries `invocation` (l.3329). Internal policy has no
+  ## validity end, so no `expires_at` (l.2893-2895); a Capability Authority
+  ## route carries its allow's `valid_until` (l.3060-3070; RUN-0938). [G414]
   ## A remote route always has one (l.2895), its decision's or the fixed one
   ## (`remoteroutes.RemoteRouteValidityMs`).
   result = LogosNSRuntimeControlRouteRecord(
@@ -378,7 +378,7 @@ func record*(r: Route, runtimeId: string): LogosNSRuntimeControlRouteRecord =
     result.decision_id = Opt.some(r.decisionId)
   result.expires_at = r.expiresAt
   if r.state in {rtFailed, rtRevoked} and r.failure.isSome:
-    # [SPEC RUNTIME §9.3 l.2520, l.2524] `failed` and `revoked` carry
+    # [SPEC RUNTIME §9.3 l.2444, l.2448] `failed` and `revoked` carry
     # `failure`; an explicit closure has none.
     result.failure = Opt.some(LogosNSRuntimeControlRouteFailure(code: $r.failure.get))
 
@@ -387,7 +387,7 @@ func record*(r: Route, runtimeId: string): LogosNSRuntimeControlRouteRecord =
 func replay*(
     k: RequestKeys, consumer, key, operation: string, request: openArray[byte]
 ): Result[Opt[seq[byte]], string] =
-  ## [SPEC RUNTIME §9.3 l.3176-3183, l.3591] The retained result for a reused
+  ## [SPEC RUNTIME §9.3 l.3072-3079, l.1807] The retained result for a reused
   ## key and the same request; an error for a reused key with other fields or
   ## another operation; none for a key with no retained result.
   let e = k.entries.getOrDefault((consumer, key))

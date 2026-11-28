@@ -22,7 +22,7 @@
 ## mark together, and `logosctl trust reestablish --revision N` writes one
 ## when the owner names the file's revision and the file passes logosd's
 ## checks. Every change is offline, under the session lock, and applies at the
-## next start (BCP l.359, l.364): `logosctl trust` builds the next file with
+## next start (BCP l.364, l.364): `logosctl trust` builds the next file with
 ## the pure edits below, and `commitTrust` writes it as revision + 1 only
 ## when it changes something and passes logosd's checks (G397).
 

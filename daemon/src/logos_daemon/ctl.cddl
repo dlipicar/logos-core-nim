@@ -1,6 +1,6 @@
 ; logos-core-nim.ctl.v1: the protocol between the logosctl shell and the
 ; logosctl instance's socket (Tier 4b step 4b-6; DECISIONS G296; BOOTSTRAP
-; l.384-390). BOOTSTRAP assigns no interoperable encoding, so this one is the
+; l.389-395). BOOTSTRAP assigns no interoperable encoding, so this one is the
 ; implementation's own; docs/DAEMON.md §7 documents it.
 ;
 ; A frame is a 4-byte big-endian length, then one Logos deterministic-CBOR

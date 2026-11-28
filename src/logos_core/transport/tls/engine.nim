@@ -164,7 +164,7 @@ proc cbVerify(
     cdecl,
     lcnOwnRuntime: "BoringSSL calls it inside the engine's own call, on that thread"
 .} =
-  ## [SPEC TRANSPORT §8.4.1] l.1240-1241: the peer's credential is checked
+  ## [SPEC TRANSPORT §8.4.1] l.1224-1225: the peer's credential is checked
   ## before the handshake completes, so before any Transport Hello.
   let e = engineOf(ssl)
   if e == nil or e.check == nil:
@@ -190,7 +190,7 @@ proc cbNewSession(
     cdecl,
     lcnOwnRuntime: "BoringSSL calls it inside the engine's own call, on that thread"
 .} =
-  ## Counts sessions offered for resumption; none is kept (T l.1296).
+  ## Counts sessions offered for resumption; none is kept (T l.1281).
   let e = engineOf(ssl)
   if e != nil:
     inc e.sessionsOffered
@@ -204,8 +204,8 @@ proc makeContext(
     return err("cannot make a TLS context: " & sslErrors())
   let c = TlsContext(ctx: ctx, role: role)
   var algs = [SigAlgEcdsaP256Sha256]
-  # [SPEC TRANSPORT §8.4.1] TLS 1.3 only (l.1235-1236); no resumption, no early
-  # data (l.1296); one signature algorithm both ways (l.1238-1239, G326).
+  # [SPEC TRANSPORT §8.4.1] TLS 1.3 only (l.1219-1220); no resumption, no early
+  # data (l.1281); one signature algorithm both ways (l.1222-1223, G326).
   let configured =
     SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION.uint16) == 1 and
     SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION.uint16) == 1 and
@@ -228,7 +228,7 @@ proc makeContext(
       SSL_CTX_free(ctx)
       return err("cannot use the certificate: " & sslErrors())
     SSL_CTX_set_private_key_method(ctx, addr keyMethod)
-  # [SPEC TRANSPORT §8.4.1] mutual authentication (l.1237): a client must
+  # [SPEC TRANSPORT §8.4.1] mutual authentication (l.1221): a client must
   # present a certificate, and every peer's is checked by the `PeerCheck`.
   SSL_CTX_set_custom_verify(
     ctx, cint(SSL_VERIFY_PEER or SSL_VERIFY_FAIL_IF_NO_PEER_CERT), cbVerify
@@ -255,7 +255,7 @@ proc newEngine*(
     c: TlsContext, check: PeerCheck, serverName = ""
 ): Result[TlsEngine, string] =
   ## A connection in `c`'s role. A client sends `serverName` as SNI `host_name`
-  ## when it is not empty (T l.1271); a server ignores it.
+  ## when it is not empty (T l.1256); a server ignores it.
   if c == nil or c.ctx == nil:
     return err("no TLS context")
   if check == nil:
@@ -443,7 +443,7 @@ proc shutdown*(e: TlsEngine) =
     discard sslErrors()
 
 proc channelBinding*(e: TlsEngine): Result[seq[byte], string] =
-  ## [SPEC TRANSPORT §8.4.1] l.1279-1282: RFC 9266 `tls-exporter`: the label
+  ## [SPEC TRANSPORT §8.4.1] l.1264-1267: RFC 9266 `tls-exporter`: the label
   ## `EXPORTER-Channel-Binding`, a zero-length context, 32 bytes.
   if e.ssl == nil or not e.established:
     return err("not established")

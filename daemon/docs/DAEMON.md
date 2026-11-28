@@ -118,7 +118,7 @@ next start; logosd reads the file once (SIGHUP is only logged).
 ; logos-core-nim.daemon-config.v1: logosd's protected deployment input (Tier 4b
 ; step 4b-6; DECISIONS I95, G293). One Logos deterministic-CBOR
 ; lcn.daemon_config value in <session>/daemon-config.cbor. docs/DAEMON.md
-; documents each field (BCP l.359).
+; documents each field (BCP l.364).
 ;
 ; logosd derives one logos-core-nim.app-config.v1 value from it
 ; (daemon/compose.nim, G294) and hands that to logos_runtime_create; it is not a
@@ -168,7 +168,7 @@ lcn.dc_runtime = {
 ; allow-all needs the development switch in the trust file (decision 11).
 ; capability-authority: the authority instance is logosd's own; rules are the
 ; operator's, and logosd adds the system rules (DAEMON.md §5). recovery: absent
-; is off; logosctl init writes true (RUNTIME l.1676).
+; is off; logosctl init writes true (RUNTIME l.1592).
 lcn.dc_policy =
   { kind: "allow-all" } /
   {
@@ -682,7 +682,7 @@ lcn.trust_mark = {
 
 ; logos-core-nim.evidence-key.v1, <session>/keys/evidence-<kid>.cbor: the
 ; call-evidence key a kid names, and the one Runtime it signs for (CAPABILITY
-; AUTHORITY l.1265, l.1290). kid is the first 16 bytes of BLAKE3-256 of the
+; AUTHORITY l.1309, l.1334). kid is the first 16 bytes of BLAKE3-256 of the
 ; public key. A retired key keeps its binding, with retired_ms, and loses its
 ; secret half.
 lcn.ev_key_binding = {
@@ -1170,7 +1170,7 @@ BCP l.395 assigns no encoding; this one is logos-core-nim's.
 ```cddl
 ; logos-core-nim.ctl.v1: the protocol between the logosctl shell and the
 ; logosctl instance's socket (Tier 4b step 4b-6; DECISIONS G296; BOOTSTRAP
-; l.384-390). BOOTSTRAP assigns no interoperable encoding, so this one is the
+; l.389-395). BOOTSTRAP assigns no interoperable encoding, so this one is the
 ; implementation's own; docs/DAEMON.md §7 documents it.
 ;
 ; A frame is a 4-byte big-endian length, then one Logos deterministic-CBOR
@@ -1251,10 +1251,10 @@ The module's own contract (consumer-only, no configuration):
 _module = "logosctl"
 
 ; The logosctl module (Tier 4b step 4b-6; DECISIONS G296; D13(a); BOOTSTRAP
-; l.384-390): a consumer-only module with no method, no event and no
+; l.389-395): a consumer-only module with no method, no event and no
 ; configuration. Its instance serves the owner's socket and makes each
 ; command's Runtime Control call through its own binding (RUNTIME
-; l.182-184); logosd hands it the socket path before start. ctl.cddl is the
+; l.173-175); logosd hands it the socket path before start. ctl.cddl is the
 ; socket's protocol.
 
 ; A module document declares at least one type: the module's name.
@@ -1366,7 +1366,7 @@ BCP l.395 assigns no encoding; this one is logos-core-nim's, in `daemon/src/logo
 ```cddl
 ; logos-core-nim.cli.v1: the protocol between the logosctl launcher and the
 ; lcn_call instance's socket (Tier 5 step N-2; DECISIONS G344; BOOTSTRAP
-; l.384-390). BOOTSTRAP assigns no interoperable activation encoding or
+; l.389-395). BOOTSTRAP assigns no interoperable activation encoding or
 ; terminal protocol, so this one is the implementation's own; docs/DAEMON.md
 ; §7a documents it.
 ;
@@ -1466,7 +1466,7 @@ lcn.cli_events_command = {
 }
 
 ; Runtime Control at a named node, through lcn_call's binding for it (RUNTIME
-; l.238; G347): reserved for Tier 5 step 5-7a, refused until then. params is
+; l.229; G347): reserved for Tier 5 step 5-7a, refused until then. params is
 ; the method's deterministic-CBOR request.
 lcn.cli_rc_command = {
   op: "rc",

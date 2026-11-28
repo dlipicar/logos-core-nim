@@ -14,15 +14,15 @@
 ##
 ## The consumer's invocation material (`Material`: the endpoint path and the
 ## ticket of the latest live answer for a route) is kept with the links [IMPL]:
-## the invocation boundary MAY retain it (RUNTIME l.958-961). It is taken by
+## the invocation boundary MAY retain it (RUNTIME l.893-896). It is taken by
 ## move at materialization and zeroed wherever it goes. 4b-3 moves the links
 ## and the material into the Module Host's binding and carries the Runtime's
 ## orders (`LinkOrders` in `ports.nim`) over the host carrier.
 ##
 ## A handle has two codes (plan §2.6, [Rev R4]): `routeCause`, the route's own
-## end cause, which every new operation reports (RUNTIME l.1343-1347), and
+## end cause, which every new operation reports (RUNTIME l.1261-1267), and
 ## `observed`, the first terminal cause, which `observe_end` reports
-## (INTERFACE l.1486-1490): the route's end or the connection's, whichever came
+## (INTERFACE l.1454-1458): the route's end or the connection's, whichever came
 ## first. A connection lost with no known cause is TRANSPORT_ERROR (TF-15, G256);
 ## NOT_READY is never inferred from it.
 ##
@@ -39,7 +39,7 @@
 ## an Event that follows on the wire is queued, not dropped [Rev R7]. Events
 ## are queued on the Runtime thread and drained on the G178 event workers, at
 ## most one drain per subscription, each Event's credit released once its
-## handler returned (TRANSPORT l.721-725).
+## handler returned (TRANSPORT l.790-801).
 
 {.push raises: [], gcsafe.}
 
@@ -81,7 +81,7 @@ type
     ended*: bool
       ## [SPEC TRANSPORT l.752-756; DECISIONS G225] the provider ended it:
       ## `unsubscribe` answers LOGOS_OK once
-    paused*: bool ## [IF l.1446-1449] an Unsubscribe is pending: no handler begins
+    paused*: bool ## [IF l.1416-1419] an Unsubscribe is pending: no handler begins
     subscribing*: ReplyChannel ## the subscriber, until the SubscriptionResult
     outId*: ptr LogosSubscriptionId ## written before the subscriber returns
     unsubscribing*: ReplyChannel ## the unsubscriber, until its result
@@ -121,20 +121,20 @@ type
       ## the consumer's registrations (I86)
 
 proc burn*(m: var Material) =
-  ## [SPEC TRANSPORT l.1038] The raw ticket exists only transiently.
+  ## [SPEC TRANSPORT l.1019] The raw ticket exists only transiently.
   zeroMem(addr m.ticket[0], m.ticket.len)
 
 func connectOutcome*(
     cause: ConnectFailure, code: ErrorCode
 ): tuple[code: ErrorCode, transportFailed: bool] =
-  ## [plan §2.6; RUNTIME l.786-791; G259] What a failed connection makes of the
+  ## [plan §2.6; RUNTIME l.744-749; G259] What a failed connection makes of the
   ## materialization, and whether the route fails with `transport-error`. A
   ## Hello failure passes the peer's ProtocolError code or the local check's
   ## code through (the I/O thread reports it as `code`); a loss or the Hello
   ## deadline is TRANSPORT_ERROR. [K12, Rev R2] A peer that is not the expected
   ## identity fails the route, which revokes its tickets (TRANSPORT
-  ## l.1131-1132). Local capacity and a construction input the I/O thread
-  ## cannot rebuild are MODULE_ERROR [IMPL] (INTERFACE l.2041 pattern); a
+  ## l.1112-1113). Local capacity and a construction input the I/O thread
+  ## cannot rebuild are MODULE_ERROR [IMPL] (INTERFACE l.1998 pattern); a
   ## stopping loop is NOT_READY.
   case cause
   of cfHello, cfConnect:
@@ -166,7 +166,7 @@ proc observe*(l: Link, code: ErrorCode): bool =
   true
 
 func newCallCode*(l: Link): Opt[ErrorCode] =
-  ## [SPEC RUNTIME l.1343-1347; plan §2.6 step 1; G22] What a new operation on
+  ## [SPEC RUNTIME l.1261-1267; plan §2.6 step 1; G22] What a new operation on
   ## the handle fails with before anything is sent: the route's cause, else
   ## the closed connection's.
   if l.routeCause.isSome:
@@ -193,7 +193,7 @@ func failureOf*(o: CallOutcome): InvocationFailure =
 proc linkCall*(
     h: ptr HandleState, bare: string, params: seq[byte]
 ): Result[seq[byte], InvocationFailure] =
-  ## [SPEC INTERFACE §5.2; RUNTIME §4.1 l.1732; plan §2.6] A synchronous call
+  ## [SPEC INTERFACE §5.2; RUNTIME §4.1 l.1641; plan §2.6] A synchronous call
   ## through a transported handle. The Runtime thread checks the handle's
   ## codes in the order of a direct call's admission, sends the Request on the
   ## link and answers when its Response comes; the provider side authorizes.

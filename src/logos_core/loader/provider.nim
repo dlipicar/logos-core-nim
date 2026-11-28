@@ -1,30 +1,30 @@
 ## The Module Loader as a module (Tier 4b step 4b-1; DECISIONS I89): the
-## `direct_static` module `logos_module_loader` (LOADER l.35), built with its
+## `direct_static` module `logos_module_loader` (LOADER l.36), built with its
 ## lcn-gen kit over `core.nim`, and the protected wiring that gives an instance
-## its deployment input (LOADER l.676-677).
+## its deployment input (LOADER l.675-676).
 ##
 ## - **Wiring.** `wireLoader(key, wiring)` records, in shared memory, the static
 ##   registrations the Loader may realize (never its own: bootstrap is
-##   non-recursive, BCP l.287), its private artifact and state roots and the
+##   non-recursive, BCP l.292), its private artifact and state roots and the
 ##   engine's side table. The key is the address of the Runtime Control
 ##   binding the bootstrap mechanism gives the Loader's attempt: engine-owned,
 ##   unique per attempt and not a value any module supplies. `_MODULE_init`
 ##   looks its wiring up by that binding; none fails init MODULE_ERROR.
 ## - **Caller** ([IMPL-DECISION G251]). Every method serves only a
 ##   SYSTEM_SERVICE caller: the Runtime's own call through its binding
-##   (RUNTIME l.1652-1667). A module caller, or an invocation context that
+##   (RUNTIME l.1568-1583). A module caller, or an invocation context that
 ##   names none, is NOT_AUTHORISED before the handler acts, and nothing
 ##   changes. (The kit checks the request against its schema first, which
 ##   changes nothing either: an undecodable request is INVALID_PARAMS,
-##   INTERFACE l.3123-3124.) The engine refuses every route to the Loader, so
+##   INTERFACE l.3080-3081.) The engine refuses every route to the Loader, so
 ##   no module can call it; this is the second half of that rule.
 ## - **Target code** (`runBind`, `_MODULE_init`, `_MODULE_destroy`,
 ##   `_MODULE_apply_configuration`) runs on the calling thread behind
 ##   `callside.barrier`, so it never sees the invocation context of the
-##   Loader's call (INTERFACE l.2170, by analogy with event handlers).
+##   Loader's call (INTERFACE l.2129, by analogy with event handlers).
 ## - **Cancellation.** A `realize` whose invocation is cancelled before the
 ##   target's `_MODULE_init` creates nothing and fails CANCELLED, an Interface
-##   outcome, never a Loader error (LOADER l.633-634).
+##   outcome, never a Loader error (LOADER l.630-631).
 ## - **Private handoffs** come only from the side table (`runtime/sidetable`,
 ##   D14): a `realize` for an instance the Runtime put no handoff for is
 ##   `invalid-request` (LOADER l.427).
@@ -630,7 +630,7 @@ proc `realize`(
 proc `get_status`(
     m: LoaderModule, request: LogosNSModuleLoaderGetStatusRequest
 ): Result[LogosNSModuleLoaderGetStatusResponse, InvocationFailure] =
-  ## [SPEC LOADER §7] `realization-not-found` discloses nothing (l.505).
+  ## [SPEC LOADER §7] `realization-not-found` discloses nothing (l.504).
   m.served()
   when defined(lcnTestHooks):
     m.journal(lmGetStatus, request.module_instance, request.realization.get(""))
@@ -712,7 +712,7 @@ proc `release`(
     m: LoaderModule, request: LogosNSModuleLoaderReleaseRequest
 ): Result[LogosNSModuleLoaderReleaseResponse, InvocationFailure] =
   ## [SPEC LOADER §9] `_MODULE_destroy` exactly once, on this thread; `force`
-  ## is refused before anything changes (l.577-580).
+  ## is refused before anything changes (l.575-577).
   m.served()
   when defined(lcnTestHooks):
     m.journal(lmRelease, request.module_instance, request.realization)
@@ -744,9 +744,9 @@ proc `release`(
 exportLogosModuleLoader(LoaderModule)
 
 proc loaderStaticRegistration*(): StaticRegistration =
-  ## [SPEC RUNTIME §13.3; BCP l.287] The Loader's symbol table, for the
+  ## [SPEC RUNTIME §13.3; BCP l.292] The Loader's symbol table, for the
   ## bootstrap mechanism's one registration (binding `LoaderBindingId`).
-  ## [SPEC INTERFACE §1.3; LOADER l.35] A Logos-defined system module: its call
+  ## [SPEC INTERFACE §1.3; LOADER l.36] A Logos-defined system module: its call
   ## surface uses the reserved `logos` names.
   result = checkStaticRegistration(LoaderBindingId, logosModuleLoaderStaticSymbols())
     .expect("the Module Loader's symbol table")

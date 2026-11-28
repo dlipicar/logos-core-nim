@@ -1,5 +1,5 @@
 ## The CLI's output (Tier 5 step N-2; DECISIONS G89, G349; BOOTSTRAP
-## l.517-519): what lcn_call writes to the launcher's descriptors.
+## l.524-526): what lcn_call writes to the launcher's descriptors.
 ## daemon/docs/DAEMON.md §7a.
 ##
 ## As logosctl's own commands: JSON is one envelope per command on stdout,
@@ -8,7 +8,7 @@
 ## a stream writes one JSON object per line. Text is the response in
 ## diagnostic notation on stdout, a failure on stderr, each after the
 ## NON-PRODUCTION line when the development switch is on. Text a provider
-## supplied is quoted and labelled "(declared)" (BOOTSTRAP l.381). DEL and the
+## supplied is quoted and labelled "(declared)" (BOOTSTRAP l.386). DEL and the
 ## C1 controls, which diagnostic notation and JSON leave raw, are escaped too,
 ## so nothing a provider sent reaches a terminal as a control sequence.
 ##

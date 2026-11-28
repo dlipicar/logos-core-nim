@@ -93,7 +93,7 @@ proc rcCall(
     rc: ptr LogosRuntimeControlBinding, name: string, params: openArray[byte]
 ): RcResult {.gcsafe.} =
   # A module releases every response before its `_MODULE_destroy` returns
-  # (INTERFACE l.1619, l.3831): the client's destroy waits for these.
+  # (INTERFACE l.1592, l.3862): the client's destroy waits for these.
   var slot = -1
   for i in 0 ..< MaxClients:
     if clients[i].load == rc:

@@ -1,4 +1,4 @@
-## RUNTIME §3.6, §10.1 l.3801-3804; CA §3.3, §8 l.828-866: an instance's
+## RUNTIME §3.6, §10.1 l.3663-3666; CA §3.3, §8 l.854-892: an instance's
 ## execution authorization once its decision allowed it (step 8b-2; DECISIONS
 ## I85). This module holds the record and the rules over it: its validity,
 ## when it is renewed, what a renewal's answer does, the policy-change
@@ -27,7 +27,7 @@ const
 type
   ExecEnding* = enum
     ## Why an execution authorization ended: the instance's `failure`
-    ## classification (RUNTIME l.3753; plan §2.17).
+    ## classification (RUNTIME l.3605; plan §2.17).
     eeNone = ""
     eeExpired = "authority-expired"
     eeRevoked = "authority-revoked"
@@ -49,7 +49,7 @@ type
     renewing*: bool ## a renewal is being evaluated
 
 func ends*(x: ExecAuth): bool =
-  ## [SPEC CA l.828-866] Only a Capability Authority decision ends.
+  ## [SPEC CA l.854-892] Only a Capability Authority decision ends.
   x.source == psAuthority
 
 func authorization*(
@@ -75,7 +75,7 @@ func authorization*(
     result.renewAt = Opt.some(deadline - min(MaxRenewLeadNs, lifetime div 3))
 
 func expired*(x: ExecAuth, wallNow: uint64, monoNow: int64): bool =
-  ## [SPEC CA l.857-858; CAP-0342] The validity end is reached on either
+  ## [SPEC CA l.883-884; CAP-0342] The validity end is reached on either
   ## clock.
   x.ends and x.validUntil.isSome and
     (wallNow >= x.validUntil.get or monoNow >= x.deadline.get)
@@ -93,7 +93,7 @@ func nextEvent*(x: ExecAuth): Opt[int64] =
   Opt.some(min(x.renewAt.get, x.deadline.get))
 
 func retryLater*(x: var ExecAuth, monoNow: int64) =
-  ## [SPEC CA l.861-862; CAP-0350, CAP-0351] A renewal failed for a reason
+  ## [SPEC CA l.882-883; CAP-0350, CAP-0351] A renewal failed for a reason
   ## that may pass: the authorization stays while it is valid on its own, is
   ## never extended, and the renewal is asked again before the end.
   x.renewing = false
@@ -104,7 +104,7 @@ func retryLater*(x: var ExecAuth, monoNow: int64) =
 func renewed*(
     x: var ExecAuth, a: AuthzAnswer, generation: uint64, wallNow: uint64, monoNow: int64
 ): ExecEnding =
-  ## [SPEC CA §5.1 l.578-602; plan §2.9] What a renewal's answer does. An
+  ## [SPEC CA §5.1 l.570-593; plan §2.9] What a renewal's answer does. An
   ## allow replaces the record, for the same request, so never wider. A deny
   ## ends it. An allow narrowed below the execution ends it as denied [IMPL,
   ## as a narrowed route renewal is (CA l.940; re-pin P4c M9); G170, I85].
@@ -128,7 +128,7 @@ func renewed*(
 func onPolicyChange*(
     x: var ExecAuth, n: Notice, instance: string, generation: uint64
 ): ExecEnding =
-  ## [SPEC CA l.845-850; CAP-0166 to CAP-0169] An authorization decided at or
+  ## [SPEC CA l.871-876; CAP-0166 to CAP-0169] An authorization decided at or
   ## after the new revision does not depend on the transition. Otherwise it
   ## is retained only when the notice belongs to its binding, its previous
   ## revision is the authorization's, and a complete `affected_executions`
@@ -143,7 +143,7 @@ func onPolicyChange*(
   eeRevoked
 
 func onGrantEnded*(x: ExecAuth, grant: string, expired: bool): ExecEnding =
-  ## [SPEC CA l.851-853, l.913; CAP-0170] A revoked or expired grant the
+  ## [SPEC CA l.877-879, l.943; CAP-0170] A revoked or expired grant the
   ## decision used ends it; an unrelated grant does not.
   if not x.ends or grant notin x.grants:
     return eeNone

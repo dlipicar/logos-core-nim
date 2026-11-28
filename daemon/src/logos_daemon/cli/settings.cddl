@@ -8,7 +8,7 @@ lcn_call.settings = {
   socket: tstr .size (1..1024),
   ; The trust file's development switch (D27): non-production puts the
   ; NON-PRODUCTION banner before every text output and names it in every JSON
-  ; envelope (BOOTSTRAP l.101-102; G89), as logosctl's own commands do.
+  ; envelope (BOOTSTRAP l.103-104; G89), as logosctl's own commands do.
   deployment: "production" / "non-production",
   ; One-shot commands in service at once (1-32); one more is refused busy.
   workers: uint8,

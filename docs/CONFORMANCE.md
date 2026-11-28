@@ -88,22 +88,22 @@ Tiers 1 to 4 are closed: `spectrace gate --closed-tier 1 --closed-tier 2 --close
 --closed-tier 4` (the flake's `spec-implementation` check, `spec-gate` until X0.7) fails on any status that still defers to one of them
 (DECISIONS I88).
 
-- **RUNTIME** is claimed for the **Runtime engine** in direct mode. RUNTIME l.72 defines a Runtime
+- **RUNTIME** is claimed for the **Runtime engine** in direct mode. RUNTIME l.66 defines a Runtime
   instance as the engine plus an orchestration module; until Tier 4b the host supplies the
   orchestration module, and `docs/HOST-CONFIG.md` ("Orchestration duties") lists what it must do.
-  The in-process realizer is an implementation-local realization mechanism (l.212), not a Module
+  The in-process realizer is an implementation-local realization mechanism (l.203), not a Module
   Loader, so the Loader-conditional rules are not triggered (until Tier 4b step 4b-1, below).
   Deferred to Tier 4b: local transport mode (§4.2.1, §6.2 and the hosted and transported units), the
   orchestration module's duties, Loader loss, package-backed selection, upgrade transfer, and the
   stops caused by permission reconciliation; to Tier 5: remote Runtimes, facades, enrollment,
-  listeners and exports. Out of scope: §5.2.1 singleton mode (a MAY not taken, l.1094), the Runtime
+  listeners and exports. Out of scope: §5.2.1 singleton mode (a MAY not taken, l.1023), the Runtime
   side of system-service sessions over unix-stream (a MAY profile left unused under G48(a); until
   Tier 5 step 5-6a-2, below), and requirements on modules, applications, specifications and
   deployments.
 - **LOADER** is not claimed (until Tier 4b step 4b-1, below): it is `deferred:tier-4b` as a whole.
   The realizer follows LOADER's direct strategies, records and error codes ("a LOADER-shaped
   internal realizer"), but LOADER's subject is a Module Loader provider backed by a local module
-  instance (LOADER l.23-26), and a Runtime may conform without one (RUNTIME l.27; BCP l.281). Its
+  instance (LOADER l.25-28), and a Runtime may conform without one (RUNTIME l.27; BCP l.285). Its
   tests keep their `[LDR-…]` tags as evidence; representing the realizer as a `logos_module_loader`
   instance is the first item of Tier 4b (TF-36).
 - **CONFIGURATION** is claimed in full for direct mode.
@@ -113,7 +113,7 @@ Tiers 1 to 4 are closed: `spectrace gate --closed-tier 1 --closed-tier 2 --close
   decision, expiry and revocation, which the Runtime supplies in 10b.
 - **TRANSPORT** is claimed for the sans-I/O protocol and the unix-stream I/O layer. Deferred: what the
   Runtime and the Module Host trigger (10b, Tier 4b), Windows and the remote profiles (Tier 5). Out of
-  scope: §8.1.2 (a MAY profile left unused, l.1075; until Tier 5 step 5-6a-2, below) and requirements
+  scope: §8.1.2 (a MAY profile left unused, l.1056; until Tier 5 step 5-6a-2, below) and requirements
   on contracts and deployments.
 - **INTERFACE** adds the Runtime as ABI caller, route and Runtime Control binding, asynchronous calls
   and the invocation context. Deferred: the boundary-invariance units until a second boundary exists,

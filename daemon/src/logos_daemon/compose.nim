@@ -1,5 +1,5 @@
 ## logosd's composition and bootstrap (Tier 4b step 4b-6; DECISIONS G294,
-## G295; BCP l.287-291, l.360). daemon/docs/DAEMON.md §4 and §5.
+## G295; BCP l.292-296, l.365). daemon/docs/DAEMON.md §4 and §5.
 ##
 ## `compose` is a pure function from a checked daemon-config to the one
 ## `logos-core-nim.app-config.v1` value logosd hands to `logos_runtime_create`.
@@ -332,7 +332,7 @@ proc systemRules*(
   for e in n.events:
     events.add(bareEvent(e))
   # A method request carries no event list, so a pattern that lists events
-  # never covers it (CA l.126; `policy.listCovers`); an absent `events` covers
+  # never covers it (CA l.129; `policy.listCovers`); an absent `events` covers
   # every subscription too, so the events the module does not subscribe to
   # are denied (an event request names no method: methods [] , events [e]).
   var unsubscribed: seq[string]
@@ -416,7 +416,7 @@ proc systemRules*(
     ),
     execScope(system, ["start", "stop"]),
   )
-  # S5: orchestration is restored only by recover_module (R l.3808), and
+  # S5: orchestration is restored only by recover_module (R l.3670), and
   # configured only by daemon-config.
   let orchTarget = subjectOf("instances", [OrchestratorInstance])
   rules.add denyRule(
@@ -822,7 +822,7 @@ func pmRecord(
 ): LcnAppModule =
   ## [G491] The Package Manager instance: hosted in its own process (C1), its
   ## primary contract PM App A (`root`, so that the Runtime gives it a provider
-  ## record, RUNTIME l.2862-2871), its state assignment `package_manager.state`,
+  ## record, RUNTIME l.2799-2806), its state assignment `package_manager.state`,
   ## no configuration (its input is protected, G400), no `requires` or
   ## `requested_permissions`.
   LcnAppModule(

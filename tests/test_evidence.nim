@@ -101,7 +101,7 @@ proc pathKey(p: seq[byte]): seq[byte] =
   encodeCbor(toCbor(parseView(decodeCbor(p).tryGet).tryGet.path))
 
 proc ascending(ps: seq[seq[byte]]): seq[seq[byte]] =
-  ## Ordered by the encoded semantic path, bytewise (CA l.1294-1296).
+  ## Ordered by the encoded semantic path, bytewise (CA l.1338-1340).
   ps.sorted(
     proc(a, b: seq[byte]): int =
       let (x, y) = (pathKey(a), pathKey(b))
@@ -217,7 +217,7 @@ func swapped(container: openArray[byte], f: proc(a: var CborValue)): seq[byte] =
 
 # E1-E4 ------------------------------------------------------------------------------
 
-suite "run.evidence: the container (CA §9.1 l.1219-1287)":
+suite "run.evidence: the container (CA §9.1 l.1264-1331)":
   test "[CAP-0216] [CAP-0222] [CAP-0223] [CAP-0225] [CAP-0394] [CAP-0396] [CAP-0403] [CAP-0404] [CAP-0405] [CAP-0406] [CAP-0407] a hedged and a deterministic container each verify: tag 18, a protected header of exactly kid, an empty unprotected header, the claim embedded, pure SLH-DSA-SHA2-192s with the empty context over the profile's external_aad":
     for c in [plain, withProofs]:
       let v = verifyEvidence(c, context())
@@ -343,7 +343,7 @@ suite "run.evidence: the container (CA §9.1 l.1219-1287)":
 
 # E5-E6 -------------------------------------------------------------------------------
 
-suite "run.evidence: the claim and its proofs (CA §9.1 l.1289-1316)":
+suite "run.evidence: the claim and its proofs (CA §9.1 l.1333-1360)":
   test "[CAP-0232] [CAP-0234] [CAP-0235] [CAP-0236] [CAP-0409] [CAP-0410] [CAP-0411] [CAP-0412] [CAP-0413] a claim holds one call record and, when present, proofs per side that are verified views in strictly ascending path order beside a commitment; nothing is sorted or deduplicated":
     check buildClaim(Producer, callRecord()).isOk
     check buildClaim("", callRecord()).isErr
@@ -442,7 +442,7 @@ suite "run.evidence: the claim and its proofs (CA §9.1 l.1289-1316)":
     let mismatch = verifyEvidence(otherRoots, context())
     check mismatch.isErr and "roots" in mismatch.error
 
-suite "run.evidence: the key (CA §9.1 l.1265-1287)":
+suite "run.evidence: the key (CA §9.1 l.1309-1331)":
   test "[CAP-0230] [CAP-0402] the evidence key file is an absolute path to a regular 96-byte file of this user's with mode 0600 whose public half its seeds derive":
     let path = work / "evidence.key"
     proc put(p: string, bytes: openArray[byte], mode = 0o600) =

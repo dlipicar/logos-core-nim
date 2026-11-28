@@ -2,8 +2,8 @@
 ## event, `logosd[<pid>]: <level>: <text>`, written whole under a lock from any
 ## thread. There is no log file; a service manager collects stderr.
 ##
-## The rule for what a line may hold (SEC l.527; IF l.395, SEC l.305-306,
-## l.403, G278): no payload, no value root, no ticket, key or record content,
+## The rule for what a line may hold (SEC l.528; IF l.375, SEC l.305-306,
+## l.404, G278): no payload, no value root, no ticket, key or record content,
 ## and no provider failure text of a marked method. Method names, schema roots,
 ## codes and instance ids are metadata and stay. Callers keep to it. Here each
 ## line is made one line (`logtext.oneLine`): no text in it can end it and

@@ -62,7 +62,7 @@ lcn.rs_retired = {
   ? state_assignment: tstr .size (1..128),
 }
 
-; one create_module key association (RUNTIME l.3627-3628); consumer_runtime:
+; one create_module key association (RUNTIME l.3496-3497); consumer_runtime:
 ; a forwarded consumer's Runtime (G413), as in lcn.rs_origin
 lcn.rs_create_key = {
   consumer: tstr .size (1..128),
@@ -150,7 +150,7 @@ lcn.rs_permission_setting = {
 ; record kind `xfer`, keyed by the replacement): the deployment's
 ; state_transfers entry as applied (DECISIONS G305, G306). Written before the
 ; commit that creates the replacement; kept while the replacement is known or
-; retired (RUNTIME l.3588); reaped at open only for an id neither is (a crash
+; retired (RUNTIME l.3453); reaped at open only for an id neither is (a crash
 ; before the commit). bytes and files: copied, or 0 for a move, which reads
 ; nothing. epoch: the revision epoch of the start that applied it; at: Unix
 ; seconds.

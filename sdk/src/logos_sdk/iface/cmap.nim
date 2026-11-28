@@ -823,7 +823,7 @@ proc resolveGraph(g: var Gen) =
   ## [SPEC INTERFACE §2.3] Recursive by-value edges become `const T*` and their
   ## targets get forward typedefs. So does every aggregate a list member points
   ## into from within its own reference cycle: its name is used before its
-  ## complete definition (§2.3 l.1077). Every other use waits for the
+  ## complete definition (INTERFACE §2.3 l.1046). Every other use waits for the
   ## definition (`ordered`).
   var
     nodes = toSeq(g.defs.keys)

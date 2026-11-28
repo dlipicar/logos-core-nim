@@ -1,5 +1,5 @@
 ## The Runtime's TLS credential for `logos.remote.tls-tcp` (Tier 5 step 5-7a-1;
-## DECISIONS G409; owner decision B2; TRANSPORT l.1238-1248; RUNTIME
+## DECISIONS G409; owner decision B2; TRANSPORT l.1222-1223, l.1242-1248; RUNTIME
 ## l.2657-2664). daemon/docs/DAEMON.md §6b.
 ##
 ## `logosctl remote credential new` makes a P-256 key and a self-signed

@@ -1,5 +1,5 @@
 ## The reference orchestration module's configuration (DECISIONS I94; RUNTIME
-## l.183, l.194, l.746-751, l.3786-3790; CONFIG l.52-53, l.132, l.142).
+## l.174, l.185, l.705-710, l.3648-3652; CONFIG l.53-54, l.132, l.142).
 ##
 ## The value is `lcn_orchestrator.config` (`config.cddl`). The kit checks it
 ## against the schema before `initModule`; `settingsOf` then checks what the
@@ -242,7 +242,7 @@ func defaultFor*(s: Settings, instance: string): DefaultKind =
     s.defaults[i].kind
 
 func needsStateDir*(s: Settings): bool =
-  ## [SPEC RUNTIME l.3789] Some policy is enabled: the accounting must survive.
+  ## [SPEC RUNTIME l.3651] Some policy is enabled: the accounting must survive.
   if s.restart.enabled:
     return true
   for r in s.overrides.values:

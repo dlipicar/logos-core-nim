@@ -36,7 +36,7 @@
 ## Fixed statements: closing a connection ends every subscription on it;
 ## Responses are never dropped for capacity; no limit promises that a Cancel
 ## overtakes a frame already committed to the same stream (TRANSPORT §8.6
-## l.1357); there is no common overload response.
+## l.1343); there is no common overload response.
 ##
 ## Bytes outside the pools, each bounded: the 4-byte prefix being read, one
 ## final ProtocolError slot per connection (under 64 bytes), and the control

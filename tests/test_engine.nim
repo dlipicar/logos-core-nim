@@ -37,7 +37,7 @@ type GateMode = enum
   gmOk ## LOGOS_OK and a context
   gmOkNull ## LOGOS_OK without a context
   gmFail ## MODULE_ERROR with no context
-  gmFailContext ## MODULE_ERROR, and `failedContext` written out (INTERFACE l.1631)
+  gmFailContext ## MODULE_ERROR, and `failedContext` written out (INTERFACE l.1606-1608)
 
 var
   mode: Atomic[int]
@@ -656,7 +656,7 @@ suite "run.engine: readiness and failures (RUNTIME §3.3, §3.4, §3.6, §9.3, �
     e.finish()
 
   test "[RUN-0295] [RUN-0297] an init that fails and still writes a context is initialization-failed, never ready, and that context is never destroyed (DECISIONS I88, deviation 2)":
-    # [SPEC INTERFACE l.1631-1635, l.1662] A failure has a null context and
+    # [SPEC INTERFACE l.1604-1608, l.1634] A failure has a null context and
     # the module released its partial state; `_MODULE_destroy` is defined for
     # a successfully initialized instance only.
     let e = newEngine(config())
@@ -1166,7 +1166,7 @@ func deployment(): seq[BootstrapInstance] =
     BootstrapInstance(instance: "m", record: meter()),
   ]
 
-suite "run.engine: the host's bootstrap and shutdown (RUNTIME l.1640, §13.2, l.3939-3940) [G60]":
+suite "run.engine: the host's bootstrap and shutdown (RUNTIME l.1553, §13.2, l.3939-3940) [G60]":
   setup:
     reset()
 

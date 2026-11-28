@@ -1,4 +1,4 @@
-## TRANSPORT §8.2.1 l.1152 (TRN-0352) where `logos.local.unix-stream` is not
+## TRANSPORT §8.2.1 l.1133 (TRN-0352) where `logos.local.unix-stream` is not
 ## supported: Windows, until step 5-9 (DECISIONS G107; step 5-4, I100). "An
 ## unsupported placement MUST fail without an unprotected fallback or isolation
 ## downgrade." Here, hosted placement is the Loader's (LOADER l.238-240), and it
@@ -59,7 +59,7 @@ when defined(windows):
     for f in walkDirRec(dir):
       result.add(f)
 
-  suite "trn.windows: an unsupported placement fails closed (TRANSPORT §8.2.1 l.1152; G107)":
+  suite "trn.windows: an unsupported placement fails closed (TRANSPORT §8.2.1 l.1133; G107)":
     test "[TRN-0352] [LDR-0033] the Module Loader is wired without a hosted placement: no Module Host supervisor exists on Windows, so it advertises the direct strategies only":
       # The engine wires the Loader with `hosted` exactly when it holds a
       # Module Host supervisor (`engine.nim`, `hosts != nil`); on Windows the
@@ -129,6 +129,6 @@ when defined(windows):
 else:
   import unittest2
 
-  suite "trn.windows: an unsupported placement fails closed (TRANSPORT §8.2.1 l.1152; G107)":
+  suite "trn.windows: an unsupported placement fails closed (TRANSPORT §8.2.1 l.1133; G107)":
     test "[IMPL] unix-stream is supported on this platform: the Windows cases do not apply":
       skip()

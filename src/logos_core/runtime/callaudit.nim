@@ -1,5 +1,5 @@
 ## Step 8b-3 (DECISIONS I85): call commitments and `call` audit records at the
-## Runtime-controlled invocation boundary (CA §4, §9 l.1172-1215).
+## Runtime-controlled invocation boundary (CA §4, §9 l.1215-1260).
 ##
 ## - Commitments, always. Every route call and Runtime Control call computes
 ##   its request commitment and, for a successful response, its response
@@ -16,7 +16,7 @@
 ##   method (or, for Runtime Control, the Runtime, the contract, one method and
 ##   the selectors the operation determines, `events` absent: CAP-0209), so an
 ##   allowed scope that admits the call covers it whole and has no narrowing
-##   left to add (CA l.1178).
+##   left to add (CA l.1221).
 ## - The record after the outcome (`callRecord`). A side appears only when it
 ##   was required, produced and committed (CAP-0210, CAP-0214); `success` only
 ##   when the call succeeded and every required side was committed (CAP-0212),
@@ -24,11 +24,11 @@
 ##   (CAP-0211, CAP-0213). Each commitment is the boundary's own, computed
 ##   from the schema-typed value under the method's defining contract, never a
 ##   root a party supplied (RUN-0335); for `logos.schema` that is the common
-##   schema (CA l.1203-1204).
+##   schema (CA l.1248-1249).
 ## - Retention (`AuditLog`). A ring of encoded records in shared memory,
 ##   appended from any thread under one lock, the oldest dropped first.
-##   Retention duration and storage are deployment policy (CA l.1169) and the
-##   Runtime may retain call records directly (CA l.1330): [IMPL] the last
+##   Retention duration and storage are deployment policy (CA l.1202) and the
+##   Runtime may retain call records directly (CA l.1374): [IMPL] the last
 ##   `call_audit.call_records` records (default 4096), in memory, lost at
 ##   exit. Records hold no ticket, key or secret (CAP-0244, CAP-0257,
 ##   CAP-0264): a capture holds ids, a scope and flags only.
@@ -55,7 +55,7 @@ const
 
 type
   CallCapture* = object
-    ## [SPEC CA l.1176-1177] The snapshot taken at admission; empty (nothing
+    ## [SPEC CA l.1219-1220] The snapshot taken at admission; empty (nothing
     ## retained) for a decision without `retain-root`. Plain values only.
     decisionId*: string
     scope*: seq[byte] ## the enforced call scope, deterministic CBOR
@@ -64,7 +64,7 @@ type
     consumer*: string ## the consumer instance
 
   CallTrail* = object
-    ## [SPEC RUNTIME l.832-841; RUN-0332] What the boundary committed for one
+    ## [SPEC RUNTIME l.785-792; RUN-0332] What the boundary committed for one
     ## call: the request once it validated, the response once it validated.
     request*: Opt[PayloadCommitment]
     response*: Opt[PayloadCommitment]
@@ -76,7 +76,7 @@ type
 
 proc wipe*(t: var CallTrail) =
   ## [DECISIONS G276] The value roots a call committed, once recorded: zeroed,
-  ## whether or not the capture kept them (SECURITY-CONSIDERATIONS l.401-403).
+  ## whether or not the capture kept them (SECURITY-CONSIDERATIONS l.402-404).
   if t.request.isSome:
     wipe(t.request.get)
   if t.response.isSome:
@@ -98,7 +98,7 @@ func valueCommitment(
 func retained(
     c: CallCapture, t: CallTrail
 ): Opt[LogosNSCapabilityAuthorityCallCommitments] =
-  ## [SPEC CA l.1191-1198] The sides required and committed, or none.
+  ## [SPEC CA l.1235-1243] The sides required and committed, or none.
   let request = c.retainRequest and t.request.isSome
   let response = c.retainResponse and t.response.isSome
   if request:
@@ -130,7 +130,7 @@ func retained(
 proc callRecord*(
     c: CallCapture, t: CallTrail, timestamp: uint64
 ): Result[AuditRecord, string] =
-  ## [SPEC CA l.1172-1198] The `call` record of one call whose capture
+  ## [SPEC CA l.1215-1243] The `call` record of one call whose capture
   ## retains something, after its outcome.
   if not c.retains:
     return err("the applied decision requires no call record")
@@ -338,7 +338,7 @@ proc recordAt*(log: AuditLog, index: uint64): Opt[seq[byte]] =
 proc keep*(
     log: AuditLog, c: CallCapture, t: CallTrail, timestamp: uint64
 ): Result[uint64, string] =
-  ## [SPEC CA l.1172-1174] The call's record after its outcome, retained;
+  ## [SPEC CA l.1216-1218] The call's record after its outcome, retained;
   ## nothing when its capture retains nothing.
   if log == nil or not c.retains:
     return err("nothing to retain")

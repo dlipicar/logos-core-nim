@@ -14,13 +14,13 @@
 ## `adopt` takes it. No 8 MiB copy goes through a channel, and no thread frees
 ## another thread's memory under refc (I75).
 ##
-## Frame admission (CONFIG l.108-115) [IMPL-DECISION G233]: a state is
+## Frame admission (CONFIG l.109-115) [IMPL-DECISION G233]: a state is
 ## admissible when a maximal `get_configuration` response for it fits a
 ## 16 MiB Transport frame body: 128-byte instance and Runtime ids, the 9-byte
 ## call id, and every revision at its 9-byte encoding, so a promotion is never
 ## refused for growing a revision (at most 24 bytes over-rejected).
 ##
-## Revision headroom (CONFIG l.99-101, l.234, l.241) [IMPL-DECISION G234]:
+## Revision headroom (CONFIG l.100-102, l.237, l.244) [IMPL-DECISION G234]:
 ## while an attempt whose promotion would change the state is in flight, one
 ## revision step stays reserved for that promotion.
 
@@ -78,11 +78,11 @@ type
 
   ConfigState* = object
     binding*: Binding
-    revision*: uint64 ## [SPEC CONFIG §3 l.89-101]
+    revision*: uint64 ## [SPEC CONFIG §3 l.90-102]
     current*, staged*: Opt[ValueRecord]
     attempted*: Opt[ValueRecord]
       ## the immutable record of the startup or live-reconfiguration attempt
-      ## in flight (l.233, l.301)
+      ## in flight (l.236, l.308)
     lastProvisioned*: Opt[Digest]
       ## [IMPL-DECISION G141] the value root of the last provisioned value
       ## accepted, so an unchanged one is not staged again
@@ -183,7 +183,7 @@ proc adopt*(s: var ConfigState, next: ConfigState) =
 # Transitions ------------------------------------------------------------------------
 
 func newState*(binding: Binding): ConfigState =
-  ## [SPEC CONFIG §3 l.90] Revision zero, no record (CFG-0026). Borrows the
+  ## [SPEC CONFIG §3 l.91] Revision zero, no record (CFG-0026). Borrows the
   ## binding's document.
   ConfigState(binding: binding)
 
@@ -207,19 +207,19 @@ func promotes*(s: ConfigState, r: ValueRecord): bool =
   s.current.isNone or s.current.get.valueRevision != r.valueRevision
 
 func commitmentsAgree*(binding, staged, initialized: SchemaRoots): bool =
-  ## [SPEC CONFIG §8 l.296] A live application needs the accepted binding's
+  ## [SPEC CONFIG §8 l.301] A live application needs the accepted binding's
   ## commitment, the staged record's and the one the realization was
   ## initialized under to be one commitment; otherwise VERSION_MISMATCH.
   binding == staged and staged == initialized
 
 func canAdvance*(s: ConfigState): bool =
-  ## [SPEC CONFIG §3 l.99-100] The revision never wraps (CFG-0031, CFG-0032).
+  ## [SPEC CONFIG §3 l.100-101] The revision never wraps (CFG-0031, CFG-0032).
   s.revision < high(uint64)
 
 func headroom*(s: ConfigState): uint64 =
   ## [IMPL-DECISION G234] The revision steps a concurrent mutation must leave
   ## free: one while an attempt whose promotion changes the state is in
-  ## flight (CONFIG l.101, l.234, l.241).
+  ## flight (CONFIG l.102, l.237, l.244).
   if s.attempted.isSome and s.promotes(s.attempted.get): 1 else: 0
 
 func canMutate*(s: ConfigState): bool =
@@ -229,7 +229,7 @@ func canMutate*(s: ConfigState): bool =
 func withStaged*(
     s: ConfigState, value: Blob, valueRoot: Digest, provenance: Provenance
 ): ConfigState =
-  ## [SPEC CONFIG §5 l.205] Staging always advances the revision, even for an
+  ## [SPEC CONFIG §5 l.208] Staging always advances the revision, even for an
   ## equal value. The caller checked `canMutate`. Borrows `value`.
   result = s
   inc result.revision
@@ -244,7 +244,7 @@ func withStaged*(
   )
 
 func discarded*(s: ConfigState): ConfigState =
-  ## [SPEC CONFIG §5 l.206-207] Discarding a staged record advances the
+  ## [SPEC CONFIG §5 l.209-210] Discarding a staged record advances the
   ## revision; with none it changes nothing.
   result = s
   if s.staged.isSome:
@@ -252,18 +252,18 @@ func discarded*(s: ConfigState): ConfigState =
     result.staged = Opt.none(ValueRecord)
 
 func withAttempt*(s: ConfigState, r: ValueRecord): ConfigState =
-  ## [SPEC CONFIG §6 l.220; §8 l.301] The attempt's immutable snapshot.
+  ## [SPEC CONFIG §6 l.223; §8 l.308] The attempt's immutable snapshot.
   result = s
   result.attempted = Opt.some(r)
 
 func withoutAttempt*(s: ConfigState): ConfigState =
-  ## [SPEC CONFIG §6 l.238-240; §8 l.311-316] A failed, rejected or
+  ## [SPEC CONFIG §6 l.241-243; §8 l.319-324] A failed, rejected or
   ## indeterminate attempt changes nothing else.
   result = s
   result.attempted = Opt.none(ValueRecord)
 
 func promoted*(s: ConfigState): ConfigState =
-  ## [SPEC CONFIG §6 l.233-236, §8 l.306-309] The attempted record becomes
+  ## [SPEC CONFIG §6 l.236-239, §8 l.313-317] The attempted record becomes
   ## current; the staged record is cleared only when it still has the
   ## attempted value revision. One revision step when anything changed
   ## (CFG-0072, CFG-0073); none when the attempted record was current.
@@ -349,7 +349,7 @@ proc toRc*(r: ValueRecord): LogosNSModuleConfigurationValueRecord =
   )
 
 func summary*(s: ConfigState): LogosNSModuleConfigurationConfigurationStateSummary =
-  ## [SPEC CONFIG §9 l.420-425] Metadata only: no value, no document.
+  ## [SPEC CONFIG §9 l.417-422] Metadata only: no value, no document.
   result = LogosNSModuleConfigurationConfigurationStateSummary(
     state_revision: s.revision, schema_commitment: Opt.some(toRc(s.binding.commitment))
   )
@@ -360,7 +360,7 @@ func summary*(s: ConfigState): LogosNSModuleConfigurationConfigurationStateSumma
 
 func summaryWithout*(): LogosNSModuleConfigurationConfigurationStateSummary =
   ## [IMPL-DECISION G235 (TL-09)] An instance without a binding: revision
-  ## zero, nothing else (CONFIG l.50, l.329).
+  ## zero, nothing else (CONFIG l.50, l.340).
   LogosNSModuleConfigurationConfigurationStateSummary(state_revision: 0)
 
 proc stateOf*(s: ConfigState): LogosNSModuleConfigurationConfigurationState =
@@ -389,7 +389,7 @@ proc bindingDigest*(b: LogosNSModuleConfigurationSchemaBinding): Digest =
   blake3(bytes)
 
 proc encodeInput*(r: ValueRecord): seq[byte] =
-  ## [SPEC CONFIG §6 l.224] Exactly one deterministic
+  ## [SPEC CONFIG §6 l.227] Exactly one deterministic
   ## `logos.module_configuration.configuration_input`.
   encodeCbor(
     toCbor(
@@ -401,9 +401,9 @@ proc encodeInput*(r: ValueRecord): seq[byte] =
     )
   )
 
-# Frame admission (CONFIG l.108-115) --------------------------------------------------
+# Frame admission (CONFIG l.109-115) --------------------------------------------------
 
-const MaxIdChars = 128 ## RUNTIME l.1860-1861: the longest legal ids
+const MaxIdChars = 128 ## RUNTIME l.1757-1758: the longest legal ids
 
 func headerLen(n: int): int =
   ## The CBOR head of a byte string of `n` bytes.
@@ -428,7 +428,7 @@ proc placeholder(r: ValueRecord): LogosNSModuleConfigurationValueRecord =
   )
 
 proc frameBytes*(s: ConfigState, current, staged: Opt[ValueRecord]): int =
-  ## [SPEC CONFIG l.108-111; TRANSPORT §2.1] The Transport `response-ok`
+  ## [SPEC CONFIG l.109-112; TRANSPORT §2.1] The Transport `response-ok`
   ## frame body of a `get_configuration` holding `current` and `staged`, with
   ## maximal ids, call id and revisions [G233]. The template holds one-byte
   ## values; each real value adds its length and its header's growth.
@@ -460,7 +460,7 @@ proc frameBytes*(s: ConfigState, current, staged: Opt[ValueRecord]): int =
   encodeCbor(toCbor(message)).len + extra
 
 proc admissible*(s: ConfigState): bool =
-  ## [SPEC CONFIG l.108-115] `s` fits the frame, and while an attempt is in
+  ## [SPEC CONFIG l.109-115] `s` fits the frame, and while an attempt is in
   ## flight it also fits with the attempted record current (CFG-0039,
   ## CFG-0040).
   if s.frameBytes(s.current, s.staged) > MinFrameLimit:

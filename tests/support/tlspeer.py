@@ -16,7 +16,7 @@ length, then the body) and expects it back. Both end by printing a report of `ke
     error      why the handshake failed
     version    the negotiated TLS version
     group      the negotiated key-exchange group
-    binding    RFC 9266 `tls-exporter`, in hex (TRANSPORT §8.4.1 l.1279-1282)
+    binding    RFC 9266 `tls-exporter`, in hex (TRANSPORT §8.4.1 l.1264-1267)
     sni        the server name a server received
     alpn_offered  server with --alpn: the ALPN protocols the client offered, comma-separated, or none
     alpn       client with --alpn: the protocol the server selected, or none

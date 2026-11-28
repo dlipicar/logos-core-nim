@@ -3,7 +3,7 @@
 ## `test_rmap`.
 ##
 ## Every compile uses UTF-8 source and ordinary string literal encodings
-## (INTERFACE §3.5 l.2565, IFC-0852): `-finput-charset=UTF-8 -fexec-charset=UTF-8`.
+## (INTERFACE §3.5 l.2530, IFC-0852): `-finput-charset=UTF-8 -fexec-charset=UTF-8`.
 
 import std/[os, osproc, strutils]
 import unittest2
