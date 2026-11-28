@@ -538,17 +538,23 @@ def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None, package=N
     else:
         findings.append((LOCK, 1, "lock-in-range", "no nimble.lock"))
 
+    lock_by_url = {entry.get("url"): entry for entry in lock.values() if entry.get("url")}
+
     def check_ranges(label, text):
         for n, req in requirements(text):
             name, constraint = split_requirement(req)
             if is_ours(name):
-                continue
-            if name == "nim":
+                if package is None:
+                    continue
+                entry = lock_by_url.get(name)
+                held, where = (entry or {}).get("version"), "nimble.lock"
+            elif name == "nim":
                 if core_nim is None:
                     continue
                 held, where = core_nim, "core's nim pin"
             else:
-                held, where = lock.get(name, {}).get("version"), "nimble.lock"
+                entry = lock.get(name) or lock_by_url.get(name)
+                held, where = (entry or {}).get("version"), "nimble.lock"
             if held is None:
                 findings.append((label, n, "lock-in-range", f"{name} is not in {where}"))
             elif not satisfies(held, constraint):
@@ -895,12 +901,24 @@ def self_test():
         if "nim-windows" not in {f[2] for f in check(sroot, system_nim_pending=False, package="sdk")[0]}:
             failures.append("lifted sdk nim-windows did not fire on out-of-range Nim")
     with tempfile.TemporaryDirectory() as croot:
+        core_lock = json.dumps(
+            {
+                "version": 2,
+                "packages": dict(
+                    LOCK_PACKAGES,
+                    boringssl=lock_entry("0.0.16", "https://github.com/iftech/nim-boringssl"),
+                    logos_sdk=lock_entry("0.1.0", URL),
+                ),
+            }
+        )
         core_tree = {
-            "logos_core.nimble": GOOD_CORE + f'requires "https://github.com/{OWNER}/logos-sdk-nim >= 0.1.0 & < 0.2.0"\n',
+            "logos_core.nimble": GOOD_CORE
+            + 'requires "https://github.com/iftech/nim-boringssl == 0.0.16"\n'
+            + f'requires "{URL} >= 0.1.0 & < 0.2.0"\n',
             "src/a.nim": "import results\n",
             "README.md": "```\nnimble --useSystemNim test\n```\n",
             WINDOWS_CI: "$NimVersion = '2.2.14'\n",
-            LOCK: CLEAN_TREE[LOCK],
+            LOCK: core_lock,
         }
         plant_tree(croot, core_tree)
         core_f = check(croot, system_nim_pending=False, package="core")[0]
