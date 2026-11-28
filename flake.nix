@@ -256,6 +256,26 @@
                 python3 -I ${tool}/sanitizer/dlopen_suites.py --root . --check ${./nix/msan-dlopen-suites.json}
                 touch $out
               '';
+            # [DECISIONS G684] Monorepo vs lifted spec-gate identity across all 17 package checks
+            # (stepW2-X-plan §4 X0.9): lifts sdk, core and daemon from this tree and compares every
+            # package's spec check output and exit status against the monorepo run.
+            specgates = pkgs.runCommand "specgates" { nativeBuildInputs = [ python ]; } ''
+              export SPECTRACE_SPECS="${logos-lips}/docs/logos-core/raw"
+              export SPECTRACE_REV="${sdk.lib.revOf logos-lips}"
+              work="$TMPDIR/specgates"
+              mkdir -p "$work"
+              python3 -I ${wholeTree}/tools/extract/specgates.py --self-test
+              for pkg in sdk core daemon; do
+                python3 -I ${wholeTree}/tools/extract/lift.py "$pkg" --tree ${wholeTree} "$work/$pkg"
+              done
+              python3 -I ${wholeTree}/tools/extract/specgates.py \
+                --monorepo ${wholeTree} \
+                --sdk "$work/sdk" \
+                --core "$work/core" \
+                --daemon "$work/daemon" \
+                --spectrace ${wholeTree}/tools/spectrace/spectrace.py
+              touch $out
+            '';
           };
         in
         {

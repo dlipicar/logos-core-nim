@@ -20,7 +20,8 @@
 [shared]
 files = [
   "LICENSE-APACHE-v2", "LICENSE-MIT", ".gitignore", ".gitattributes", ".nph.toml", "config.nims",
-  "tools/check_installs.nim", "tools/ci/windows.ps1", "tests/support/sanitizers.c",
+  "tools/check_installs.nim", "tools/ci/windows.ps1", "tools/sanitizer/reports.sh",
+  "tests/support/sanitizers.c",
 ]
 
 [sdk]
@@ -52,7 +53,7 @@ drop = ["oracle/slhdsa.py"]
 take = ["", "spec/repin-pending.toml", "spec/repin-baseline.toml", "spec/repin-text-cleared.toml"]
 drop = [
   "sdk/", "daemon/",
-  "nix/sdk.nix", "nix/ci-layout.nix", "tools/sanitizer/", "nix/daemon.nix",
+  "nix/sdk.nix", "nix/ci-layout.nix", "tools/sanitizer/dlopen_suites.py", "nix/daemon.nix",
   "nix/tests/dirnames/",
   "tools/spectrace/",
   "tools/lint/ctortry.py", "tools/lint/firstwrite.py", "tools/lint/layers.py",
@@ -255,6 +256,18 @@ reason = "two up from logos_sdk/testing/: the directory holding logos_sdk/, sdk/
 # it (a note in a dry run). An entry that matches no such token is compare's finding.
 
 [[ambiguous]]
+file = "sdk/src/logos_sdk/codegen/consumert.nim"
+token = "tools/lint/layers.toml"
+reads = "root"
+reason = "the monorepo's layers.toml and the lifted SDK's own overlay tools/lint/layers.toml both hold kit_facade"
+
+[[ambiguous]]
+file = "sdk/src/logos_sdk/kit/routes.nim"
+token = "tools/lint/layers.toml"
+reads = "root"
+reason = "the monorepo's layers.toml and the lifted SDK's own overlay tools/lint/layers.toml both hold kit_facade"
+
+[[ambiguous]]
 file = "sdk/src/logos_sdk/base/testhooks.nim"
 token = "tests/config.nims"
 reads = "package"
@@ -377,6 +390,7 @@ bases = []
 install_added = ["spec/"]
 search = [""]
 message = "tools/extract/templates/import-commit.txt"
+overlay = "tools/extract/overlays/sdk"
 root = [
   { path = "LICENSE-APACHE-v2", by = "lift" },
   { path = "LICENSE-MIT", by = "lift" },
@@ -446,6 +460,8 @@ package = "logos_core"
 bases = ["sdk"]
 search = ["src"]
 message = "tools/extract/templates/core-commit.txt"
+overlay = "tools/extract/overlays/core"
+overlay_keep_daemon = "tools/extract/overlays/core-keep-daemon"
 # Its `test` and `site` fields name suites of all three packages as the monorepo does, which
 # `spectrace pending` resolves through each package's root (X0.7), and its prose uses the same form.
 monorepo_form = ["spec/repin-text-cleared.toml"]
@@ -495,12 +511,58 @@ requires "chronos == 4.4.1"
 requires "@SDK_URL@ >= 0.1.0 & < 0.2.0"
 """
 
+[[core.lift.edit]]
+file = "logos_core.nimble"
+old = """
+  for dir in ["tests", "sdk/tests", "daemon/tests"]:
+"""
+new = """
+  for dir in ["tests"]:
+"""
+
+[[core.lift.edit]]
+file = "logos_core.nimble"
+old = """
+  exec "nim r --hints:off --outdir:build/tools sdk/src/lcn_gen.nim logos-runtime --out:" &
+    dir
+"""
+new = """
+  var lcnGen = ""
+  if fileExists("nimble.paths"):
+    for line in readFile("nimble.paths").splitLines:
+      var p = line.strip
+      if p.startsWith("--path:"):
+        p.removePrefix("--path:")
+        p = p.strip(chars = {'"'})
+        if fileExists(p / "lcn_gen.nim"):
+          lcnGen = p / "lcn_gen.nim"
+          break
+  if lcnGen.len == 0:
+    quit "build_runtime_lib: lcn_gen.nim not found on nimble.paths"
+  exec "nim r --hints:off --outdir:build/tools " & quoteShell(lcnGen) &
+    " logos-runtime --out:" & dir
+"""
+
+[[core.lift.edit]]
+file = "logos_core.nimble"
+old = """
+  # The SDK's, core's and the daemon's, each package's from its own tool (stepW2-X-plan §4 X0.3).
+  for tool in [
+    "sdk/tools/regen_sdk.nim", "tools/regen_nim.nim", "daemon/tools/regen_daemon.nim"
+  ]:
+    exec "nim r --hints:off --outdir:build/tools " & tool
+"""
+new = """
+  exec "nim r --hints:off --outdir:build/tools tools/regen_nim.nim"
+"""
+
 [daemon.lift]
 repository = "logosd-nim"
 package = "logos_daemon"
 bases = ["sdk", "core"]
 search = [""]
 message = "tools/extract/templates/import-commit.txt"
+overlay = "tools/extract/overlays/daemon"
 root = [
   { path = "LICENSE-APACHE-v2", by = "lift" },
   { path = "LICENSE-MIT", by = "lift" },
@@ -581,4 +643,31 @@ requires "nim >= 2.2.14 & < 2.3.0"
 requires "results >= 0.5.0 & < 0.6.0"
 requires "@SDK_URL@ >= 0.1.0 & < 0.2.0"
 requires "@CORE_URL@ >= 0.1.0 & < 0.2.0"
+"""
+
+[[daemon.lift.edit]]
+file = "daemon/tests/facts/daemon.tsv"
+old = "Written only by `nim c -r daemon/tests/test_daemon_facts.nim --write`;"
+new = "Written only by `nim c -r tests/test_daemon_facts.nim --write`;"
+
+[[daemon.lift.edit]]
+file = "daemon/tests/test_evidence_store.nim"
+old = """
+import
+  ../src/logos_daemon/
+    [config, daemon_config_types, evexport, evstore, session, sessioninit]
+"""
+new = """
+import
+  ../logos_daemon/[config, daemon_config_types, evexport, evstore, session, sessioninit]
+"""
+
+[[daemon.lift.edit]]
+file = "daemon/tests/support/genfixtures_daemon.nim"
+old = """
+  lcnCallConfigTypesPath* =
+    "daemon/src/logos_daemon/cli/lcn_call_configuration_types.nim"
+"""
+new = """
+  lcnCallConfigTypesPath* = "logos_daemon/cli/lcn_call_configuration_types.nim"
 """

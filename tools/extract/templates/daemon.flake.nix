@@ -68,6 +68,20 @@
     in
     daemon
     // {
+      checks = sdk.lib.forAllSystems (
+        system:
+        daemon.checks.${system}
+        // sdk.lib.repoChecks {
+          inherit system;
+          package = "daemon";
+          inherit (daemon) tree;
+          baseNimbles = [
+            (sdk.tree.root + "/${sdk.tree.nimble}")
+            (logos-core-nim.tree.root + "/${logos-core-nim.tree.nimble}")
+          ];
+        }
+      );
+
       # CI's groups (the SDK's nix/ci-layout.nix): one shard each (stepW2-X-plan §7: its heaviest
       # suite weighs 32 minutes), with weights from tools/ci_weights.py; the counts match
       # .github/workflows/ci.yml's.

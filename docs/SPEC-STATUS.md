@@ -1103,6 +1103,26 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
 
   This step changes no claimed unit.
 
+- 2026-11-28, Tier 5 restructure step X0.9-rest (I123, G680-G685; stepW2-X-plan §4 row X0.9), from master `d2aaead5`:
+  clears the last three `X0.9` flake blind reads, wires single-repository tooling and overlays, adds
+  `monorepoChecks.specgates`, and completes the real S-X1 lift rehearsal.
+  - Cleared all three `[[blind]]` entries in `tools/lint/xpkg.toml` (`lintNostorage`, `kitChecks`, `pmLib`); `xpkg`
+    now reports 0 blind cases with `steps = ["lift"]`.
+  - Added single-repository/option-(c) support to `layers.py`, `packaging.py`, `affected_suites.py`, `dlopen_suites.py`,
+    `ctortry.py`, and `firstwrite.py`; exported `bump` and `overrides` flake apps and `sdk.lib.repoChecks` in `nix/sdk.nix`
+    wired into the three lifted flake templates; added `test*`/`regen`/`build_lcn_call` tasks to SDK and daemon `.nimble`
+    files and core's three lifted `logos_core.nimble` edits; shared `tools/sanitizer/reports.sh`; updated
+    `nix/update-nimble-deps.sh` to skip our flake-overridden packages.
+  - Added per-repository overlays under `tools/extract/overlays/{sdk,core,core-keep-daemon,daemon}/` and added
+    `monorepoChecks.specgates` to `flake.nix` (17/17 checks identical in Nix sandbox).
+  - Real S-X1 rehearsal at `eae4dc8` on `framework.lan`: all four lifted trees (`logos-sdk-nim`, `logos-core-nim` commit 1
+    without `flake.lock`, `logos-core-nim` commit 2, `logosd-nim`) passed non-dry-run `lift.py`/`compare.py` (0 findings
+    before commit and `--lifted-rev HEAD`), both Nimble install modes for `logos-sdk-nim`, real offline `bump.py` with
+    Nimble 0.26.2, `overrides.py`, `nix flake check --no-build`, and Linux flake check/package/suite builds (20/20 SDK,
+    11/11 core commit 1, 20/20 core commit 2, 20/20 daemon).
+
+  No unit changes status: the claimed units stay 3,903.
+
 ## Tiers at f4f83471 (the original plan)
 
 | Tier | Area | Verdict |

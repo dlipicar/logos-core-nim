@@ -61,10 +61,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lin
 import layers  # noqa: E402 (tools/lint/layers.py: the tokenizer and the import parser)
 
 SUITE_DIRS = ("tests", "sdk/tests", "daemon/tests")
-SEARCH_PATHS = ("src", "sdk/src")
+SEARCH_PATHS = ("src", "sdk/src", "")
 EVERYTHING = {
     "config.nims",
     "logos_core.nimble",
+    "logos_sdk.nimble",
+    "logos_daemon.nimble",
     "nimble.lock",
     "flake.nix",
     "flake.lock",
@@ -88,6 +90,8 @@ BROAD = {
     "daemon/src/logos_daemon",
     "daemon/tests",
     "docs",
+    "logos_daemon",
+    "logos_sdk",
     "sdk",
     "sdk/src",
     "sdk/src/logos_sdk",
@@ -102,8 +106,12 @@ BROAD = {
 WALKS = {"walkDir", "walkDirRec", "walkFiles", "walkDirs", "walkPattern"}
 # [IMPL] Each package's source root, a constant made from the helper's own path, which no literal
 # spells: a file that walks and names one reads that tree (coretree's `coreSources()`, daemontree's
-# `daemonSources()`; stepW2-X-plan §4 X0.5).
-SOURCE_ROOTS = {"coreSrcDir": "src", "sdkSrcDir": "sdk/src", "daemonSrcDir": "daemon/src"}
+# `daemonSources()`; stepW2-X-plan §4 X0.5, X0.9).
+SOURCE_ROOTS = {
+    "coreSrcDir": ("src",),
+    "sdkSrcDir": ("sdk/src", "logos_sdk"),
+    "daemonSrcDir": ("daemon/src", "logos_daemon"),
+}
 NIM = (".nim", ".nims")
 C = (".c", ".h", ".cc", ".cpp", ".hpp", ".m")
 PATHLIKE = re.compile(r"^[A-Za-z0-9_.+/-]+$")
@@ -419,9 +427,12 @@ class Graph:
                     out |= self.dirs[p]
                     break
         names = {tok[1] for tok in layers.tokenize(self.tree.read(f)) if tok[0] == "id"}
-        for name, tree in SOURCE_ROOTS.items():
-            if name in names and tree in self.dirs:
-                out |= self.dirs[tree]
+        for name, trees in SOURCE_ROOTS.items():
+            if name in names:
+                for tree in trees:
+                    if tree in self.dirs:
+                        out |= self.dirs[tree]
+                        break
         out.discard(f)
         return out
 
@@ -627,8 +638,30 @@ def self_test(root):
         got, _, total = affected(tree, [NEARLY_ALL])
         if len(got) < 0.9 * total:
             failures.append(f"{NEARLY_ALL} reaches {len(got)} of {total} suites, under 90%")
+    elif os.path.isfile(os.path.join(root, "logos_sdk/commitment/choice.nim")):
+        # Lifted logos-sdk-nim (option c)
+        tree = Tree.from_dir(root)
+        got = set(affected(tree, ["tests/support/genfixtures.nim"])[0])
+        if "test_rmap" not in got:
+            failures.append(f"lifted sdk genfixtures.nim: test_rmap not reached ({sorted(got)})")
+        got, _, total = affected(tree, ["logos_sdk/commitment/choice.nim"])
+        if total == 0 or len(got) < 0.6 * total:
+            failures.append(f"lifted sdk choice.nim reaches {len(got)} of {total} suites")
+    elif os.path.isfile(os.path.join(root, "src/logos_core/package/resolver.nim")):
+        # Lifted logos-core-nim
+        tree = Tree.from_dir(root)
+        want = {"test_orchestration", "test_package", "test_transport"}
+        got = set(affected(tree, ["src/logos_core/package/resolver.nim"])[0])
+        if not want <= got:
+            failures.append(f"lifted core resolver.nim: {sorted(want - got)} not reached")
+    elif os.path.isfile(os.path.join(root, "docs/DAEMON.md")) and os.path.isdir(os.path.join(root, "logos_daemon")):
+        # Lifted logosd-nim (option c)
+        tree = Tree.from_dir(root)
+        got = set(affected(tree, ["docs/DAEMON.md"])[0])
+        if "test_daemon_config" not in got:
+            failures.append(f"lifted daemon docs/DAEMON.md: test_daemon_config not reached ({sorted(got)})")
     else:
-        failures.append(f"{root} has no {NEARLY_ALL}: not this repository's tree")
+        failures.append(f"{root} has no {NEARLY_ALL}: not a recognized repository tree")
     for f in failures:
         print(f"self-test: {f}", file=sys.stderr)
     print(f"self-test: {'failed' if failures else 'passed'}", file=sys.stderr)

@@ -127,6 +127,16 @@
         }
       );
 
+      checks = sdk.lib.forAllSystems (
+        system:
+        sdk.checks.${system}
+        // sdk.lib.repoChecks {
+          inherit system;
+          package = "sdk";
+          inherit (sdk) tree;
+        }
+      );
+
       # CI's groups (nix/ci-layout.nix). Small: one shard each, with weights from
       # tools/ci_weights.py (stepW2-X-plan §7); the counts match .github/workflows/ci.yml's.
       legacyPackages = sdk.lib.forAllSystems (

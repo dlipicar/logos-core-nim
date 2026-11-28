@@ -125,35 +125,70 @@ let
           type = "app";
           program = lib.getExe lcnPkg;
         };
-        inherit (sdk.apps.${system}) lcn-gen;
+        inherit (sdk.apps.${system}) lcn-gen bump overrides;
       };
 
       # No storage library among the dependencies or in the Package Manager's link inputs
       # (G406): it reaches Logos Storage only through lcn.storage_fetch. nostorage.py
-      # reads layers.py beside it, so it runs from the copied tree.
+      # reads layers.py beside it, so it runs from the copied tree; the SDK's sources and
+      # nimble file come from the SDK input so the check holds identically after the lift.
       lintNostorage =
         let
-          src = lib.fileset.toSource {
+          coreSrc = lib.fileset.toSource {
             inherit (tree) root;
+            fileset = lib.fileset.unions (
+              [
+                (tree.root + "/${tree.nimble}")
+                (tree.root + "/nimble.lock")
+                (tree.root + "/nix/nimble-deps.json")
+                (tree.root + "/flake.nix")
+                (tree.root + "/config.nims")
+                (tree.root + "/${tree.src}")
+                (tree.root + "/${tree.tests}")
+                (tree.root + "/tools/lint")
+              ]
+              ++ lib.optional (builtins.pathExists (tree.root + "/flake.lock")) (tree.root + "/flake.lock")
+            );
+          };
+          sdkSrcRoot =
+            if sdk.tree.src == "." then sdk.tree.root else sdk.tree.root + "/${sdk.tree.src}";
+          sdkSrc = lib.fileset.toSource {
+            root = sdkSrcRoot;
+            fileset = lib.fileset.unions (
+              if sdk.tree ? srcPaths then
+                map (p: sdkSrcRoot + "/${p}") sdk.tree.srcPaths
+              else
+                [ sdkSrcRoot ]
+            );
+          };
+          sdkMeta = lib.fileset.toSource {
+            root = sdk.tree.root;
+            fileset = lib.fileset.unions (
+              map lib.fileset.maybeMissing [
+                (sdk.tree.root + "/${sdk.tree.nimble}")
+                (sdk.tree.root + "/config.nims")
+              ]
+            );
+          };
+          # In the lifted core repo, layers.py lives in the SDK input; in the monorepo it is
+          # in core's tools/lint/ already.
+          nostorageTools = lib.fileset.toSource {
+            root = sdk.tree.root + "/tools/lint";
             fileset = lib.fileset.unions [
-              (tree.root + "/${tree.nimble}")
-              (tree.root + "/nimble.lock")
-              (tree.root + "/nix/nimble-deps.json")
-              (tree.root + "/flake.nix")
-              (tree.root + "/flake.lock")
-              (tree.root + "/config.nims")
-              (tree.root + "/${tree.src}")
-              # The SDK's sources, which the Package Manager's import closure reaches.
-              (sdk.tree.root + "/${sdk.tree.dir}")
-              (tree.root + "/${tree.tests}")
-              (tree.root + "/tools/lint")
+              (sdk.tree.root + "/tools/lint/layers.py")
             ];
           };
         in
         pkgs.runCommand "lint-nostorage" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-          cd ${src}
+          work="$TMPDIR/nostorage"
+          mkdir -p "$work"
+          cp -r ${coreSrc}/. "$work/"
+          chmod -R u+w "$work"
+          [ -f "$work/tools/lint/layers.py" ] || cp ${nostorageTools}/layers.py "$work/tools/lint/layers.py"
+          cd "$work"
           python3 -I tools/lint/nostorage.py --self-test
-          python3 -I tools/lint/nostorage.py --config tools/lint/nostorage.toml
+          python3 -I tools/lint/nostorage.py --config tools/lint/nostorage.toml \
+            --extra-src ${sdkSrc} --extra-meta ${sdkMeta}
           touch $out
         '';
 
@@ -213,16 +248,25 @@ let
   # and Module Hosts (`run.mixed`, and `test_kit_mixed`'s confined ledger), the node's pairing.
   # [IMPL] One check per set, so CI can build them in parallel: as one check they took 57 minutes
   # on x86_64 (run 44888184613), 35.5 for storage's set and 21.7 for delivery's.
-  # [IMPL; stepW2-X-plan §4 X0.6] In core's file, not the SDK's (§7 lists them under the SDK): two
-  # of the three suites are core's, and the third, test_kit_dylib, is the SDK's (xpkg.toml's blind
-  # case for this file).
+  # [IMPL; stepW2-X-plan §4 X0.6, X0.9] In core's file: two of the three suites are core's, and
+  # the third, test_kit_dylib, runs in a writable copy of sdk.tree.nimSources so it works in both
+  # the monorepo and lifted logos-core-nim (where the SDK is a separate flake input).
   kitChecks =
     t: nimDerivation:
     let
       inherit (t) pkgs;
       kitDylib = "${sdk.tree.tests}/test_kit_dylib.nim";
+      prepareSdkKit = ''
+        sdkKit="$TMPDIR/sdk-kit"
+        rm -rf "$sdkKit"
+        cp -r ${sdk.tree.nimSources} "$sdkKit"
+        chmod -R u+w "$sdkKit"
+        # Strip any installed logos_sdk entry from core's nimble.paths so $sdkKit's own config.nims
+        # provides logos_sdk once without a duplicate search path.
+        grep -v '/pkgs2/logos_sdk-' "$PWD/nimble.paths" > "$sdkKit/nimble.paths" || true
+      '';
       kitSuites = ''
-        nim c -r --mm:refc --outdir:build ${kitDylib}
+        (cd "$sdkKit" && nim c -r --mm:refc --outdir:build ${kitDylib})
         nim c -r --mm:orc --outdir:build ${tree.tests}/test_hosted_routes.nim 'run.mixed:*::*'
         nim c -r --mm:orc --outdir:build ${tree.tests}/test_kit_mixed.nim
       '';
@@ -238,6 +282,7 @@ let
           src = tree.nimSources;
           buildPhase = ''
             runHook preBuild
+            ${prepareSdkKit}
             export LCN_KIT_SWITCHES=${lib.escapeShellArg switches}
             echo "kit-toolchains-${set}: $LCN_KIT_SWITCHES"
             ${kitSuites}
@@ -299,8 +344,7 @@ let
         let
           name = "kit-toolchains-${v.set}-${v.rev}";
           moved = lib.filterAttrs (pkg: rev: lockedRevision pkg != rev) v.kept;
-          hostSuites = [
-            "--mm:refc ${kitDylib}"
+          coreHostSuites = [
             "--mm:orc ${tree.tests}/test_hosted_routes.nim"
             "--mm:orc ${tree.tests}/test_kit_mixed.nim"
           ];
@@ -313,6 +357,7 @@ let
           buildPhase = ''
             runHook preBuild
             fail() { echo "${name}: $*" >&2; exit 1; }
+            ${prepareSdkKit}
             # The variant's paths: each swapped package's entry replaced, exactly once.
             cp nimble.paths nimble-kit-variant.paths
             ${lib.concatStrings (
@@ -322,14 +367,26 @@ let
                 sed -i "s#^--path:\".*/pkgs2/${pkg}-[^\"]*\"\$#--path:\"${src}\"#" nimble-kit-variant.paths
               '') v.swapped
             )}
-            # The define's branch, in this copy of config.nims only.
+            grep -v '/pkgs2/logos_sdk-' nimble-kit-variant.paths > "$sdkKit/nimble-kit-variant.paths" || true
+            # The define's branch, in both core's copy and $sdkKit's copy of config.nims.
             block='when withDir(thisDir(), system.fileExists("nimble.paths")):'
-            [ "$(grep -cxF "$block" config.nims)" = 1 ] || fail "config.nims's Nimble block changed"
-            cp config.nims config.nims.orig
-            sed -i "s/^when withDir(/when defined(lcnKitVariant):\n  include \"nimble-kit-variant.paths\"\nelif withDir(/" config.nims
-            cp config.nims config.nims.variant
-            grep -qx '  include "nimble-kit-variant.paths"' config.nims || fail "config.nims not patched"
+            for cfgdir in "$PWD" "$sdkKit"; do
+              [ "$(grep -cxF "$block" "$cfgdir/config.nims")" = 1 ] || fail "$cfgdir/config.nims's Nimble block changed"
+              cp "$cfgdir/config.nims" "$cfgdir/config.nims.orig"
+              sed -i "s/^when withDir(/when defined(lcnKitVariant):\n  include \"nimble-kit-variant.paths\"\nelif withDir(/" "$cfgdir/config.nims"
+              cp "$cfgdir/config.nims" "$cfgdir/config.nims.variant"
+              grep -qx '  include "nimble-kit-variant.paths"' "$cfgdir/config.nims" || fail "$cfgdir/config.nims not patched"
+            done
             # A host compile of each suite: the same configuration under either config.nims.
+            (
+              cd "$sdkKit"
+              nim dump --hints:off --mm:refc ${kitDylib} > host.dump 2>&1 || fail "nim dump --mm:refc ${kitDylib}: $(cat host.dump)"
+              ! grep -qx lcnKitVariant host.dump || fail "the host of ${kitDylib} has lcnKitVariant"
+              cp config.nims.orig config.nims
+              nim dump --hints:off --mm:refc ${kitDylib} > host.orig.dump 2>&1 || fail "nim dump --mm:refc ${kitDylib}: $(cat host.orig.dump)"
+              cp config.nims.variant config.nims
+              cmp host.dump host.orig.dump || fail "the variant changed the host configuration of ${kitDylib}"
+            )
             ${lib.concatMapStrings (h: ''
               nim dump --hints:off ${h} > host.dump 2>&1 || fail "nim dump ${h}: $(cat host.dump)"
               ! grep -qx lcnKitVariant host.dump || fail "the host of ${h} has lcnKitVariant"
@@ -337,12 +394,12 @@ let
               nim dump --hints:off ${h} > host.orig.dump 2>&1 || fail "nim dump ${h}: $(cat host.orig.dump)"
               cp config.nims.variant config.nims
               cmp host.dump host.orig.dump || fail "the variant changed the host configuration of ${h}"
-            '') hostSuites}
+            '') coreHostSuites}
             export LCN_KIT_SWITCHES=${lib.escapeShellArg "${v.switches} -d:lcnKitVariant -d:nimBetterRun"}
             echo "${name}: $LCN_KIT_SWITCHES"
             ${kitSuites}
-            # What each kit build read.
-            records=$(ls build/kit-dylib/*/nimcache-*/*.json) || fail "no kit build record"
+            # What each kit build read (both core's build/kit-dylib and $sdkKit's build/kit-dylib).
+            records=$(ls build/kit-dylib/*/nimcache-*/*.json "$sdkKit"/build/kit-dylib/*/nimcache-*/*.json) || fail "no kit build record"
             ! grep -l '"depfiles": \[\]' $records || fail "a kit build recorded no files"
             grep -l "${v.swapped.chronos}/" $records > /dev/null || fail "no kit read ${v.swapped.chronos}"
             ${lib.concatStrings (
@@ -351,8 +408,8 @@ let
               '') v.swapped
             )}
             # The kits' generated C names the variant's chronos and never core's.
-            grep -rqs --include='*.c' "${v.swapped.chronos}/" build/kit-dylib || fail "no kit's C names ${v.swapped.chronos}"
-            ! grep -rls --include='*.c' "/pkgs2/chronos-" build/kit-dylib || fail "a kit's C names core's chronos"
+            grep -rqs --include='*.c' "${v.swapped.chronos}/" build/kit-dylib "$sdkKit/build/kit-dylib" || fail "no kit's C names ${v.swapped.chronos}"
+            ! grep -rls --include='*.c' "/pkgs2/chronos-" build/kit-dylib "$sdkKit/build/kit-dylib" || fail "a kit's C names core's chronos"
             runHook postBuild
           '';
         };

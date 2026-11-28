@@ -265,18 +265,23 @@ def imports_of(src):
     return out
 
 
-def nim_files(root):
-    """Every `.nim` file of the scanned trees, as a path relative to `root`."""
+def nim_files(root, scanned=SCANNED):
+    """Every `.nim` file of the scanned trees (dirs or explicit root files), relative to `root`."""
     out = []
-    for top in SCANNED:
-        for directory, subdirs, files in os.walk(os.path.join(root, top)):
+    for top in scanned:
+        full = os.path.join(root, top)
+        if os.path.isfile(full):
+            if top.endswith(".nim") and not os.path.basename(top).startswith("._"):
+                out.append(top)
+            continue
+        for directory, subdirs, files in os.walk(full):
             subdirs[:] = sorted(d for d in subdirs if d != "build")
             out += [
                 os.path.relpath(os.path.join(directory, f), root)
                 for f in sorted(files)
                 if f.endswith(".nim") and not f.startswith("._")
             ]
-    return out
+    return sorted(set(out))
 
 
 # The places that are test code, which may import the testing helpers (`testing-test-only`), and
@@ -285,14 +290,14 @@ TEST_CODE = ("tests", "sdk_tests", "daemon_tests", "sdk_testing", "core_testing"
 TESTING_NAMES = ("logos_core/testing/", "logos_sdk/testing/")
 
 
-def resolve(root, importer, path):
+def resolve(root, importer, path, search_paths=SEARCH_PATHS):
     """The project file a module path names, None for a package, or `?` if it names nothing."""
     if path.startswith(("std/", "pkg/")):
         return None
     name = path if path.endswith(".nim") else path + ".nim"
     bases = [os.path.dirname(importer)]
     if not path.startswith("."):
-        bases += SEARCH_PATHS
+        bases += list(search_paths)
     for base in bases:
         candidate = os.path.normpath(os.path.join(base, name))
         if os.path.isfile(os.path.join(root, candidate)):
@@ -354,8 +359,10 @@ def check(root, config):
     """All findings as (file, line, rule, message), and the coverage counts."""
     layers = config["layers"]
     strict = config.get("strict", False)
-    files = nim_files(root)
-    edges, raw, sources, findings, by_name = {}, {}, {}, [], []
+    scanned = tuple(config.get("scanned", SCANNED))
+    search_paths = tuple(config.get("search_paths", SEARCH_PATHS))
+    files = nim_files(root, scanned=scanned)
+    edges, raw, sources, findings, by_name, core_by_name = {}, {}, {}, [], [], []
     for path in files:
         with open(os.path.join(root, path), encoding="utf-8") as f:
             source = f.read()
@@ -363,17 +370,23 @@ def check(root, config):
         edges[path] = []
         raw[path] = imports_of(source)
         for module, line in raw[path]:
-            target = resolve(root, path, module)
+            target = resolve(root, path, module, search_paths=search_paths)
             if target == "?":
                 findings.append((path, line, "unresolved", f"`{module}` names no file"))
             elif target:
                 edges[path].append((target, line))
-            elif module.removeprefix("pkg/").startswith(TESTING_NAMES):
-                by_name.append((path, line, module))
+            else:
+                norm_mod = module.removeprefix("pkg/")
+                if norm_mod.startswith(TESTING_NAMES):
+                    by_name.append((path, line, module))
+                elif norm_mod.startswith("logos_core/"):
+                    core_by_name.append((path, line, norm_mod.removeprefix("logos_core/")))
     place = {p: place_of(p, layers) for p in set(files) | {t for e in edges.values() for t, _ in e}}
 
     sdk = {"sdk_base", "sdk_binding", "sdk_testing", "sdk_tests"}
-    allowed = {f"src/logos_core/{m}.nim" for m in config["daemon_allowlist"]}
+    allowlist_mods = config.get("daemon_allowlist", [])
+    allowed = {f"src/logos_core/{m}.nim" for m in allowlist_mods}
+    tls_forbidden = set(config.get("daemon_tls_forbidden", []))
     testing_importers = set(config.get("testing_importers", []))
     used_allowlist = set()
     for path, targets in edges.items():
@@ -402,20 +415,34 @@ def check(root, config):
     for path, line, module in by_name:
         if place[path] not in TEST_CODE and path not in testing_importers:
             findings.append((path, line, "testing-test-only", f"imports {module}, by name"))
+    # [X0.9] In lifted logosd-nim, logos_core/* is an installed package (unresolved in-tree):
+    # judge daemon_cli imports of logos_core/<m> by name against daemon_allowlist and daemon_tls_forbidden.
+    for path, line, mod in core_by_name:
+        if place[path] == "daemon_cli":
+            virt = f"src/logos_core/{mod}.nim"
+            if virt in tls_forbidden:
+                findings.append((virt, line, "daemon-no-tls", f"reached by {path}"))
+            if allowed:
+                if virt in allowed:
+                    used_allowlist.add(virt)
+                else:
+                    findings.append(
+                        (path, line, "daemon-allowlist", f"logos_core/{mod} is not on the allowlist")
+                    )
 
     for target in sorted(allowed - used_allowlist):
         findings.append(
             ("tools/lint/layers.toml", 0, "daemon-allowlist", f"stale entry: nothing imports {target}")
         )
 
-    roots = config["kit_facade"]
+    roots = config.get("kit_facade", [])
     if isinstance(roots, str):
         roots = [roots]
     confined = config.get("confined_facade", [])
     for facade in roots + confined:
         if facade in edges:
             seen = closure([facade], edges)
-            for target in config["kit_forbidden"]:
+            for target in config.get("kit_forbidden", []):
                 if target in seen:
                     findings.append((facade, 1, "kit-facade", f"reaches {chain(seen, target)}"))
             if facade in confined:
@@ -441,7 +468,7 @@ def check(root, config):
         for reached in sorted(seen):
             for module, line in raw.get(reached, ()):
                 name = external_name(module)
-                if name is None or resolve(root, reached, module) is not None:
+                if name is None or resolve(root, reached, module, search_paths=search_paths) is not None:
                     continue
                 if name in allowed_ext:
                     used_ext.add(name)
@@ -461,7 +488,7 @@ def check(root, config):
             )
 
     seen = closure([p for p in files if place[p] == "daemon_cli"], edges)
-    for target in config["daemon_tls_forbidden"]:
+    for target in tls_forbidden:
         if target in seen:
             findings.append((target, 0, "daemon-no-tls", f"reached by {chain(seen, target)}"))
     binding_importers = set(config.get("daemon_binding_importers", []))
@@ -479,7 +506,10 @@ def check(root, config):
                 )
 
     if strict:
-        for layer in sorted(sdk | {"core_testing", "daemon_cli", "daemon_tests"}):
+        req_layers = config.get("required_layers")
+        if req_layers is None:
+            req_layers = sorted(sdk | {"core_testing", "daemon_cli", "daemon_tests"})
+        for layer in sorted(req_layers):
             if not any(place[p] == layer for p in files):
                 findings.append(("tools/lint/layers.toml", 0, "layers", f"layer {layer} is empty"))
 
@@ -734,6 +764,31 @@ def self_test():
         plant_tree(root, CLEAN_TREE)
         if status(root, SELF_CONFIG) != 0:
             failures.append("the clean tree did not exit 0 through lint")
+
+    # Option-(c) lifted daemon tree: unresolved logos_core/* checked by name against allowlist & tls_forbidden.
+    lifted_daemon_cfg = {
+        "strict": True,
+        "scanned": ["logos_daemon", "logosd.nim", "tests"],
+        "search_paths": [""],
+        "required_layers": ["daemon_cli", "daemon_tests"],
+        "daemon_allowlist": ["runtime/host"],
+        "daemon_tls_forbidden": ["src/logos_core/transport/tls/engine.nim"],
+        "layers": {
+            "daemon_cli": ["logos_daemon/", "logosd.nim"],
+            "daemon_tests": ["tests/"],
+        },
+    }
+    lifted_daemon_ok = {
+        "logosd.nim": "import logos_daemon/app\nimport logos_core/runtime/host\n",
+        "logos_daemon/app.nim": "import std/os\n",
+        "tests/test_app.nim": "import logos_daemon/app\nimport logos_core/testing/h\n",
+    }
+    if run(lifted_daemon_ok, lifted_daemon_cfg):
+        failures.append(f"clean lifted daemon failed: {run(lifted_daemon_ok, lifted_daemon_cfg)}")
+    bad_lifted = dict(lifted_daemon_ok, **{"logosd.nim": "import logos_core/runtime/host\nimport logos_core/transport/tls/engine\n"})
+    bad_rules = {f[2] for f in run(bad_lifted, lifted_daemon_cfg)}
+    if not {"daemon-no-tls", "daemon-allowlist"} <= bad_rules:
+        failures.append(f"lifted daemon unresolved logos_core check missed violation: {bad_rules}")
 
     for failure in failures:
         print("self-test:", failure)
