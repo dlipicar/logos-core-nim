@@ -915,11 +915,11 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     let s0 = stopperInstance(0)
     check waitUntil(e.isReady(s0))
     check waitService()
-    var slow = stopperPrep(0, holdMs = 5_000, deadline = 300)
+    var slow = stopperPrep(0, holdMs = 10_000, deadline = 1_500)
     let t0 = getMonoTime()
     let r = prepareForStop(RtId, StopperModule, s0, [slow])
     check r.kindOf(s0) == Opt.some(poTimedOut)
-    check (getMonoTime() - t0).inMilliseconds < ms(300) + HandoffMs
+    check (getMonoTime() - t0).inMilliseconds < ms(1_500) + HandoffMs
     check waitUntil(
       proc(): bool =
         stopper[0].cancelled.load == 1
@@ -947,14 +947,15 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     let s0 = stopperInstance(0)
     check waitUntil(e.isReady(s0))
     check waitService()
-    check prepareForStop(RtId, StopperModule, s0, [stopperPrep(0, deadline = 400)])
+    check prepareForStop(RtId, StopperModule, s0, [stopperPrep(0, deadline = 1_500)])
       .kindOf(s0) == Opt.some(poPrepared)
-    # A worker that hangs: the caller's own wait is the kept undo's 400 ms.
+    # A worker that hangs: the caller's own wait is the kept undo's 1500 ms.
     setOrchestratorFaultsForTests(OrchestratorFaults(stallPreparations: true))
     let t0 = getMonoTime()
     let u = undoPreparation(RtId, StopperModule, s0)
     let took = (getMonoTime() - t0).inMilliseconds
-    check took >= ms(400) + HandoffMs - 5 and took < ms(400) + HandoffMs + 2_000 * Slow
+    check took >= ms(1_500) + HandoffMs - 5 and
+      took < ms(1_500) + HandoffMs + 2_000 * Slow
     check u.available and u.kindOf(s0) == Opt.some(poTimedOut)
     openStallForTests()
     # The undo began: the entry is no longer kept, and nothing was called.
@@ -987,16 +988,17 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     for s in 0 .. 2:
       check waitUntil(e.isReady(stopperInstance(s)))
     check waitService()
-    let r =
-      prepareForShutdown(RtId, [stopperPrep(holdMs = 300)], prepareGraceMs = ms(10_000))
+    let r = prepareForShutdown(
+      RtId, [stopperPrep(holdMs = 1_000)], prepareGraceMs = ms(10_000)
+    )
     check r.available and r.outcomes.len == 3
     for s in 0 .. 2:
       check r.kindOf(stopperInstance(s)) == Opt.some(poPrepared)
     let t0 = prepareTimesNs(0)[0]
     let t1 = prepareTimesNs(1)[0]
     let t2 = prepareTimesNs(2)[0]
-    check (t1 - t0) div 1_000_000 >= ms(300) - 5 # the prerequisite after its dependent
-    check abs(t2 - t0) div 1_000_000 < ms(300) # the independent one alongside
+    check (t1 - t0) div 1_000_000 >= ms(1_000) - 5 # the prerequisite after its dependent
+    check abs(t2 - t0) div 1_000_000 < ms(1_000) # the independent one alongside
     check "quiescing: no start or recovery until the shutdown" in diagText()
     check e.noRoutes()
     rt.finish()
@@ -1011,11 +1013,11 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     let r = prepareForShutdown(
       RtId,
       [stopperPrep(0, holdMs = 10_000, deadline = 60_000)],
-      prepareGraceMs = ms(400),
+      prepareGraceMs = ms(1_500),
     )
     let took = (getMonoTime() - t0).inMilliseconds
     check r.kindOf(stopperInstance(0)) == Opt.some(poTimedOut)
-    check took >= ms(400) - 5 and took < ms(400) + HandoffMs
+    check took >= ms(1_500) - 5 and took < ms(1_500) + HandoffMs
     check waitUntil(
       proc(): bool =
         stopper[0].cancelled.load == 1

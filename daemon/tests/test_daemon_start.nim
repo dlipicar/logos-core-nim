@@ -521,7 +521,7 @@ when defined(posix):
       check code2 == 0
       let pid2 = started(j2)
       check j2.stateIn(ChatterInstance) == "ready"
-      check j2{"result", "stopped"}.len == 0
+      check j2{"result", "stopped"}.getElems.len == 0
       # Stopped by the operator: its stored intent is `stopped`.
       check c.ctl("module", "stop", "beacon_module", "--instance", ChatterInstance).code ==
         0

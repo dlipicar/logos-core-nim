@@ -217,7 +217,11 @@ proc holderOf*(s: Session): Opt[Holder] =
     let r = readBounded(s.dir / LockName, MaxHolderBytes)
     if r.isErr or r.get.isNone:
       return Opt.none(Holder)
-    let h = parseHolder(cast[string](r.get.get))
+    let bytes = r.get.get
+    var text = newString(bytes.len)
+    if bytes.len > 0:
+      copyMem(addr text[0], unsafeAddr bytes[0], bytes.len)
+    let h = parseHolder(text)
     if h.isNone or (kill(Pid(h.get.pid), 0) != 0 and errno != EPERM):
       return Opt.none(Holder)
     h
