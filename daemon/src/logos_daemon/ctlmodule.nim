@@ -457,12 +457,12 @@ proc daemonInfo(s: ptr Server): (LcnCtlReply, string) =
     )
   (okReply(s.production, Opt.some(bytes)), "ok")
 
-proc delay() =
+proc delay(s: ptr Server) =
   when defined(lcnTestHooks):
     let ms = commandDelayMs.load
     if ms > 0:
       let until = getMonoTime() + initDuration(milliseconds = ms)
-      while getMonoTime() < until:
+      while getMonoTime() < until and not s.isClosing:
         let left = min(WakeSliceMs, int(inMilliseconds(until - getMonoTime())))
         if left > 0:
           sleep(left)
@@ -510,7 +510,7 @@ proc dispatch(s: ptr Server, m: LcnCtlMessage, c: Conn): LcnCtlReply =
   ## [G296; BCP l.397] One command, one call; the request bytes are the
   ## shell's, the call the module's own. [G568] A stop or a shutdown is
   ## prepared first when the deployment configured preparations.
-  delay()
+  delay(s)
   var what, outcome: string
   case m.command.kind
   of LcnCtlCommandKind.lcn_Ctl_info_command:
