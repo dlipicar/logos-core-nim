@@ -1,0 +1,12 @@
+Import @PACKAGE_NAME@ from logos-core-nim @COMMIT12@
+
+The first commit of @REPOSITORY@: @PACKAGE_NAME@'s files from logos-core-nim
+(@SOURCE_ADDRESS@) at commit @COMMIT@
+("@SUBJECT@"), as tools/extract/lift.py (@TOOL@) writes them with
+that commit's path map, tools/restructure/liftmap.toml: @FILES@ files
+(@COUNTS@). @ADDED@
+tools/extract/apply.py made the index this tree, and compare.py checks this
+commit against the source with --lifted-rev. The history before this commit
+is logos-core-nim's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

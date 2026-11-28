@@ -154,7 +154,11 @@ Items 1, 5b, 5c, 10b, 12b and 16a.
   kept catalog) and grants. The start log names each library's source, and the Runtime's line both
   digests. A re-pinned Package Manager contract, or a new `lcn_call` settings schema, is a changed fact:
   such a logosd cannot start an existing session ("… cannot be upgraded in place (G505)"), which then
-  needs a replacement, still on the end list. An override (`package_manager.artifact`, `cli.artifact`)
+  needs a replacement, still on the end list. One daemon-config value is such a fact:
+  `package_manager.state`, the Package Manager's state assignment. It cannot change under an existing
+  session, which refuses it the same way; every other setting is provisioned or kept beside the
+  records. `test_system_facts` and `test_daemon_facts` pin these facts, and rewriting their tables is
+  a decision (DECISIONS G569, G685). An override (`package_manager.artifact`, `cli.artifact`)
   must carry its companion's id; over a kept session it keeps the state and grants too, and the
   Package Manager's contract check still applies. An `lcn_call` override expecting other settings fails
   at its own init. The three static system instances, the orchestrator, the ctl instance (`logosctl`)
