@@ -19,6 +19,10 @@ while IFS=$'\t' read -r name url rev method; do
     echo "error: $name uses downloadMethod '$method'; only git is supported" >&2
     exit 1
   fi
+  # Our own packages come from flake inputs (`overrides` in nix/nimble-deps.nix), never fetchgit.
+  case "$name" in
+    logos_sdk|logos_core|logos_daemon) continue ;;
+  esac
   # [G436] nix/nimble-deps.nix refuses these too; failing here saves a prefetch.
   if [ "$name" = nim ]; then
     echo "error: $lock has a nim entry; lock again with --useSystemNim" >&2
