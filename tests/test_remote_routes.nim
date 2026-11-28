@@ -350,6 +350,8 @@ when defined(posix):
 
   proc endOf(s: TlsStream, ms = EndMs): Ending =
     ## Reads until the connection ends: a ProtocolError on the way is kept.
+    defer:
+      waitFor s.close()
     while true:
       let f = s.readWithin(ms)
       if f.isErr:
@@ -1390,6 +1392,8 @@ when defined(posix):
 
   proc closedWithin(s: TlsStream, ms = EndMs): bool =
     ## The connection ended within `ms`, with nothing more on it.
+    defer:
+      waitFor s.close()
     let f = s.readWithin(ms)
     f.isOk and f.get.isNone
 
@@ -1496,6 +1500,7 @@ when defined(posix):
     result.s = s
     if (waitFor s.writeFrame(body)).isErr:
       result.code = ecTransport
+      waitFor s.close()
       return
     for x in after:
       discard waitFor s.writeFrame(x)
@@ -1503,6 +1508,7 @@ when defined(posix):
     if fr.isErr or fr.get.isNone:
       result.code = ecTransport
       result.closed = fr.isOk
+      waitFor s.close()
       return
     result.answer = fr.get.get
     let r = acceptHelloResponse(Hello(module: RcModule, schema: rcRoot), result.answer)
@@ -2276,3 +2282,7 @@ when defined(posix):
       check r.exportTo(tlsAt(p), f.meterP, true).code == ecOk
       r.close()
       f.finish()
+
+  freeContexts()
+  for p in [srv, a, c, expired, revoked, stranger]:
+    p.free()

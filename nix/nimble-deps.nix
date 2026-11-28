@@ -4,7 +4,10 @@
 {
   lib,
   fetchgit,
-  lockFile,
+  lockFile ? null,
+  # Optional pre-parsed lock attrset, used by pure-eval checks (nimble-deps-dirnames) so
+  # `nix flake check --no-build` never reads a `builtins.toFile` store path before realization.
+  lock ? builtins.fromJSON (builtins.readFile lockFile),
   hashesFile,
   # [DECISIONS G462; stepW2-X-plan §6] Packages a flake input provides instead of a fetch, as
   # { logos_sdk = <input>; }: a dependent's own packages from its upstream's flake, never fetched
@@ -15,7 +18,6 @@
   overrides ? { },
 }:
 let
-  lock = builtins.fromJSON (builtins.readFile lockFile);
   allPackages = lock.packages;
   overridden = lib.filterAttrs (n: _: overrides ? ${n}) allPackages;
   packages = removeAttrs allPackages (builtins.attrNames overrides);

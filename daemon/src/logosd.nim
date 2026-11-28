@@ -82,6 +82,10 @@ when defined(posix):
     ## the shutdown request, whatever the outcomes. P7 bounds the wait by
     ## `prepare_grace_ms` and 1 s of handoff, and answers `available: false`
     ## at once when the orchestrator is not there (RUN-1079).
+    # Wait for `startPreparing` to release `sig.lock` after logging
+    # "preparing first", so the phase's own lines always follow it.
+    withLock sig.lock:
+      discard
     let p = preparing()
     if p.isSome:
       let r = prepareForShutdown(p.get.runtimeId, p.get.entries, p.get.graceMs)
