@@ -14,20 +14,25 @@ the module repositories), and `bump.py logos-core-nim`, after core's lock commit
 is the order of runs (O2: one SDK revision per Nimble directory, the one core locks).
 
 For each dependent, offline unless `--online`:
-  1. a clean clone of the base's commit, its `origin` set to the address and never fetched;
-  2. the base package's old installs moved out of the dependent's `nimbledeps/pkgs2`;
-  3. `nimble install` from the clone into the dependent's `nimbledeps`, then `nimble lock`. A
-     dependent that pins a package by commit (`requires "x#<sha>"`) is relocked by its own gated
-     script, `tools/lock-with-sdk.sh` (I128 §6a), which a plain lock cannot replace; `--online`
-     instead lets Nimble take the pushed address: the old install out, then `nimble lock`.
-Then the gates, each of which stops the dependent's bump and puts its lock and installs back:
-  - each lock entry of our packages names its address in the one spelling, and the base's names
-    the clone's commit (offline);
+  1. old installs of the base package and any lower packages of ours it reaches are moved out of
+     the dependent's `nimbledeps/pkgs2`;
+  2. offline, each lower package of ours pinned in the base's `nimble.lock` is cloned cleanly at
+     that locked commit (bottom-up, `origin` set to its address and never fetched) and installed
+     into `nimbledeps`, followed by a clean clone of the base's commit;
+  3. `nimble lock` runs (or, for a dependent that pins a package by commit `requires "x#<sha>"`,
+     its own gated script `tools/lock-with-sdk.sh`, I128 §6a). With `--online`, old installs of the
+     base and its lower packages of ours move out and `nimble lock` resolves against pushed
+     addresses.
+Then the gates, each of which stops the dependent's bump and puts its lock, `nimble.paths`,
+`nimbledeps/nimbledata2.json`, `nimbledeps/bin`, and `pkgs2` installs back:
+  - each lock entry of our packages names its address in the one spelling with a 40-hex commit,
+    and the base's names the clone's commit (offline);
   - D-5: no third-party entry moved (version, revision, address, method, checksums, dependencies),
     none added and none dropped;
-  - O2: an entry of ours that another of ours in the new lock also locks names the revision that
-    package's own lock names at its locked commit, read from its checkout here (the daemon's
-    `logos_sdk` is the one its `logos_core` locks; L-2's rule 5);
+  - O2: for every entry of ours in the new lock, read its `.nimble` and `nimble.lock` at its locked
+    commit from its checkout here; every lower package of ours it directly requires must appear in
+    its lock, and every package of ours in both locks must agree on its 40-hex revision (the
+    daemon's `logos_sdk` is the one its `logos_core` locks; L-2's rule 5);
   - `nix/nimble-deps.json` is current with the new lock, as the Nix reader checks it: each lock
     entry but ours (X0.6: our packages come from flake inputs) at the lock's url and revision,
     and nothing else (Fable's review §6.3). bump.py prefetches nothing: a list that is not
@@ -85,11 +90,28 @@ PIN_FIELDS = ("version", "vcsRevision", "url", "downloadMethod", "checksums")
 REQUIRES = re.compile(r"^[ \t]*requires\s+(.*)$", re.M)
 QUOTED = re.compile(r'"([^"]*)"')
 COMMIT_PIN = re.compile(r"#[0-9a-f]{40}$")
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
 # A dead proxy and git's file protocol only: an offline bump cannot fetch (the spike's harness).
 OFFLINE = {
     "GIT_ALLOW_PROTOCOL": "file",
     **{k: "http://127.0.0.1:9" for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")},
 }
+
+
+def requires_from_text(text):
+    stripped = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    return [q for m in REQUIRES.finditer(stripped) for q in QUOTED.findall(m.group(1))]
+
+
+def ours_from_text(text):
+    """{address: requirement} of every one of our repositories `text` requires."""
+    prefix = f"https://github.com/{packaging.OWNER}/"
+    return {r.split()[0]: r for r in requires_from_text(text) if r.startswith(prefix)}
+
+
+def pkg_name_of_dir(dirname):
+    parts = dirname.rsplit("-", 2)
+    return parts[0] if len(parts) == 3 else None
 
 
 class Checkout:
@@ -109,13 +131,11 @@ class Checkout:
             self.nimble_text = fh.read()
 
     def requires(self):
-        text = "\n".join(line for line in self.nimble_text.splitlines() if not line.lstrip().startswith("#"))
-        return [q for m in REQUIRES.finditer(text) for q in QUOTED.findall(m.group(1))]
+        return requires_from_text(self.nimble_text)
 
     def ours(self):
         """{address: requirement} of every one of our repositories this one requires."""
-        prefix = f"https://github.com/{packaging.OWNER}/"
-        return {r.split()[0]: r for r in self.requires() if r.startswith(prefix)}
+        return ours_from_text(self.nimble_text)
 
     def commit_pins(self):
         return [r for r in self.requires() if COMMIT_PIN.search(r.split()[0])]
@@ -151,6 +171,7 @@ def workspace_checkouts(base, workspace):
 
 def dependents(base, address, checkouts, workspace, only):
     """The checkouts to relock, and those skipped with the reason."""
+    all_checkouts = {**checkouts, address: base}
     found, skipped = [], []
     for c in checkouts.values():
         if only and c.name not in only:
@@ -158,12 +179,12 @@ def dependents(base, address, checkouts, workspace, only):
         ours = c.ours()
         if address not in ours:
             continue
-        # [O2; L-2 rule 5] Fail closed: with one of ours absent, whether another bump relocks this
-        # one is unknown, and relocking it here could move its SDK ahead of its core's.
+        # [O2; L-2 rule 5] Fail closed: with one of ours absent (directly or transitively via base),
+        # whether another bump relocks this one or where a lower lock entry lives is unknown.
         closure = set()
         for a in ours:
-            closure |= reach(a, checkouts, set())
-        missing = sorted(a.rsplit("/", 1)[1] for a in closure if a != address and a not in checkouts)
+            closure |= reach(a, all_checkouts, set())
+        missing = sorted(a.rsplit("/", 1)[1] for a in closure if a not in all_checkouts)
         if missing:
             raise BumpError(
                 f"{c.name} requires {', '.join(missing)}, with no checkout in {workspace}: which bump "
@@ -172,9 +193,11 @@ def dependents(base, address, checkouts, workspace, only):
         # The highest of our packages it requires: one no other requirement of it reaches.
         reached = set()
         for a in ours:
-            reached |= reach(a, checkouts, set()) - {a}
+            reached |= reach(a, all_checkouts, set()) - {a}
         if address in reached:
-            above = sorted(a.rsplit("/", 1)[1] for a in ours if a != address and address in reach(a, checkouts, set()))
+            above = sorted(
+                a.rsplit("/", 1)[1] for a in ours if a != address and address in reach(a, all_checkouts, set())
+            )
             skipped.append((c, f"it requires {', '.join(above)}, which requires {base.name}: relocked by that bump"))
             continue
         found.append(c)
@@ -214,31 +237,70 @@ class Bump:
             r = subprocess.run(argv, cwd=cwd, env=self.env, stdout=fh, stderr=subprocess.STDOUT)
         return r.returncode
 
+    def install_clean_clone(self, dep, holder, rev, addr, work, nimble, log):
+        clone = os.path.join(work, f"{dep.name}-{holder.name}")
+        if os.path.exists(clone):
+            shutil.rmtree(clone)
+        git(work, "clone", "-q", "--no-hardlinks", holder.path, clone)
+        git(clone, "checkout", "-q", "--detach", rev)
+        git(clone, "remote", "set-url", "origin", addr)
+        rc = self.run(nimble + ["--nimbleDir:" + os.path.join(dep.path, "nimbledeps"), "-y", "install"], clone, log)
+        if rc != 0:
+            raise BumpError(f"{dep.name}: nimble install of {holder.name} ({rev[:12]}) failed (rc {rc}); see {log}")
+
     def one(self, dep, work):
         """Relocks one dependent; returns the commit message, or raises BumpError (put back)."""
         log = os.path.join(work, dep.name + ".log")
-        pkgs2 = os.path.join(dep.path, "nimbledeps", "pkgs2")
+        nimbledeps = os.path.join(dep.path, "nimbledeps")
+        pkgs2 = os.path.join(nimbledeps, "pkgs2")
         os.makedirs(pkgs2, exist_ok=True)
         old_lock = dep.lock()
         lock_path = os.path.join(dep.path, LOCK)
         with open(lock_path, "rb") as fh:
             old_lock_bytes = fh.read()
+        paths_file = os.path.join(dep.path, "nimble.paths")
+        old_paths_bytes = open(paths_file, "rb").read() if os.path.exists(paths_file) else None
+        nimbledata_file = os.path.join(nimbledeps, "nimbledata2.json")
+        old_nimbledata_bytes = open(nimbledata_file, "rb").read() if os.path.exists(nimbledata_file) else None
+        bin_dir = os.path.join(nimbledeps, "bin")
+        moved_bin = os.path.join(work, dep.name + "-old-bin")
+        had_bin = os.path.isdir(bin_dir)
+        if had_bin:
+            shutil.copytree(bin_dir, moved_bin, symlinks=True)
         before = set(os.listdir(pkgs2))
         moved = os.path.join(work, dep.name + "-old-installs")
         os.makedirs(moved)
-        olds = [d for d in before if d.startswith(self.base.package + "-")]
+        # Move out existing installs for base AND all lower packages of ours that base reaches (O2):
+        # otherwise stale lower installs remain in pkgs2 and can shadow the revision base locks.
+        moving = {self.checkouts[a].package for a in reach(self.address, self.checkouts, set()) if a in self.checkouts}
+        olds = [d for d in before if pkg_name_of_dir(d) in moving]
         for d in olds:
             shutil.move(os.path.join(pkgs2, d), os.path.join(moved, d))
         nimble = [self.a.nimble, "--useSystemNim"]
         try:
             if not self.a.online:
-                clone = os.path.join(work, dep.name + "-" + self.base.name)
-                git(work, "clone", "-q", "--no-hardlinks", self.base.path, clone)
-                git(clone, "checkout", "-q", "--detach", self.base.head())
-                git(clone, "remote", "set-url", "origin", self.address)
-                rc = self.run(nimble + ["--nimbleDir:" + os.path.join(dep.path, "nimbledeps"), "-y", "install"], clone, log)
-                if rc != 0:
-                    raise BumpError(f"{dep.name}: nimble install of {self.base.name} failed (rc {rc}); see {log}")
+                # Offline, install our lower packages pinned in base's nimble.lock bottom-up before
+                # installing base itself (real Nimble 0.26.2 otherwise tries to fetch them from origin).
+                base_pkgs = self.base.lock().get("packages", {})
+                lower_pins = []
+                for pkg_name, pe in base_pkgs.items():
+                    url = pe.get("url", "")
+                    if packaging.ADDRESS.search(url) and url != self.address:
+                        lower_pins.append((len(reach(url, self.checkouts, set())), pkg_name, url, pe.get("vcsRevision", "")))
+                lower_pins.sort()
+                for _, pkg_name, url, rev in lower_pins:
+                    holder = self.checkouts.get(url)
+                    if holder is None:
+                        raise BumpError(
+                            f"{dep.name}: {self.base.name}'s lock names {pkg_name} ({url}), with no checkout here (O2)"
+                        )
+                    if not HEX40.match(rev):
+                        raise BumpError(
+                            f"{dep.name}: {self.base.name}'s lock has invalid vcsRevision {rev!r} for {pkg_name} (O2)"
+                        )
+                    git(holder.path, "cat-file", "-e", f"{rev}^{{commit}}")
+                    self.install_clean_clone(dep, holder, rev, url, work, nimble, log)
+                self.install_clean_clone(dep, self.base, self.base.head(), self.address, work, nimble, log)
             if dep.commit_pins():
                 requirement = dep.ours()[self.address]
                 env_name = {"SDK_NAME": self.base.package}
@@ -267,13 +329,27 @@ class Bump:
         except (BumpError, OSError) as e:
             with open(lock_path, "wb") as fh:
                 fh.write(old_lock_bytes)
-            # Every install the bump added: the base's, and those Nimble installed with it (its lock's).
+            if old_paths_bytes is not None:
+                with open(paths_file, "wb") as fh:
+                    fh.write(old_paths_bytes)
+            elif os.path.exists(paths_file):
+                os.remove(paths_file)
+            if old_nimbledata_bytes is not None:
+                with open(nimbledata_file, "wb") as fh:
+                    fh.write(old_nimbledata_bytes)
+            elif os.path.exists(nimbledata_file):
+                os.remove(nimbledata_file)
+            if os.path.isdir(bin_dir):
+                shutil.rmtree(bin_dir)
+            if had_bin:
+                shutil.copytree(moved_bin, bin_dir, symlinks=True)
+            # Every install the bump added: base's and any lower packages of ours installed with it.
             for d in set(os.listdir(pkgs2)) - before:
                 shutil.rmtree(os.path.join(pkgs2, d))
             for d in olds:
                 if not os.path.exists(os.path.join(pkgs2, d)):
                     shutil.move(os.path.join(moved, d), os.path.join(pkgs2, d))
-            raise BumpError(f"{e} (its lock and the {self.base.package} installs are put back)") from None
+            raise BumpError(f"{e} (its lock and installs are put back)") from None
         entry = new_lock["packages"][self.base.package]
         was = old_lock["packages"].get(self.base.package, {}).get("vcsRevision", "none")
         how = (
@@ -297,8 +373,11 @@ class Bump:
             problems.append(f"no {self.base.package} entry")
         for name, entry in packages.items():
             url = entry.get("url", "")
+            is_ours = bool(packaging.ADDRESS.search(url)) or name in ("logos_sdk", "logos_core", "logos_daemon")
             if packaging.ADDRESS.search(url) and not packaging.CANONICAL_NIMBLE.match(url):
                 problems.append(f"{name}: {url!r} is not the one spelling of an address")
+            if is_ours and not HEX40.match(entry.get("vcsRevision", "")):
+                problems.append(f"{name}: vcsRevision {entry.get('vcsRevision')!r} is not a 40-hex commit")
         entry = packages.get(self.base.package, {})
         if entry and entry.get("url") != self.address:
             problems.append(f"{self.base.package}: {entry.get('url')!r}, not its address {self.address}")
@@ -311,36 +390,47 @@ class Bump:
             raise BumpError(f"{dep.name}: the address gate: " + "; ".join(problems))
 
     def gate_shared(self, dep, lock):
-        """[O2; L-2 rule 5] One revision of each of our packages per Nimble directory: an entry of ours
-        that another of ours in this lock also locks names the revision that package's own lock names
-        at its locked commit. So the daemon's SDK never runs ahead of (or behind) the one its core
-        locks, and its `spectrace owners` sees the SDK and core as core's CI did."""
+        """[O2; L-2 rule 5] One revision of each of our packages per Nimble directory: for every
+        entry of ours in this lock, read its nimble file and nimble.lock at its locked commit from
+        its checkout here; every lower package of ours it directly requires must appear in its lock,
+        and every package of ours present in both locks must agree on its 40-hex revision."""
         ours = {n: e for n, e in lock.get("packages", {}).items() if packaging.ADDRESS.search(e.get("url", ""))}
         problems = []
         for upper, ue in sorted(ours.items()):
             rev = ue.get("vcsRevision", "")
+            if not HEX40.match(rev):
+                problems.append(f"{upper}: invalid vcsRevision {rev!r} (O2)")
+                continue
             holder = self.checkouts.get(ue.get("url"))
             if holder is None:
                 problems.append(f"{upper}: no checkout of {ue.get('url')} here to read its lock from")
                 continue
-            # The ones of ours in this lock that `upper` requires (its checkout's nimble file): only
-            # those can its own lock name. The SDK requires none, so its lock is never read.
-            lowers = [n for n, e in sorted(ours.items()) if n != upper and e.get("url") in holder.ours()]
-            if not lowers:
+            try:
+                nimble_at_rev = git(holder.path, "show", f"{rev}:{holder.nimble}").decode()
+            except (BumpError, UnicodeDecodeError):
+                problems.append(f"{upper}: no {holder.nimble} readable at {rev[:12]} in {holder.name}")
+                continue
+            upper_ours = ours_from_text(nimble_at_rev)
+            if not upper_ours:
                 continue
             try:
                 theirs = json.loads(git(holder.path, "show", f"{rev}:{LOCK}")).get("packages", {})
             except (BumpError, ValueError):
                 problems.append(f"{upper}: no {LOCK} readable at {rev[:12]} in {holder.name}")
                 continue
-            for lower in lowers:
-                le = ours[lower]
+            direct_lowers = {n for n, e in ours.items() if n != upper and e.get("url") in upper_ours}
+            check_lowers = sorted(((set(ours) & set(theirs)) - {upper}) | direct_lowers)
+            for lower in check_lowers:
                 if lower not in theirs:
+                    problems.append(f"{upper} {rev[:12]}'s lock has no {lower} entry (O2)")
                     continue
-                want = theirs[lower].get("vcsRevision")
-                if le.get("vcsRevision") != want:
+                want = theirs[lower].get("vcsRevision", "")
+                got = ours[lower].get("vcsRevision", "")
+                if not HEX40.match(want):
+                    problems.append(f"{upper} {rev[:12]}'s lock has invalid {lower} vcsRevision {want!r} (O2)")
+                elif got != want:
                     problems.append(
-                        f"{lower} at {le.get('vcsRevision')}, but {upper} {rev[:12]}'s lock names {want} (O2); "
+                        f"{lower} at {got}, but {upper} {rev[:12]}'s lock names {want} (O2); "
                         f"an older {lower} install in nimbledeps/pkgs2 may be the one Nimble took"
                     )
         if problems:

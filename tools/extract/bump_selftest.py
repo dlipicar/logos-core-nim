@@ -119,17 +119,33 @@ if args[0] == "install":
     version = re.search(r'version = "([^"]+)"', text).group(1)
     rev = git("rev-parse", "HEAD")
     url = git("remote", "get-url", "origin")
+    pkgs2 = os.path.join(nimble_dir, "pkgs2")
+    os.makedirs(pkgs2, exist_ok=True)
+    # Match real Nimble 0.26.2: offline install fails if nimble.lock names an https://github.com/
+    # package whose (url, vcsRevision) is not already installed in pkgs2.
+    if os.environ.get("GIT_ALLOW_PROTOCOL") == "file" and os.path.exists("nimble.lock"):
+        installed = set()
+        for existing in os.listdir(pkgs2):
+            mp = os.path.join(pkgs2, existing, "nimblemeta.json")
+            if os.path.exists(mp):
+                m = json.load(open(mp))
+                installed.add((m.get("url"), m.get("vcsRevision")))
+        for n, e in json.load(open("nimble.lock"))["packages"].items():
+            if e.get("url", "").startswith("https://github.com/"):
+                if (e["url"], e.get("vcsRevision")) not in installed:
+                    sys.stderr.write(f"offline: cannot fetch {n} ({e['url']}@{e.get('vcsRevision')})\n")
+                    sys.exit(1)
     sha = hashlib.sha1(rev.encode()).hexdigest()
-    d = os.path.join(nimble_dir, "pkgs2", f"{name}-{version}-{sha}")
+    d = os.path.join(pkgs2, f"{name}-{version}-{sha}")
     os.makedirs(d, exist_ok=True)
     json.dump({"url": url, "vcsRevision": rev, "version": version}, open(os.path.join(d, "nimblemeta.json"), "w"))
-    # As Nimble does, the package's locked dependencies of ours too (core's SDK into the daemon's).
-    if os.path.exists("nimble.lock"):
-        for n, e in json.load(open("nimble.lock"))["packages"].items():
-            if e["url"].startswith("https://github.com/"):
-                dep = os.path.join(nimble_dir, "pkgs2", f"{n}-{e['version']}-{hashlib.sha1(e['vcsRevision'].encode()).hexdigest()}")
-                os.makedirs(dep, exist_ok=True)
-                json.dump({"url": e["url"], "vcsRevision": e["vcsRevision"], "version": e["version"]}, open(os.path.join(dep, "nimblemeta.json"), "w"))
+    nd = os.path.join(nimble_dir, "nimbledata2.json")
+    data = json.load(open(nd)) if os.path.exists(nd) else {"installed": {}}
+    data["installed"][name] = rev
+    json.dump(data, open(nd, "w"), sort_keys=True)
+    bdir = os.path.join(nimble_dir, "bin")
+    os.makedirs(bdir, exist_ok=True)
+    open(os.path.join(bdir, name), "w").write(rev + "\n")
 elif args[0] == "lock":
     name, text = nimble_file(os.getcwd())
     third = json.load(open(os.path.join(nimble_dir, "third.json")))
@@ -145,9 +161,17 @@ elif args[0] == "lock":
                 n, v, s = d.rsplit("-", 2)
                 packages[n] = {"version": v, "vcsRevision": meta["vcsRevision"], "url": "" if os.environ.get("STUB_BAD_URL") else req,
                                "downloadMethod": "git", "dependencies": [], "checksums": {"sha1": s}}
+    wrong_sdk = os.environ.get("STUB_WRONG_SDK")
+    if wrong_sdk:
+        rev = wrong_sdk if len(wrong_sdk) == 40 else "1" * 40
+        url = next((r for r in re.findall(r'^requires "(https://[^ "]+)', text, re.M) if r.endswith("/logos-sdk-nim")), "@SDK_URL@")
+        packages["logos_sdk"] = {"version": "0.1.0", "vcsRevision": rev, "url": url,
+                                 "downloadMethod": "git", "dependencies": [], "checksums": {"sha1": hashlib.sha1(rev.encode()).hexdigest()}}
     json.dump({"version": 2, "packages": dict(sorted(packages.items()))}, open("nimble.lock", "w"), indent=2)
 elif args[0] == "setup":
-    open("nimble.paths", "w").write("")
+    pkgs2 = os.path.join(nimble_dir, "pkgs2")
+    lines = [f'--path:"{os.path.join(pkgs2, d)}"\n' for d in sorted(os.listdir(pkgs2))]
+    open("nimble.paths", "w").write("".join(lines))
 sys.exit(0)
 '''
 
@@ -189,7 +213,7 @@ def bump_part(tmp):
     bin_dir = os.path.join(tmp, "stubs")
     os.makedirs(bin_dir)
     stub_nimble, stub_nim = os.path.join(bin_dir, "nimble"), os.path.join(bin_dir, "nim")
-    plant(bin_dir, {"nimble": (0o755, STUB_NIMBLE.replace("@PYTHON@", sys.executable)), "nim": (0o755, STUB_NIM)})
+    plant(bin_dir, {"nimble": (0o755, STUB_NIMBLE.replace("@PYTHON@", sys.executable).replace("@SDK_URL@", SDK_URL)), "nim": (0o755, STUB_NIM)})
     stubs = ["--nimble", stub_nimble, "--nim", stub_nim]
     sdk = repository(ws, "logos-sdk-nim", "logos_sdk.nimble", 'version = "0.1.0"\nrequires "nim >= 2.2.14 & < 2.3.0"\n')
     core = repository(ws, "logos-core-nim", "logos_core.nimble", f'version = "0.1.0"\nrequires "chronos == 4.4.1"\nrequires "{SDK_URL} >= 0.1.0 & < 0.2.0"\n')
@@ -216,26 +240,57 @@ def bump_part(tmp):
     check("the O2 gate passes a daemon whose logos_sdk is the one core locks", rc == 0 and have == sdk_locked, f"{have} vs {sdk_locked}: {log}")
     git(daemon, "commit", "-q", "-am", "relock")
 
-    # [O2] a leftover SDK install the daemon's lock takes (its directory sorts last)
-    stale = os.path.join(daemon, "nimbledeps", "pkgs2", "logos_sdk-0.1.0-" + "f" * 40)
-    os.makedirs(stale)
-    with open(os.path.join(stale, "nimblemeta.json"), "w") as fh:
-        json.dump({"url": SDK_URL, "vcsRevision": "1" * 40, "version": "0.1.0"}, fh)
-    before, before_installs = lock(daemon), installs(daemon)
-    rc, log = tool("bump.py", core, *stubs)
+    # [O2] planted wrong SDK revision in the daemon's lock (via STUB_WRONG_SDK, since bump.py
+    # proactively moves out stale lower installs before locking)
+    paths_of = lambda d: read(os.path.join(d, "nimble.paths")) if os.path.exists(os.path.join(d, "nimble.paths")) else None  # noqa: E731
+    before, before_installs, before_paths = lock(daemon), installs(daemon), paths_of(daemon)
+    rc, log = tool("bump.py", core, *stubs, extra_env={"STUB_WRONG_SDK": "1"})
     check(
         "the O2 gate stops a daemon whose logos_sdk is not the one core locks",
         rc == 1 and f"logos_sdk at {'1' * 40}, but logos_core " in log and f"lock names {sdk_locked} (O2)" in log,
         log,
     )
-    check("the O2 gate: the lock and the installs are put back", lock(daemon) == before and installs(daemon) == before_installs, f"{installs(daemon)} vs {before_installs}")
+    check(
+        "the O2 gate: lock, installs, and nimble.paths are put back",
+        lock(daemon) == before and installs(daemon) == before_installs and paths_of(daemon) == before_paths,
+        f"{installs(daemon)} vs {before_installs}",
+    )
     check("the O2 gate: the daemon stays clean", git(daemon, "status", "--porcelain", "--untracked-files=no") == "")
-    shutil.rmtree(stale)
 
-    # a new SDK commit, then each gate's failure puts everything back
-    plant(sdk, {"README.md": "x\n"})
-    git(sdk, "add", "README.md")
-    git(sdk, "commit", "-q", "-m", "a README")
+    # [O2] fail closed when core's lock at rev lacks a directly required lower package (logos_sdk)
+    bad_core_lock = json.loads(lock(core))
+    bad_core_lock["packages"].pop("logos_sdk", None)
+    plant(core, {"nimble.lock": json.dumps(bad_core_lock, indent=2)})
+    git(core, "commit", "-q", "-am", "drop logos_sdk from lock")
+    before, before_installs, before_paths = lock(daemon), installs(daemon), paths_of(daemon)
+    rc, log = tool("bump.py", core, *stubs, extra_env={"STUB_WRONG_SDK": sdk_locked})
+    check(
+        "the O2 gate fails closed when core's lock at rev lacks logos_sdk",
+        rc == 1 and "lock has no logos_sdk entry (O2)" in log,
+        log,
+    )
+    check(
+        "the missing-entry O2 stop puts lock, installs, and nimble.paths back",
+        lock(daemon) == before and installs(daemon) == before_installs and paths_of(daemon) == before_paths,
+        f"{installs(daemon)} vs {before_installs}",
+    )
+    git(core, "reset", "-q", "--hard", "HEAD~1")
+
+    # a new SDK commit (crafted so sha1(rev2) < sha1(rev1) to expose any unremoved old SDK install),
+    # then each gate's failure puts everything back
+    import hashlib
+    sdk_rev1_sha = hashlib.sha1(sdk_locked.encode()).hexdigest()
+    for attempt in range(200):
+        plant(sdk, {"README.md": f"x-{attempt}\n"})
+        git(sdk, "add", "README.md")
+        git(sdk, "commit", "-q", "-m", f"a README {attempt}")
+        sdk_rev2 = git(sdk, "rev-parse", "HEAD")
+        if hashlib.sha1(sdk_rev2.encode()).hexdigest() < sdk_rev1_sha:
+            break
+        git(sdk, "reset", "-q", "--hard", "HEAD~1")
+    check("selftest crafted sdk rev2 with sha1 < rev1", hashlib.sha1(sdk_rev2.encode()).hexdigest() < sdk_rev1_sha)
+    nimbledata_of = lambda d: read(os.path.join(d, "nimbledeps", "nimbledata2.json")) if os.path.exists(os.path.join(d, "nimbledeps", "nimbledata2.json")) else None  # noqa: E731
+    bin_of = lambda d: {f: read(os.path.join(d, "nimbledeps", "bin", f)) for f in sorted(os.listdir(os.path.join(d, "nimbledeps", "bin")))} if os.path.isdir(os.path.join(d, "nimbledeps", "bin")) else None  # noqa: E731
     for case, var, says in (
         ("D-5 stops a moved third-party pin", "STUB_MOVE_THIRD", "D-5"),
         ("the address gate stops a lock entry with no address", "STUB_BAD_URL", "address gate"),
@@ -243,9 +298,18 @@ def bump_part(tmp):
         ("a failed install stops the bump", "STUB_INSTALL_RC", "install"),
     ):
         before, before_installs = lock(core), installs(core)
+        before_paths, before_nd, before_bin = paths_of(core), nimbledata_of(core), bin_of(core)
         rc, log = tool("bump.py", sdk, *stubs, extra_env={var: "1"})
         check(case, rc == 1 and says in log, log)
-        check(f"{case}: the lock and the installs are put back", lock(core) == before and installs(core) == before_installs, f"{installs(core)} vs {before_installs}")
+        check(
+            f"{case}: lock, installs, nimble.paths, nimbledata2, and bin are put back",
+            lock(core) == before
+            and installs(core) == before_installs
+            and paths_of(core) == before_paths
+            and nimbledata_of(core) == before_nd
+            and bin_of(core) == before_bin,
+            f"installs={installs(core)} vs {before_installs}, paths={paths_of(core)!r} vs {before_paths!r}",
+        )
         check(f"{case}: core stays clean", git(core, "status", "--porcelain", "--untracked-files=no") == "")
     deps = os.path.join(core, "nix", "nimble-deps.json")
     stale = json.loads(read(deps))
@@ -266,8 +330,28 @@ def bump_part(tmp):
         check(f"{case}: the lock is put back", lock(core) == before)
         git(core, "reset", "-q", "--hard", "HEAD~1")
     rc, log = tool("bump.py", sdk, *stubs)
-    check("bump sdk after its gates pass", rc == 0 and json.loads(lock(core))["packages"]["logos_sdk"]["vcsRevision"] == git(sdk, "rev-parse", "HEAD"), log)
+    check("bump sdk after its gates pass", rc == 0 and json.loads(lock(core))["packages"]["logos_sdk"]["vcsRevision"] == sdk_rev2, log)
     git(core, "commit", "-q", "-am", "relock")
+
+    # 2nd bottom-up round: bump core -> daemon replaces old logos_sdk and logos_core cleanly offline
+    rc, log = tool("bump.py", core, *stubs)
+    daemon_pkgs = json.loads(lock(daemon))["packages"]
+    daemon_installs = installs(daemon)
+    sdk_dirs = [d for d in daemon_installs if d.startswith("logos_sdk-")]
+    core_dirs = [d for d in daemon_installs if d.startswith("logos_core-")]
+    check(
+        "2nd-round bump core advances daemon's logos_sdk offline even when sha1(rev2) < sha1(rev1)",
+        rc == 0
+        and daemon_pkgs.get("logos_sdk", {}).get("vcsRevision") == sdk_rev2
+        and daemon_pkgs.get("logos_core", {}).get("vcsRevision") == git(core, "rev-parse", "HEAD"),
+        log,
+    )
+    check(
+        "2nd-round bump core leaves exactly one logos_sdk and one logos_core install in daemon pkgs2",
+        len(sdk_dirs) == 1 and len(core_dirs) == 1,
+        f"sdk_dirs={sdk_dirs} core_dirs={core_dirs}",
+    )
+    git(daemon, "commit", "-q", "-am", "relock 2")
 
     # the refusals
     plant(sdk, {"logos_sdk.nimble": 'version = "0.1.0"\nrequires "nim >= 2.2.14 & < 2.4.0"\n'})
@@ -306,6 +390,21 @@ def bump_part(tmp):
         log,
     )
     check("the refusal leaves the daemon's lock", lock(alone_daemon) == before)
+
+    # [O2] fail closed transitively through base: a dependent requiring only CORE_URL in a workspace
+    # missing logos-sdk-nim must still be refused upfront
+    nosdk = os.path.join(tmp, "nosdk")
+    os.makedirs(nosdk)
+    shutil.copytree(core, os.path.join(nosdk, "logos-core-nim"), symlinks=True)
+    app_only_core = repository(nosdk, "logos-app-nim", "logos_app.nimble", f'version = "0.1.0"\nrequires "{CORE_URL} >= 0.1.0 & < 0.2.0"\n')
+    before = lock(app_only_core)
+    rc, log = tool("bump.py", os.path.join(nosdk, "logos-core-nim"), "--dry-run", *stubs)
+    check(
+        "bump refuses transitively when base itself requires a missing checkout (O2)",
+        rc == 2 and "logos-app-nim requires logos-sdk-nim, with no checkout in" in log,
+        log,
+    )
+    check("the transitive refusal leaves the dependent's lock", lock(app_only_core) == before)
 
 
 # -- overrides -----------------------------------------------------------------------------------------
