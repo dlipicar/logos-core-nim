@@ -20,6 +20,7 @@ when defined(posix):
     ./support/[daemonbuild, daemonproc, genfixtures_daemon],
     logos_core/testing/[shortdir, slowdown]
   from logos_sdk/testing/kitbuild import kitVariant
+  import logos_sdk/testing/specdata
 
   import std/posix
 
@@ -142,7 +143,7 @@ when defined(posix):
       ).get
       check decodeRemoteTrust(encodeCbor(otherFormat)).isErr
       # The records' rules are the mirror's text with only the names changed.
-      let mirrored = enrollmentRules(readFile(remoteEnrollmentMirror))
+      let mirrored = enrollmentRules(mirror(remoteEnrollmentMirror))
       check remoteTrustDocuments()[0].endsWith(mirrored)
       check "logos.runtime_enrollment." notin mirrored
       # A record as another implementation writes it, in diagnostic notation.

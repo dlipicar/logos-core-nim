@@ -5,14 +5,14 @@
 # - `pending`: a read a later step removes, naming that step. When the step merges it moves its
 #   name to `done`, and any entry still naming it fails: the step left a read it owns.
 # - `blind`: a known read the lint cannot see (its doc comment's blind spots), naming the step
-#   that removes it, and checked the same way. The Nim cases are gone when X0.8 merges; X0.6's
-#   flake cases name X0.8 or X0.9.
+#   that removes it, and checked the same way. The Nim cases went with X0.8; X0.6's flake cases
+#   name X0.9.
 #
 # An entry matches by `file` and `target` (globs, `*` crossing `/`), `class`, and `edge` when it
 # gives one. Paths are the monorepo's at this commit.
 
-steps = ["X0.4", "X0.7", "X0.8", "X0.9", "lift"]
-done = ["X0.1", "X0.2", "X0.3", "X0.5", "X0.6"]
+steps = ["X0.4", "X0.7", "X0.9", "lift"]
+done = ["X0.1", "X0.2", "X0.3", "X0.5", "X0.6", "X0.8"]
 
 # -- allow ----------------------------------------------------------------------------------------
 
@@ -41,213 +41,12 @@ reason = """test_lockcheck's temporary roots: `root / "src"` in a directory the 
 the repository's src/ (stepW2-X-plan §4.4: 6 at c6f9ed4)."""
 
 [[allow]]
-file = "daemon/tests/support/clibuild.nim"
-class = "path"
-edge = "daemon->core"
-target = "src"
-reason = """`cliRepo / "src"`: cliRepo is the daemon's directory (its own file's, climbed), so the \
-join is daemon/src. The lint resolves a joined literal from the root (X0.5)."""
-
-[[allow]]
 file = "daemon/tests/support/daemontree.nim"
 class = "path"
 edge = "daemon->core"
 target = "src"
 reason = """`daemonSrcDir`: "src" joined onto the daemon's directory (its own file's, climbed), so \
 daemon/src. The lint resolves a joined literal from the root (X0.5)."""
-
-# -- pending: X0.8, the reads X0.2, X0.3 and X0.5 leave -----------------------------------------
-
-[[pending]]
-file = "daemon/tests/support/genfixtures_daemon.nim"
-class = "mirror"
-edge = "daemon->sdk"
-step = "X0.8"
-note = "X0.3: the by-path read of the SDK's mirror RNT 9.3.7 (the remote trust's enrollment schema), moved from genfixtures_core with the daemon's half; a mirror() call"
-
-[[pending]]
-file = "tests/support/genfixtures_core.nim"
-class = "mirror"
-edge = "core->sdk"
-step = "X0.8"
-note = "§4.3: by-path reads of the SDK's mirrors (RNT 9.2, CFG 9); mirror() calls. X0.5 moved the RNT 9.3 read to coredocs, through mirror()"
-
-[[pending]]
-file = "tests/support/routefixture.nim"
-class = "mirror"
-edge = "core->sdk"
-step = "X0.8"
-note = "§4.3: IFC 3.9.1 by path; a mirror() call"
-
-[[pending]]
-file = "tests/test_evidence.nim"
-class = "mirror"
-edge = "core->sdk"
-step = "X0.8"
-note = "§4.3: IFC 3.9.1 by path; a mirror() call"
-
-[[pending]]
-file = "tests/test_pm_module.nim"
-class = "mirror"
-edge = "core->sdk"
-step = "X0.8"
-note = "new (5-6b): CFG 9 by path; a mirror() call"
-
-[[pending]]
-file = "tests/test_pm_queries.nim"
-class = "mirror"
-edge = "core->sdk"
-step = "X0.8"
-note = "new (5-6b): CFG 9 by path; a mirror() call"
-
-[[pending]]
-file = "tests/test_system_binding.nim"
-class = "mirror"
-edge = "core->sdk"
-step = "X0.8"
-note = "new (5-6b): CFG 9 by path; a mirror() call"
-
-[[pending]]
-file = "daemon/tests/support/evfixture.nim"
-class = "mirror"
-edge = "daemon->sdk"
-step = "X0.8"
-note = "§4.3: IFC 3.9.1 by path; a mirror() call"
-
-[[pending]]
-file = "daemon/tests/support/lcncall_live.nim"
-class = "mirror"
-edge = "daemon->sdk"
-step = "X0.8"
-note = "§4.3: IFC 3.9.1 by path; a mirror() call"
-
-[[pending]]
-file = "daemon/tests/test_logosd.nim"
-class = "mirror"
-edge = "daemon->sdk"
-step = "X0.8"
-note = "§4.3: IFC 3.9.1 by path; a mirror() call"
-
-[[pending]]
-file = "daemon/tests/test_remote_rc.nim"
-class = "mirror"
-edge = "daemon->sdk"
-step = "X0.8"
-note = "new (5-7a): IFC 3.9.1 by path; a mirror() call"
-
-[[pending]]
-file = "daemon/tests/test_daemon_config.nim"
-class = "mirror"
-edge = "daemon->sdk"
-step = "X0.8"
-note = "new: CFG 9 by path; a mirror() call"
-
-[[pending]]
-file = "daemon/tests/test_logosd_pm.nim"
-class = "mirror"
-edge = "daemon->sdk"
-step = "X0.8"
-note = "new (5-6b): CFG 9 by path; a mirror() call"
-
-[[pending]]
-file = "daemon/tests/test_remote_trust.nim"
-class = "mirror"
-edge = "daemon->sdk"
-step = "X0.8"
-note = "new (5-7a-1): RNT 9.3.7 by path, through genfixtures_daemon's remoteEnrollmentMirror (X0.3); a mirror() call"
-
-[[pending]]
-file = "tests/test_host_dylib.nim"
-class = "compile"
-edge = "core->sdk"
-step = "X0.8"
-note = "§4.3: staticRead of the generated meter kit; from the installed SDK's generatedDir"
-
-[[pending]]
-file = "tests/host/*.c"
-class = "c-include"
-edge = "core->sdk"
-step = "X0.8"
-note = "§4.3: host_harness.c and test_orchestrator.c include the generated header by relative path; an -I from generatedDir"
-
-[[pending]]
-file = "tests/test_hosted_routes.nim"
-class = "path"
-edge = "core->sdk"
-step = "X0.8"
-note = "§4.3: a fixture through sdk/src/...; fixtureDir"
-
-[[pending]]
-file = "tests/test_kit_mixed.nim"
-class = "path"
-edge = "core->sdk"
-step = "X0.8"
-note = "§4.3: a fixture through sdk/src/...; fixtureDir"
-
-[[pending]]
-file = "tests/test_storage_fetch.nim"
-class = "path"
-edge = "core->sdk"
-step = "X0.8"
-note = "§4.3: a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
-
-[[pending]]
-file = "tests/test_orchestration.nim"
-class = "path"
-edge = "core->sdk"
-target = "sdk/src/logos_sdk/kit/rcclient.nim"
-step = "X0.8"
-note = "§4.3: test_orchestration.nim:415 reads kit/rcclient.nim; sdkSrcDir"
-
-[[pending]]
-file = "tests/test_package.nim"
-class = "path"
-edge = "core->sdk"
-step = "X0.8"
-note = "§4.3: test_package.nim:1062-1068 walks six SDK source directories; sdkSrcDir"
-
-[[pending]]
-file = "tests/test_transport.nim"
-class = "path"
-edge = "core->sdk"
-target = "sdk/src"
-step = "X0.8"
-note = "§4.3: test_transport.nim:858 walks sdk/src; sdkSrcDir"
-
-[[pending]]
-file = "tests/test_pm_hosted.nim"
-class = "path"
-edge = "core->sdk"
-step = "X0.8"
-note = "new (5-6b): a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
-
-[[pending]]
-file = "tests/test_pm_module.nim"
-class = "path"
-edge = "core->sdk"
-step = "X0.8"
-note = "new (5-6b): a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
-
-[[pending]]
-file = "tests/test_pm_queries.nim"
-class = "path"
-edge = "core->sdk"
-step = "X0.8"
-note = "new (5-6b): a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
-
-[[pending]]
-file = "tests/test_system_binding.nim"
-class = "path"
-edge = "core->sdk"
-step = "X0.8"
-note = "new (5-6b): a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
-
-[[pending]]
-file = "daemon/tests/test_logosd_pm.nim"
-class = "path"
-edge = "daemon->sdk"
-step = "X0.8"
-note = "new (5-6b): a fixture and a contract through sdk/src/...; fixtureDir and the installed contracts directory"
 
 # -- pending: the lift --------------------------------------------------------------------------
 
@@ -282,12 +81,6 @@ note = "§4.3: the SDK's reads of its own files by monorepo path (testdirs, genf
 # None of the Nim walks since X0.5: coretree walks core's own src/, and daemontree the daemon's.
 # X0.6's packages' flake bodies read across packages where the monorepo's one tree lets them
 # (DECISIONS G462); a `.nix` file is not scanned.
-
-[[blind]]
-file = "nix/sdk.nix"
-line = 406
-why = "the SDK's no-test-hooks builds its probes from core's tests/support/ (hookprobe.nim, strictprobe.nim), which probe the SDK's testhooks marker and its kit's strict-destroy marker"
-step = "X0.8"
 
 [[blind]]
 file = "nix/core.nix"

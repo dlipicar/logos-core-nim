@@ -13,7 +13,7 @@ import ../src/logos_core/crypto/[cose, slhdsa]
 import ../src/logos_core/authority/scopes
 import ../src/logos_core/runtime/evidence
 from ../src/logos_core/package/signing import nil
-import logos_sdk/testing/kitbuild
+import logos_sdk/testing/[kitbuild, specdata]
 
 let
   repo = currentSourcePath().parentDir.parentDir
@@ -28,8 +28,7 @@ const
   Kid = @[0x6B'u8, 0x31] # "k1"
 
 let
-  meterSet =
-    acceptContractSet(readFile(repo / "spec/mirrors/IFC/3.9.1.module.cddl")).tryGet
+  meterSet = acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet
   meterRoot = meterSet.primary.root
   meterModel = meterSet.primary.model
 

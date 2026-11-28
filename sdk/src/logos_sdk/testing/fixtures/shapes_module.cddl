@@ -1,8 +1,9 @@
 ; -- metadata --
 _module = "shapes_module"
 
-; Input for tests/generated/shapes_module_*: a module whose typed provider
-; functions (INTERFACE §2.4) carry every C shape lcn-gen's kit converts.
+; Input for logos_sdk/testing/generated/shapes_module_*: a module whose typed
+; provider functions (INTERFACE §2.4) carry every C shape lcn-gen's kit
+; converts.
 
 shapes.blob = bstr .size (1..16)
 

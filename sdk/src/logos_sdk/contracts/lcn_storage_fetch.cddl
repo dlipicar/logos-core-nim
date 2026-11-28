@@ -3,7 +3,7 @@ _interface = "lcn.storage_fetch"
 
 ; How a Logos Storage provider serves package objects to the Package Manager
 ; (DECISIONS G91, G136, G395; PACKAGE MANAGER l.854-858, l.1453-1458).
-; sdk/docs/STORAGE-FETCH.md documents it.
+; The SDK's docs/STORAGE-FETCH.md documents it.
 
 ; An LGX source's `object` or `provenance_object`, as the catalog gives it.
 ; Opaque to the Package Manager; each provider documents its encoding.

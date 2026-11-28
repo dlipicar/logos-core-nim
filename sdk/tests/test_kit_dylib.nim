@@ -964,12 +964,15 @@ suite "ifc.kit: what a confined kit's destroy leaves registered (DECISIONS G438)
 
 suite "ifc.kit: a kit fixture built from an installed SDK (DECISIONS G435) [IMPL]":
   test "[IMPL-DECISION G435] a fixture no configuration gives search paths builds with the host's, and fails without them":
-    # The SDK's sources in their installed layout (lint-packaging holds the install list to
-    # sdk/src's files), outside the repository: under it, the root config.nims would give the
-    # fixture its paths with or without kitbuild's.
+    # The SDK's sources in their installed layout, outside the repository: `logos_sdk/` and the
+    # modules beside it, which the install list holds (lint-packaging). Under the repository,
+    # the root config.nims would give the fixture its paths with or without kitbuild's; and in
+    # the SDK's own repository `sdkSrcDir` is that root, so only these are copied.
     let installed = getTempDir() / ("lcn-kit-installed-" & $getCurrentProcessId())
     removeDir(installed)
-    copyDir(sdkTestingDir.parentDir.parentDir, installed)
+    copyDir(sdkSrcDir / "logos_sdk", installed / "logos_sdk")
+    for top in ["logos_sdk.nim", "lcn_gen.nim"]:
+      copyFile(sdkSrcDir / top, installed / top)
     defer:
       removeDir(installed)
     let

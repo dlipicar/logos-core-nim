@@ -9,7 +9,7 @@ import ../src/logos_core/pins as core_pins
 import logos_sdk/iface/accept
 import logos_sdk/cddl/syntax
 import ../src/logos_core/package/[semver, signing]
-import logos_sdk/testing/specdata
+import logos_sdk/testing/[specdata, testdirs]
 
 # Fixtures --------------------------------------------------------------------------
 
@@ -1058,8 +1058,9 @@ suite "pkg.ownership: shared type ownership (PM §16)":
   test "[PKG-0413] the interface, transport, commitment and hash layers do not import the Package Manager code":
     # Contract identity and the commitment, hash and transport rules are defined
     # without the package layer: no module of theirs imports it.
-    # Relative to the repository root, where the suites run (readRepoFile).
-    let roots = [repoPath("src" / "logos_core"), repoPath("sdk/src/logos_sdk")]
+    # Core's from the repository root, where the suites run (readRepoFile); the SDK's from
+    # its installed sources (`sdkSrcDir`), wherever the package is.
+    let roots = [repoPath("src" / "logos_core"), sdkSrcDir / "logos_sdk"]
     var checked = 0
     for layer in ["iface", "transport", "commitment", "hash", "cbor", "cddl"]:
       var files: seq[string]

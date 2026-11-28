@@ -2,7 +2,7 @@
 _module = "ledger_module"
 _sensitive = ["ledger.seal_request", "ledger.seal_response"]
 
-; Input for sdk/src/logos_sdk/testing/generated/ledger_module_*: a thread-confined
+; Input for logos_sdk/testing/generated/ledger_module_*: a thread-confined
 ; module (DECISIONS G335-G337; ledger_impl.nim). `post` and `probe` have plain
 ; handlers, `wait` an async one, `seal` marks both its payloads (INTERFACE
 ; §1.2.1). Every response names the thread its handler ran on.

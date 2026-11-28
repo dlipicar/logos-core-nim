@@ -5,16 +5,16 @@
 import results
 import logos_sdk/[cbor, commitment, hash]
 import logos_sdk/iface/accept
+import logos_sdk/testing/specdata
 import logos_core/authority/scopes
 import logos_core/runtime/evidence
 
 export AuditRecord
 
 let
-  # From the working directory, the repository root, where every suite runs.
-  meterSet = acceptContractSet(readFile("spec/mirrors/IFC/3.9.1.module.cddl")).expect(
-      "the meter contract set"
-    )
+  # The SDK's mirror, through `mirror()` (G459).
+  meterSet =
+    acceptContractSet(mirror("IFC/3.9.1.module.cddl")).expect("the meter contract set")
   meterRoot = meterSet.primary.root
   meterModel = meterSet.primary.model
 

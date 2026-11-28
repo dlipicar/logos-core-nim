@@ -26,6 +26,7 @@ from logos_core/authority/facts import InstanceFacts, putInstance, putProvider
 from logos_sdk/kit/rc_types import LogosNSRuntimeControlRouteAccess, encode
 from logos_sdk/cbor/encode import cmpBytes
 import logos_sdk/contracts/generated/lcn_storage_fetch_root
+import logos_sdk/testing/specdata
 from logos_core/permissions import PermissionSetting, HostAmbient, profileV1
 from logos_core/loader/contract import LoaderInstanceId, LoaderModuleName
 from logos_core/orchestration/settings import OrchestratorModule
@@ -35,7 +36,8 @@ from ../src/logos_daemon/cli/lcn_call_configuration_types import
   LcnCallSettings, LcnCallSettingsDeploymentChoiceKind, decode
 import
   logos_core/testing/[authfixture, childbuild],
-  logos_sdk/testing/[kitbuild, schemasuite]
+  logos_sdk/testing/[kitbuild, schemasuite],
+  ./support/daemontree
 from logos_core/transport/tls/trust import TrustSnapshot, newTrustSnapshot
 import logos_core/remote/carrier_types
 from logos_core/pm/input import MaxReadDeadlineMs
@@ -1555,10 +1557,7 @@ suite "dc.package_manager: the Package Manager's section, its input and S9 to S1
       let pmRoot = acceptContractSet(
         core_pins.PackageManagerContractDocument,
         [],
-        [
-          core_pins.PackageManifestDocument,
-          readFile("spec/mirrors/CFG/9.configuration-types.cddl"),
-        ],
+        [core_pins.PackageManifestDocument, mirror("CFG/9.configuration-types.cddl")],
         AcceptOptions(system: true),
       ).tryGet.primary.root
       check rec[0].primary_contract.map(
@@ -3010,11 +3009,10 @@ suite "dc.prep: stop_deadlines and the preparations, W3-S.3 [IMPL-DECISION G568]
 
 suite "dc.docs: daemon/docs/DAEMON.md carries the schemas and the system rules verbatim":
   test "[PKG-0474] [IMPL-DECISION G503] every daemon CDDL file, the package trust file's and the launcher's, S1-S14 and logosd's preset of the resolver limits, word for word":
-    let root = currentSourcePath().parentDir.parentDir
-    let doc = readFile(root / "docs" / "DAEMON.md")
+    let doc = readFile(daemonDir / "docs" / "DAEMON.md")
     # The daemon's schemas, and core's package trust file's from core's sources
     # (`coreSrcDir`, the installed core outside this repository).
-    let own = root / "src" / "logos_daemon"
+    let own = daemonSrcDir / "logos_daemon"
     for path in [
       own / "daemon_config.cddl",
       own / "trust.cddl",

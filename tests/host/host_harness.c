@@ -16,7 +16,7 @@
 #include <pthread.h>
 #endif
 
-#include "../../sdk/src/logos_sdk/testing/generated/logos_runtime.h"
+#include "logos_runtime.h" /* the SDK's generatedDir, on the include path */
 
 typedef struct {
   int32_t code;

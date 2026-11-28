@@ -11,7 +11,7 @@ export nimrt, common_types
 
 const
   bindingModule = "gauge_module"
-  interfaceDocuments: array[1, string] = ["; -- metadata --\x0A_interface = \"gauge\"\x0A\x0A; Input for tests/generated/gauge_module_*: an interface that declares only\x0A; events (INTERFACE l.2839), implemented by `gauge_module` with no primary\x0A; document (DECISIONS G339). It extends sdk/tests/kit/gauge_interface_v1.cddl\x0A; with `gauge.alarm_event`.\x0A\x0Agauge.level_event = {\x0A  level: uint64,\x0A}\x0A\x0Agauge.alarm_event = {\x0A  level: uint64,\x0A  bound: uint64,\x0A}\x0A"]
+  interfaceDocuments: array[1, string] = ["; -- metadata --\x0A_interface = \"gauge\"\x0A\x0A; Input for tests/generated/gauge_module_*: an interface that declares only\x0A; events (INTERFACE l.2839), implemented by `gauge_module` with no primary\x0A; document (DECISIONS G339). It extends gauge_interface_v1.cddl beside it\x0A; with `gauge.alarm_event`.\x0A\x0Agauge.level_event = {\x0A  level: uint64,\x0A}\x0A\x0Agauge.alarm_event = {\x0A  level: uint64,\x0A  bound: uint64,\x0A}\x0A"]
   supportingDocuments: array[0, string] = []
 
 perThread(

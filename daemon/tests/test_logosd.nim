@@ -36,7 +36,7 @@ when defined(posix):
   import
     ./support/[clibuild, daemonbuild, daemonproc, evfixture, nossl],
     logos_core/testing/[kittree, modulehostbuild, shortdir, signals, slowdown],
-    logos_sdk/testing/[kitbuild, testdirs]
+    logos_sdk/testing/[kitbuild, specdata, testdirs]
 
   import std/posix
 
@@ -86,7 +86,7 @@ when defined(posix):
     cliArt = cliArtifact()
     meterLib = buildKitLibrary("meter_impl.nim", "lgdmeter")
     meterRoot = @(
-      acceptContractSet(readFile("spec/mirrors/IFC/3.9.1.module.cddl"))
+      acceptContractSet(mirror("IFC/3.9.1.module.cddl"))
       .expect("the meter_module contract set").primary.root
     )
     # [DECISIONS G342, G335] The thread-confined ledger built with the other

@@ -27,6 +27,7 @@ var
     ## the invocation access of the latest initialization
 
 import logos_sdk/kit/rc_arms
+import logos_sdk/testing/specdata
 
 type RcResult = object
   code: ErrorCode
@@ -296,8 +297,7 @@ proc fixtureEngine(cfg: EngineConfig): Engine =
       doAssert result.authorityBound()[0], "the parity authority is not bound"
 
 let
-  meterSet =
-    acceptContractSet(readFile(repo / "spec/mirrors/IFC/3.9.1.module.cddl")).tryGet
+  meterSet = acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet
   meterRoot = meterSet.primary.root
   meterSchema = encodeCbor(schemaResponse(meterSet, meterRoot).tryGet)
 

@@ -8,7 +8,7 @@ import std/[os, sequtils]
 import results
 import logos_sdk/iface/accept
 import logos_sdk/codegen/[kitgen, nimgen, sdkroot]
-import logos_sdk/testing/fixturegen
+import logos_sdk/testing/[fixturegen, specdata]
 import logos_core/testing/coredocs
 
 export fixturegen, coredocs
@@ -248,7 +248,8 @@ const
     "spec/mirrors/CAP/8.1.watch.cddl", "spec/mirrors/CAP/9.audit.cddl",
     "spec/mirrors/CAP/9.1.evidence.cddl",
   ] ## CA §3 to §9.1, in spec order: the contract's one primary document
-  caSupporting* = ["spec/mirrors/RNT/9.2.runtime-types.cddl"]
+  caSupporting* = [runtimeTypesMirror]
+    ## RUNTIME §9.2's Runtime Types, the SDK's mirror: a mirror path, read through `mirror()`
 
 proc caPrimary*(): string {.raises: [IOError].} =
   ## The Capability Authority contract (CA l.143 to l.1244), its nine blocks
@@ -261,7 +262,7 @@ proc caPrimary*(): string {.raises: [IOError].} =
 proc caSet(): Result[ContractSet, string] =
   try:
     acceptContractSet(
-      caPrimary(), [], caSupporting.mapIt(readFile(it)), AcceptOptions(system: true)
+      caPrimary(), [], caSupporting.mapIt(mirror(it)), AcceptOptions(system: true)
     )
   except IOError as e:
     err(e.msg)
@@ -293,10 +294,9 @@ const
     "spec/mirrors/LDR/8.live.cddl", "spec/mirrors/LDR/9.release.cddl",
     "spec/mirrors/LDR/10.errors.cddl",
   ] ## LOADER's `_module` (Abstract) and §3 to §10, in spec order: one primary document
-  ldrSupporting* = [
-    "spec/mirrors/RNT/9.2.runtime-types.cddl",
-    "spec/mirrors/CFG/9.configuration-types.cddl",
-  ] ## [SPEC LOADER l.45] Runtime Types and Module Configuration Types
+  ldrSupporting* = [runtimeTypesMirror, "CFG/9.configuration-types.cddl"]
+    ## [SPEC LOADER l.45] Runtime Types and Module Configuration Types: the SDK's mirrors,
+    ## read through `mirror()`
 
 proc ldrPrimary*(): string {.raises: [IOError].} =
   ## The Module Loader contract (LOADER l.41-43, l.146-614), its eleven
@@ -309,7 +309,7 @@ proc ldrPrimary*(): string {.raises: [IOError].} =
 proc ldrSet*(): Result[ContractSet, string] =
   try:
     acceptContractSet(
-      ldrPrimary(), [], ldrSupporting.mapIt(readFile(it)), AcceptOptions(system: true)
+      ldrPrimary(), [], ldrSupporting.mapIt(mirror(it)), AcceptOptions(system: true)
     )
   except IOError as e:
     err(e.msg)
@@ -419,9 +419,9 @@ proc generatedOrchStateTypes*(): Result[string, string] =
 const
   pmPrimary* = "spec/mirrors/PKG/app-a.contract.cddl"
     ## [SPEC PM App A] the Package Manager contract, mirrored
-  pmSupporting* =
-    ["spec/mirrors/PKG/4.manifest.cddl", "spec/mirrors/CFG/9.configuration-types.cddl"]
-    ## the package manifest's rules and the Module Configuration types it names
+  pmSupporting* = ["PKG/4.manifest.cddl", "CFG/9.configuration-types.cddl"]
+    ## the package manifest's rules and the Module Configuration types it names: mirror
+    ## paths, read through `mirror()` (the second is the SDK's)
   pmTypesPath* = "src/logos_core/pm/logos_package_manager_types.nim"
   pmKitPath* = "src/logos_core/pm/logos_package_manager_kit.nim"
   PmEncodedResponses* = [
@@ -438,7 +438,7 @@ proc pmKitParts(): Result[(ContractSet, KitOptions), string] =
     let set = ?acceptContractSet(
       readFile(pmPrimary),
       [],
-      pmSupporting.mapIt(readFile(it)),
+      pmSupporting.mapIt(mirror(it)),
       AcceptOptions(system: true),
     )
     ok(

@@ -49,7 +49,7 @@ when defined(posix):
   import
     ./support/fakeca,
     ../src/logos_core/testing/[kittree, modulehostbuild, shortdir, signals],
-    logos_sdk/testing/[freshthread, kitbuild, kitruntime]
+    logos_sdk/testing/[freshthread, kitbuild, kitruntime, testdirs]
   import ../src/logos_core/testing/kit/bulk_impl, logos_sdk/testing/fixtures/meter_impl
   import
     ../src/logos_core/testing/generated/[bulk_module_calls, bulk_module_types],
@@ -1214,9 +1214,8 @@ when defined(posix):
   # `listener_impl` is a consumer written with lcn-gen's typed helpers (G339):
   # the beacon kit's provider, which opens its route to the meter with
   # `kit/routes` at initialization (`tests/kit/listener_impl.nim`).
-  let beaconRoot = acceptContractSet(
-    readFile(repo / "sdk/src/logos_sdk/testing/fixtures/beacon_module.cddl")
-  ).tryGet.primary.root
+  let beaconRoot =
+    acceptContractSet(readFile(fixtureDir / "beacon_module.cddl")).tryGet.primary.root
 
   proc listenerRecord(hosted = true, state = "l"): ModuleRecord =
     ModuleRecord(

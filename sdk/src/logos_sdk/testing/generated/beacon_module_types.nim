@@ -10,7 +10,7 @@ import logos_sdk/codegen/common_types
 export nimrt, common_types
 
 const
-  primaryDocument = "; -- metadata --\x0A_module = \"beacon_module\"\x0A\x0A; Input for tests/generated/beacon_module_*: a provider whose contract set\x0A; declares one event and no method (INTERFACE \xC2\xA72.6).\x0A\x0Abeacon.flashed_event = {\x0A  count: uint64,\x0A}\x0A"
+  primaryDocument = "; -- metadata --\x0A_module = \"beacon_module\"\x0A\x0A; Input for logos_sdk/testing/generated/beacon_module_*: a provider whose\x0A; contract set declares one event and no method (INTERFACE \xC2\xA72.6).\x0A\x0Abeacon.flashed_event = {\x0A  count: uint64,\x0A}\x0A"
   interfaceDocuments: array[0, string] = []
   supportingDocuments: array[0, string] = []
 

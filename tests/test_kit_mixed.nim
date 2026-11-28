@@ -40,7 +40,7 @@ when defined(posix):
   import logos_sdk/pins
   import logos_sdk/iface/[accept, outcome, surface]
   import logos_sdk/codegen/common_types
-  import logos_sdk/testing/[kitbuild, kitruntime]
+  import logos_sdk/testing/[kitbuild, kitruntime, testdirs]
   import ./support/fakeca, ../src/logos_core/testing/[modulehostbuild, shortdir]
   from ./support/trnowner import fastConfig, Ms
   import logos_sdk/testing/fixtures/meter_impl
@@ -92,9 +92,7 @@ when defined(posix):
       let bytes = readFile(ledgerLib)
       h.update(bytes.toOpenArrayByte(0, bytes.high))
       h.finish()
-    ledgerSet = acceptContractSet(
-      readFile(repo / "sdk/src/logos_sdk/testing/fixtures/ledger_module.cddl")
-    ).tryGet
+    ledgerSet = acceptContractSet(readFile(fixtureDir / "ledger_module.cddl")).tryGet
     ledgerRoot = ledgerSet.primary.root
     ledgerSchema = encodeCbor(schemaResponse(ledgerSet, ledgerRoot).tryGet)
 

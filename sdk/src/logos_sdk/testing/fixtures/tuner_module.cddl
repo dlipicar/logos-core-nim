@@ -1,8 +1,8 @@
 ; -- metadata --
 _module = "tuner_module"
 
-; Input for tests/generated/tuner_module_*: a provider module with a
-; configuration (tests/kit/tuner_config.cddl), live-reconfigurable
+; Input for logos_sdk/testing/generated/tuner_module_*: a provider module
+; with a configuration (tuner_config.cddl beside it), live-reconfigurable
 ; (CONFIG §2, §6, §8; DECISIONS I87). `now` reports the configuration in
 ; force and how it came.
 

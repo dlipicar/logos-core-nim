@@ -13,10 +13,9 @@ import std/os
 import logos_sdk/crypto/blake3
 import logos_sdk/testing/kitbuild
 import ../../src/logos_daemon/daemon_config_types
+import ./daemontree
 
 export kitbuild
-
-const cliRepo = currentSourcePath().parentDir.parentDir.parentDir
 
 var built: string
 
@@ -39,9 +38,9 @@ proc cliLibrary*(): string =
     else:
       buildKitLibraryIn(
         KitTree(
-          sources: @[cliRepo / "src"],
-          generated: @[cliRepo / "src" / "logos_daemon" / "cli"],
-          build: cliRepo / "build" / "cli-lib",
+          sources: @[daemonSrcDir],
+          generated: @[daemonSrcDir / "logos_daemon" / "cli"],
+          build: daemonDir / "build" / "cli-lib",
         ),
         "lcn_call.nim",
         "lcn_call",
@@ -59,9 +58,9 @@ proc cliLibraryRebuilt*(): string =
     return rebuilt
   rebuilt = buildKitLibraryIn(
     KitTree(
-      sources: @[cliRepo / "src"],
-      generated: @[cliRepo / "src" / "logos_daemon" / "cli"],
-      build: cliRepo / "build" / "cli-lib-b",
+      sources: @[daemonSrcDir],
+      generated: @[daemonSrcDir / "logos_daemon" / "cli"],
+      build: daemonDir / "build" / "cli-lib-b",
     ),
     "lcn_call.nim",
     "lcn_call_b",

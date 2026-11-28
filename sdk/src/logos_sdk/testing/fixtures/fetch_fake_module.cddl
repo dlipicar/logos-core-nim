@@ -4,10 +4,11 @@ _implements = [
   h'09f784c92559ee90dcbf3a47248fdaaf64abbfc29b766dc511edbd9587e72429',
 ]
 
-; The reference fake provider of `lcn.storage_fetch` (DECISIONS G395; sdk/docs/
-; STORAGE-FETCH.md). `_implements` names the contract's root, and acceptance
-; fails when that root changes and this literal does not. Objects derive from
-; their locators; these methods set what the contract only reports.
+; The reference fake provider of `lcn.storage_fetch` (DECISIONS G395; the
+; SDK's docs/STORAGE-FETCH.md). `_implements` names the contract's root, and
+; acceptance fails when that root changes and this literal does not. Objects
+; derive from their locators; these methods set what the contract only
+; reports.
 
 ; Moves to `readiness`, publishing `fetch_readiness_changed_event` when it
 ; changes; `held` are the locators served while not `ready`.
