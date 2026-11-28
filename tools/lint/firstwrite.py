@@ -290,30 +290,39 @@ def findings(path):
 
 
 def lint(roots):
-    """The exit status over `roots`: 0 clean, 1 a finding, 2 nothing to check."""
+    """The exit status over `roots` (directories or individual `.nim` files): 0 clean, 1 a finding, 2 nothing to check."""
     for root in roots:
-        if not os.path.isdir(root):
-            print(f"firstwrite: {root}: not a directory", file=sys.stderr)
+        if not (os.path.isdir(root) or os.path.isfile(root)):
+            print(f"firstwrite: {root}: not a file or directory", file=sys.stderr)
             return 2
     count = scanned = 0
+
+    def check_file(path):
+        nonlocal count, scanned
+        scanned += 1
+        for line, local, first, later, kind in findings(path):
+            if kind == "loop":
+                print(f"{path}:{line}: `{local}` is first written in a loop (line {first}) "
+                      f"and written again in a branch after it at line {later}, which "
+                      f"drops that value; give it an initializer")
+            else:
+                print(f"{path}:{line}: `{local}` is first written in a branch (line {first}) "
+                      f"and written again at line {later}, which drops that value; "
+                      f"give it an initializer")
+            count += 1
+
     for root in roots:
+        if os.path.isfile(root):
+            name = os.path.basename(root)
+            if name.endswith(".nim") and not name.startswith("._"):
+                check_file(root)
+            continue
         for d, _, files in os.walk(root):
             for name in sorted(files):
                 # Not exFAT's AppleDouble `._x.nim`, which holds no Nim (a TMPDIR or a
                 # checkout on /Volumes/macOS_ext).
                 if name.endswith(".nim") and not name.startswith("._"):
-                    scanned += 1
-                    path = os.path.join(d, name)
-                    for line, local, first, later, kind in findings(path):
-                        if kind == "loop":
-                            print(f"{path}:{line}: `{local}` is first written in a loop (line {first}) "
-                                  f"and written again in a branch after it at line {later}, which "
-                                  f"drops that value; give it an initializer")
-                        else:
-                            print(f"{path}:{line}: `{local}` is first written in a branch (line {first}) "
-                                  f"and written again at line {later}, which drops that value; "
-                                  f"give it an initializer")
-                        count += 1
+                    check_file(os.path.join(d, name))
     if not scanned:
         print(f"firstwrite: no .nim file under {' '.join(roots)}", file=sys.stderr)
         return 2
@@ -375,6 +384,8 @@ def self_test():
             ("the nil in the same loop", [dirs["loopnil-same-loop"]], 0),
             ("a reset by a local template's call after the loop", [dirs["template-reset"]], 1),
             ("its initialized form", [dirs["template-reset-initialized"]], 0),
+            ("a single planted file", [os.path.join(dirs["planted"], "a.nim")], 1),
+            ("a single initialized file", [os.path.join(dirs["initialized"], "a.nim")], 0),
         ]
         for what, roots, want in cases:
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

@@ -129,13 +129,21 @@ def findings(path):
 
 
 def lint(roots):
-    """The exit status over `roots`: 0 clean, 1 a finding, 2 nothing to check."""
+    """The exit status over `roots` (directories or individual `.nim` files): 0 clean, 1 a finding, 2 nothing to check."""
     for root in roots:
-        if not os.path.isdir(root):
-            print(f"ctortry: {root}: not a directory", file=sys.stderr)
+        if not (os.path.isdir(root) or os.path.isfile(root)):
+            print(f"ctortry: {root}: not a file or directory", file=sys.stderr)
             return 2
     count = scanned = 0
     for root in roots:
+        if os.path.isfile(root):
+            name = os.path.basename(root)
+            if name.endswith(".nim") and not name.startswith("._"):
+                scanned += 1
+                for line, what in findings(root):
+                    print(f"{root}:{line}: {what}; hoist it into a let")
+                    count += 1
+            continue
         for d, _, files in os.walk(root):
             for name in sorted(files):
                 # Not exFAT's AppleDouble `._x.nim`, which holds no Nim (a TMPDIR or a
@@ -182,6 +190,8 @@ def self_test():
             ("a planted `?`", [dirs["planted"]], 1),
             ("its hoisted form", [dirs["hoisted"]], 0),
             ("its hoisted form beside a `._` file", [dirs["appledouble"]], 0),
+            ("a single planted file", [os.path.join(dirs["planted"], "a.nim")], 1),
+            ("a single hoisted file", [os.path.join(dirs["hoisted"], "a.nim")], 0),
         ]
         for what, roots, want in cases:
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
