@@ -285,24 +285,24 @@ note = "§4.3: the SDK's reads of its own files by monorepo path (testdirs, genf
 
 [[blind]]
 file = "nix/sdk.nix"
-line = 340
+line = 406
 why = "the SDK's no-test-hooks builds its probes from core's tests/support/ (hookprobe.nim, strictprobe.nim), which probe the SDK's testhooks marker and its kit's strict-destroy marker"
 step = "X0.8"
 
 [[blind]]
 file = "nix/core.nix"
-line = 189
+line = 223
 why = "core's kit-toolchains checks run the SDK's test_kit_dylib by its path in the build's tree; stepW2-X-plan §7 lists them under the SDK, and two of their three suites are core's"
 step = "X0.9"
 
 [[blind]]
 file = "nix/core.nix"
-line = 123
+line = 147
 why = "lint-nostorage's source set takes the SDK's tree from the monorepo's root, for the Package Manager's import closure; at the lift the SDK is an input, outside core's root"
 step = "X0.9"
 
 [[blind]]
 file = "nix/daemon.nix"
-line = 103
+line = 118
 why = "logosd's liblogos_package_manager is built from core's sources by their path in the build's tree; at the lift they are the installed core's, as pmbuild's coreSrcDir"
 step = "X0.9"

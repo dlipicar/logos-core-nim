@@ -20,6 +20,30 @@ let
 
   coreVersion = versionOf (tree.root + "/${tree.nimble}");
   testFiles = sdk.lib.testFilesIn tree.root tree.tests;
+  # [DECISIONS G670] What spectrace reads of core (nix/sdk.nix's `specTreeOf`): its conformance tree
+  # (ledgers, claims, inspection, the owners' pending list), its suites, its sources (its two
+  # generated modules, and the code sites the re-pin's list names), its docs (the decision rows the
+  # list cites) and the re-pin's three files (G675); and its spec data. Its `mirror` and `pins` hold
+  # its sets against the SDK's spec data (G459), the same directory as core's inside the monorepo
+  # and the SDK's own after the lift.
+  specTree = sdk.lib.specTreeOf tree (
+    [
+      "${tree.dir}/conformance"
+      tree.tests
+      "${tree.dir}/docs"
+    ]
+    ++ (tree.srcPaths or [ tree.src ])
+    ++ map (f: "${tree.spec or "spec"}/${f}") [
+      "repin-pending.toml"
+      "repin-baseline.toml"
+      "repin-text-cleared.toml"
+    ]
+  );
+  specData = sdk.lib.specDataOf tree;
+  specSrcDir = sdk.lib.srcDirOf tree;
+  coreSpec =
+    cmd:
+    "spectrace --package core --root . --src-dir ${specSrcDir} --sdk-root ${sdk.specTree} --sdk-src-dir ${sdk.specSrcDir} --spec-dir ${specData} ${cmd}";
 
   perSystem =
     system:
@@ -166,6 +190,16 @@ let
         // {
           no-test-hooks = t.noTestHooks (t.deployedOf packages apps);
           lint-nostorage = lintNostorage;
+          # [DECISIONS G670, G671] Core's spec checks over its own tree, the SDK's through
+          # --sdk-root: its sets against the SDK's, its gate with the SDK's extract.
+          spec-mirrors = t.specCheck specTree "spec-mirrors" (coreSpec "mirror --base-spec ${sdk.specData}");
+          spec-pins = t.specCheck specTree "spec-pins" (coreSpec "pins --base-spec ${sdk.specData}");
+          spec-ledger = t.specCheck specTree "spec-ledger" (coreSpec "check");
+          spec-owners = t.specCheck specTree "spec-owners" (coreSpec "owners");
+          spec-gate = t.specCheck specTree "spec-gate" (coreSpec "gate ${sdk.lib.specClosedTiers}");
+          # [DECISIONS G675] The re-pin's list, core's record: what core and the SDK hold. The
+          # daemon's run judges the entries that rest on its tree.
+          spec-pending = t.specCheck specTree "spec-pending" "spectrace pending --self-test && ${coreSpec "pending"}";
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (kitChecks t nimDerivation);
     in
@@ -359,7 +393,13 @@ let
   bySystem = forAllSystems perSystem;
 in
 {
-  inherit tree testFiles;
+  inherit
+    tree
+    testFiles
+    specTree
+    specData
+    specSrcDir
+    ;
   version = coreVersion;
   packages = forAllSystems (system: bySystem.${system}.packages);
   apps = forAllSystems (system: bySystem.${system}.apps);

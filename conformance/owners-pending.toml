@@ -8,6 +8,7 @@
 #   X0.5, which moves test_remote_rc, updates the paths here in the same commit;
 # - an entry the list no longer needs fails (core does not claim the unit, or core's tree has its evidence), as
 #   does a unit core claims with evidence only in another package's tree that is not listed;
+# - the core suite to come is a file: an entry whose `suite` names none fails (G677);
 # - the list only shrinks: it fails above `maximum`, a merge that removes entries lowers `maximum` to the new
 #   count, and raising it needs planning's ruling. From X0.4 on, a unit core newly claims comes with core's
 #   own evidence;
