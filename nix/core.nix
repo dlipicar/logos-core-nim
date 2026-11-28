@@ -125,7 +125,7 @@ let
           type = "app";
           program = lib.getExe lcnPkg;
         };
-        inherit (sdk.apps.${system}) lcn-gen;
+        inherit (sdk.apps.${system}) lcn-gen bump overrides;
       };
 
       # No storage library among the dependencies or in the Package Manager's link inputs

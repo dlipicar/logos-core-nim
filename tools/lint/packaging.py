@@ -321,7 +321,44 @@ def scanned_files(root):
     return found
 
 
-def check_install_list(root, nimble, text, findings):
+SINGLE_PACKAGE = {
+    "sdk": {
+        "nimble": "logos_sdk.nimble",
+        "src_roots": ("logos_sdk/", "spec/", "logos_sdk.nim", "lcn_gen.nim"),
+        "imports_rule": "sdk-imports",
+        "version_nim": None,
+        "cmd_files": [
+            os.path.join(".github", "workflows", "ci.yml"),
+            WINDOWS_CI,
+            "README.md",
+            os.path.join("docs", "MODULE-KIT.md"),
+        ],
+    },
+    "core": {
+        "nimble": "logos_core.nimble",
+        "src_roots": None,
+        "imports_rule": None,
+        "version_nim": None,
+        "cmd_files": [
+            os.path.join(".github", "workflows", "ci.yml"),
+            WINDOWS_CI,
+            "README.md",
+        ],
+    },
+    "daemon": {
+        "nimble": "logos_daemon.nimble",
+        "src_roots": ("logos_daemon/", "logosd.nim", "logosctl.nim", "lcn_call.nim", "logos_keyholder.nim"),
+        "imports_rule": "daemon-imports",
+        "version_nim": os.path.join("logos_daemon", "version.nim"),
+        "cmd_files": [
+            os.path.join(".github", "workflows", "ci.yml"),
+            "README.md",
+        ],
+    },
+}
+
+
+def check_install_list(root, nimble, text, findings, src_roots=None):
     src = os.path.join(os.path.dirname(nimble), string_value(text, "srcDir", ""))
     exts = string_list(text, "installExt") or []
     files = string_list(text, "installFiles") or []
@@ -336,6 +373,27 @@ def check_install_list(root, nimble, text, findings):
     for d in dirs:
         if not os.path.isdir(os.path.join(root, src, d)):
             findings.append((nimble, 1, "install-list", f"installDirs names a missing directory: {d}"))
+    # Option-(c) lifted package (srcDir == ""): installExt would sweep tests/ and tools/; check only
+    # the declared package source roots are covered by installDirs/installFiles.
+    if src == "" and src_roots is not None:
+        if exts:
+            findings.append((nimble, 1, "install-list", "option (c) root package must not set installExt"))
+        checked = 0
+        for entry in src_roots:
+            if entry.endswith("/"):
+                sub = entry.rstrip("/")
+                for rel in tracked_files(root, sub) if os.path.isdir(os.path.join(root, sub)) else []:
+                    posix = f"{sub}/{rel.replace(os.sep, '/')}"
+                    checked += 1
+                    if posix in files or any(posix.startswith(d.rstrip("/") + "/") for d in dirs):
+                        continue
+                    findings.append((posix, 1, "install-list", f"{nimble} would not install this file"))
+            else:
+                if os.path.isfile(os.path.join(root, entry)):
+                    checked += 1
+                    if entry not in files:
+                        findings.append((entry, 1, "install-list", f"{nimble} would not install this file"))
+        return checked
     tracked = tracked_files(root, src)
     for rel in tracked:
         posix = rel.replace(os.sep, "/")
@@ -382,7 +440,7 @@ def read_text(root, rel):
         return f.read()
 
 
-def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None):
+def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None, package=None, base_nimbles=()):
     unguarded = UNGUARDED if unguarded is None else unguarded
     findings = []
     nimbles = nimble_files(root)
@@ -391,11 +449,19 @@ def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None):
         with open(os.path.join(root, nimble), encoding="utf-8") as f:
             texts[nimble] = f.read()
     installed = 0
-    for nimble in (SDK_NIMBLE, CORE_NIMBLE, DAEMON_NIMBLE):
-        if nimble not in texts:
-            findings.append((nimble, 1, "install-list", "the package's nimble file is missing"))
-            continue
-        installed += check_install_list(root, nimble, texts[nimble], findings)
+    if package is None:
+        for nimble in (SDK_NIMBLE, CORE_NIMBLE, DAEMON_NIMBLE):
+            if nimble not in texts:
+                findings.append((nimble, 1, "install-list", "the package's nimble file is missing"))
+                continue
+            installed += check_install_list(root, nimble, texts[nimble], findings)
+    else:
+        spec = SINGLE_PACKAGE[package]
+        pkg_nimble = spec["nimble"]
+        if pkg_nimble not in texts:
+            findings.append((pkg_nimble, 1, "install-list", "the package's nimble file is missing"))
+        else:
+            installed += check_install_list(root, pkg_nimble, texts[pkg_nimble], findings, src_roots=spec["src_roots"])
 
     for nimble, text in texts.items():
         for n, line in enumerate(text.splitlines(), 1):
@@ -404,7 +470,11 @@ def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None):
         for n, req in requirements(text):
             name, _ = split_requirement(req)
             if is_ours(name):
-                findings.append((nimble, n, "own-requirement", f"requires one of our packages: {req!r}"))
+                # In lifted single-package repos, canonical GitHub URL requirements for our base
+                # repositories are allowed (G434); bare names, file://, #commit, and non-canonical
+                # spellings stay forbidden.
+                if package is None or not CANONICAL_NIMBLE.match(name):
+                    findings.append((nimble, n, "own-requirement", f"requires one of our packages: {req!r}"))
         guarded = bool(GUARD.search(text))
         if nimble in unguarded and guarded:
             message = "has the guard but is still listed in UNGUARDED"
@@ -414,6 +484,7 @@ def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None):
             findings.append((nimble, 1, "nimble-guard", message))
 
     core_nim = None
+    sdk_nim_constraint = None
     if CORE_NIMBLE in texts:
         for n, req in requirements(texts[CORE_NIMBLE]):
             name, constraint = split_requirement(req)
@@ -423,14 +494,28 @@ def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None):
                     findings.append((CORE_NIMBLE, n, "nim-exact", message))
                 else:
                     core_nim = constraint[2:].strip()
-    if core_nim and os.path.isfile(os.path.join(root, WINDOWS_CI)):
-        m = re.search(r"^\$NimVersion\s*=\s*'([^']*)'", read_text(root, WINDOWS_CI), re.MULTILINE)
-        if not m:
-            findings.append((WINDOWS_CI, 1, "nim-windows", "no `$NimVersion = '...'` line"))
-        elif m.group(1) != core_nim:
-            line = read_text(root, WINDOWS_CI)[: m.start()].count("\n") + 1
-            message = f"$NimVersion is {m.group(1)}, but core pins Nim {core_nim}"
-            findings.append((WINDOWS_CI, line, "nim-windows", message))
+    if package == "sdk" and "logos_sdk.nimble" in texts:
+        for _, req in requirements(texts["logos_sdk.nimble"]):
+            name, constraint = split_requirement(req)
+            if name == "nim":
+                sdk_nim_constraint = constraint
+    if os.path.isfile(os.path.join(root, WINDOWS_CI)):
+        if core_nim:
+            m = re.search(r"^\$NimVersion\s*=\s*'([^']*)'", read_text(root, WINDOWS_CI), re.MULTILINE)
+            if not m:
+                findings.append((WINDOWS_CI, 1, "nim-windows", "no `$NimVersion = '...'` line"))
+            elif m.group(1) != core_nim:
+                line = read_text(root, WINDOWS_CI)[: m.start()].count("\n") + 1
+                message = f"$NimVersion is {m.group(1)}, but core pins Nim {core_nim}"
+                findings.append((WINDOWS_CI, line, "nim-windows", message))
+        elif sdk_nim_constraint:
+            m = re.search(r"^\$NimVersion\s*=\s*'([^']*)'", read_text(root, WINDOWS_CI), re.MULTILINE)
+            if not m:
+                findings.append((WINDOWS_CI, 1, "nim-windows", "no `$NimVersion = '...'` line"))
+            elif not satisfies(m.group(1), sdk_nim_constraint):
+                line = read_text(root, WINDOWS_CI)[: m.start()].count("\n") + 1
+                message = f"$NimVersion is {m.group(1)}, outside SDK nim range {sdk_nim_constraint!r}"
+                findings.append((WINDOWS_CI, line, "nim-windows", message))
 
     lock_path = os.path.join(root, LOCK)
     lock = {}
@@ -452,35 +537,68 @@ def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None):
                 findings.append((LOCK, 1, "lock-complete", message))
     else:
         findings.append((LOCK, 1, "lock-in-range", "no nimble.lock"))
-    for ranged, imports_rule in RANGED:
-        if ranged not in texts:
-            continue
-        for n, req in requirements(texts[ranged]):
+
+    def check_ranges(label, text):
+        for n, req in requirements(text):
             name, constraint = split_requirement(req)
             if is_ours(name):
                 continue
-            held = core_nim if name == "nim" else lock.get(name, {}).get("version")
-            where = "core's nim pin" if name == "nim" else "nimble.lock"
+            if name == "nim":
+                if core_nim is None:
+                    continue
+                held, where = core_nim, "core's nim pin"
+            else:
+                held, where = lock.get(name, {}).get("version"), "nimble.lock"
             if held is None:
-                findings.append((ranged, n, "lock-in-range", f"{name} is not in {where}"))
+                findings.append((label, n, "lock-in-range", f"{name} is not in {where}"))
             elif not satisfies(held, constraint):
                 message = f"{where} holds {name} {held}, outside {constraint!r}"
-                findings.append((ranged, n, "lock-in-range", message))
+                findings.append((label, n, "lock-in-range", message))
 
+    if package is None:
+        ranged_list = [(r, ir, None) for r, ir in RANGED]
+    else:
+        spec = SINGLE_PACKAGE[package]
+        ranged_list = [(spec["nimble"], spec["imports_rule"], spec["src_roots"])]
+
+    for ranged, imports_rule, src_roots in ranged_list:
+        if ranged not in texts:
+            continue
+        check_ranges(ranged, texts[ranged])
+        if imports_rule is None:
+            continue
         required = {split_requirement(r)[0].lower() for _, r in requirements(texts[ranged])}
-        src = os.path.join(os.path.dirname(ranged), string_value(texts[ranged], "srcDir", ""))
-        for rel in tracked_files(root, src) if os.path.isdir(os.path.join(root, src)) else []:
-            if not rel.endswith(".nim"):
-                continue
-            path = os.path.join(src, rel)
+        if src_roots is not None:
+            scan_paths = []
+            for entry in src_roots:
+                if entry.endswith("/"):
+                    sub = entry.rstrip("/")
+                    for rel in tracked_files(root, sub) if os.path.isdir(os.path.join(root, sub)) else []:
+                        if rel.endswith(".nim"):
+                            scan_paths.append(os.path.join(sub, rel))
+                elif entry.endswith(".nim") and os.path.isfile(os.path.join(root, entry)):
+                    scan_paths.append(entry)
+        else:
+            src = os.path.join(os.path.dirname(ranged), string_value(texts[ranged], "srcDir", ""))
+            scan_paths = [
+                os.path.join(src, rel)
+                for rel in (tracked_files(root, src) if os.path.isdir(os.path.join(root, src)) else [])
+                if rel.endswith(".nim")
+            ]
+        for path in scan_paths:
             for n, module in nim_imports(read_text(root, path)):
-                package = (import_root(module) or "").lower()
-                if package in lock and package != "nim" and package not in required:
-                    message = f"imports {module}, but {ranged} does not require {package}"
+                package_imp = (import_root(module) or "").lower()
+                if package_imp in lock and package_imp != "nim" and package_imp not in required and package_imp not in OUR_NAMES:
+                    message = f"imports {module}, but {ranged} does not require {package_imp}"
                     findings.append((path, n, imports_rule, message))
 
+    for base_path in base_nimbles:
+        with open(base_path, encoding="utf-8") as bf:
+            check_ranges(os.path.basename(base_path), bf.read())
+
+    cmd_files = NIMBLE_COMMAND_FILES if package is None else SINGLE_PACKAGE[package]["cmd_files"]
     commands = []
-    for rel in NIMBLE_COMMAND_FILES:
+    for rel in cmd_files:
         if os.path.isfile(os.path.join(root, rel)):
             commands += [(rel, n, c, f) for n, c, f in nimble_commands(rel, read_text(root, rel))]
     missing = [(rel, n) for rel, n, c, f in commands if f < c]
@@ -491,15 +609,17 @@ def check(root, system_nim_pending=SYSTEM_NIM_PENDING, unguarded=None):
         message = "every Nimble command has --useSystemNim: set SYSTEM_NIM_PENDING to False"
         findings.append(("tools/lint/packaging.py", 1, "system-nim", message))
 
-    daemon_version = string_value(texts.get(DAEMON_NIMBLE, ""), "version", "")
-    if daemon_version and os.path.isfile(os.path.join(root, VERSION_NIM)):
-        text = read_text(root, VERSION_NIM)
+    daemon_nimble_key = DAEMON_NIMBLE if package is None else (SINGLE_PACKAGE["daemon"]["nimble"] if package == "daemon" else None)
+    version_nim_path = VERSION_NIM if package is None else SINGLE_PACKAGE[package]["version_nim"]
+    daemon_version = string_value(texts.get(daemon_nimble_key, ""), "version", "") if daemon_nimble_key else ""
+    if daemon_version and version_nim_path and os.path.isfile(os.path.join(root, version_nim_path)):
+        text = read_text(root, version_nim_path)
         m = re.search(r'\belse:\s*"([^"]*)"', text)
         want = daemon_version + "-dev"
         if not m or m.group(1) != want:
             line = text[: m.start()].count("\n") + 1 if m else 1
             message = f"the fallback version is {m.group(1) if m else None!r}, not {want!r}"
-            findings.append((VERSION_NIM, line, "version", message))
+            findings.append((version_nim_path, line, "version", message))
     for flake in FLAKE_FILES:
         if not os.path.isfile(os.path.join(root, flake)):
             continue
@@ -752,14 +872,51 @@ def self_test():
         plant_tree(root, CLEAN_TREE)
         if status(root) != 0:
             failures.append("the clean tree did not exit 0 through lint")
+
+    # Single-package lifted mode (--package sdk|core|daemon)
+    with tempfile.TemporaryDirectory() as sroot:
+        sdk_tree = {
+            "logos_sdk.nimble": 'version = "0.1.0"\ninstallDirs = @["logos_sdk", "spec"]\ninstallFiles = @["logos_sdk.nim", "lcn_gen.nim"]\n'
+            + GUARD_TEXT
+            + 'requires "nim >= 2.2.14 & < 2.3.0"\nrequires "results >= 0.5.0 & < 0.6.0"\n',
+            "logos_sdk.nim": "import results\n",
+            "lcn_gen.nim": "discard\n",
+            "logos_sdk/a.nim": "import results\n",
+            "spec/mirrors.toml": "",
+            "README.md": "```\nnimble --useSystemNim test\n```\n",
+            WINDOWS_CI: "$NimVersion = '2.2.14'\n",
+            LOCK: CLEAN_TREE[LOCK],
+        }
+        plant_tree(sroot, sdk_tree)
+        sdk_f = check(sroot, system_nim_pending=False, package="sdk")[0]
+        if sdk_f:
+            failures.append(f"clean lifted sdk failed: {sdk_f}")
+        plant_tree(sroot, {WINDOWS_CI: "$NimVersion = '2.4.0'\n"})
+        if "nim-windows" not in {f[2] for f in check(sroot, system_nim_pending=False, package="sdk")[0]}:
+            failures.append("lifted sdk nim-windows did not fire on out-of-range Nim")
+    with tempfile.TemporaryDirectory() as croot:
+        core_tree = {
+            "logos_core.nimble": GOOD_CORE + f'requires "https://github.com/{OWNER}/logos-sdk-nim >= 0.1.0 & < 0.2.0"\n',
+            "src/a.nim": "import results\n",
+            "README.md": "```\nnimble --useSystemNim test\n```\n",
+            WINDOWS_CI: "$NimVersion = '2.2.14'\n",
+            LOCK: CLEAN_TREE[LOCK],
+        }
+        plant_tree(croot, core_tree)
+        core_f = check(croot, system_nim_pending=False, package="core")[0]
+        if core_f:
+            failures.append(f"clean lifted core failed: {core_f}")
+        plant_tree(croot, {"logos_core.nimble": GOOD_CORE + 'requires "logos_sdk >= 0.1.0"\n'})
+        if "own-requirement" not in {f[2] for f in check(croot, system_nim_pending=False, package="core")[0]}:
+            failures.append("lifted core allowed bare own-requirement")
     for failure in failures:
         print("self-test:", failure)
     if failures:
         return 1
     print(
         f"packaging self-test: {len(SATISFIES)} ranges, {len(PLANTS)} planted violations caught,"
-        " the pending switch's two states, a stale UNGUARDED, `._` files skipped, and a missing and an empty"
-        " root refused"
+        " the pending switch's two states, a stale UNGUARDED, `._` files skipped, lifted single-package"
+        " checks, and a missing and an empty root refused"
     )
     return 0
 
@@ -785,11 +942,13 @@ def lint(root, **kw):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=".")
+    parser.add_argument("--package", choices=("sdk", "core", "daemon"), default=None)
+    parser.add_argument("--base-nimble", action="append", default=[])
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
-    return lint(args.root)
+    return lint(args.root, package=args.package, base_nimbles=args.base_nimble)
 
 
 if __name__ == "__main__":

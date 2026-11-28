@@ -114,6 +114,17 @@
         }
       );
 
+      checks = sdk.lib.forAllSystems (
+        system:
+        core.checks.${system}
+        // sdk.lib.repoChecks {
+          inherit system;
+          package = "core";
+          inherit (core) tree;
+          baseNimbles = [ (sdk.tree.root + "/${sdk.tree.nimble}") ];
+        }
+      );
+
       # CI's groups and shards (the SDK's nix/ci-layout.nix). The counts are the monorepo's at the
       # lift until tools/ci_weights.py recomputes them for core's own checks (stepW2-X-plan §7);
       # they match .github/workflows/ci.yml's `shard` lists.

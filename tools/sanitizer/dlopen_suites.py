@@ -132,8 +132,29 @@ def self_test(root):
             failures.append(f"this tree: {sorted(REPO_IN - got)} not found loading a library")
         if got & REPO_OUT:
             failures.append(f"this tree: {sorted(got & REPO_OUT)} found loading a library")
+    elif os.path.isfile(os.path.join(root, "logos_sdk/testing/kitbuild.nim")):
+        got = set(dlopen_suites(affected_suites.Tree.from_dir(root)))
+        if "test_kit_dylib" not in got:
+            failures.append(f"lifted sdk: test_kit_dylib not found loading a library ({sorted(got)})")
+        if got & {"test_kit", "test_cbor"}:
+            failures.append(f"lifted sdk: {sorted(got & {'test_kit', 'test_cbor'})} found loading a library")
+    elif os.path.isfile(os.path.join(root, "logos_core.nimble")) and os.path.isdir(os.path.join(root, "src/logos_core")):
+        got = set(dlopen_suites(affected_suites.Tree.from_dir(root)))
+        want_in = {"test_engine", "test_realizer", "test_hosted_routes", "test_pm_queries", "test_system_binding", "test_persist", "test_pm_hosted"}
+        want_out = {"test_routes", "test_routes_ca", "test_transport", "test_logos_names_core"}
+        if not want_in <= got:
+            failures.append(f"lifted core: {sorted(want_in - got)} not found loading a library")
+        if got & want_out:
+            failures.append(f"lifted core: {sorted(got & want_out)} found loading a library")
+    elif os.path.isfile(os.path.join(root, "logos_daemon.nimble")) and os.path.isdir(os.path.join(root, "logos_daemon")):
+        got = set(dlopen_suites(affected_suites.Tree.from_dir(root)))
+        want_in = {"test_logosd", "test_logosd_pm", "test_daemon_start"}
+        if not want_in <= got:
+            failures.append(f"lifted daemon: {sorted(want_in - got)} not found loading a library")
+        if "test_daemon_facts" in got:
+            failures.append("lifted daemon: test_daemon_facts found loading a library")
     else:
-        failures.append(f"{root} has no kitbuild.nim: not this repository's tree")
+        failures.append(f"{root} has no recognized package layout: not this repository's tree")
     for f in failures:
         print(f"self-test: {f}", file=sys.stderr)
     print(f"self-test: {'failed' if failures else 'passed'}", file=sys.stderr)

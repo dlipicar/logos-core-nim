@@ -359,6 +359,7 @@ let
           type = "app";
           program = lib.getExe logosctl;
         };
+        inherit (sdk.apps.${system}) bump overrides;
       };
       checks =
         t.suiteChecks {

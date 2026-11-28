@@ -156,6 +156,21 @@ let
   # tools/sanitizer/dlopen_suites.py and compared by the affected-suites check.
   dlopenSuitesIn = root: (lib.importJSON (root + "/nix/msan-dlopen-suites.json")).suites;
 
+  # The SDK's own Python tools bundled together so relative imports (`bump.py` -> `lint/packaging.py`,
+  # `affected_suites.py` -> `lint/layers.py`, `dlopen_suites.py` -> `affected_suites.py`) resolve
+  # inside the Nix store in both the monorepo and every lifted repository (stepW2-X-plan §4 X0.9).
+  sdkTools = lib.fileset.toSource {
+    root = ../tools;
+    fileset = lib.fileset.unions [
+      ../tools/affected_suites.py
+      ../tools/lint/layers.py
+      ../tools/lint/packaging.py
+      ../tools/sanitizer/dlopen_suites.py
+      ../tools/extract/bump.py
+      ../tools/extract/overrides.py
+    ];
+  };
+
   sdkVersion = versionOf (tree.root + "/${tree.nimble}");
 
   perSystem =
@@ -358,6 +373,72 @@ let
         ];
         text = builtins.readFile ./update-nimble-deps.sh;
       };
+      bump = pkgs.writeShellApplication {
+        name = "bump";
+        runtimeInputs = [
+          python
+          pkgs.git
+          pkgs.nimble
+          nim
+        ];
+        text = ''
+          exec python3 -I ${sdkTools}/extract/bump.py "$@"
+        '';
+      };
+      overrides = pkgs.writeShellApplication {
+        name = "overrides";
+        runtimeInputs = [
+          python
+          pkgs.git
+        ];
+        text = ''
+          exec python3 -I ${sdkTools}/extract/overrides.py "$@"
+        '';
+      };
+
+      # Repository-level checks for each lifted repository (`lint-packaging`, `lint-layers`,
+      # `affected-suites`), built with the SDK's bundled tools (stepW2-X-plan §4 X0.9).
+      repoChecks =
+        {
+          package,
+          tree,
+          baseNimbles ? [ ],
+        }:
+        let
+          wholeTree = lib.cleanSourceWith {
+            src = tree.root;
+            filter =
+              path: _:
+              let
+                name = baseNameOf path;
+              in
+              !(lib.elem name [ ".git" "build" "nimbledeps" "nimcache" ] || lib.hasPrefix "result" name);
+          };
+          baseFlags = lib.concatMapStringsSep " " (
+            f: "--base-nimble ${lib.escapeShellArg "${f}"}"
+          ) baseNimbles;
+        in
+        {
+          lint-packaging = pkgs.runCommand "lint-packaging" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+            cd ${wholeTree}
+            python3 -I ${sdkTools}/lint/packaging.py --self-test
+            python3 -I ${sdkTools}/lint/packaging.py --package ${lib.escapeShellArg package} ${baseFlags}
+            touch $out
+          '';
+          lint-layers = pkgs.runCommand "lint-layers" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+            cd ${tree.nimSources}
+            python3 -I ${sdkTools}/lint/layers.py --self-test
+            python3 -I ${sdkTools}/lint/layers.py --config ${tree.root + "/tools/lint/layers.toml"}
+            touch $out
+          '';
+          affected-suites = pkgs.runCommand "affected-suites" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+            cd ${tree.nimSources}
+            python3 -I ${sdkTools}/affected_suites.py --self-test --root .
+            python3 -I ${sdkTools}/sanitizer/dlopen_suites.py --self-test --root .
+            python3 -I ${sdkTools}/sanitizer/dlopen_suites.py --root . --check ${tree.root + "/nix/msan-dlopen-suites.json"}
+            touch $out
+          '';
+        };
 
       # The lints each package runs over its own tree, with the SDK's tools: nph, no `?` inside a
       # half-built constructor (I77), no local first written in a branch and written again after it
@@ -517,6 +598,14 @@ let
         lcn-gen = {
           type = "app";
           program = lib.getExe lcnGen;
+        };
+        bump = {
+          type = "app";
+          program = lib.getExe bump;
+        };
+        overrides = {
+          type = "app";
+          program = lib.getExe overrides;
         };
       };
       checks =
@@ -704,6 +793,7 @@ let
           testVariants
           suiteChecks
           lintChecks
+          repoChecks
           noTestHooks
           deployedOf
           android
@@ -758,6 +848,14 @@ in
       ;
     # The toolchain and the check builders for one system.
     forSystem = system: bySystem.${system}.toolchain;
+    repoChecks =
+      {
+        system,
+        package,
+        tree,
+        baseNimbles ? [ ],
+      }:
+      bySystem.${system}.toolchain.repoChecks { inherit package tree baseNimbles; };
     ciLayout = import ./ci-layout.nix { inherit lib; };
   };
   overlays.default = import ./nim-overlay.nix;
