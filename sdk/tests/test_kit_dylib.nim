@@ -1053,14 +1053,21 @@ suite "ifc.kit: a kit fixture built from an installed SDK (DECISIONS G435) [IMPL
     for config in info["configFiles"]:
       configs.add(config.getStr)
     checkpoint $configs
+    require configs.len > 0
+    # The compiler's own `config/nim.cfg` and `config/config.nims` sit under
+    # `compilerRoot`; on local Windows runs `windows.ps1` places the toolchain
+    # inside `repo/build/toolchain`, so exempt the compiler's own tree (and
+    # check it is not the repository itself).
+    let compilerRoot = configs[0].parentDir.parentDir
+    check norm(compilerRoot) != norm(repo)
     var copyConfig = false
     for config in configs:
-      check not config.under(repo)
+      if not config.under(compilerRoot):
+        check not config.under(repo)
       if norm(config) == norm(installed / "logos_sdk" / "testing" / "config.nims"):
         copyConfig = true
     check copyConfig
-    require configs.len > 0
-    var roots = @[installed, configs[0].parentDir.parentDir]
+    var roots = @[installed, compilerRoot]
     for path in querySettingSeq(searchPaths):
       roots.add(path)
     var read, elsewhere = 0

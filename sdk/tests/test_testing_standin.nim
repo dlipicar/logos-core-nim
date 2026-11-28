@@ -406,8 +406,9 @@ when defined(posix):
     need(p.probe(8).code == 0)
     let first = p.background(2, route = 1, channel = 15)
     p.waitCount("holding", "1")
-    for _ in 0 ..< 1025:
-      need(p.probe(2, route = 2, channel = 15).code == 0)
+    # Repeat inside one probe so 1025 calls do not spawn 1025 fresh threads
+    # (and 5125 per-thread CDDL parses) against the 60 s case deadline.
+    need(p.probe(2, route = 2, channel = 15, value = 1025).code == 0)
     need(p.probe(9).code == 0)
     first.join()
     need(first.code == 0, $first.code)
