@@ -115,21 +115,8 @@ drop = ["tools/ci/windows.ps1"]
 #                         rest's to confirm
 #
 # [[pending]]: a file whose place a later step changes, with the package and the monorepo path it
-# will have. lift.py refuses while one is left; `--dry-run` places it as the step will.
-
-[[pending]]
-file = "tests/support/hookprobe.nim"
-package = "sdk"
-to = "sdk/tests/support/hookprobe.nim"
-step = "X0.8"
-note = "the SDK's no-test-hooks check builds it to probe the SDK's testhooks marker (nix/sdk.nix)"
-
-[[pending]]
-file = "tests/support/strictprobe.nim"
-package = "sdk"
-to = "sdk/tests/support/strictprobe.nim"
-step = "X0.8"
-note = "the SDK's no-test-hooks check builds it to probe the kit's strict-destroy marker (nix/sdk.nix)"
+# will have. lift.py refuses while one is left; `--dry-run` places it as the step will. None is
+# left now (X0.8 moved hookprobe.nim and strictprobe.nim to sdk/tests/support/).
 
 # [[selflocating]]: the reviewed places where a moved file finds paths from its own location
 # (`currentSourcePath`, `instantiationInfo`, `thisDir()` and Nim's project-path queries; Fable's
@@ -151,18 +138,10 @@ verdict = "sound"
 reason = "daemonspawn.h beside this file; it moves with the file"
 
 [[selflocating]]
-file = "daemon/tests/support/clibuild.nim"
-text = "const cliRepo = currentSourcePath().parentDir.parentDir.parentDir"
-verdict = "unsound"
-step = "X0.8"
-reason = "cliRepo is three up (daemon/, then the lifted root) and :42-43, :62-63 add `src`: the lifted daemon has no src/. Fails aloud: kitbuild's locate asserts"
-
-[[selflocating]]
 file = "daemon/tests/support/daemontree.nim"
-text = "const daemonSrcDir* = currentSourcePath().parentDir.parentDir.parentDir / \"src\""
-verdict = "unsound"
-step = "X0.8"
-reason = "three up plus `src`: daemon/src, then <root>/src, which the lift does not have. Fails aloud: :11 asserts the directory (Fable's case)"
+text = "daemonDir* = currentSourcePath().parentDir.parentDir.parentDir"
+verdict = "sound"
+reason = "three up is daemon/ in the monorepo and the lifted root after the lift; daemonSrcDir is whichever of daemonDir / \"src\" and daemonDir holds logosd.nim, and it asserts when neither does (X0.8, G690)"
 
 [[selflocating]]
 file = "daemon/tests/support/lcncall_live.nim"
@@ -175,13 +154,6 @@ file = "daemon/tests/test_daemon_config.nim"
 text = "currentSourcePath().parentDir.parentDir / \"build\" / \"daemon-config\" / kitVariant"
 verdict = "harmless"
 reason = "a build directory under the package's directory: daemon/build in the monorepo, build/ at the lifted root; created by the suite"
-
-[[selflocating]]
-file = "daemon/tests/test_daemon_config.nim"
-text = "let root = currentSourcePath().parentDir.parentDir"
-verdict = "unsound"
-step = "X0.8"
-reason = "root is two up (daemon/, then the lifted root); docs/DAEMON.md holds, but `root / \"src\" / \"logos_daemon\"` (:2735) does not. Fails aloud: readFile raises"
 
 [[selflocating]]
 file = "daemon/tests/test_daemon_facts.nim"
@@ -273,13 +245,6 @@ text = "sdkSrcDir* = sdkTestingDir.parentDir.parentDir"
 verdict = "sound"
 reason = "two up from logos_sdk/testing/: the directory holding logos_sdk/, sdk/src in the monorepo, the lifted root, an install's directory; what its doc says it is in each (G459)"
 
-[[selflocating]]
-file = "sdk/tests/test_kit_dylib.nim"
-text = "copyDir(sdkTestingDir.parentDir.parentDir, installed)"
-verdict = "unsound"
-step = "X0.8"
-reason = "copies sdkSrcDir as the SDK's installed layout: sdk/src in the monorepo, the whole repository after the lift, with its config.nims, so `require not treeSetsPaths(source)` aborts the suite (the rehearsal). X0.8 copies the install list's files"
-
 # [[ambiguous]]: a path token in a moved file that names one file in the monorepo and another in
 # the lifted tree, with how it reads (Fable's review of X0.9-tools §2). `root` is the monorepo's
 # root, `dir` the file's directory, `package` the package's directory in the monorepo (sdk/,
@@ -354,13 +319,6 @@ file = "sdk/docs/MODULE-KIT.md"
 token = "tests/config.nims"
 reads = "root"
 reason = "another repository's: the text says the blockchain module's"
-
-[[ambiguous]]
-file = "sdk/docs/MODULE-KIT.md"
-token = "tests/kit"
-reads = "root"
-reason = "this repository's lint-callbacks check over core's kits: false in the SDK's repository"
-step = "X0.8"
 
 [[ambiguous]]
 file = "daemon/conformance/claims/BCP.toml"
