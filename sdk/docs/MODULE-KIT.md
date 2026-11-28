@@ -324,6 +324,15 @@ never when another repository builds against it. A repository that builds a kit 
 logos-storage-nim gets none of storage's switches: its build line carries the ones the library needs.
 The `kit-toolchains` checks pass storage's and delivery's sets for that reason.
 
+**Publish each version from one build.** A package's commitment covers its artifacts' hashes. A node
+that installed a version refuses the same version with another commitment (`package-conflict`). A
+catalog that lists both fails `dependency-unavailable`, and so does a dependent pinned to the
+version (docs/PACKAGE-MANAGER.md §3, §11).
+
+On macOS, building the same commit again gives a library with other bytes (daemon/docs/DEPLOYMENT.md
+§22). So never rebuild a published version. Sign, pack and publish one canonical output (for
+example, the build your CI made from the release commit), and keep it.
+
 ## 9. Requiring the SDK
 
 The SDK is the nimble package `logos_sdk` (`sdk/logos_sdk.nimble`, DECISIONS G433): the modules this

@@ -1179,6 +1179,11 @@ Three spec facts drive the order:
      the `shift` rows whose text shares nothing with the cited lines, and the `current` rows whose text
      also matches the old lines.
    - Re-run `cites.py` before committing: no `shift` row and no presumed-old `hand` row is left.
+   - To replay a verified line-keyed rewrite table cleanly onto a later tree without rebasing, run
+     `python3 tools/cites/repin_cites.py <repo> --phase 1` then `--phase 2` (which also resyncs
+     verbatim ` ```cddl ` doc fences when a `.cddl` file changes; run `nimble --useSystemNim regen`
+     afterwards), and run a neighbour scan on mechanical shifts to catch cites that were already
+     misplaced at the old pin.
 7. Walk the rows below (settled / changed / still open) and update `docs/DECISIONS.md`.
 8. Re-tier what is left and report before continuing.
 
