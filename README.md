@@ -363,6 +363,9 @@ are in [docs/HOST-CONFIG.md](docs/HOST-CONFIG.md). To build the library and `log
 nimble --useSystemNim build_runtime_lib
 ```
 
+On macOS the library's install name is `@rpath/liblogos_runtime.dylib`, so a program linked against
+it finds it through the program's own rpath (`-Wl,-rpath,<dir>`).
+
 ## Running logosd
 
 On Linux and macOS (`logosd` and `logosctl` are POSIX programs; on Windows both exit 2):

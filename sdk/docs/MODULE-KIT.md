@@ -290,7 +290,7 @@ On macOS:
 ```sh macos
 nim c --app:lib --mm:refc -d:noSignalHandler --import:logos_sdk/base/hostsignals \
   --nimMainPrefix:libcounter --passL:-Wl,-exported_symbols_list,generated/counter_module_kit.exports \
-  -o:libcounter_module.dylib counter_impl.nim
+  --passL:-Wl,-install_name,@rpath/libcounter_module.dylib -o:libcounter_module.dylib counter_impl.nim
 ```
 
 - `--nimMainPrefix` gives the library's Nim runtime a name of its own, distinct from the host's and
@@ -300,6 +300,9 @@ nim c --app:lib --mm:refc -d:noSignalHandler --import:logos_sdk/base/hostsignals
   it, and the kit puts it back. A confined kit needs it, as does any library that imports chronos.
 - The export list makes the library export its ABI and nothing else (G341): not its `NimMain`, and not
   the C functions it carries, so two modules in one process never bind each other's copies.
+- On macOS, `-install_name` gives the library a name of its own, `@rpath/<its file name>`. Without
+  one the linker records the output path, so the library carries the directory it was built in. A Nix
+  build's directory is a new one each time.
 - `--mm:refc` or `--mm:orc`, as you like (§7). Add your own switches after these.
 - Never build a release library with `logos_sdk/testing/kitbuild`. It is the test suites' helper, and
   it builds confined kits strict about destroy (`-d:lcnKitStrictDestroy`, G438): they abort when a
