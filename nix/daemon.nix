@@ -105,30 +105,38 @@ let
       # The Package Manager module's library (Tier 5 step 5-6a-1; DECISIONS G491, G340,
       # G341): as liblcn_call, and its kit is confined, so it imports hostsignals first
       # (G340, P5). logosd composes it as the reserved instance `package_manager`, so logosd's
-      # package builds it, from core's sources (as `pmbuild` does for the daemon's suites).
+      # package builds it from core's input sources (copied entrypoint inside $PWD so Nim
+      # discovers $PWD/config.nims and $PWD/nimble.paths in both the monorepo and lifted repos).
       # [IMPL] Its macOS install name is `@rpath/<file>`, as liblcn_call's.
-      pmLib = nimDerivation {
-        pname = "liblogos_package_manager";
-        version = daemonVersion;
-        src = tree.nimSources;
-        buildPhase = ''
-          runHook preBuild
-          nim c --mm:orc -d:release -d:noSignalHandler --app:lib \
-            --import:logos_sdk/base/hostsignals \
-            --nimMainPrefix:liblogos_package_manager ${
-              if pkgs.stdenv.hostPlatform.isDarwin then
-                "--passL:-Wl,-exported_symbols_list,${core.tree.src}/logos_core/pm/logos_package_manager_kit.exports"
-                + " --passL:-Wl,-install_name,@rpath/liblogos_package_manager${sharedLib}"
-              else
-                "--passL:-Wl,--version-script=${core.tree.src}/logos_core/pm/logos_package_manager_kit.map"
-            } -o:build/lib/liblogos_package_manager${sharedLib} ${core.tree.src}/logos_package_manager.nim
-          runHook postBuild
-        '';
-        installPhase = ''
-          install -Dm444 build/lib/liblogos_package_manager${sharedLib} \
-            $out/lib/logos-core/liblogos_package_manager${sharedLib}
-        '';
-      };
+      pmLib =
+        let
+          coreSrc = "${core.tree.nimSources}/${core.tree.src}";
+        in
+        nimDerivation {
+          pname = "liblogos_package_manager";
+          version = daemonVersion;
+          src = tree.nimSources;
+          buildPhase = ''
+            runHook preBuild
+            mkdir -p build/pm-src
+            cp ${coreSrc}/logos_package_manager.nim build/pm-src/logos_package_manager.nim
+            nim c --mm:orc -d:release -d:noSignalHandler --app:lib \
+              --path:${coreSrc} \
+              --import:logos_sdk/base/hostsignals \
+              --nimMainPrefix:liblogos_package_manager ${
+                if pkgs.stdenv.hostPlatform.isDarwin then
+                  "--passL:-Wl,-exported_symbols_list,${coreSrc}/logos_core/pm/logos_package_manager_kit.exports"
+                  + " --passL:-Wl,-install_name,@rpath/liblogos_package_manager${sharedLib}"
+                else
+                  "--passL:-Wl,--version-script=${coreSrc}/logos_core/pm/logos_package_manager_kit.map"
+              } -o:build/lib/liblogos_package_manager${sharedLib} build/pm-src/logos_package_manager.nim
+            runHook postBuild
+          '';
+          installPhase = ''
+            install -Dm444 build/lib/liblogos_package_manager${sharedLib} \
+              $out/lib/logos-core/liblogos_package_manager${sharedLib}
+          '';
+        };
 
       # logosd and logosctl (Tier 4b step 4b-6; DECISIONS I95; daemon/docs/DAEMON.md): orc
       # release builds without test hooks (R5, D27). logosd finds the Module Host, the key

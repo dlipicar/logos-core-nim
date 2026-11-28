@@ -124,7 +124,7 @@ def pragmas_of(text):
     return out
 
 
-def check(root, config):
+def check(root, config, extra_srcs=(), extra_metas=()):
     deny = config["deny"]
     findings = []
 
@@ -144,6 +144,23 @@ def check(root, config):
         for n, line in enumerate(strip_comments(read(root, path), "#").splitlines(), 1):
             if SWITCH.search(line):
                 flag(path, n, "switch", line)
+    seen_meta = set()
+    for meta_root in extra_metas:
+        real_meta = os.path.realpath(meta_root)
+        if real_meta == os.path.realpath(root) or real_meta in seen_meta:
+            continue
+        seen_meta.add(real_meta)
+        for path in files_named(meta_root, lambda f: f.endswith(".nimble")):
+            text = read(meta_root, path)
+            for r in requires_of(text):
+                flag(f"{os.path.basename(meta_root)}/{path}", 0, "requires", r)
+            for n, line in enumerate(strip_comments(text, "#").splitlines(), 1):
+                if SWITCH.search(line):
+                    flag(f"{os.path.basename(meta_root)}/{path}", n, "switch", line)
+        for path in files_named(meta_root, lambda f: f == "config.nims"):
+            for n, line in enumerate(strip_comments(read(meta_root, path), "#").splitlines(), 1):
+                if SWITCH.search(line):
+                    flag(f"{os.path.basename(meta_root)}/{path}", n, "switch", line)
     for path in files_named(root, lambda f: f == "nimble.lock"):
         lock = json.loads(read(root, path))
         for name, entry in lock.get("packages", {}).items():
@@ -166,22 +183,56 @@ def check(root, config):
 
     layers = load_layers()
     files = layers.nim_files(root)
-    edges = {}
-    for path in files:
-        edges[path] = []
-        for module, _ in layers.imports_of(read(root, path)):
-            target = layers.resolve(root, path, module)
+    # Build node -> (base_dir, rel_path) map across root and any --extra-src roots.
+    node_loc = {p: (root, p) for p in files}
+    extra_roots = [os.path.abspath(d) for d in extra_srcs]
+    for idx, eroot in enumerate(extra_roots):
+        for rel in files_named(eroot, lambda f: f.endswith(".nim")):
+            key = f"@extra{idx}/{rel}"
+            node_loc[key] = (eroot, rel)
+
+    def resolve_any(node, module):
+        base, rel = node_loc[node]
+        if base == root:
+            target = layers.resolve(root, rel, module)
             if target and target != "?":
-                edges[path].append((target, 0))
+                return target
+        else:
+            # Relative or root-relative import inside an extra source tree (e.g. lifted SDK)
+            if not module.startswith(("std/", "pkg/")):
+                name = module if module.endswith(".nim") else module + ".nim"
+                for cand_base in ([os.path.dirname(rel)] + ([] if module.startswith(".") else [""])):
+                    cand = os.path.normpath(os.path.join(cand_base, name))
+                    if os.path.isfile(os.path.join(base, cand)):
+                        idx = extra_roots.index(base)
+                        return f"@extra{idx}/{cand}"
+        if not module.startswith(("std/", "pkg/", ".")):
+            name = module if module.endswith(".nim") else module + ".nim"
+            for idx, eroot in enumerate(extra_roots):
+                cand = os.path.normpath(name)
+                if os.path.isfile(os.path.join(eroot, cand)):
+                    return f"@extra{idx}/{cand}"
+        return None
+
+    edges = {}
+    for node, (base, rel) in node_loc.items():
+        edges[node] = []
+        for module, _ in layers.imports_of(read(base, rel)):
+            target = resolve_any(node, module)
+            if target:
+                edges[node].append((target, 0))
     starts = [p for p in files if any(layers.covers(r, p) for r in config["roots"])]
     if not starts:
         findings.append(("tools/lint/nostorage.toml", 0, "roots", "the roots name no source"))
-    for path in sorted(layers.closure(starts, edges)):
-        if not os.path.isfile(os.path.join(root, path)):
+    reached = layers.closure(starts, edges)
+    for node in sorted(reached):
+        base, rel = node_loc[node]
+        full = os.path.join(base, rel)
+        if not os.path.isfile(full):
             continue
-        for line, body in pragmas_of(read(root, path)):
-            flag(path, line, "pragma", body)
-    return sorted(set(findings)), (len(nimbles), len(starts), len(layers.closure(starts, edges)))
+        for line, body in pragmas_of(read(base, rel)):
+            flag(node, line, "pragma", body)
+    return sorted(set(findings)), (len(nimbles), len(starts), len(reached))
 
 
 # The self-test: a clean tree, then one planted violation of each kind.
@@ -261,11 +312,31 @@ def self_test():
     no_roots = {k: v for k, v in CLEAN.items() if not k.startswith("src/logos_core/pm/")}
     if not any(f[2] == "roots" for f in run(no_roots)):
         failures.append("roots that name no source were accepted")
+    # Extra source & metadata trees (lifted core checking its SDK input).
+    with tempfile.TemporaryDirectory() as tmp:
+        core_dir = os.path.join(tmp, "core")
+        sdk_src = os.path.join(tmp, "sdk-src")
+        sdk_meta = os.path.join(tmp, "sdk-meta")
+        for base, files in (
+            (core_dir, {**CLEAN, "src/logos_core/pm/engine.nim": "import ../package/lgx\nimport logos_sdk/helper\n"}),
+            (sdk_src, {"logos_sdk/helper.nim": '{.passL: "-L/opt/libstorage".}\n'}),
+            (sdk_meta, {"logos_sdk.nimble": 'requires "libstorage >= 0.1"\n'}),
+        ):
+            for path, text in files.items():
+                full = os.path.join(base, path)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "w", encoding="utf-8") as f:
+                    f.write(text)
+        extra_found = {f[2] for f in check(core_dir, SELF_CONFIG, extra_srcs=[sdk_src], extra_metas=[sdk_meta])[0]}
+        if "pragma" not in extra_found:
+            failures.append(f"--extra-src did not catch pragma in SDK closure (found {extra_found})")
+        if "requires" not in extra_found:
+            failures.append(f"--extra-meta did not catch requires in SDK nimble (found {extra_found})")
     for failure in failures:
         print("self-test:", failure)
     if failures:
         return 1
-    print(f"nostorage self-test: {len(PLANTS)} planted violations caught")
+    print(f"nostorage self-test: {len(PLANTS)} planted violations + 2 extra-tree violations caught")
     return 0
 
 
@@ -273,13 +344,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", default=os.path.join(HERE, "nostorage.toml"))
     parser.add_argument("--root", default=".")
+    parser.add_argument("--extra-src", action="append", default=[], help="extra source tree for closure (e.g. SDK)")
+    parser.add_argument("--extra-meta", action="append", default=[], help="extra metadata tree for .nimble/config.nims")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
     with open(args.config, "rb") as f:
         config = tomllib.load(f)
-    findings, (nimbles, starts, closure) = check(args.root, config)
+    findings, (nimbles, starts, closure) = check(args.root, config, extra_srcs=args.extra_src, extra_metas=args.extra_meta)
     for path, line, what, message in findings:
         print(f"{path}:{line}: {what}: {message}")
     print(
