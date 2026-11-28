@@ -325,7 +325,7 @@ proc providerChecked*(c: sink AbiCheck, cancelKnown: bool): AbiCheck =
   moduleFailure("a provider status outside the set: " & $code)
 
 func transfersBuffer*(r: LogosResult, buffer: pointer): bool =
-  ## [SPEC INTERFACE §5.1 l.3364-3368, §5.2 l.3831] A result with code LOGOS_OK
+  ## [SPEC INTERFACE §5.1 l.3306-3312, §5.2 l.3862] A result with code LOGOS_OK
   ## and a non-null response buffer hands that buffer to the caller, even when
   ## `checkOutcome` rejects the result (a message or detail on success, a zero
   ## length): the rejection does not remove the caller's obligation to release

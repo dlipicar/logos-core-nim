@@ -10,7 +10,7 @@ import logos_sdk/codegen/common_types
 export nimrt, common_types
 
 const
-  primaryDocument = "; -- metadata --\x0A_module = \"logosctl\"\x0A\x0A; The logosctl module (Tier 4b step 4b-6; DECISIONS G296; D13(a); BOOTSTRAP\x0A; l.384-390): a consumer-only module with no method, no event and no\x0A; configuration. Its instance serves the owner\'s socket and makes each\x0A; command\'s Runtime Control call through its own binding (RUNTIME\x0A; l.182-184); logosd hands it the socket path before start. ctl.cddl is the\x0A; socket\'s protocol.\x0A\x0A; A module document declares at least one type: the module\'s name.\x0Alogosctl.name = \"logosctl\"\x0A"
+  primaryDocument = "; -- metadata --\x0A_module = \"logosctl\"\x0A\x0A; The logosctl module (Tier 4b step 4b-6; DECISIONS G296; D13(a); BOOTSTRAP\x0A; l.389-395): a consumer-only module with no method, no event and no\x0A; configuration. Its instance serves the owner\'s socket and makes each\x0A; command\'s Runtime Control call through its own binding (RUNTIME\x0A; l.173-175); logosd hands it the socket path before start. ctl.cddl is the\x0A; socket\'s protocol.\x0A\x0A; A module document declares at least one type: the module\'s name.\x0Alogosctl.name = \"logosctl\"\x0A"
   interfaceDocuments: array[0, string] = []
   supportingDocuments: array[0, string] = []
 

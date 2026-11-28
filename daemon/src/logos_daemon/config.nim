@@ -1,7 +1,7 @@
 ## `logos-core-nim.daemon-config.v1`: logosd's protected deployment input
 ## (Tier 4b step 4b-6; DECISIONS G293; U1). Its schema is `daemon_config.cddl`
 ## (generated codecs in `daemon_config_types.nim`); `daemon/docs/DAEMON.md` §3
-## documents it (BCP l.359).
+## documents it (BCP l.364).
 ##
 ## The checks here are the first four of DAEMON.md §3, in order; each failure
 ## names the field. The fifth, the derived host configuration passing the

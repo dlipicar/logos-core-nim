@@ -291,7 +291,7 @@ proc createdBy(i: int): string =
 
 # Tests ----------------------------------------------------------------------------------
 
-suite "run.rc: recover_module (RUNTIME §9.3 l.3537-3544, §10.1)":
+suite "run.rc: recover_module (RUNTIME §9.3 l.3402-3409, §10.1)":
   setup:
     reset()
 
@@ -369,7 +369,7 @@ suite "run.rc: recover_module (RUNTIME §9.3 l.3537-3544, §10.1)":
     check before.intentOrigin.instance == "a"
     let inits = counterInits.load
     e.failed("w")
-    # The initiator ends; its intent stays (l.3541).
+    # The initiator ends; its intent stays (l.3406).
     check e.stop("a").tryGet.state == msUnloaded
     check e.view("w").tryGet.execution.intent == inRequested
     let r = brc.recoverOn("w", e.rev("w"))
@@ -582,7 +582,7 @@ suite "run.rc: recover_module (RUNTIME §9.3 l.3537-3544, §10.1)":
       check arc.recoverOn("w", r).code == ecOk
       e.finish()
 
-suite "run.rc: retire_module (RUNTIME §9.3 l.3556-3595)":
+suite "run.rc: retire_module (RUNTIME §9.3 l.3421-3460)":
   setup:
     reset()
 
@@ -815,7 +815,7 @@ suite "run.rc: retire_module (RUNTIME §9.3 l.3556-3595)":
     check e.view("o").isErr # nothing was created
     e.finish()
 
-suite "run.rc: create_module (RUNTIME §9.3 l.3613-3634)":
+suite "run.rc: create_module (RUNTIME §9.3 l.3480-3503)":
   setup:
     reset()
 

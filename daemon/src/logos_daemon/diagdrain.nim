@@ -1,6 +1,6 @@
 ## logosd's drain of the Runtime's retained diagnostics into its log (Tier 4b
-## step 4b-6; I95, amended 2026-11-16; DAEMON.md §12; RUNTIME l.1227; BCP
-## l.550-552).
+## step 4b-6; I95, amended 2026-11-16; DAEMON.md §12; RUNTIME l.1149; BCP
+## l.557-559).
 ##
 ## The Runtime keeps its diagnostics in memory, in a ring of `MaxDiagnostics`.
 ## logosd reads them with a cursor (`runtimeDiagnosticsAfter`): once at start,

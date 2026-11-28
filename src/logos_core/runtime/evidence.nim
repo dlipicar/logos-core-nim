@@ -53,7 +53,7 @@ type
   ValueCommitment* = LogosNSCapabilityAuthorityAuditValueCommitment
 
   DefiningContract* = object
-    ## [SPEC CA l.1199-1206] What a method's defining contract supplies to the
+    ## [SPEC CA l.1244-1251] What a method's defining contract supplies to the
     ## verification of a proof: its schema root, hash profile, hash suite and
     ## commitment-model revision, and the schema a verified view is checked
     ## against (HASH §8, G120).
@@ -64,7 +64,7 @@ type
   ContractResolver* = proc(
     contract: seq[byte], declaration: seq[byte]
   ): Opt[DefiningContract] {.gcsafe, raises: [].}
-    ## [SPEC CA l.1302; CAP-0238] The defining contract of the method whose
+    ## [SPEC CA l.1346; CAP-0238] The defining contract of the method whose
     ## declaration root is `declaration`, on the selected contract whose schema
     ## root is `contract` (for `logos.schema`, the common schema); none when
     ## the verifier does not know it.
@@ -73,7 +73,7 @@ type
     producer: string
     publicKey: PublicKey
 
-  EvidenceContext* = object ## [SPEC CA l.1254-1270] The verifier's protected context.
+  EvidenceContext* = object ## [SPEC CA l.1298-1314] The verifier's protected context.
     keys: Table[seq[byte], EvidenceKey]
     resolver: ContractResolver
 
@@ -84,18 +84,18 @@ type
     proofs*: Opt[EvidenceProofs]
 
   EvidenceSigner* = object
-    ## [SPEC CA l.1272-1276] The producer's evidence key, held by the host.
+    ## [SPEC CA l.1316-1320] The producer's evidence key, held by the host.
     kid*: seq[byte]
     producer*: string
     key: SecretKey
     publicKey*: PublicKey
 
 func evidenceProfile*(): string =
-  ## [SPEC CA l.1228] The profile identifier, from the mirrored CDDL.
+  ## [SPEC CA l.1273] The profile identifier, from the mirrored CDDL.
   LogosNSCapabilityAuthorityCallEvidenceProfileLiteral
 
 func evidenceAad*(): seq[byte] =
-  ## [SPEC CA l.1257; CAP-0396] The `external_aad`: the profile identifier's
+  ## [SPEC CA l.1302-1303; CAP-0396] The `external_aad`: the profile identifier's
   ## UTF-8 bytes, from this module's own context.
   let p = evidenceProfile()
   @(p.toOpenArrayByte(0, p.high))
@@ -103,7 +103,7 @@ func evidenceAad*(): seq[byte] =
 # The record and the proofs -----------------------------------------------------------
 
 func isCallScope(s: Scope): bool =
-  ## [SPEC CA l.1182-1188; CAP-0207, CAP-0209] A provider-access scope with
+  ## [SPEC CA l.1226-1232; CAP-0207, CAP-0209] A provider-access scope with
   ## the `call` action, one route, one provider and one method declaration
   ## root (and no event); or a Runtime Control scope with exactly one method
   ## and no events.
@@ -148,7 +148,7 @@ func commitmentOk(c: ValueCommitment): bool =
   c.schema_subtree_root.len == 32 and c.value_root.len == 32
 
 proc checkCallRecord*(r: AuditRecord): Result[void, string] =
-  ## [SPEC CA l.1172-1198; CAP-0232] The `call` audit-record rules a signed
+  ## [SPEC CA l.1215-1243; CAP-0232] The `call` audit-record rules a signed
   ## record satisfies: a `call` variant whose one scope is a call scope;
   ## commitments of 32-byte roots, non-empty on success (the CDDL forbids an
   ## empty `call_commitments`).
@@ -168,7 +168,7 @@ func bytewise(a, b: openArray[byte]): int =
   cmp(a.len, b.len)
 
 func pathKey(view: VerifiedView): seq[byte] =
-  ## [SPEC CA l.1294-1296] The ordering key: the deterministic encoding of the
+  ## [SPEC CA l.1338-1340] The ordering key: the deterministic encoding of the
   ## decoded semantic path, verified-view field 7.
   encodeCbor(toCbor(view.path))
 
@@ -183,7 +183,7 @@ proc parseProof(bytes: openArray[byte]): Result[VerifiedView, string] =
 proc checkSide(
     proofs: Opt[seq[seq[byte]]], commitment: Opt[ValueCommitment], side: string
 ): Result[seq[VerifiedView], string] =
-  ## [SPEC CA l.1291-1300; CAP-0409 to CAP-0413, CAP-0236] One side's proofs:
+  ## [SPEC CA l.1335-1344; CAP-0409 to CAP-0413, CAP-0236] One side's proofs:
   ## absent or non-empty, each a verified view, strictly ascending by semantic
   ## path with no path twice (never sorted or deduplicated here), and only
   ## beside a commitment on the same side.
@@ -223,7 +223,7 @@ proc checkProofs(
 proc buildClaim*(
     producer: string, record: AuditRecord, proofs = Opt.none(EvidenceProofs)
 ): Result[EvidenceClaim, string] =
-  ## [SPEC CA l.1222-1243, l.1289-1300] The claim for one complete `call`
+  ## [SPEC CA l.1267-1288, l.1333-1344] The claim for one complete `call`
   ## record produced by `producer`'s invocation boundary.
   if producer.len == 0:
     return err("no producer")
@@ -241,7 +241,7 @@ proc signEvidence*(
     key: SecretKey,
     random: RandomSource = osRandom,
 ): Result[seq[byte], string] =
-  ## [SPEC CA l.1246-1283] The container for `claim` under `kid`: pure
+  ## [SPEC CA l.1291-1327] The container for `claim` under `kid`: pure
   ## SLH-DSA-SHA2-192s with the empty context over the `Sig_structure`,
   ## hedged with fresh bytes from `random` and failing when it cannot supply
   ## them (CAP-0403 to CAP-0406). [IMPL] The signature is checked under the
@@ -268,7 +268,7 @@ proc newEvidenceSigner*(
   ok(EvidenceSigner(kid: @kid, producer: producer, key: key, publicKey: publicKey(key)))
 
 proc clear*(s: var EvidenceSigner) =
-  ## [SPEC CA l.1272-1276; CAP-0230] Overwrites the secret key; its holder
+  ## [SPEC CA l.1316-1320; CAP-0230] Overwrites the secret key; its holder
   ## calls this when it is done with it.
   clear(s.key)
 
@@ -294,7 +294,7 @@ proc exportRecord*(
 # The key file -----------------------------------------------------------------------------
 
 proc generateEvidenceKey*(): Result[(SecretKey, PublicKey), string] =
-  ## [SPEC CA l.1272-1276; CAP-0402] A fresh call-evidence key pair: FIPS 205
+  ## [SPEC CA l.1316-1320; CAP-0402] A fresh call-evidence key pair: FIPS 205
   ## SLH-DSA-SHA2-192s key generation with seeds from the operating-system
   ## CSPRNG. An evidence key is never a package signing key (CAP-0401).
   generateKeyPair()
@@ -337,7 +337,7 @@ proc writeEvidenceKeyFile*(path: string, key: SecretKey): Result[void, string] =
   ok()
 
 proc loadEvidenceKey*(path: string): Result[SecretKey, string] =
-  ## [SPEC CA l.1272-1276; plan §2.15] The FIPS 205 SLH-DSA-SHA2-192s secret
+  ## [SPEC CA l.1316-1320; plan §2.15] The FIPS 205 SLH-DSA-SHA2-192s secret
   ## key in `path`: an absolute path to a regular file (not a link) of exactly
   ## 96 bytes, owned by this process's user with mode 0600 on POSIX [IMPL;
   ## not checked on Windows], whose public key half is the one its seeds
@@ -401,7 +401,7 @@ proc accept*(
     producer: string,
     publicKey: openArray[byte],
 ): Result[void, string] =
-  ## [SPEC CA l.1265-1270; CAP-0226, CAP-0227, CAP-0229] Accepts one
+  ## [SPEC CA l.1309-1314; CAP-0226, CAP-0227, CAP-0229] Accepts one
   ## call-evidence key: `kid` names exactly one producer and one exact 48-byte
   ## public key, and two keys never share a `kid`.
   if kid.len < MinCoseKidBytes or kid.len > MaxCoseKidBytes:
@@ -419,7 +419,7 @@ proc accept*(
   ok()
 
 proc revoke*(ctx: var EvidenceContext, kid: openArray[byte]) =
-  ## [SPEC CA l.1283-1285; CAP-0231] Evidence under a revoked `kid` is
+  ## [SPEC CA l.1327-1329; CAP-0231] Evidence under a revoked `kid` is
   ## rejected, all of it.
   ctx.keys.del(@kid)
 
@@ -469,7 +469,7 @@ func callScopeIds(s: Scope): (seq[byte], seq[byte]) =
 proc checkView(
     view: VerifiedView, commitment: ValueCommitment, d: DefiningContract
 ): Result[void, string] =
-  ## [SPEC CA l.1302-1309; CAP-0237, CAP-0239, CAP-0240]
+  ## [SPEC CA l.1346-1353; CAP-0237, CAP-0239, CAP-0240]
   if view.schemaRoot != d.schemaRoot or view.profileId != d.profileId or
       view.suiteId != d.suiteId or view.modelId != d.modelId:
     return err("a proof is not under the method's defining contract")
@@ -483,7 +483,7 @@ proc checkView(
 proc verifyEvidence*(
     container: openArray[byte], ctx: EvidenceContext
 ): Result[VerifiedEvidence, string] =
-  ## [SPEC CA §9.1 l.1246-1316] In order: the COSE structure (CAP-0414,
+  ## [SPEC CA §9.1 l.1291-1360] In order: the COSE structure (CAP-0414,
   ## CAP-0395); a known, unrevoked `kid` (CAP-0231); FIPS 205 `slh_verify`
   ## over the `Sig_structure` with this profile's `external_aad`, accepting
   ## deterministic and hedged signatures and repairing nothing (CAP-0407,

@@ -4,7 +4,7 @@
 ##
 ## - **The carrier.** The main thread is its only reader; any thread writes a
 ##   whole frame under the writer's lock. Losing it ends the process with
-##   status 70 at once, without destroying the context (RUNTIME l.976).
+##   status 70 at once, without destroying the context (RUNTIME l.911).
 ## - **Waiting.** A thread that sends a request waits on a slot of its own
 ##   (one `Channel` of plain answers); the main thread decodes the reply and
 ##   hands it over, so no generated case object crosses threads. Slots are
@@ -14,7 +14,7 @@
 ##   reply slots, `plumbing.ReplySlot`, for the same reason).
 ## - **Host threads.** The threads the host runs module code on (the
 ##   lifecycle thread and the callback workers) mark themselves; a Runtime
-##   Control call from one tells the Runtime so (RUNTIME l.4083), as a direct
+##   Control call from one tells the Runtime so (RUNTIME l.3950), as a direct
 ##   module's call from a Runtime-owned thread does.
 
 {.push raises: [], gcsafe.}
@@ -91,7 +91,7 @@ proc onHostThread*(): bool =
   hostOwned
 
 proc carrierLost*(why: string) {.noreturn.} =
-  ## [SPEC RUNTIME RUN-0812, l.976] Terminal: no destroy, no exit handlers.
+  ## [SPEC RUNTIME RUN-0812, l.911] Terminal: no destroy, no exit handlers.
   try:
     stderr.writeLine("logos-module-host: " & why)
   except IOError:

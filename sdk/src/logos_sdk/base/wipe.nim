@@ -1,5 +1,5 @@
 ## Erasure of buffers that may hold a marked payload (INTERFACE §1.4.1
-## l.380-386; Tier 4b step 4b-3b; DECISIONS G276, I92) [IMPL].
+## l.360-366; Tier 4b step 4b-3b; DECISIONS G276, I92) [IMPL].
 ##
 ## - `secureZero` zeroes memory with a call the compiler may not remove
 ##   (`wipe.c`: `explicit_bzero`, `memset_s`, `SecureZeroMemory`, or a
@@ -12,7 +12,7 @@
 ##   wipe its own temporaries before dropping them, so the flag need not pass
 ##   through every signature. A value tree is wiped by its last holder only:
 ##   trees are refs, and wiping one still in use would erase it for its other
-##   holders (INTERFACE l.384).
+##   holders (INTERFACE l.364).
 ##
 ## Wipes are explicit calls, never `=destroy` hooks, so orc and refc behave
 ## alike. Under refc a `let` copy of a seq aliases the original (Nim drafts 70,

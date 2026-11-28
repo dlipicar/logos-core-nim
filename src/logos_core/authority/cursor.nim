@@ -1,4 +1,4 @@
-## `list_grants` cursors [IMPL] (CA l.703-714; CAP-0331 to CAP-0335;
+## `list_grants` cursors [IMPL] (CA l.695-706; CAP-0331 to CAP-0335;
 ## DECISIONS I84).
 ##
 ## `base64url(det-CBOR [1, qhash, last_id, issued_ms, mac])`, unpadded:

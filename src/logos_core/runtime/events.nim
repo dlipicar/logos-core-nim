@@ -14,7 +14,7 @@
 ## Runtime thread to admit this one handler invocation (the subscription is
 ## active, the route ready, the consumer live, both access scopes and both
 ## event decisions allow it [G175]), and runs the handler behind a barrier that
-## hides any provider entry below it (INTERFACE l.2170).
+## hides any provider entry below it (INTERFACE l.2129).
 ##
 ## [I90; plan §2.7] Over local transport the same `SubState` stands behind a
 ## subscription made through a transported handle, but its Events arrive on
@@ -39,14 +39,14 @@
 ## its publish does (l.1918-1920, l.2153). Up to `eventQueue` deliveries or
 ## `eventQueueBytes` of copied data wait per subscription (the first is
 ## always taken); one more ends the subscription with MODULE_ERROR
-## (l.1469-1470, l.1479): the publisher that finds the bound deactivates it
+## (l.1472-1473, l.1479): the publisher that finds the bound deactivates it
 ## there, under the gate's lock, so nothing published after the refused
 ## delivery runs (l.1472), and the Runtime thread ends and reports it
 ## (`rqQueueBound`). Deactivation discards the queue.
 ## `unsubscribe` and handle release deactivate on the Runtime thread and then
 ## wait until no other thread holds the gate, so no handler can begin after
 ## they return; a gate held by the calling thread further down its stack is
-## not waited for (the N1 reading of l.1454-1458).
+## not waited for (the N1 reading of l.1424-1427).
 
 {.push raises: [], gcsafe.}
 
@@ -182,7 +182,7 @@ proc drop*(s: ptr SubState) =
 proc activate*(
     s: ptr SubState, id: LogosSubscriptionId, maxQueued = 0, maxQueuedBytes = 0
 ) =
-  ## [SPEC INTERFACE l.1427-1429] The id is set (and written for the caller)
+  ## [SPEC INTERFACE l.1394-1397] The id is set (and written for the caller)
   ## before the subscription becomes active. A direct subscription gets its
   ## queue bound (G176); a transported one never queues.
   withLock s.lock:
@@ -291,7 +291,7 @@ proc waitGate(s: ptr SubState): bool =
   true
 
 proc run(s: ptr SubState, name: string, data: openArray[byte]) =
-  ## [SPEC INTERFACE l.1441-1444, l.2170] The event name and payload are
+  ## [SPEC INTERFACE l.1411-1414, l.2129] The event name and payload are
   ## borrowed for the invocation; the handler sees no provider entry.
   barrier:
     s.handler(
@@ -399,7 +399,7 @@ proc deliverOrQueue(
     discard s.engine.call(Request(kind: rqQueueBound, handle: s))
 
 proc quiesce*(s: ptr SubState) =
-  ## [SPEC INTERFACE l.1446-1449, l.1465] Waits until no other thread is inside
+  ## [SPEC INTERFACE l.1416-1419, l.1434] Waits until no other thread is inside
   ## (or admitting) the subscription's handler. Once it is inactive, none can
   ## begin.
   let me = getThreadId()
@@ -422,7 +422,7 @@ proc subscribe*(
     userData: pointer,
     outId: ptr LogosSubscriptionId,
 ): LogosResult =
-  ## [SPEC INTERFACE §2.5 l.1417-1432; RUNTIME §4.4 l.1018-1021] Activation is
+  ## [SPEC INTERFACE §2.5 l.1384-1400; RUNTIME §4.4 l.947-952] Activation is
   ## decided on the Runtime thread; no handler runs on this thread before it
   ## returns, and a failure leaves `*outId` as it was.
   if handler.isNil or outId == nil:
@@ -458,7 +458,7 @@ proc subscribe*(
   LogosResult()
 
 proc unsubscribe*(h: ptr HandleState, id: LogosSubscriptionId): LogosResult =
-  ## [SPEC INTERFACE §2.5 l.1446-1459] LOGOS_OK once the subscription is
+  ## [SPEC INTERFACE §2.5 l.1416-1428] LOGOS_OK once the subscription is
   ## inactive and no handler of it runs on another thread.
   let reply = h.engine.call(
     Request(
@@ -482,7 +482,7 @@ proc linkSubscribe*(
     userData: pointer,
     outId: ptr LogosSubscriptionId,
 ): LogosResult =
-  ## [SPEC INTERFACE §2.5 l.1417-1432; RUNTIME l.1018-1024; plan §2.7] A
+  ## [SPEC INTERFACE §2.5 l.1384-1400; RUNTIME l.947-955; plan §2.7] A
   ## subscription through a transported handle: LOGOS_OK only after the
   ## provider's successful SubscriptionResult (RUN-0192), with `*outId`
   ## written and the subscription active before this returns [Rev R6, R7].
@@ -520,7 +520,7 @@ proc linkSubscribe*(
   LogosResult()
 
 proc linkUnsubscribe*(h: ptr HandleState, id: LogosSubscriptionId): LogosResult =
-  ## [SPEC INTERFACE §2.5 l.1446-1459; plan §2.7] LOGOS_OK once the provider
+  ## [SPEC INTERFACE §2.5 l.1416-1428; plan §2.7] LOGOS_OK once the provider
   ## confirmed it, the subscription is inactive and no handler of it runs on
   ## another thread.
   let reply = h.engine.call(
@@ -543,7 +543,7 @@ proc linkDrain*(e: Engine, p: pointer) =
   ## [G178; plan §2.7] Event worker: one drain of a transported subscription.
   ## Each Event the Runtime thread admits runs its handler here, in order,
   ## behind the subscription's gate; its credit goes back with the next ask,
-  ## once the handler returned (TRANSPORT l.721-725), and the handler's return
+  ## once the handler returned (TRANSPORT l.790-801), and the handler's return
   ## is reported before the gate opens, so release and destroy, which wait for
   ## it, never overtake it.
   let s = subOf(p)
@@ -567,7 +567,7 @@ proc linkDrain*(e: Engine, p: pointer) =
 proc checkPublication(
     b: ptr SchemaBlob, name: string, data: openArray[byte]
 ): Result[void, InvocationFailure] =
-  ## [SPEC RUNTIME l.1221-1227, l.1233-1235] As `callcheck.checkEvent`, under
+  ## [SPEC RUNTIME l.1143-1149, l.1156-1158] As `callcheck.checkEvent`, under
   ## the subscriber route's selected contract.
   let sel = selectedOf(b).valueOr:
     return err(failure(ecModule, "the selected contract cannot be loaded"))
@@ -610,7 +610,7 @@ proc publishOp*(
     else:
       a.publishedBy(name, bytes)
   if name in [GrantChangedName, PolicyChangedName]:
-    # [SPEC CA §8; RUNTIME l.1660-1667; I85] Under the Capability Authority
+    # [SPEC CA §8; RUNTIME l.1576-1583; I85] Under the Capability Authority
     # policy the authority's notices go to the Runtime thread on the
     # protected path, in order with every admission, and to no subscriber; a
     # malformed or missing one is notification-path loss there, reported
@@ -726,7 +726,7 @@ type HostedTarget* = object
 proc hostedCandidates(a: ptr AttemptServices, name: string): Reply =
   let e = a.engine
   if name in [GrantChangedName, PolicyChangedName]:
-    # [SPEC CA §8; RUNTIME l.1660-1667] As `publishOp`: under the Capability
+    # [SPEC CA §8; RUNTIME l.1576-1583] As `publishOp`: under the Capability
     # Authority policy a notice is consumed on the protected path. A hosted
     # module is never the bound authority (`host_config`: the authority is
     # `direct_static`), so its notice is ignored there and needs no payload.
@@ -753,7 +753,7 @@ proc hostedCandidates(a: ptr AttemptServices, name: string): Reply =
   result.subs.setLen(0)
 
 proc hostedTargets*(a: ptr AttemptServices, name: string): seq[HostedTarget] =
-  ## [SPEC RUNTIME §7.3, l.1221-1224] The subscriber sessions an ordinary
+  ## [SPEC RUNTIME §7.3, l.1143-1146] The subscriber sessions an ordinary
   ## publication of `name` by a hosted publisher may reach, with the contract
   ## its payload is checked under for each.
   let reply = hostedCandidates(a, name)
@@ -768,7 +768,7 @@ proc hostedDeliver*(
     conns: openArray[uint64],
     dropped: openArray[(uint64, ErrorCode)],
 ): seq[uint64] =
-  ## [SPEC RUNTIME l.1225-1231; G175] The rest of a hosted publisher's
+  ## [SPEC RUNTIME l.1147-1154; G175] The rest of a hosted publisher's
   ## ordinary publication, once its host checked the payload: a session whose
   ## contract did not take it is a diagnostic; each other session still a
   ## candidate is admitted afresh, in order. The admitted sessions.
@@ -799,7 +799,7 @@ proc hostedDeliver*(
 proc scopedCheck*(
     inv: ptr InvocationState, name: string
 ): Result[bool, InvocationFailure] =
-  ## [SPEC RUNTIME §7.3.1; INTERFACE l.2193-2196] A served invocation's
+  ## [SPEC RUNTIME §7.3.1; INTERFACE l.2154-2158] A served invocation's
   ## scoped publication, before its payload is checked: the scope and an
   ## authority end (NOT_AUTHORISED); whether the destination is open.
   let first = inv.engine.call(
@@ -854,7 +854,7 @@ proc scopedVerdict*(
 proc scopedOverSession(
     inv: ptr InvocationState, sel: Selected, name: string, bytes: seq[byte]
 ): LogosResult =
-  ## [SPEC RUNTIME §7.3.1; INTERFACE l.2187-2199; plan §2.7, E2] A served
+  ## [SPEC RUNTIME §7.3.1; INTERFACE l.2148-2161; plan §2.7, E2] A served
   ## invocation's scoped publication goes to its session, checked in a direct
   ## one's order: the scope and an authority end (NOT_AUTHORISED), the
   ## payload (INVALID_PARAMS), a closed destination (NOT_READY), then the
@@ -896,7 +896,7 @@ proc scopedPublish*(
     cborData: ptr UncheckedArray[uint8],
     cborDataLen: csize_t,
 ): LogosResult =
-  ## [SPEC INTERFACE §2.9.3 l.2187-2199; RUNTIME §7.3.1] Publication into the
+  ## [SPEC INTERFACE §2.9.3 l.2148-2161; RUNTIME §7.3.1] Publication into the
   ## invocation's own destination: the subscriptions on its route and path
   ## generation. Checked in this order [I78]: a malformed name or payload is
   ## INVALID_PARAMS; an event outside the selected contract or the route's
@@ -983,7 +983,7 @@ proc scopedPublish*(
     drop(s)
   if failed.isNone and skipped:
     # A subscription went inactive during the fan-out: if its destination
-    # closed with it (RUNTIME l.1275-1283), the publication reports that.
+    # closed with it (RUNTIME l.1194-1202), the publication reports that.
     let again = e.call(
       Request(
         kind: rqScoped,

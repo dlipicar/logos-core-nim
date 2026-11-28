@@ -393,7 +393,7 @@ func referenceHash*(i: SchemaImport, profile = SpecProfile): Digest =
 func nodeIdentity*(
     m: SchemaModel, d: Declaration, path: openArray[PathSegment]
 ): Result[Digest, string] =
-  ## [SPEC COMMITMENT §4 l.560-562] The one schema identity of the node at `path`:
+  ## [SPEC COMMITMENT §4 l.471-473] The one schema identity of the node at `path`:
   ## the declaration's subtree root at the empty path, a leaf hash for a
   ## primitive, literal or reference node, a structural subtree root otherwise.
   ## [IMPL-DECISION G152] A leaf node at the empty path (a leaf-bodied

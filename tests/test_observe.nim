@@ -1,8 +1,8 @@
 ## Runtime Control observation (step 7a; DECISIONS I86): `list_modules` and
-## `list_routes` with their snapshots and cursors (RUNTIME §9.3 l.3350-3413),
-## `get_execution_summary` (l.3513-3535) with the realization it reports
-## (G227), `describe_provider` (§2.4 l.448-458) and the constant permission
-## settings of direct mode (l.2526-2604; G229).
+## `list_routes` with their snapshots and cursors (RUNTIME §9.3 l.3213-3271),
+## `get_execution_summary` (l.3378-3400) with the realization it reports
+## (G227), `describe_provider` (§2.4 l.422-432) and the constant permission
+## settings of direct mode (l.2450-2532; G229).
 ##
 ## The consumer is the route fixture's client module, so the test calls
 ## Runtime Control as that module. `test_observe_ca` runs these cases with a
@@ -188,7 +188,7 @@ proc slows(e: Engine, names: varargs[string]) =
 
 # list_modules -------------------------------------------------------------------------
 
-suite "run.rc: list_modules (RUNTIME §9.3 l.3350-3357, l.3372-3413)":
+suite "run.rc: list_modules (RUNTIME §9.3 l.3213-3217, l.3230-3271)":
   test "[RUN-0282] [RUN-0283] [RUN-0414] [RUN-0415] [RUN-0627] [RUN-0972] [RUN-0973] [RUN-0975] [RUN-1128] every local instance, instance keys before provider keys, each as one committed view":
     let e = fixtureEngine(config())
     discard e.started(meter(), "m")
@@ -196,7 +196,7 @@ suite "run.rc: list_modules (RUNTIME §9.3 l.3350-3357, l.3372-3413)":
     let (_, rc) = e.startClient("c")
     let got = rc.modules().listed
     check got.next_cursor.isNone
-    # [SPEC RUNTIME l.3407-3411] Instance-keyed records by instance id, then
+    # [SPEC RUNTIME l.3265-3269] Instance-keyed records by instance id, then
     # provider-keyed ones by provider id (one Runtime).
     var plain, keyed: seq[(string, string)]
     for v in e.list():
@@ -523,7 +523,7 @@ suite "run.rc: list_modules (RUNTIME §9.3 l.3350-3357, l.3372-3413)":
 
 # list_routes --------------------------------------------------------------------------
 
-suite "run.rc: list_routes (RUNTIME §9.3 l.3359-3365, l.3372-3413)":
+suite "run.rc: list_routes (RUNTIME §9.3 l.3219-3223, l.3230-3271)":
   test "[RUN-0406] [RUN-0416] [RUN-0417] [RUN-0545] [RUN-0612] every route record by route id, ended ones included, without invocation":
     let e = fixtureEngine(config())
     discard e.started(meter(), "m")
@@ -610,7 +610,7 @@ suite "run.rc: list_routes (RUNTIME §9.3 l.3359-3365, l.3372-3413)":
 
 # get_execution_summary ----------------------------------------------------------------
 
-suite "run.rc: get_execution_summary (RUNTIME §9.3 l.3513-3535)":
+suite "run.rc: get_execution_summary (RUNTIME §9.3 l.3378-3400)":
   test "[RUN-0441] [RUN-0442] [RUN-0440] [RUN-0634] [RUN-0636] [RUN-0637] [RUN-1184] [RUN-0642] [RUN-0994] a ready instance: one committed view, a current realization, its strategy as the selection":
     let e = fixtureEngine(config())
     discard e.started(meter(), "m")
@@ -759,7 +759,7 @@ suite "run.rc: get_execution_summary (RUNTIME §9.3 l.3513-3535)":
 
 # describe_provider --------------------------------------------------------------------
 
-suite "run.rc: describe_provider (RUNTIME §2.4 l.448-458)":
+suite "run.rc: describe_provider (RUNTIME §2.4 l.422-432)":
   test "[RUN-0094] [RUN-0095] [RUN-0412] [RUN-0413] [CAP-0042] the exact call surface validated at the provider's bind, after a stop too":
     let e = fixtureEngine(config())
     discard e.started(meter(), "m")
@@ -776,7 +776,7 @@ suite "run.rc: describe_provider (RUNTIME §2.4 l.448-458)":
       check d.surface == want
       check acceptCallSurfaceDescriptor(d.surface, "meter_module").tryGet.primary.get.root ==
         meterRoot
-    # [SPEC RUNTIME l.540-541] Retained after the realization ends.
+    # [SPEC RUNTIME l.505] Retained after the realization ends.
     check e.stop("m").tryGet.state == msUnloaded
     let after = rc.describeOf(providerAddress(p))
     check after.code == ecOk
@@ -796,7 +796,7 @@ suite "run.rc: describe_provider (RUNTIME §2.4 l.448-458)":
       check foreign.detail.len == 0
       let unknown = rc.describeOf(providerAddress("p-nobody"))
       check unknown.code == ecNotAuthorised and unknown.detail.len == 0
-      # [SPEC RUNTIME l.660] Never bound: NOT_READY, after every decision.
+      # [SPEC RUNTIME l.624] Never bound: NOT_READY, after every decision.
       check rc.describeOf(providerAddress(e.view("n").tryGet.providerId)).code ==
         ecNotReady
       e.finish()
@@ -919,7 +919,7 @@ suite "run.rc: a provider that extends earlier contracts (RUNTIME §2.4 l.411-41
     check m.len == 1 and m[0].extends.isNone
     e.finish()
 
-suite "run.rc: permission settings in direct mode (RUNTIME l.2526-2604) [IMPL-DECISION G229]":
+suite "run.rc: permission settings in direct mode (RUNTIME l.2450-2532) [IMPL-DECISION G229]":
   test "[RUN-0893] [RUN-0910] [RUN-0469] [RUN-0471] every local instance has its settings at revision 1, empty and applied":
     let e = fixtureEngine(config())
     discard e.started(meter(), "m")
@@ -1025,7 +1025,7 @@ when declared(caParity):
   func only(s: varargs[string]): Opt[seq[string]] =
     Opt.some(@s)
 
-  suite "run.rc: observation under a narrowed allow (CA l.306-308, l.554-567) [IMPL-DECISION G161] [IMPL-DECISION G226]":
+  suite "run.rc: observation under a narrowed allow (CA l.299-301, l.546-559) [IMPL-DECISION G161] [IMPL-DECISION G226]":
     test "[RUN-0950] [RUN-0951] [CAP-0055] [CAP-0115] [CAP-0116] [CAP-0117] a record is shown only when one alternative admits it whole":
       let e = fixtureEngine(config())
       let (_, rc) = e.startClient("c")

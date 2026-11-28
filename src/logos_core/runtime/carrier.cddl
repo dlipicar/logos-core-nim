@@ -186,7 +186,7 @@ lcn.carrier_fatal = {
 ; Lane 1, the host -> the Runtime --------------------------------------------------
 
 ; [SPEC INTERFACE §5.2; RUNTIME §9] One Runtime Control call. `runtime_thread`:
-; the calling thread is one the host runs module code on (RUNTIME l.3870).
+; the calling thread is one the host runs module code on (RUNTIME l.3950).
 lcn.carrier_rc_call = {
   kind: "rc_call",
   id: uint64,
@@ -237,7 +237,7 @@ lcn.carrier_rc_publish = {
 
 ; The sessions whose selected contract took the payload (`conns`), and the
 ; ones that did not (`dropped`, with the check's code and nothing else), which
-; the Runtime records as a diagnostic (RUNTIME l.1226-1227). The reply names
+; the Runtime records as a diagnostic (RUNTIME l.1148-1149). The reply names
 ; the sessions each delivery was admitted to (`admitted`); the host's loop
 ; writes those Events.
 lcn.carrier_rc_deliver = {
@@ -286,7 +286,7 @@ lcn.carrier_rc_async_release = {
   call: uint64,
 }
 
-; [SPEC INTERFACE §5.2 l.3880-3911; RUNTIME §4.1, §4.2.1; part 4b-3.3, plan
+; [SPEC INTERFACE §5.2 l.3901-3924; RUNTIME §4.1, §4.2.1; part 4b-3.3, plan
 ; §2.8] A hosted consumer's `materialize_route`, after the direct binding's
 ; local checks: the exact route id, expected root and construction input
 ; (`schema`, the module's bytes; RUN-0177), and whether the host holds unused
@@ -333,7 +333,7 @@ lcn.carrier_rc_link_admit = {
 }
 
 ; The connection of `link` ended with `code` (TF-15, G256). The reply's
-; `code` is the handle's first terminal cause (INTERFACE l.1486-1490).
+; `code` is the handle's first terminal cause (INTERFACE l.1454-1458).
 lcn.carrier_rc_link_closed = {
   kind: "rc_link_closed",
   id: uint64,
@@ -388,7 +388,7 @@ lcn.carrier_async_done = {
 ; `revoked`: it was revoked or expired, which ends the calls still running
 ; through them: a sent one TRANSPORT_ERROR (RUNTIME l.1271), one not yet sent
 ; `code`. The host wipes the route's retained ticket. `links`: each handle of
-; the route and its first terminal cause (INTERFACE l.1486-1490).
+; the route and its first terminal cause (INTERFACE l.1454-1458).
 lcn.carrier_route_ended = {
   kind: "route_ended",
   route: tstr .size (1..128),
@@ -511,7 +511,7 @@ lcn.carrier_io_local_failure = {
   message: tstr .size (0..512),
 }
 
-; [SPEC RUNTIME §4.1; CA l.1172-1177; plan §2.7 step 5] Call `call` has ended
+; [SPEC RUNTIME §4.1; CA l.1215-1220; plan §2.7 step 5] Call `call` has ended
 ; in the host: whether the Response its loop committed was a success, and the
 ; request and response commitments the admission asked to retain
 ; (`admit_verdict`), as the host's boundary computed them (G274).
@@ -528,7 +528,7 @@ lcn.carrier_commitment = {
   value_root: bstr .size 32,
 }
 
-; [SPEC INTERFACE §2.9.3 l.2187-2199; RUNTIME §7.3.1] A running call's
+; [SPEC INTERFACE §2.9.3 l.2148-2161; RUNTIME §7.3.1] A running call's
 ; invocation-scoped publication of `event`, in three steps that each wait for
 ; a `scoped_result`: its destination (`ready`) before the host checks the
 ; payload, then the delivery's admission (`tag`), then, once the host's loop
@@ -669,7 +669,7 @@ lcn.carrier_admit_verdict = {
   retain_response: bool,
 }
 
-; [SPEC INTERFACE l.2101] Call `call` was cancelled: `is_cancelled` reads true.
+; [SPEC INTERFACE l.2060] Call `call` was cancelled: `is_cancelled` reads true.
 lcn.carrier_call_cancel = {
   kind: "call_cancel",
   call: uint64,

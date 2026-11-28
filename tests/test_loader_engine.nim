@@ -1,6 +1,6 @@
 ## The Module Loader at engine level (Tier 4b step 4b-1; DECISIONS I89): the
 ## instance the engine establishes at open and binds (LOADER §1-§2; RUNTIME
-## l.1635-1667; BOOTSTRAP l.287-290), every realization and release through
+## l.1548-1583; BOOTSTRAP l.292-295), every realization and release through
 ## its contract, as the Loader's request journal shows them (a test hook,
 ## `loaderJournalForTests`), the lifecycle answers on the Loader instance and
 ## routes to it ([IMPL-DECISION G246], [IMPL-DECISION G251]), the
@@ -149,7 +149,7 @@ proc startOn(arg: (Engine, string)) {.thread.} =
 
 # The instance ---------------------------------------------------------------------------
 
-suite "run.loader: the Loader instance (LOADER §1-§2; RUNTIME l.1635-1650) [IMPL-DECISION G246]":
+suite "run.loader: the Loader instance (LOADER §1-§2; RUNTIME l.1548-1566) [IMPL-DECISION G246]":
   teardown:
     leftover()
 
@@ -277,7 +277,7 @@ suite "run.loader: the Loader instance (LOADER §1-§2; RUNTIME l.1635-1650) [IM
 
 # Bootstrap and realization --------------------------------------------------------------
 
-suite "run.loader: realization through the bound Loader (RUNTIME l.1641; BOOTSTRAP l.287-290)":
+suite "run.loader: realization through the bound Loader (RUNTIME l.1554; BOOTSTRAP l.292-295)":
   teardown:
     leftover()
 
@@ -424,7 +424,7 @@ suite "run.loader: realization through the bound Loader (RUNTIME l.1641; BOOTSTR
 
 # Classifications ------------------------------------------------------------------------
 
-suite "run.loader: classifications of a Loader realization (RUNTIME §9.3 l.3750-3756)":
+suite "run.loader: classifications of a Loader realization (RUNTIME §9.3 l.3602-3610)":
   teardown:
     leftover()
 
@@ -461,7 +461,7 @@ suite "run.loader: classifications of a Loader realization (RUNTIME §9.3 l.3750
 
 # The Loader instance's lifecycle and routes ------------------------------------------
 
-suite "run.loader: lifecycle and routes of the Loader instance (RUNTIME l.3563-3572, l.1652-1667) [IMPL-DECISION G246] [IMPL-DECISION G251]":
+suite "run.loader: lifecycle and routes of the Loader instance (RUNTIME l.3428-3437, l.1568-1583) [IMPL-DECISION G246] [IMPL-DECISION G251]":
   teardown:
     leftover()
 
@@ -501,7 +501,7 @@ suite "run.loader: lifecycle and routes of the Loader instance (RUNTIME l.3563-3
     check rc.establish(
       "k2", root = loaderRoot, provider = Opt.some(providerAddress(id))
     ).code == ecNotAuthorised
-    # Only the method's own check is asked (RUNTIME l.1626); nothing names
+    # Only the method's own check is asked (RUNTIME l.1540); nothing names
     # the Loader or a provider.
     let answers = e.answers()[asked ..^ 1]
     check answers.len == 2
@@ -528,7 +528,7 @@ proc unhooked() =
 
 # Shutdown -------------------------------------------------------------------------------
 
-suite "run.loader: shutdown (RUNTIME §10.2 l.3847-3864)":
+suite "run.loader: shutdown (RUNTIME §10.2 l.3714-3730)":
   teardown:
     unhooked()
 
@@ -564,7 +564,7 @@ suite "run.loader: shutdown (RUNTIME §10.2 l.3847-3864)":
     check r.isErr and r.error.code == ecModule
     check ("failed: " & LoaderInstanceId & ", m") in r.error.message
     check e.stalledLoaderCallsForTests() == 1
-    # [SPEC RUNTIME l.3863; IF l.1997, l.1999] The Loader stays ready and
+    # [SPEC RUNTIME l.3729; IF l.1952, l.1955] The Loader stays ready and
     # bound while its call runs; the engine cannot close.
     check e.loaderOf.state == msReady
     check e.view("m").tryGet.state == msStopping
@@ -604,7 +604,7 @@ suite "run.loader: shutdown (RUNTIME §10.2 l.3847-3864)":
     check e.view("c").tryGet.state == msStopping
     check e.view("m").tryGet.state == msReady
     check e.loaderOf.state == msReady
-    # [SPEC RUNTIME l.3863] The held release delays no withdrawal and keeps
+    # [SPEC RUNTIME l.3729] The held release delays no withdrawal and keeps
     # no authority: the route has ended, its handle and c's binding are
     # NOT_READY.
     let rec = e.routes().filterIt(it.route == route)
@@ -628,7 +628,7 @@ suite "run.loader: shutdown (RUNTIME §10.2 l.3847-3864)":
 
 # Lost answers ---------------------------------------------------------------------------
 
-suite "run.loader: resolving a lost Loader answer (RUNTIME l.3793; plan §2.9) [IMPL-DECISION G252]":
+suite "run.loader: resolving a lost Loader answer (RUNTIME l.3655; plan §2.9) [IMPL-DECISION G252]":
   teardown:
     unhooked()
 
@@ -733,7 +733,7 @@ suite "run.loader: resolving a lost Loader answer (RUNTIME l.3793; plan §2.9) [
     check s.realization.kind ==
       LogosNSRuntimeControlGetExecutionSummaryResponseRealizationChoiceKind.Unknown
     check s.failure == Opt.some("other")
-    # [SPEC RUNTIME l.613] Start and recovery are NOT_READY, and so is retirement.
+    # [SPEC RUNTIME l.578] Start and recovery are NOT_READY, and so is retirement.
     check e.start("m").error.code == ecNotReady
     check e.recover("m", e.view("m").tryGet.execution.revision).error.code == ecNotReady
     check rc.retireOf(e, "m").code == ecNotReady
@@ -773,7 +773,7 @@ proc lossConfig(): EngineConfig =
   terminations.store(0)
   terminationNames.store(0)
 
-suite "run.loader: Loader loss (RUNTIME l.3813-3825; plan §2.11) [IMPL-DECISION G246] [IMPL-DECISION G249]":
+suite "run.loader: Loader loss (RUNTIME l.3675-3689; plan §2.11) [IMPL-DECISION G246] [IMPL-DECISION G249]":
   teardown:
     unhooked()
 
@@ -809,7 +809,7 @@ suite "run.loader: Loader loss (RUNTIME l.3813-3825; plan §2.11) [IMPL-DECISION
     check terminations.load == 1 and terminationNames.load == 2
     check e.diagnostics().anyIt("termination required" in it)
     # [I95 amended 2026-11-16] The Loader's own words, quoted and attributed
-    # (BCP l.551).
+    # (BCP l.558).
     check e.diagnostics().anyIt(
       (
         "the Module Loader has failed: reported-by-module: " &

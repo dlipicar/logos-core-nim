@@ -1,15 +1,15 @@
 ## The export of a stored call record as call evidence: the library part of
 ## `logosctl audit evidence export` (Tier 4b step 4b-6; DECISIONS G301, G149,
-## I85; CAPABILITY AUTHORITY l.1265, l.1290, l.1316-1328). daemon/docs/DAEMON.md §9.
+## I85; CAPABILITY AUTHORITY l.1309, l.1334, l.1360-1372). daemon/docs/DAEMON.md §9.
 ##
 ## The record is read from the session's call-evidence store, and signed with
 ## the session's current evidence key (the one daemon-config names, checked
 ## against its binding, batch E 19) for the Runtime that binding names: the
 ## complete record, with no proofs (CAP-0416, as I85). A seq the store no
 ## longer holds is refused (CAP-0417), and so is a segment some other Runtime
-## wrote: a kid maps to one producer (CA l.1265, l.1290). The owner's command,
+## wrote: a kid maps to one producer (CA l.1309, l.1334). The owner's command,
 ## on the owner's own files, is the protected integration's authorization to
-## disclose the complete record (I85's reading of CA l.1321). The container
+## disclose the complete record (I85's reading of CA l.1365). The container
 ## authorizes nothing (CAP-0256).
 
 {.push raises: [].}

@@ -10,7 +10,7 @@
 ## belongs to (`choice.PlannedSet`, DECISIONS I101): a check selects arms by
 ## those plans and still validates the whole value.
 ##
-## Marked payloads (INTERFACE §1.2.1, l.380-386; DECISIONS G276, G278): for a
+## Marked payloads (INTERFACE §1.2.1, l.360-366; DECISIONS G276, G278): for a
 ## request or response declaration that `_sensitive` marks, `check` reports a
 ## fixed message without the path, `encodeChecked` and `decodeChecked` run in
 ## the marked scope and wipe a rejected tree, and the generated codecs wipe their
@@ -162,7 +162,7 @@ proc checkPath*(
 proc commitment*(
     g: GeneratedSchema, declaration: string, v: CborValue
 ): Result[(Digest, Digest), string] =
-  ## [SPEC TRANSPORT §4.1; RUNTIME l.3747] The payload commitment of a checked
+  ## [SPEC TRANSPORT §4.1; RUNTIME l.3599] The payload commitment of a checked
   ## value: the declaration's subtree root and the value root.
   let (doc, _) = g.bodies.getOrDefault(declaration, (-1, nil))
   if doc < 0:
@@ -267,7 +267,7 @@ proc runDec*(step: DecStep, v: CborValue, dst: pointer) =
 # a deep value costs no native stack. A `ref` (a recursive edge) is followed
 # only while this value holds the sole reference (orc and arc): a target the
 # module also keeps is the module's own copy and stays intact (INTERFACE
-# l.388, l.399). Under refc no reference count is exact, so recursive edges
+# l.368, l.379). Under refc no reference count is exact, so recursive edges
 # are not followed (a non-claim, CONFORMANCE). A case object's discriminator
 # is left as it is.
 
@@ -322,7 +322,7 @@ proc wipeValue[T](w: var WipeWork, x: var T) =
       wipeValue(w, e)
 
 proc wipeTyped*[T](x: var T) =
-  ## [SPEC INTERFACE l.380-386; DECISIONS G276] Erases a generated value: the
+  ## [SPEC INTERFACE l.360-366; DECISIONS G276] Erases a generated value: the
   ## generated dispatch and call helpers wipe the typed request and response
   ## of a marked method once they are done with them.
   var w: WipeWork

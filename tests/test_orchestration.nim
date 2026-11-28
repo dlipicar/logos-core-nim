@@ -1,5 +1,5 @@
 ## The reference orchestration module at engine level (DECISIONS I94; RUNTIME
-## §10.1 l.3774-3790, l.3801-3808): the engine, `lcn_orchestrator` registered
+## §10.1 l.3631-3652, l.3663-3670): the engine, `lcn_orchestrator` registered
 ## from `orchestratorStaticSymbols()` as the orchestration instance, the
 ## `flaky_module` test kit (`tests/kit/flaky_impl.nim`), and a state directory
 ## under the test's work directory. Cases that change authority at run time
@@ -98,7 +98,7 @@ proc waitUntil(cond: proc(): bool {.closure.}, seconds = Patience): bool =
   cond()
 
 proc cleaned(e: Engine, id: string): bool =
-  ## [SPEC RUNTIME l.613, l.3538] The cleanup of `id`'s previous realization
+  ## [SPEC RUNTIME l.578, l.3403] The cleanup of `id`'s previous realization
   ## has ended: before it, a start or recovery is NOT_READY, and its commit
   ## would make a revision read earlier stale.
   waitUntil(
@@ -342,7 +342,7 @@ proc settingsAs(e: Engine, slot: int, id: string): SettingsView =
 proc replaceSettings(
     e: Engine, slot: int, id: string, xs: seq[PermissionSetting]
 ): SettingsView =
-  ## [SPEC RUNTIME l.2580-2601] Replaces `id`'s settings with `xs`, as flaky
+  ## [SPEC RUNTIME l.2508-2529] Replaces `id`'s settings with `xs`, as flaky
   ## instance `slot`: the state the reply reports.
   let t = LogosNSRuntimeModuleInstanceAddress(
     runtime_instance_id: e.runtimeInstanceId(), module_instance_id: id
@@ -681,7 +681,7 @@ suite "orch: the reference orchestration module (RUNTIME §10.1) [IMPL-DECISION 
         e.state(flakyInstance(1)) == msError
     )
     sleep(int(ms(150)))
-    check recovers(flakyInstance(1)) == before # nothing while it is down (l.3806)
+    check recovers(flakyInstance(1)) == before # nothing while it is down (l.3668)
     check e.cleaned(Orch)
     let r = e.view(Orch).tryGet.execution.revision
     check e.recover(Orch, r).tryGet.state == msReady
@@ -780,7 +780,7 @@ suite "orch: the reference orchestration module (RUNTIME §10.1) [IMPL-DECISION 
     let e = boot(value(defaults = starts(0), resync = 200))
     check waitUntil(e.isReady(flakyInstance(0)))
     e.reportFailure(flakyInstance(0))
-    # [SPEC RUNTIME l.3538] The failed realization's cleanup runs on after the
+    # [SPEC RUNTIME l.3403] The failed realization's cleanup runs on after the
     # report. A recovery made before it ends is NOT_READY, and one guarding the
     # revision its commit replaced is stale; each is refunded and made again.
     # How many there are depends on how long the cleanup takes: a check for
@@ -956,7 +956,7 @@ suite "orch: the reference orchestration module (RUNTIME §10.1) [IMPL-DECISION 
     check entryOf(flakyInstance(0)).isNone
     e.finish()
 
-suite "orch: resumption when permissions become available (RUNTIME l.3801-3804) [IMPL-DECISION G288] [IMPL-DECISION G284]":
+suite "orch: resumption when permissions become available (RUNTIME l.3663-3666) [IMPL-DECISION G288] [IMPL-DECISION G284]":
   ## The shipped profile is selected: every realization must hold host-ambient.
   ## After the first uncharged call, the next come 50 ms, 800 ms, then 12.8 s
   ## later (`Slow`-scaled), so a recovery within a few seconds of the settings
@@ -1099,7 +1099,7 @@ suite "orch: resumption when permissions become available (RUNTIME l.3801-3804) 
     flaky[0].failInits.store(1)
     check e.replaceSettings(1, flakyInstance(0), @[ambient()]).status == "applied"
     # The resumption is accepted and its initialization fails: an execution
-    # failure (l.3804), so the next recovery is the episode's first attempt.
+    # failure (l.3666), so the next recovery is the episode's first attempt.
     check waitUntil(e.isReady(flakyInstance(0)))
     check recovers(flakyInstance(0)) == before + 2
     check "recover_module flaky-0: attempt 1 of 3" in diagText()
@@ -1119,7 +1119,7 @@ suite "orch: resumption when permissions become available (RUNTIME l.3801-3804) 
     )
     flaky[0].failInits.store(1)
     check e.replaceSettings(1, flakyInstance(0), @[ambient()]).status == "applied"
-    # [SPEC RUNTIME l.3804] The accepted resumption failed: a live failure.
+    # [SPEC RUNTIME l.3666] The accepted resumption failed: a live failure.
     check waitUntil(
       proc(): bool =
         "the restart policy is disabled" in diagText()

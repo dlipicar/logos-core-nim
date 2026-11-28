@@ -200,7 +200,7 @@ func schemaResponse*(s: ContractSet, selected: Digest): Result[CborValue, string
   ok(v)
 
 func schemaResponse*(b: ModuleBinding, selected: Digest): Result[CborValue, string] =
-  ## [SPEC RUNTIME §2.4 l.432-434, §3.3 l.513-514] The same, from a provider's
+  ## [SPEC RUNTIME §2.4 l.407-409, §3.3 l.486] The same, from a provider's
   ## validated call surface: the exact documents the provider supplied.
   ## [SPEC INTERFACE §1.2 l.203, §5.1 l.3227-3234] An earlier contract the
   ## binding keeps (`extends`) answers with its own construction input set: an

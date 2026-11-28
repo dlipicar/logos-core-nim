@@ -17,7 +17,7 @@
 ## then the structure's version and size, then call order, then content.
 ##
 ## [IMPL] Readings of §13.4 (DECISIONS I81):
-## - R1: a `request_shutdown` that overlaps `start` (which l.4082 forbids) is
+## - R1: a `request_shutdown` that overlaps `start` (which l.3949 forbids) is
 ##   still accepted, and `start` returns CANCELLED.
 ## - R2: a `start` that fails before the engine exists is still the one
 ##   attempt: registration is closed, and `destroy` needs a request first.
@@ -58,7 +58,7 @@ when defined(lcnTestHooks):
   type PolicyHook* = proc(): AuthzPolicy {.nimcall, gcsafe, raises: [].}
     ## A test hook (D27 revised; I89): the authority policy `start` gives the
     ## engine in place of the configured one. Neither the C API nor the
-    ## configuration can reach it (SECURITY l.532).
+    ## configuration can reach it (SECURITY l.533).
 
 type
   SymbolCopy = object
@@ -72,7 +72,7 @@ type
     next: ptr BindingCopy
 
   EvidenceKeyBox = object
-    ## [SPEC CA l.1272-1276; CAP-0230] The call-evidence key, read at
+    ## [SPEC CA l.1316-1320; CAP-0230] The call-evidence key, read at
     ## `create`; overwritten at `destroy`.
     key: SecretKey
     kid: array[MaxCoseKidBytes, byte]
@@ -266,7 +266,7 @@ proc runtimeSetTerminationHook*(
   ## [IMPL-DECISION G304; G249] In-process hosts only (no C export, as
   ## `auditRecords`): the procedure the engine calls once, on a Runtime
   ## thread, when the Module Loader failed and in-process realizations it
-  ## owned are left unresolved (RUNTIME l.3823-3824). It must not call into
+  ## owned are left unresolved (RUNTIME l.3685-3688). It must not call into
   ## the Runtime; logosd raises a signal and ends the process (DAEMON.md
   ## §15). Set before `start`: NOT_READY once a start was attempted; a nil
   ## hook is INVALID_PARAMS.
@@ -397,7 +397,7 @@ proc runtimeRegisterBinding*(
   let id = $binding.binding
   if id == LoaderBindingId:
     # [IMPL-DECISION G246] Only the Runtime's bootstrap holds the Module
-    # Loader's registration (BOOTSTRAP l.287, K4; LDR-0006).
+    # Loader's registration (BOOTSTRAP l.292, K4; LDR-0006).
     return
       answer(ecInvalidParams, "binding " & id & " is reserved for the Module Loader")
   # [SPEC RUNTIME §13.3] RUN-0748, RUN-1084: checked on the copy.
@@ -642,7 +642,7 @@ proc launch(h: ptr HostRuntime): LogosResult =
   answer(ecOk)
 
 proc runtimeStart*(rt: ptr LogosRuntimeHandle): LogosResult =
-  ## [SPEC RUNTIME §13.2, §13.4; l.1640] Bootstraps the configured deployment
+  ## [SPEC RUNTIME §13.2, §13.4; l.1553] Bootstraps the configured deployment
   ## and returns once the orchestration instance is `ready`, or with why it is
   ## not (RUNTIME l.3838, l.3939-3940). Attempted once per handle; never after
   ## a shutdown request.
@@ -762,7 +762,7 @@ proc runtimeDestroy*(rt: ptr LogosRuntimeHandle): LogosResult =
 # Call audit (in-process hosts) ----------------------------------------------------------
 
 proc auditRecords*(rt: ptr LogosRuntimeHandle): seq[RetainedRecord] =
-  ## [SPEC CA l.1169, l.1330; I85] The retained call records, oldest first,
+  ## [SPEC CA l.1202, l.1374; I85] The retained call records, oldest first,
   ## each with its index; none before `start`. In-process only: Tier 4 has no
   ## C export.
   let e = engineOf(rt)
@@ -773,7 +773,7 @@ proc auditRecords*(rt: ptr LogosRuntimeHandle): seq[RetainedRecord] =
 proc runtimeDiagnosticsAfter*(
     rt: ptr LogosRuntimeHandle, cursor: uint64
 ): tuple[entries: seq[Diagnostic], overwritten: uint64] =
-  ## [SPEC RUNTIME l.1227; IMPL-DECISION G304; I95 amended 2026-11-16]
+  ## [SPEC RUNTIME l.1149; IMPL-DECISION G304; I95 amended 2026-11-16]
   ## In-process hosts only (no C export, as `auditRecords`): the retained
   ## diagnostics after `cursor` (the serial of the last one read; 0: none),
   ## oldest first, each one line, and how many after `cursor` the Runtime's
@@ -787,7 +787,7 @@ proc runtimeDiagnosticsAfter*(
 proc exportCallEvidence*(
     rt: ptr LogosRuntimeHandle, recordIndex: uint64
 ): Result[seq[byte], string] =
-  ## [SPEC CA l.1316-1328; CAP-0415 to CAP-0418; I85] The protected export
+  ## [SPEC CA l.1360-1372; CAP-0415 to CAP-0418; I85] The protected export
   ## integration (docs/HOST-CONFIG.md): a container for the retained record
   ## `recordIndex`, complete and with no proofs, signed with the configured
   ## evidence key; its producer is this Runtime's identity. Calling it is the

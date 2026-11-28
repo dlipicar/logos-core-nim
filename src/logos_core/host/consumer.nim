@@ -29,15 +29,15 @@
 ##   and a route that ended meanwhile gives its cause (K42).
 ## - **Operations.** Each call, subscribe, unsubscribe and `observe_end` is
 ##   admitted by the Runtime first (`rc_link_admit`), in a direct transported
-##   handle's order (RUNTIME l.1343-1347); only then does it go on the
+##   handle's order (RUNTIME l.1261-1267); only then does it go on the
 ##   connection. A NOT_READY refusal validates the request first (RUNTIME
 ##   l.1828, l.1832). A
 ##   prepared call is admitted and sent from a worker once submitted; its
 ##   timeout, cancellation and first terminal decision are kept here as
-##   `asynccall.nim` keeps them (INTERFACE l.2050-2087).
+##   `asynccall.nim` keeps them (INTERFACE l.2007-2046).
 ## - **Events (G178).** A subscription's Events are queued here and run on the
 ##   host's consumer workers, one handler at a time per subscription; each
-##   Event's credit goes back once its handler returned (TRANSPORT l.721-725).
+##   Event's credit goes back once its handler returned (TRANSPORT l.790-801).
 ## - **Ends [R4, R11].** The Runtime's `route_ended` gives each of the route's
 ##   handles the route's cause and its first terminal cause; a revoked route
 ##   ends the calls still running, a sent one TRANSPORT_ERROR (RUNTIME
@@ -50,7 +50,7 @@
 ## - **Release.** Subscriptions are abandoned, a running handler or observer on
 ##   another thread is waited for, the Runtime drops the pin and the
 ##   observer's registration (`rc_link_released`), and the connection closes
-##   once no prepared call awaits its Response (IF l.1506).
+##   once no prepared call awaits its Response (IF l.1487).
 
 {.push raises: [], gcsafe.}
 
@@ -176,7 +176,7 @@ proc keep(rec: LogosNSRuntimeControlRouteRecord) =
     keepMaterial(rec.route, d.arm_0.path, d.arm_0.ticket)
 
 proc retainFrom*(bare: string, response: openArray[byte]) =
-  ## [SPEC RUNTIME l.958-961; RUN-0174; plan §2.8] A successful
+  ## [SPEC RUNTIME l.893-896; RUN-0174; plan §2.8] A successful
   ## `establish_route` or `renew_route` answer, before the module gets it.
   case bare
   of "establish_route":
@@ -483,7 +483,7 @@ proc submitCmd(cmd: var IoCommand): SubmitResult =
     sleep(BusyStepMs)
 
 proc release(l: ptr HLink, credit: int) =
-  ## [SPEC TRANSPORT l.721-725] An Event's bytes are done with.
+  ## [SPEC TRANSPORT l.790-801] An Event's bytes are done with.
   if credit > 0 and cloop != nil:
     var cmd =
       IoCommand(conn: l.num, kind: IoCommandKind.cmdRelease, releaseBytes: credit)
@@ -556,7 +556,7 @@ proc failureOf(o: ptr Outcome): InvocationFailure =
 # The Runtime's admission ------------------------------------------------------------------
 
 proc admit(l: ptr HLink, op: uint8, name: string): Answer =
-  ## [SPEC RUNTIME §4.1, l.1343-1347] One operation through the handle, before
+  ## [SPEC RUNTIME §4.1, l.1261-1267] One operation through the handle, before
   ## anything goes on its connection; the connection's end not reported yet
   ## goes with it.
   var closed = Opt.none(uint8)
@@ -606,7 +606,7 @@ proc scheduleObserverLocked(l: ptr HLink) =
     post(Job(kind: jkObserver, link: l))
 
 proc decideLocked(c: ptr HAsync, f: InvocationFailure): bool =
-  ## [SPEC INTERFACE l.2065-2071] The first terminal decision wins.
+  ## [SPEC INTERFACE l.2022-2030] The first terminal decision wins.
   if c.phase != apSubmitted:
     return false
   c.phase = apTerminal
@@ -658,7 +658,7 @@ proc jobDone(c: ptr HAsync) =
     freeLink(l)
 
 proc endSubsLocked(l: ptr HLink, code: ErrorCode) =
-  ## [SPEC INTERFACE l.1462-1465; TRANSPORT l.596-599] The handle's path
+  ## [SPEC INTERFACE l.1431-1434; TRANSPORT l.582-585] The handle's path
   ## ended: no handler begins from now on and undelivered Events go; a
   ## subscribe still waiting fails with `code`, an unsubscribe still waiting
   ## gets `code` and its subscription stays, inactive, until the release.
@@ -810,7 +810,7 @@ proc onSubscription(l: ptr HLink, ev: IoEvent) =
         return
       s.subscribing = nil
       if f.isNone and not l.hasRouteCause and l.phase == lpOpen:
-        # [SPEC INTERFACE l.1427-1429; Rev R7] The id is written, then the
+        # [SPEC INTERFACE l.1394-1397; Rev R7] The id is written, then the
         # subscription is active, before the subscriber returns.
         s.outId[] = LogosSubscriptionId(s.id)
         s.active = true
@@ -895,7 +895,7 @@ proc onSubscriptionEnd(l: ptr HLink, ev: IoEvent) =
     )
 
 proc onEvent(l: ptr HLink, ev: sink IoEvent) =
-  ## Under `cl`: [SPEC RUNTIME l.1184; plan §2.7] an Event, queued while its
+  ## Under `cl`: [SPEC RUNTIME l.1105; plan §2.7] an Event, queued while its
   ## subscription is active (also while an Unsubscribe is pending, in case it
   ## fails); otherwise its bytes go back at once.
   var s = l.subs
@@ -921,7 +921,7 @@ proc onEvent(l: ptr HLink, ev: sink IoEvent) =
 
 proc onClosed(l: ptr HLink, ev: IoEvent): seq[ptr HAsync] =
   ## Under `cl`: [plan §2.6, §2.8 step 5] the connection ended. Calls still
-  ## awaiting it were answered TRANSPORT_ERROR by the loop first (T l.543).
+  ## awaiting it were answered TRANSPORT_ERROR by the loop first (T l.527).
   l.phase = lpClosed
   l.closedKnown = true
   l.closed = closedCodeOf(ev.cause, ev.code)
@@ -1016,7 +1016,7 @@ proc runDrain(l: ptr HLink, s: ptr LSub) =
     freeShared(e)
 
 proc runObserver(l: ptr HLink) =
-  ## [SPEC INTERFACE l.1486-1490] The handle's end handler, once, unless the
+  ## [SPEC INTERFACE l.1461] The handle's end handler, once, unless the
   ## release suppressed it.
   var run = false
   var code: ErrorCode
@@ -1058,7 +1058,7 @@ proc ownedRelease(
   cFree(o)
 
 proc runCompletion(c: ptr HAsync) =
-  ## [SPEC INTERFACE l.2053-2058, l.2089-2097] The call's one completion; its
+  ## [SPEC INTERFACE l.2010-2015, l.2048-2056] The call's one completion; its
   ## response owner frees a copy of its own.
   var go = false
   withLock cl:
@@ -1191,7 +1191,7 @@ proc runJob(j: Job) =
 # Timeouts ----------------------------------------------------------------------------------
 
 proc timerMain() {.thread.} =
-  ## [SPEC INTERFACE l.2059-2063] Measured from submission, monotonic.
+  ## [SPEC INTERFACE l.2016-2020] Measured from submission, monotonic.
   while true:
     var done: seq[ptr HAsync]
     var cancels: seq[(uint64, uint64)]
@@ -1248,7 +1248,7 @@ proc callOf(call: ptr LogosAsyncCall): ptr HAsync =
     cast[ptr HAsync](call.state)
 
 proc submitOp(call: ptr LogosAsyncCall) {.cdecl.} =
-  ## [SPEC INTERFACE l.2050-2063] Once; it only posts.
+  ## [SPEC INTERFACE l.2007-2020] Once; it only posts.
   bindingEnter()
   let c = callOf(call)
   if c == nil:
@@ -1265,7 +1265,7 @@ proc submitOp(call: ptr LogosAsyncCall) {.cdecl.} =
     if c.cancelledEarly:
       decided = c.decideLocked(ecCancelled, "the call was cancelled")
     elif c.hasTimeout and c.timeoutMs == 0:
-      # [SPEC INTERFACE l.2061] Expires at once, without dispatch.
+      # [SPEC INTERFACE l.2017] Expires at once, without dispatch.
       decided = c.decideLocked(ecTimeout, "the call timed out")
     else:
       post = true
@@ -1290,7 +1290,7 @@ proc cancelSent(c: ptr HAsync) =
     discard submitCmd(cmd)
 
 proc cancelOp(call: ptr LogosAsyncCall) {.cdecl.} =
-  ## [SPEC INTERFACE l.2065-2071] CANCELLED unless a terminal outcome exists;
+  ## [SPEC INTERFACE l.2022-2030] CANCELLED unless a terminal outcome exists;
   ## before submission it is recorded.
   bindingEnter()
   let c = callOf(call)
@@ -1310,7 +1310,7 @@ proc cancelOp(call: ptr LogosAsyncCall) {.cdecl.} =
     completeLater(c)
 
 proc releaseOp(call: ptr LogosAsyncCall) {.cdecl.} =
-  ## [SPEC INTERFACE l.2079-2087] An unsubmitted call is discarded; a submitted
+  ## [SPEC INTERFACE l.2038-2046] An unsubmitted call is discarded; a submitted
   ## one is cancelled if it has no terminal outcome, and its completion is
   ## waited for, except from inside it.
   bindingEnter()
@@ -1385,7 +1385,7 @@ proc routeCallOp(
     outBuf: ptr ptr UncheckedArray[uint8],
     outLen: ptr csize_t,
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §5.2; RUNTIME §4.1 l.1732; plan §2.6] As
+  ## [SPEC INTERFACE §5.2; RUNTIME §4.1 l.1641; plan §2.6] As
   ## `bindings.routeCallOp` and `transported.linkCall`: admitted by the
   ## Runtime, sent on the handle's connection, answered by its Response.
   bindingEnter()
@@ -1462,7 +1462,7 @@ proc routeSubscribeOp(
     userData: pointer,
     outId: ptr LogosSubscriptionId,
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §2.5 l.1417-1432; RUNTIME l.1018-1024; plan §2.7] As
+  ## [SPEC INTERFACE §2.5 l.1384-1400; RUNTIME l.947-955; plan §2.7] As
   ## `events.linkSubscribe`: LOGOS_OK only after the provider's successful
   ## SubscriptionResult, with `*outId` written and the subscription active.
   bindingEnter()
@@ -1509,7 +1509,7 @@ proc routeSubscribeOp(
 proc routeUnsubscribeOp(
     route: ptr LogosRouteHandle, id: LogosSubscriptionId
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §2.5 l.1446-1459; plan §2.7] As `events.linkUnsubscribe`:
+  ## [SPEC INTERFACE §2.5 l.1416-1428; plan §2.7] As `events.linkUnsubscribe`:
   ## LOGOS_OK once the provider confirmed it, the subscription is inactive and
   ## no handler of it runs on another thread.
   bindingEnter()
@@ -1583,7 +1583,7 @@ proc routePrepareCallOp(
     callbacks: ptr LogosAsyncCallbacks,
     outCall: ptr LogosAsyncCall,
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §2.9.1 l.2035-2048, §5.2 l.3901-3911] As
+  ## [SPEC INTERFACE §2.9.1 l.1991-2005, §5.2 l.3932-3942] As
   ## `asynccall.prepare`: copies what the call keeps and runs nothing; the
   ## admission is at submission. [Rev R5] It keeps the handle's connection.
   bindingEnter()
@@ -1620,7 +1620,7 @@ proc routePrepareCallOp(
 proc routeObserveEndOp(
     route: ptr LogosRouteHandle, handler: LogosRouteEndHandler, userData: pointer
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §2.5 l.1474-1497] Installed in order with termination by
+  ## [SPEC INTERFACE §2.5 l.1442-1465] Installed in order with termination by
   ## the Runtime, which keeps the registration's capacity (I86); an already
   ## terminal handle returns its first cause and installs nothing.
   bindingEnter()
@@ -1644,7 +1644,7 @@ proc routeObserveEndOp(
   LogosResult()
 
 proc routeReleaseOp(route: ptr LogosRouteHandle) {.cdecl.} =
-  ## [SPEC INTERFACE §2.5 l.1461-1468, l.1484, l.1503-1506, §5.2 l.3895-3897]
+  ## [SPEC INTERFACE §2.5 l.1461-1468, l.1484, l.1484-1487, §5.2 l.3895-3897]
   ## As `bindings.routeReleaseOp`: subscriptions abandoned, no callback or
   ## subscription-end report begins after the release, one running on another
   ## thread is waited for; the logical route and the calls prepared through
@@ -1766,7 +1766,7 @@ proc materialize*(
     schemaLen: csize_t,
     outRoute: ptr LogosRouteHandle,
 ): LogosResult =
-  ## [SPEC INTERFACE §5.2 l.3880-3911; RUNTIME §4.1] The direct binding's
+  ## [SPEC INTERFACE §5.2 l.3901-3924; RUNTIME §4.1] The direct binding's
   ## local checks (`bindings.rcMaterializeOp`), the Runtime's §4.1 checks,
   ## then this host's connection (module comment).
   if outRoute == nil:
@@ -1779,7 +1779,7 @@ proc materialize*(
   if id.len == 0 or id.len > 128 or not isValidUtf8(id):
     return status(ecInvalidParams, "a route id has 1 to 128 UTF-8 bytes")
   let root: Digest = expectedRoot[]
-  # [SPEC INTERFACE §5.2 l.3904-3906] Malformed or invalid construction input
+  # [SPEC INTERFACE §5.2 l.3917-3918] Malformed or invalid construction input
   # is INVALID_PARAMS without detail.
   let input = view(schema, schemaLen)
   let set = acceptSchemaResponse(input, AcceptOptions(system: true)).valueOr:

@@ -195,7 +195,7 @@ proc assembleDaemon*(
   ## Steps 4 to 9. The caller holds the session lock.
   let (raw, bytes) = readDaemonConfig(s).valueOr:
     return err(startError(ExitRefused, error))
-  # [RUNTIME l.2630-2632; I95] `init` made the store; logosd never makes one.
+  # [RUNTIME l.2557-2559; I95] `init` made the store; logosd never makes one.
   # A new store under this session's fixed Runtime id would give the old
   # instances' addresses to unrelated ones.
   if not entryExists(s.storeDir / SnapshotName):
@@ -520,7 +520,7 @@ proc startDaemon*(
 ): Result[void, StartError] =
   ## Step 10: `runtimeStart`, which returns once orchestration is `ready`
   ## (RUNTIME l.3838, l.3939). A failed start runs the host sequence before it
-  ## reports: request shutdown, wait, destroy (RUNTIME l.3989, l.3837).
+  ## reports: request shutdown, wait, destroy (RUNTIME l.3854, l.3837).
   ## `startFailed` runs first: logosd's signal paths stop calling the Host API
   ## there, since this sequence ends the Runtime (a first signal's preparation
   ## may still be waiting, W3-S.3).

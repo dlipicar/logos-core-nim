@@ -107,7 +107,7 @@ type
       ## confined provider's kit with `asyncApi`; never a marked response)
 
 proc configurationSet*(document: string): Result[ContractSet, string] =
-  ## [SPEC CONFIG §2 l.62-66] A configuration document accepted as the Runtime
+  ## [SPEC CONFIG §2 l.63-67] A configuration document accepted as the Runtime
   ## accepts it: a supporting schema resolved against itself and the pinned
   ## common schema only.
   let set = acceptContractSet(document, [], [], AcceptOptions()).valueOr:
@@ -203,7 +203,7 @@ proc kitParts(
     let model = c.set.primary.model
     let d = model.find(c.root)
     if d.isNone or d.get.kind != dkType:
-      # [SPEC CONFIG §2 l.77]
+      # [SPEC CONFIG §2 l.78]
       return err("the configuration root " & c.root & " is not a type of its schema")
     roots = (schemaRoot(model), declarationRoot(model, d.get))
     let configNames = nimTypeNames(c.set)
@@ -246,7 +246,7 @@ proc kitParts(
     o.add(
       "##   proc applyConfiguration(m: T, config: " & rootType &
         "): Result[void, InvocationFailure]\n" &
-        "##     # [SPEC CONFIG §8 l.258-266] succeed only once the new value\n" &
+        "##     # [SPEC CONFIG §8 l.308-317] succeed only once the new value\n" &
         "##     # governs; on failure leave the previous value in force\n"
     )
   let confined = opts.confined
@@ -510,8 +510,8 @@ proc kitParts(
         continue
       # [DECISIONS G276] A marked method: the request tree and the typed values
       # of its marked payloads are wiped once used, and so is its failure's
-      # text once copied (INTERFACE l.380-386, l.3366). The handler borrows the
-      # typed request; what it keeps is its own copy (l.388, l.399).
+      # text once copied (INTERFACE l.360-366, l.3310). The handler borrows the
+      # typed request; what it keeps is its own copy (l.379-380).
       o.add("  if bare == " & escape(m.bare) & ":\n")
       if m.sensitiveRequest:
         o.add(

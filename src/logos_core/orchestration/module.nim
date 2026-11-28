@@ -6,7 +6,7 @@
 ## as its last step, after everything that can fail. It makes no Runtime
 ## Control call: the orchestration start answers at `ready` (RUNTIME l.3838) and never
 ## waits for the module. `destroyModule` ends the worker, which leaves nothing
-## armed and makes no call afterwards, then releases the lock (RUNTIME l.3806).
+## armed and makes no call afterwards, then releases the lock (RUNTIME l.3668).
 ## Before that, `closeService` takes the preparation service out of the
 ## registry and waits until no P7 caller uses it (G565).
 
@@ -23,7 +23,7 @@ type OrchestratorInstance* = ref object
 
 proc fail(message: string): Result[OrchestratorInstance, InvocationFailure] =
   ## [I94] A failed start is also a diagnostic: the Runtime does not disclose
-  ## the module's failure text (RUNTIME l.1901-1904), and the operator needs
+  ## the module's failure text (RUNTIME l.1793-1796), and the operator needs
   ## it, a broken state file's name above all.
   diag("cannot start: " & message)
   err(failure(ecModule, message))

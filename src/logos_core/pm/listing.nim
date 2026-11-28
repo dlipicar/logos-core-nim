@@ -16,7 +16,7 @@
 ##   keeps another order (version text, `installed.identityOrder`), so the engine
 ##   sorts each snapshot once by `installedOrder`, and a cursor's position is a
 ##   place in that order.
-## - **`limit`** (l.1640-1641): absent, 100; present, 1 to 1000, else
+## - **`limit`** (l.1636-1637): absent, 100; present, 1 to 1000, else
 ##   `invalid-request`.
 ## - **The page byte budget** [IMPL; G500]: a page stops before a record that would
 ##   take its records' bytes past `PageBudget`, or at `limit`; a first record always

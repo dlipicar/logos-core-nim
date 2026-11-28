@@ -5,7 +5,7 @@
 ## parses the text like any other construction input, so the printed document is
 ## exactly what is committed. Printing is deterministic: the metadata block,
 ## then the declarations in the order given. Layout, comments and declaration
-## order are not schema identity inputs (IF §3.8 l.2633).
+## order are not schema identity inputs (IF §3.8 l.2598).
 ##
 ## [IMPL-DECISION G320] `compact` prints the same document with no layout, for a
 ## document whose ordinary layout would pass a §5.3 byte limit.

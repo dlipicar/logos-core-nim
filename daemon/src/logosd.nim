@@ -1,5 +1,5 @@
 ## logosd: the host of one Runtime, outside the participant model (Tier 4b
-## step 4b-6; DECISIONS G88, G146, G302; BOOTSTRAP l.100-104).
+## step 4b-6; DECISIONS G88, G146, G302; BOOTSTRAP l.102-106).
 ## daemon/docs/DAEMON.md.
 ##
 ##   logosd [--session-dir DIR] [--log-level error|warn|info] [--version]
@@ -55,7 +55,7 @@ when defined(posix):
   type SigState = object
     ## What the signal thread acts on, under `lock`: each of its Host API
     ## calls holds it, and `destroying` ends them before the first destroy
-    ## (RUNTIME l.3984).
+    ## (RUNTIME l.3849).
     lock: Lock
     rt: ptr LogosRuntimeHandle
     supervisor: Supervisor
@@ -298,7 +298,7 @@ when defined(posix):
     draining.stopDraining(d.diagnostics)
     d.diagnostics.drainNow(d.rt)
     if d.supervisor.loaderLost.isSome:
-      # [G302; RUNTIME l.3823-3824, l.3985] No destroy: hosts confirmed gone
+      # [G302; RUNTIME l.3685-3688, l.3850] No destroy: hosts confirmed gone
       # by their restart locks, then the process ends.
       withLock sig.lock:
         sig.destroying = true
@@ -313,7 +313,7 @@ when defined(posix):
       )
       # The session lock is not released: the orphaned in-process code still
       # runs until the process is gone, and the kernel drops the `flock` then
-      # (RUNTIME l.3824, l.2641). Released earlier, an offline writer or a
+      # (RUNTIME l.3688, l.2568). Released earlier, an offline writer or a
       # second logosd could hold the session beside it.
       exitnow(cint(ExitLoaderLost))
     withLock sig.lock:

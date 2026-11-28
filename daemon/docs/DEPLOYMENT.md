@@ -197,7 +197,7 @@ Items 1, 5b, 5c, 10b, 12b and 16a.
     LGX paths are NFC, so no normalization differs. A selected variant whose paths or directory prefixes
     collide under these rules is refused before anything is written. The root is built for POSIX
     systems (Linux and Darwin), as the hosted Package Manager is.
-  - **Inside the root** (l.933-934): every entry is created relative to a directory the extraction opened,
+  - **Inside the root** (PM l.932-933): every entry is created relative to a directory the extraction opened,
     never following a link, so no destination can leave the root; an existing name or a planted link
     fails the installation with `artifact-integrity-failed`.
 - **Resource access** (PM l.1180-1185; DECISIONS G93, G444). The convention is the implementation's,
@@ -874,6 +874,45 @@ GC'd values in the instance must be generated with `lcn-gen kit --confined`, whi
 on a thread of its own (G335; measured in logosd too, both placements, `daemon/tests/test_logosd.nim`); in a
 refc module without it, handlers on threads other than the loading one must not store GC'd values
 (DECISIONS I71). The author's guide is [sdk/docs/MODULE-KIT.md](../../sdk/docs/MODULE-KIT.md).
+
+**On macOS, a rebuilt module library is another library.** The same build gives the same bytes. On
+macOS, building the same commit again makes another build. A Nim library built twice there, from the
+same sources and the same derivation, has other bytes, for two reasons:
+- Nim names the project's types after the absolute source directory, and a Nix build on macOS gets a
+  new one each time ([nim-lang/Nim#26823](https://github.com/nim-lang/Nim/issues/26823));
+- the linker records the library's output path as its install name, unless the build names one.
+
+DECISIONS D31's note of 2026-11-27 has the details. Linux builds in the Nix sandbox use a fixed
+directory and are not affected.
+
+A daemon-config `modules` entry pins its library's hash. That hash stops matching when the library
+is collected and built again, after a cache miss, or when the library is built on another Mac:
+- **Keep the old hash,** and every realization of the instance fails
+  `loader-artifact-integrity-failed`: "the artifact bytes do not match the accepted digest …".
+  - **A tampered library fails exactly the same way.** Do not answer the failure by writing the new
+    hash unless you know the library was rebuilt.
+- **Give the new hash,** and logosd refuses to start: "the configured declaration of instance <id>
+  differs from the retained one" (DECISIONS G160).
+  - **The way on is [DAEMON.md](DAEMON.md) §11's replacement:** a new instance id, a state transfer,
+    and the grants and rules rewritten for the new id.
+- **An instance `module create` made** from a `declarations` entry keeps the hash it was created
+  with, and it has no way on.
+  - A transfer refuses a Runtime-assigned id, so the instance can only be retired, and its state is
+    left behind.
+  - This concerns declarations, which name a library file of the operator's. A library the Package
+    Manager installed is its own copy, which no rebuild touches.
+
+So on macOS:
+- keep every module library daemon-config names alive as a garbage-collection root (a kept
+  `nix build --out-link`, or a profile);
+- take a library from the binary cache where one is published;
+- build one again only to replace its instance.
+
+logosd's own `liblcn_call` and `liblogos_package_manager` do not break this way. logosd carries its
+own copies and their hashes (DECISIONS G343, G491). At its next start it adopts a new pair (G505) and
+logs "adopted artifact … in place of …", even when nothing was upgraded. Two Macs, or a cache miss,
+give one logosd version two sets of these digests, so a report cannot be matched to a build by
+them.
 
 ## 23. Diagnostics and logs
 

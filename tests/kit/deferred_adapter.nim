@@ -7,7 +7,7 @@
 ##
 ## Its `_MODULE_init` keeps the invocation access of the initialization input,
 ## so `submit` and `request_cancel` can check that `current` returns the
-## context the invocation carries (INTERFACE l.2166-2167).
+## context the invocation carries (INTERFACE l.2125-2126).
 
 {.used.}
 import std/[atomics, os]

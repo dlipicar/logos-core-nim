@@ -15,7 +15,7 @@
 ##   thread that waits for them, deliveries and completions to their workers.
 ##   Anything else, a frame that does not decode or one out of order, breaks
 ##   the protocol: the host exits 70 at once without destroying the context
-##   (RUNTIME RUN-0812, l.976).
+##   (RUNTIME RUN-0812, l.911).
 ## - **The lifecycle thread** runs the module's lifecycle entries with the
 ##   realizer's own phases (`mapStaged`, `probeCode`, `completeProbe`,
 ##   `checkLive`, `initInputFor`, `initModule`, `checkInit`), so a hosted
@@ -280,7 +280,7 @@ proc lifecycleLoop() =
         carrierLost("a second init")
       life.initialize(m.arm_lcn_Carrier_init)
     of K.lcn_Carrier_apply:
-      # [SPEC LOADER l.533 (LDR-0113)] The Loader refuses an apply for a
+      # [SPEC LOADER l.532 (LDR-0113)] The Loader refuses an apply for a
       # startup-only realization: one here calls no hook.
       if life.phase != phActive or not life.live:
         carrierLost("an apply with no live instance")
@@ -326,7 +326,7 @@ when defined(lcnWipeAudit):
 proc route(f: var seq[byte]) =
   ## Main thread: one frame to whoever handles its kind.
   var m = decodeMessage(f).valueOr:
-    # [SPEC INTERFACE l.395] Not the codec's text: its path may hold a value
+    # [SPEC INTERFACE l.375] Not the codec's text: its path may hold a value
     # from the frame.
     carrierLost("a frame does not decode")
   type K = LcnCarrierMessageKind

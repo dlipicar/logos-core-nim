@@ -59,7 +59,7 @@ type
 # Erasure ([DECISIONS G276, G278]) --------------------------------------------------
 #
 # A provider's failure message and detail may hold a marked payload's text: they
-# are forwarded to the caller only (INTERFACE l.3366), and every copy on the
+# are forwarded to the caller only (INTERFACE l.3310), and every copy on the
 # way is zeroed once used. results 0.5.1 has no `var` accessor for an error, so
 # the error of a `Result` is reached through its exported private field [IMPL].
 

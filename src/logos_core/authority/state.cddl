@@ -22,7 +22,7 @@ lcn.as_policy = {
 }
 
 ; one audit record, its recording sequence number, and the facts of its
-; consumer (else its target) when it was recorded: local detail (CA l.1349)
+; consumer (else its target) when it was recorded: local detail (CA l.1393)
 lcn.as_record = {
   seq: uint64,
   record: bstr,

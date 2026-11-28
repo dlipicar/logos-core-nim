@@ -2608,7 +2608,7 @@ suite "dc.init: logosctl init's session [IMPL-DECISION G192] [batch E 19] [U8]":
     check r.trust.file.revision == 1 and not r.trust.file.development
     check establishTrust(s).isOk
     check prepareDaemon(s, bytes, readTrust(s).get).isOk
-    # [RUNTIME l.2630-2632] init made the Runtime's store, with the id and no
+    # [RUNTIME l.2557-2559] init made the Runtime's store, with the id and no
     # instance: logosd never makes one (DAEMON.md §2).
     var (rs, snap) = openStore(s.storeDir).get
     rs.close()

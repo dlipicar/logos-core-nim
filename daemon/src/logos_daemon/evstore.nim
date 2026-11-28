@@ -1,5 +1,5 @@
 ## logosd's call-evidence store (Tier 4b step 4b-6; DECISIONS G301, G115,
-## G143; CAPABILITY AUTHORITY l.1169, l.1320-1330). daemon/docs/DAEMON.md §9.
+## G143; CAPABILITY AUTHORITY l.1202, l.1364-1374). daemon/docs/DAEMON.md §9.
 ##
 ## The Runtime retains call records in a ring (`runtime/callaudit.nim`); a
 ## store, set as its sink (`runtimeSetCallRecordSink`, G304), keeps them on

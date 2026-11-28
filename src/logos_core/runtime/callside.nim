@@ -30,7 +30,7 @@ type
   SchemaBlob* = object
     ## The construction input `materialize_route` validated, shared by the
     ## handle, its subscriptions and its prepared calls, which may outlive it
-    ## (RUNTIME l.880-884).
+    ## (RUNTIME l.827-831).
     refs: Atomic[int]
     root*: Digest
     len*: int
@@ -94,7 +94,7 @@ type
     ## The state behind one invocation context (INTERFACE §2.9.3): a
     ## synchronous provider entry's, on its caller's stack, or a deferred
     ## invocation's, on the shared heap (`guarded`), whose entries are counted
-    ## so the state outlives every admitted one (l.2137-2141, l.2175-2177).
+    ## so the state outlives every admitted one (l.2096-2100, l.2134-2136).
     context*: LogosInvocationContext
     engine*: Engine
     access*: pointer ## the provider's invocation-access state (`current`)
@@ -112,7 +112,7 @@ type
     finished*: bool ## the Runtime was told the invocation is idle
     owner*: pointer ## the deferred invocation this state belongs to
     system*: bool
-      ## [SPEC INTERFACE l.2183; RUNTIME l.1652-1667; G163] the caller is the
+      ## [SPEC INTERFACE l.2142; RUNTIME l.1568-1583; G163] the caller is the
       ## Runtime's protected path (an engine `evaluate`): a SYSTEM_SERVICE
       ## caller view with the Runtime id and no module view (I85)
 
@@ -250,9 +250,9 @@ proc nextGeneration*(): uint64 =
 # Entry guards of a deferred invocation ------------------------------------------------
 
 proc enterGuard*(s: ptr InvocationState): bool =
-  ## [SPEC INTERFACE l.2137-2141, l.2175-2177] Admits one entry using a
+  ## [SPEC INTERFACE l.2096-2100, l.2134-2136] Admits one entry using a
   ## deferred invocation's state; false once `execution_release` came, which
-  ## closes admission (l.2177; I88), even while entries admitted before it
+  ## closes admission (l.2136-2137; I88), even while entries admitted before it
   ## still hold the state.
   if not s.guarded:
     return true

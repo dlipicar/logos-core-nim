@@ -8,7 +8,7 @@
 ## at most `MaxValidators` validators, built from the document text alone and
 ## released when the thread ends.
 ##
-## Acceptance (RUNTIME l.1386-1387, RUN-0259) keeps no schema graph: only plain
+## Acceptance (RUNTIME l.1308-1309, RUN-0259) keeps no schema graph: only plain
 ## values leave it, so an `AcceptedConfiguration` crosses threads as data.
 
 {.push raises: [], gcsafe.}
@@ -33,7 +33,7 @@ type
     valueRoot*: Digest
 
   AcceptedConfiguration* = object
-    ## [SPEC CONFIG §2; RUNTIME l.1386-1387] A declaration's binding and its
+    ## [SPEC CONFIG §2; RUNTIME l.1308-1309] A declaration's binding and its
     ## protected values, accepted. Only `acceptConfiguration` makes one; the
     ## fields are read through the accessors below.
     binding: LogosNSModuleConfigurationSchemaBinding
@@ -44,13 +44,13 @@ type
 
   ValueFault* = enum
     vfMalformed
-      ## [SPEC CONFIG §5 l.197] malformed, trailing bytes or not deterministic:
+      ## [SPEC CONFIG §5 l.196] malformed, trailing bytes or not deterministic:
       ## INVALID_PARAMS without detail
     vfTooDeep
       ## [SPEC INTERFACE §4.5.1] over the payload depth limit: INVALID_PARAMS
       ## without detail
     vfMismatch
-      ## [SPEC CONFIG §5 l.198-200] not a value of the root:
+      ## [SPEC CONFIG §5 l.197-200] not a value of the root:
       ## `configuration-schema-mismatch`, with the path from the value's root
 
   ValueRejection* = object
@@ -105,7 +105,7 @@ proc checkWith(
   ok(valueRoot)
 
 proc schemaOf(document: string): Result[(ContractSet, GeneratedSchema), string] =
-  ## [SPEC CONFIG §2 l.62-66] A supporting schema resolved against itself and
+  ## [SPEC CONFIG §2 l.63-67] A supporting schema resolved against itself and
   ## the pinned common schema only: nothing is fetched or read.
   let set = acceptContractSet(document, [], [], AcceptOptions()).valueOr:
     return err("the configuration schema is not accepted: " & error)
@@ -131,7 +131,7 @@ proc checkValue*(
     bytes: openArray[byte],
     depth = DefaultMaxDepth,
 ): Result[Digest, ValueRejection] =
-  ## [SPEC CONFIG §5 l.197-200, l.204] The value root of `bytes`, a complete
+  ## [SPEC CONFIG §5 l.196-200, l.206] The value root of `bytes`, a complete
   ## value under the binding `digest` (document, root, subtree root); or why
   ## it is not one. Rows 4 and 5 of the CONFIG §5 table.
   if not validatorsHooked:
@@ -165,7 +165,7 @@ proc acceptConfiguration*(
     provisioned = Opt.none(seq[byte]),
     depth = DefaultMaxDepth,
 ): Result[AcceptedConfiguration, string] =
-  ## [SPEC CONFIG §2; RUNTIME l.1386-1387 (RUN-0259)] Accepts a declaration
+  ## [SPEC CONFIG §2; RUNTIME l.1308-1309 (RUN-0259)] Accepts a declaration
   ## and the protected value provisioned for one instance (G141), if any:
   ## the document as a supporting schema alone (INTERFACE §5.3 limits; no
   ## I/O), the root a type it declares, both roots recomputed and equal to the
@@ -184,14 +184,14 @@ proc acceptConfiguration*(
   let model = set.primary.model
   let d = model.find(b.root)
   if d.isNone or d.get.kind != dkType:
-    # [SPEC CONFIG §2 l.77; CFG-0019]
+    # [SPEC CONFIG §2 l.78; CFG-0019]
     return err("the configuration root " & b.root & " is not a type of its schema")
   let declared = ?fromRc(b.schema_commitment)
   let roots = SchemaRoots(
     schemaRoot: schemaRoot(model), subtreeRoot: declarationRoot(model, d.get)
   )
   if roots.schemaRoot != declared.schemaRoot:
-    # [SPEC CONFIG §2 l.74-76; CFG-0017]
+    # [SPEC CONFIG §2 l.76-77; CFG-0017]
     return err("the configuration schema root is not the declared one")
   if roots.subtreeRoot != declared.subtreeRoot:
     # [CFG-0018]

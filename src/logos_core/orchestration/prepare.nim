@@ -31,7 +31,7 @@
 ##   holder to erase its copies (INTERFACE §1.4.1).
 ##
 ## A route's end needs no `observe_end` registration here: one call uses each
-## handle, and the call's own completion reports the end (INTERFACE l.1441).
+## handle, and the call's own completion reports the end (INTERFACE l.1442-1443).
 
 {.push raises: [], gcsafe.}
 

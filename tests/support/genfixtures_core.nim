@@ -252,7 +252,7 @@ const
     ## RUNTIME §9.2's Runtime Types, the SDK's mirror: a mirror path, read through `mirror()`
 
 proc caPrimary*(): string {.raises: [IOError].} =
-  ## The Capability Authority contract (CA l.143 to l.1244), its nine blocks
+  ## The Capability Authority contract (CA l.145 to l.1289), its nine blocks
   ## joined with a blank line between them.
   for i, p in caParts:
     if i > 0:
@@ -299,7 +299,7 @@ const
     ## read through `mirror()`
 
 proc ldrPrimary*(): string {.raises: [IOError].} =
-  ## The Module Loader contract (LOADER l.41-43, l.146-614), its eleven
+  ## The Module Loader contract (LOADER l.41-43, l.145-611), its eleven
   ## blocks joined with a blank line between them.
   for i, p in ldrParts:
     if i > 0:

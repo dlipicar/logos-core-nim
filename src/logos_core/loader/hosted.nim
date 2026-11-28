@@ -10,13 +10,13 @@
 ##   `init_failed` or the end of the host. On failure the host is ended and
 ##   reaped before the error returns, and nothing is retained (l.418-421).
 ## - **Release** (`releaseHosted`): `release`, then the confirmed end
-##   (LDR-0117, LDR-0138; l.590). The host owns the context and destroys it
+##   (LDR-0117, LDR-0138; l.587). The host owns the context and destroys it
 ##   exactly once (LDR-0119).
 ## - **Apply** (`applyHosted`): `apply` and the hook's status; the host's end
-##   while it is outstanding is an indeterminate outcome (L l.497-499).
+##   while it is outstanding is an indeterminate outcome (L l.496-498).
 ## - **Ends** (`hostEnded`, `endHosts`): a record whose host ended by itself is
-##   `failed` (L l.497-499); the Loader's thread ends and drops every host it
-##   still holds when it stops (`closeCore` after a loss, RUNTIME l.3821).
+##   `failed` (L l.496-498); the Loader's thread ends and drops every host it
+##   still holds when it stops (`closeCore` after a loss, RUNTIME l.3683).
 
 {.push raises: [], gcsafe.}
 
@@ -60,7 +60,7 @@ proc startHosted*(
   let path = stageArtifact(spec.artifact, spec.dir, spec.name).valueOr:
     return failedWith(error)
   h.spawn().isOkOr:
-    # [SPEC LOADER l.625] Module Host creation failed.
+    # [SPEC LOADER l.622] Module Host creation failed.
     return failedWith(realizationFailed("the Module Host was not created: " & error))
   var init = LcnCarrierInit(
     id: h.nextRequest(),
@@ -159,7 +159,7 @@ proc releaseHosted*(host: pointer) =
   dropHost(h)
 
 proc applyHosted*(host: pointer, configuration: openArray[byte]): AbiCheck =
-  ## [SPEC LOADER §8, l.497-499; plan §2.10; G270] The hook's status as the
+  ## [SPEC LOADER §8, l.496-498; plan §2.10; G270] The hook's status as the
   ## host read it. The host's end while it is outstanding leaves the outcome
   ## indeterminate (the record becomes `failed`), reported only once the end
   ## is confirmed, so the Runtime has handled the end first [R27].
@@ -186,11 +186,11 @@ proc applyHosted*(host: pointer, configuration: openArray[byte]): AbiCheck =
   AbiCheck.ok()
 
 proc hostEnded*(host: pointer): bool {.nimcall.} =
-  ## [SPEC LOADER l.497-499] The host's end is confirmed.
+  ## [SPEC LOADER l.496-498] The host's end is confirmed.
   cast[Host](host).ended
 
 proc endHosts*(hosts: openArray[pointer]) =
-  ## [SPEC RUNTIME l.3821; plan §2.9] Hosts of realizations the Loader still
+  ## [SPEC RUNTIME l.3683; plan §2.9] Hosts of realizations the Loader still
   ## held when its thread stopped: ended, reaped and dropped.
   for p in hosts:
     let h = cast[Host](p)

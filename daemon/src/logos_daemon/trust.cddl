@@ -15,7 +15,7 @@ lcn.trust_mark = {
 
 ; logos-core-nim.evidence-key.v1, <session>/keys/evidence-<kid>.cbor: the
 ; call-evidence key a kid names, and the one Runtime it signs for (CAPABILITY
-; AUTHORITY l.1265, l.1290). kid is the first 16 bytes of BLAKE3-256 of the
+; AUTHORITY l.1309, l.1334). kid is the first 16 bytes of BLAKE3-256 of the
 ; public key. A retired key keeps its binding, with retired_ms, and loses its
 ; secret half.
 lcn.ev_key_binding = {

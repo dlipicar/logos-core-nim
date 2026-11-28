@@ -5,7 +5,7 @@
 ## Instances `flaky-0` to `flaky-15` map to fixed slots of atomics, so nothing
 ## the garbage collector owns is shared between the test thread and the
 ## Runtime's lifecycle workers. Each instance learns its id from `get_self`
-## during `_MODULE_init` (RUNTIME l.2555-2556). Per slot:
+## during `_MODULE_init` (RUNTIME l.2483-2484). Per slot:
 ##
 ## - `failInits`: the next n initializations fail (`initialization-failed`);
 ## - `initGate`: `_MODULE_init` waits while it is set;

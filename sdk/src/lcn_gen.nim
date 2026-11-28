@@ -226,7 +226,7 @@ proc reverse(files: seq[string], opts: RmapOptions, dir: string, header: bool): 
   let code = writeAll(dir, outputs)
   if code != 0:
     return code
-  # [IMPL-DECISION G321] The recovered binding is retained tooling data (l.2284).
+  # [IMPL-DECISION G321] The recovered binding is retained tooling data (l.2248).
   if r.module.isSome:
     echo "module ", r.module.get
   if r.primary.isSome:

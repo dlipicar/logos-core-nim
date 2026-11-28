@@ -302,7 +302,7 @@ proc ended(d: ptr HostInv) =
 # The invocation context -------------------------------------------------------------------
 
 proc enter(d: ptr HostInv): bool =
-  ## [SPEC INTERFACE l.2137-2141, l.2177] A context operation of a deferred
+  ## [SPEC INTERFACE l.2096-2100, l.2136-2137] A context operation of a deferred
   ## invocation is admitted until execution is released.
   if not d.deferred:
     return true
@@ -317,7 +317,7 @@ proc leave(d: ptr HostInv)
 proc callerOp(
     invocation: ptr LogosInvocationContext, outCaller: ptr LogosCallerView
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §2.9.3; RUNTIME l.869-873] The route's consumer, as the
+  ## [SPEC INTERFACE §2.9.3; RUNTIME l.833-837] The route's consumer, as the
   ## Runtime named it in its verdict. [G492; RUNTIME l.835] On a
   ## system-service session, the system service, with no module.
   bindingEnter()
@@ -346,7 +346,7 @@ proc callerOp(
   LogosResult()
 
 proc isCancelledOp(invocation: ptr LogosInvocationContext): bool {.cdecl.} =
-  ## [SPEC INTERFACE l.2101-2102] Sticky, from `call_cancel`.
+  ## [SPEC INTERFACE l.2102] Sticky, from `call_cancel`.
   bindingEnter()
   if invocation == nil:
     return false
@@ -358,7 +358,7 @@ proc isCancelledOp(invocation: ptr LogosInvocationContext): bool {.cdecl.} =
     d.leave()
 
 proc submitWaiting(cmd: var IoCommand): SubmitResult =
-  ## [SPEC TRANSPORT §5.2 l.806-807; D3 (a)] Waits while the output budget is
+  ## [SPEC TRANSPORT §5.2 l.794-795; D3 (a)] Waits while the output budget is
   ## full, with no finite bound; ends once the loop is stopping.
   while true:
     result = sv.loop.trySubmit(cmd)
@@ -369,7 +369,7 @@ proc submitWaiting(cmd: var IoCommand): SubmitResult =
 proc scopedPublish(
     d: ptr HostInv, eventName: cstring, data: openArray[byte]
 ): LogosResult =
-  ## [SPEC INTERFACE l.2187-2199; RUNTIME §7.3.1] In a direct invocation's
+  ## [SPEC INTERFACE l.2148-2161; RUNTIME §7.3.1] In a direct invocation's
   ## order (`events.scopedOverSession`): a malformed name or payload is
   ## INVALID_PARAMS; an event outside the selected contract, the route's
   ## scope or a revoked route NOT_AUTHORISED; a payload that is not a value of
@@ -432,7 +432,7 @@ proc publishOp(
     data: ptr UncheckedArray[uint8],
     dataLen: csize_t,
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE l.2187-2199] The invocation's scoped publication; its
+  ## [SPEC INTERFACE l.2148-2161] The invocation's scoped publication; its
   ## call's Response waits for it (R19).
   bindingEnter()
   if invocation == nil:
@@ -462,7 +462,7 @@ var contextVtable = LogosInvocationContextVtable(
 # Calls ---------------------------------------------------------------------------------------
 
 proc finished(d: ptr HostInv, outcome: sink Result[seq[byte], InvocationFailure]) =
-  ## [SPEC RUNTIME §4.1 l.838-840; R19] The provider's result, checked against
+  ## [SPEC RUNTIME §4.1 l.790-791; R19] The provider's result, checked against
   ## the schema, committed once its scoped publications are answered.
   var r = outcome
   if r.isOk:
@@ -499,7 +499,7 @@ proc leave(d: ptr HostInv) =
     d.ended()
 
 proc runSync(d: ptr HostInv) =
-  ## [SPEC INTERFACE l.2013-2017] `_MODULE_dispatch` with the context current;
+  ## [SPEC INTERFACE l.1969-1973] `_MODULE_dispatch` with the context current;
   ## the status checked as on the direct path (l.3306-3311, in this process),
   ## the buffer copied and freed at once.
   var buf: ptr UncheckedArray[uint8] = nil
@@ -544,7 +544,7 @@ proc completeOp(
     len: csize_t,
     owner: LogosResponseOwner,
 ) {.cdecl.} =
-  ## [SPEC INTERFACE §2.9.2, l.2126-2135] The provider's one completion, from
+  ## [SPEC INTERFACE §2.9.2, l.2085-2094] The provider's one completion, from
   ## any thread.
   bindingEnter()
   if inv == nil:
@@ -583,7 +583,7 @@ proc completeOp(
   d.leave()
 
 proc executionReleaseOp(inv: ptr LogosProviderInvocation) {.cdecl.} =
-  ## [SPEC INTERFACE l.2137-2141] The provider is done with the invocation; a
+  ## [SPEC INTERFACE l.2096-2100] The provider is done with the invocation; a
   ## release before its completion fails the call.
   bindingEnter()
   if inv == nil:
@@ -605,7 +605,7 @@ proc executionReleaseOp(inv: ptr LogosProviderInvocation) {.cdecl.} =
     d.ended()
 
 proc hookDueLocked(d: ptr HostInv): bool =
-  ## [SPEC INTERFACE l.2143-2150] One `request_cancel` once cancellation is
+  ## [SPEC INTERFACE l.2102-2109] One `request_cancel` once cancellation is
   ## known and `submit` returned, unless execution was released.
   if d.cancelKnown and d.submitReturned and not d.cancelNotified and not d.released and
       not sv.asyncApi.requestCancel.isNil:
@@ -622,7 +622,7 @@ proc runCancelHook(d: ptr HostInv) =
   d.leave()
 
 proc runDeferred(d: ptr HostInv) =
-  ## [SPEC INTERFACE §2.9.2] `submit` with the context current (l.2166-2167).
+  ## [SPEC INTERFACE §2.9.2] `submit` with the context current (l.2125-2126).
   d.inv = LogosProviderInvocation(
     abiVersion: AsyncProviderAbiVersion,
     structSize: csize_t(sizeof(LogosProviderInvocation)),

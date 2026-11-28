@@ -5,7 +5,7 @@
 ## fd 5 and closes its own copy: the lock is held for as long as the host,
 ## or a process it forked without exec, lives. After an unclean end of the
 ## Runtime, a lock that cannot be taken says a host of the previous run may
-## still be running (RUNTIME l.613, l.3533).
+## still be running (RUNTIME l.578, l.3398).
 ##
 ## On Windows there is no Module Host, and every lock is free.
 

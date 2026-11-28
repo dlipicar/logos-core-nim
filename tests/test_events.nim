@@ -483,7 +483,7 @@ suite "run.events: publication (RUNTIME §7.3, §7.4; INTERFACE §2.8)":
     when declared(transportParity):
       # [plan §2.13, difference 5] Over local transport the handler runs on an
       # event worker once the Event arrives: after publish returned, and not
-      # on this thread (IF l.1975-1977 hold for direct delivery).
+      # on this thread (IF l.1930-1932 hold for direct delivery).
       check reaches(addr seen[0], 1)
       check seen[0].thread.load != getThreadId()
     else:
@@ -725,7 +725,7 @@ suite "run.events: publication (RUNTIME §7.3, §7.4; INTERFACE §2.8)":
     h.release()
     e.finish()
 
-  test "[IFC-0774] a nested provider entry restores the caller's context when it returns (INTERFACE §2.9.3 l.2162)":
+  test "[IFC-0774] a nested provider entry restores the caller's context when it returns (INTERFACE §2.9.3 l.2121)":
     # [plan §2.13, difference 5] Over local transport the handler runs on an
     # event worker after the publication returned: no provider entry nests
     # on the publishing thread.
@@ -821,7 +821,7 @@ suite "run.events: invocation-scoped publication (RUNTIME §7.3.1; INTERFACE §2
     h.release()
     e.finish()
 
-  test "[CAP-0376] each scoped delivery commitment asks publish-event and subscribe-event; a denied publish-event reaches no handler (CA §8.1 l.969)":
+  test "[CAP-0376] each scoped delivery commitment asks publish-event and subscribe-event; a denied publish-event reaches no handler (CA §8.1 l.999)":
     let e = fixtureEngine(config())
     let m = e.started(meter())
     let (c, rc) = e.startClient()
@@ -990,7 +990,7 @@ suite "run.events: routes to an earlier contract (RUNTIME §8 l.1347; INTERFACE 
     a2.release()
     e.finish()
 
-suite "run.events: queued delivery (INTERFACE §2.5 l.1402-1408, l.1469-1470; G176)":
+suite "run.events: queued delivery (INTERFACE §2.5 l.1402-1408, l.1472-1473; G176)":
   setup:
     clearAll()
     clearTraces()
@@ -1377,7 +1377,7 @@ when declared(caParity):
     typed.reason.store(ord(reason))
     discard typed.ends.fetchAdd(1)
 
-  suite "run.events: under the Capability Authority (G175; CA l.906-915)":
+  suite "run.events: under the Capability Authority (G175; CA l.931-944)":
     setup:
       clearAll()
 

@@ -5,7 +5,7 @@
 ## `_sensitive` marks: the TLS library keeps decrypted records in buffers it
 ## releases unerased (G327). A route on either profile whose permitted method
 ## scope includes a marked method is refused with `INVALID_PARAMS` without
-## detail (l.1808), by `establish_route` and `renew_route` before a ticket is
+## detail (RUNTIME l.1808), by `establish_route` and `renew_route` before a ticket is
 ## issued or a ready route published (l.2939), and no ordinary provider session
 ## is established for it (TRANSPORT l.1188). Another remote profile may carry
 ## marked payloads when it meets INTERFACE §1.4.1 (TRANSPORT l.1189).
@@ -48,7 +48,7 @@ func refusesMarked*(
   ## `profile` with the permitted scope `access` (after authority narrowed it)
   ## would permit a method of `contract` whose request or response is marked.
   ## An absent method list permits every method of the contract and
-  ## `logos.schema` (l.2935), which is never marked; an empty one permits none.
+  ## `logos.schema` (RUNTIME l.2935), which is never marked; an empty one permits none.
   ## The events lists do not matter: only method payloads are marked
   ## (INTERFACE §1.2.1).
   if not withoutMarked(profile):

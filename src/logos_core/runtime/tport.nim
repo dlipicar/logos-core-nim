@@ -133,7 +133,7 @@ proc submitOwner*(p: TransportPorts, cmd: sink IoCommand): SubmitResult =
 proc submitWait*(
     p: TransportPorts, cmd: sink IoCommand, timeout = Opt.none(int64)
 ): SubmitResult =
-  ## [SPEC TRANSPORT §5.2 l.806-807] `submit`, waiting while the shared output
+  ## [SPEC TRANSPORT §5.2 l.794-795] `submit`, waiting while the shared output
   ## budget is full, up to `timeout` nanoseconds (none: no finite bound), and
   ## ending early once the port closes. `sbRefused` on the I/O thread or a
   ## Runtime thread, whose waiting could keep the budget from draining.

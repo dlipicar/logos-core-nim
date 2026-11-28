@@ -593,6 +593,23 @@ deferred past the re-pin.
 
 ---
 - **Revised 2026-11-09 (R2):** Nimble declares the Nim dependencies and Nix builds from the same lock; both `nimble test` and `nix flake check` must work.
+- **Note (2026-11-27, pre-lift survey 2):** "Nix builds stay reproducible when derived from
+  nimble.lock" holds byte for byte only for sandboxed Linux builds. On macOS a Nim library rebuilt
+  from the same derivation has other bytes, for two reasons:
+  - Nim hashes the absolute source directory into the project's type names
+    ([nim-lang/Nim#26823](https://github.com/nim-lang/Nim/issues/26823)), and an unsandboxed macOS
+    build gets a new directory each time;
+  - the linker records the output path as the dylib's install name.
+
+  The same holds on Linux for builds outside the sandbox. No README claims reproducible macOS
+  builds, and none may. What follows:
+  - for operators, daemon/docs/DEPLOYMENT.md §22;
+  - for publishers, sdk/docs/MODULE-KIT.md §8;
+  - for the release archive, G660 and G661.
+
+  An `@rpath` install name for core's libraries removes the second reason. The first needs a Nim
+  fix: upstream's, or a patch in our overlay after the lift. Stripping symbols does not remove it,
+  since the type ids derived from that hash sit in data the code reads (pre-lift survey 2, §6).
 
 ## 2. Commitment model, hash profile, cdCDDLe
 
@@ -9195,6 +9212,15 @@ their history.
   with `$ORIGIN`/`@loader_path` rpaths, a gate against leaked `/nix/store` paths, and an install test on a
   plain Ubuntu image; published as GitHub release assets *(recommended)*; (b) Nix-only installation.
 - **Decision:** (a).
+- **Amended 2026-11-27 (pre-lift survey 2; planning's ruling on Fable's review; G660, G661):** two
+  constraints on the release step, which nothing builds yet. On macOS a library's bytes depend on
+  where it was built: Nim hashes the source directory
+  ([nim-lang/Nim#26823](https://github.com/nim-lang/Nim/issues/26823)), and the linker records the
+  output path (D31's note). An archive's bytes are therefore those of one build, and the gate and the
+  order hold for that build:
+  - the leak check covers every build path and reads each library's install name (G660);
+  - the companion libraries are signed before logosd is compiled, and the install test starts logosd
+    from the signed archive (G661).
 
 ### G146 — Service management
 - **Kind:** FREE · **Options offered:** (a) ship a systemd unit and a launchd plist; `logosd` gets a
@@ -9795,6 +9821,64 @@ their history.
   `cli/startwait.nim`, `runtime/sanitizervars.nim`, `src/logosctl.nim`, `daemon/session.nim`, the flake's
   `logosctl` and `logosd-smoke`). `test_daemon_start`. The node launcher (`lcn-node`, the guide) should take
   `startwait` when it builds against core's sources.
+
+### G660 — The release gate looks for every build path and reads each install name
+- **Kind:** IMPL (planning's ruling, 2026-11-27, on Fable's review of pre-lift survey 2) ·
+  **Amends:** G145.
+- **The finding.** G145's gate looks for leaked `/nix/store` paths. On macOS the linker records a
+  dylib's output path as its install name (`LC_ID_DYLIB`) unless the link names one.
+  - **logosd's two companion libraries** (`nix/daemon.nix` `lcnCallLib`, `pmLib`) carried the builder's
+    temporary directory there before `30ad9bd3`, such as
+    `/nix/var/nix/builds/nix-87249-4162397109/source/build/lib/liblcn_call.dylib`. That is a leaked
+    build path, and a check for the store's prefix does not see it.
+  - **The Host Embedding library, `liblogos_runtime`** (`logos_core.nimble`), had its build
+    directory there too. It is the one library of core's that a program links against, and the
+    program records that install name as where to find the library. So the library cannot be used
+    off the machine that built it.
+- **The rule.**
+  - The leak check looks for any build root in every file of the archive: the store, and the
+    builders' directories the release builds use (on macOS `/nix/var/nix/builds/`; on Linux the
+    sandbox's `/build/`).
+  - It reads each library's install name (`otool -D`) and requires `@rpath/<its file name>`.
+  - It reads each load command that names another library of the archive (`otool -L`) and requires
+    `@rpath` or `@loader_path`.
+  - Install names are given at link time (`-Wl,-install_name,@rpath/<lib>`), never afterwards with a
+    tool. A change after linking alters bytes that the linker's signature covers, so it depends on a
+    second signing step.
+- **Where it stands.** Nothing builds the archive yet (G145), so the gate is the release step's to
+  build. Core's and the daemon's libraries got the link-time install name in `30ad9bd3` (`prelift-rpath`,
+  covering `lcnCallLib`, `pmLib`, `logosd-install-names`, `liblogos_runtime`, and `MODULE-KIT.md`'s
+  macOS command line).
+
+### G661 — A signed release: the companions are signed before logosd is compiled
+- **Kind:** IMPL (planning's ruling, 2026-11-27, on Fable's review of pre-lift survey 2) ·
+  **Amends:** G145.
+- **The finding.** logosd compiles in the BLAKE3-256 of its two companion libraries as constants
+  (`nix/daemon.nix`; G343, G491), and checks the library beside it against them at every start
+  (daemon/docs/DAEMON.md §3 and §7a).
+  - **On macOS a release is signed with a developer identity.** That signing changes a library's
+    bytes, and it happens after the Nix build, outside it.
+  - **So the flake's logosd cannot ship with signed libraries beside it.** `lcn_call` and
+    `package_manager` would fail `loader-artifact-integrity-failed` at every start.
+  - **G505 cannot repair it.** Adoption gives a retained record the configured hash, and here the
+    configured hash is the stale compiled one.
+  - **Linux has the same failure** for any change after the digests are taken, such as rpaths
+    patched or a strip.
+- **The rule.** The release step runs in this order, and nothing changes a companion's bytes after
+  its digest is taken:
+  1. build and sign `liblcn_call` and `liblogos_package_manager`;
+  2. take their digests;
+  3. compile logosd with those digests;
+  4. sign logosd, with logosctl and the Module Host;
+  5. archive.
+
+  This is a design constraint for the release step's plan from the start.
+- **The check.** G145's install test starts logosd from the unpacked, signed archive and requires
+  both composed instances to be realized: `package_manager`, through a `package_manager` section, and
+  `lcn_call`, through one CLI call.
+  - A companion whose bytes changed after its digest was taken fails there, with the Loader's
+    integrity message.
+  - The test runs on each platform's archive, the macOS one after signing.
 
 ---
 
@@ -13826,6 +13910,8 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G570 | RUN-0590 read as one kind of ticket failure; each refusal's cause kept | Reading, with an [IMPL] record | 10 |
 | G571 | RUN-0587 read as one kind of failure; a listener's failed handshakes reported by cause and step, folded, naming no peer | Reading, with an [IMPL] record | 10 |
 | G651 | a dependency pinned by revision gets a directory name without `#` | IMPL | 12 |
+| G660 | the release gate looks for every build path and reads each install name | IMPL | 10 |
+| G661 | a signed release: companions signed before logosd is compiled; the archive's install test | IMPL | 10 |
 | G670 | spectrace per package: its root, its upstreams' roots, and what each command checks | IMPL | 12 |
 | G671 | the SDK's extract of core's ledgers (widens restructure-in-place §3.8) | IMPL | 12 |
 | G672 | the implementation gate, and the units every package tests | IMPL | 12 |

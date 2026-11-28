@@ -1,11 +1,11 @@
-## Step 8b (DECISIONS I85): the decision cache (CA §8 l.857-867; plan §2.7).
+## Step 8b (DECISIONS I85): the decision cache (CA §8 l.883-893; plan §2.7).
 ##
 ## - Only Capability Authority allows with `valid_until` are kept (CAP-0119,
 ##   CAP-0120). `renew-route` and every `module_execution` decision bypass it
-##   and are never stored (CA l.857, l.859; RUNTIME l.3184, l.3539).
+##   and are never stored (CA l.883, l.885; RUNTIME l.3090, l.3404).
 ## - The key is the binding generation and the exact `evaluate_request` bytes,
 ##   so the consumer, operation, target and scopes match by construction
-##   (CA l.865); nothing crosses a generation (CAP-0347, CAP-0348).
+##   (CA l.891); nothing crosses a generation (CAP-0347, CAP-0348).
 ## - A use needs the wall clock before `valid_until` and the engine clock's
 ##   monotonic reading before the deadline fixed at receipt, so a backward
 ##   wall-clock step never extends authority (RUN-0939, CAP-0342).
@@ -13,7 +13,7 @@
 ##   shutdown; the entries listing a grant on its revocation or expiry
 ##   (CAP-0171, CAP-0172, CAP-0184, CAP-0185); a retired instance's entries.
 ## - [IMPL] At most `MaxCachedDecisions` entries, the least recently used
-##   dropped first. Nothing is persisted (CA l.879).
+##   dropped first. Nothing is persisted (CA l.905).
 
 {.push raises: [].}
 

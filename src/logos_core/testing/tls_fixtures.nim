@@ -1,7 +1,7 @@
 ## Fixtures for `test_remote_tls.nim` (step 5-2): parties with a P-256 key and a
 ## self-signed certificate, the in-process test signer, and a fixture
 ## `PeerCheck` that pins one SPKI per Runtime id. The enrollment checks
-## (TRANSPORT §8.4.1 l.1245-1267) are `verify.nim`'s (5-2a); the pinned check
+## (TRANSPORT §8.4.1 l.1229-1252) are `verify.nim`'s (5-2a); the pinned check
 ## shows the carrier on its own. Trust snapshots, clocks and odd certificates
 ## for the verifier's cases.
 

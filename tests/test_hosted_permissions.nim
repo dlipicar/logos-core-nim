@@ -270,7 +270,7 @@ when defined(posix):
     check e.authorityBound()[0]
     (e, orch)
 
-  suite "run.hosted.permissions: admission (CA l.349-353, l.364; RUNTIME l.2538)":
+  suite "run.hosted.permissions: admission (CA l.345-349, l.360; RUNTIME l.2465)":
     teardown:
       setScript()
       leftover()
@@ -353,7 +353,7 @@ when defined(posix):
       check lines(dir, "inits") == @["init"]
       e.finish()
 
-  suite "run.hosted.permissions: what a hosted execution can enforce (CA l.413; G272)":
+  suite "run.hosted.permissions: what a hosted execution can enforce (CA l.411; G272)":
     test "[IMPL-DECISION G272] [CAP-0068] [CAP-0066] [BCP-0081] an allow for `local-transport` in a `process` with the permission scopes is accepted; one placing the execution in a sandbox or a container is an evaluation failure":
       let q = AuthzRequest(
         action: aaExecute,
@@ -396,7 +396,7 @@ when defined(posix):
 
   # S-22: the snapshot through the carrier ---------------------------------------------
 
-  suite "run.hosted.permissions: get_execution_permissions in a host (RUNTIME l.2562-2575)":
+  suite "run.hosted.permissions: get_execution_permissions in a host (RUNTIME l.2490-2503)":
     teardown:
       leftover()
       check noHostLeft()
@@ -431,7 +431,7 @@ when defined(posix):
       live.clearLoaderFaultsForTests()
       live.confirmTerminationForTests()
 
-  suite "run.hosted.permissions: reconciliation and settlement (RUNTIME l.2590-2601; G285)":
+  suite "run.hosted.permissions: reconciliation and settlement (RUNTIME l.2518-2529; G285)":
     teardown:
       unhooked()
       leftover()
@@ -559,7 +559,7 @@ when defined(posix):
       check hostAlive()
       check e.start("p").error.code == ecNotReady
       # The protected mechanism ends the host later: the settings stay failed
-      # and nothing is restored (RUNTIME l.2592).
+      # and nothing is restored (RUNTIME l.2520).
       e.clearLoaderFaultsForTests()
       e.confirmTerminationForTests()
       check noHostLeft()
@@ -583,7 +583,7 @@ when defined(posix):
     s.putSide(PrmSide, "p", prmBytes(settings).tryGet).tryGet
     s.close()
 
-  suite "run.hosted.permissions: after an unclean end (G275; RUNTIME l.2590, l.2600)":
+  suite "run.hosted.permissions: after an unclean end (G275; RUNTIME l.2518, l.2528)":
     teardown:
       leftover()
       check noHostLeft()
@@ -642,7 +642,7 @@ when defined(posix):
 
   # S-27: revocation --------------------------------------------------------------------------
 
-  suite "run.hosted.permissions: revocation (CA l.915-916)":
+  suite "run.hosted.permissions: revocation (CA l.945-946)":
     teardown:
       setScript()
       leftover()

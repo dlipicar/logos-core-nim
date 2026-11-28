@@ -1,4 +1,4 @@
-## TRANSPORT §8.4.1 l.1258-1264; I99: what the tls-tcp verifier reads from a
+## TRANSPORT §8.4.1 l.1242-1249; I99: what the tls-tcp verifier reads from a
 ## DER certificate: its validity period, Key Usage, Extended Key Usage, the
 ## critical extensions BoringSSL's path validation would not process, and the
 ## `SubjectPublicKeyInfo`.

@@ -1,9 +1,9 @@
 ## The logosctl module (Tier 4b step 4b-6; DECISIONS G296; D13(a); G83 redo;
-## K20; BOOTSTRAP l.384-390). daemon/docs/DAEMON.md §7.
+## K20; BOOTSTRAP l.389-395). daemon/docs/DAEMON.md §7.
 ##
 ## A consumer-only `direct_static` module (`logosctl`, binding `logosctl`):
 ## its instance serves the owner's socket and makes each command's Runtime
-## Control call through its own binding (RUNTIME l.182-184, l.1604). Nothing
+## Control call through its own binding (RUNTIME l.173-175, l.1520). Nothing
 ## from the socket stands for the consumer: no binding, ticket or invocation
 ## material crosses it, and no method payload or event is relayed.
 ##
@@ -16,7 +16,7 @@
 ## - **Init.** Binds the socket (0600, backlog 64), starts the accept thread
 ##   and the workers, then sets `serving` as its last step: a connection
 ##   admitted earlier waits for it, so no command runs before `_MODULE_init`
-##   returned (BCP l.388).
+##   returned (BCP l.393).
 ## - **Admission** (K20). The peer's uid must be this process's effective
 ##   uid; another is closed with no byte written and logged, at most one line
 ##   a second. Uid and pid are kept as provenance in the log lines only.
@@ -507,7 +507,7 @@ func shutdownRefused(o: Outcome): bool =
   o.code notin {ecOk, ecTimeout, ecCancelled, ecTransport}
 
 proc dispatch(s: ptr Server, m: LcnCtlMessage, c: Conn): LcnCtlReply =
-  ## [G296; BCP l.392] One command, one call; the request bytes are the
+  ## [G296; BCP l.397] One command, one call; the request bytes are the
   ## shell's, the call the module's own. [G568] A stop or a shutdown is
   ## prepared first when the deployment configured preparations.
   delay()
@@ -603,7 +603,7 @@ proc serve(s: ptr Server, worker: int, c: Conn) =
         )
       return
     if first:
-      # [BCP l.388] No command before `_MODULE_init` returned.
+      # [BCP l.393] No command before `_MODULE_init` returned.
       withLock s.lock:
         while not s.serving and not s.closing:
           wait(s.cond, s.lock)
@@ -640,7 +640,7 @@ proc workerMain(arg: (ptr Server, int)) {.thread.} =
   releasePerThread()
 
 proc admit(s: ptr Server, fd: cint) =
-  ## [K20; BCP l.385, l.389] The owner's uid, or closed with nothing written.
+  ## [K20; BCP l.390, l.394] The owner's uid, or closed with nothing written.
   let peer = credOf(fd)
   if peer.isErr or peer.get.uid != effectiveUid():
     let who =
@@ -843,7 +843,7 @@ proc initModule(
       sleep(5)
     initWaiting.store(false)
   withLock s.lock:
-    s.serving = true # [BCP l.388] init's last step
+    s.serving = true # [BCP l.393] init's last step
     broadcast(s.cond)
   logInfo("logosctl: serving " & p.socketPath)
   ok(CtlServer(s: s))

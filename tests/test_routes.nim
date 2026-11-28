@@ -83,7 +83,7 @@ proc registerSubEnd(
 # Tests --------------------------------------------------------------------------------
 
 suite "run.routes: Runtime Control binding (RUNTIME §9, §9.3; INTERFACE §5.2)":
-  test "[RUN-0490] [RUN-0492] a generated Runtime identity is a lowercase UUID version 4 (§9.2 l.2669)":
+  test "[RUN-0490] [RUN-0492] a generated Runtime identity is a lowercase UUID version 4 (§9.2 l.2592)":
     let id = newRuntimeInstanceId()
     check id.len == 36
     check id[8] == '-' and id[13] == '-' and id[14] == '4' and id[18] == '-'
@@ -92,7 +92,7 @@ suite "run.routes: Runtime Control binding (RUNTIME §9, §9.3; INTERFACE §5.2)
       check c in {'0' .. '9', 'a' .. 'f', '-'}
     check newRuntimeInstanceId() != id
 
-  test "[RUN-0292] [RUN-0783] [RUN-0896] [RUN-0901] [RUN-0902] [RUN-0908] [RUN-0909] get_self and get_execution_permissions are caller-bound (§9.3 l.2553, l.2562)":
+  test "[RUN-0292] [RUN-0783] [RUN-0896] [RUN-0901] [RUN-0902] [RUN-0908] [RUN-0909] get_self and get_execution_permissions are caller-bound (§9.3 l.2481, l.2491)":
     let e = fixtureEngine(config(denying(deny(action = Opt.some(aaRuntimeControl)))))
     let (c, rc) = e.startClient()
     let r = rcCall(rc, "get_self", [0xA0'u8])
@@ -108,7 +108,7 @@ suite "run.routes: Runtime Control binding (RUNTIME §9, §9.3; INTERFACE §5.2)
     check rcCall(rc, "shutdown_runtime", [0xA0'u8]).code == ecNotAuthorised
     e.finish()
 
-  test "[RUN-0897] [RUN-0905] [IFC-0521] get_self is callable during initialization (§9.3 l.2557)":
+  test "[RUN-0897] [RUN-0905] [IFC-0521] get_self is callable during initialization (§9.3 l.2484)":
     initProbe.store(true)
     initSelfCode.store(-1)
     let e = fixtureEngine(config())
@@ -126,7 +126,7 @@ suite "run.routes: Runtime Control binding (RUNTIME §9, §9.3; INTERFACE §5.2)
     check rc.vtable.structSize == csize_t(sizeof(LogosRuntimeControlVtable))
     e.finish()
 
-  test "[RUN-0899] [RUN-0903] a call without an authenticated, realization-bound association is NOT_AUTHORISED (§9.3 l.2553, l.2563)":
+  test "[RUN-0899] [RUN-0903] a call without an authenticated, realization-bound association is NOT_AUTHORISED (§9.3 l.2481, l.2491)":
     let e = fixtureEngine(config())
     let (c, rc) = e.startClient()
     for bare in ["get_self", "get_execution_permissions"]:
@@ -343,7 +343,7 @@ suite "run.routes: Runtime Control binding (RUNTIME §9, §9.3; INTERFACE §5.2)
           check denied.code == ecNotAuthorised
     e.finish()
 
-  test "[RUN-0794] [RUN-0900] a binding that is stopping is NOT_READY (§3.4 l.629-631)":
+  test "[RUN-0794] [RUN-0900] a binding that is stopping is NOT_READY (§3.4 l.594-596)":
     var cfg = config()
     cfg.stopDeadline = initDuration(seconds = 30) # stays `stopping` meanwhile
     let e = fixtureEngine(cfg)
@@ -593,7 +593,7 @@ suite "run.routes: Runtime Control binding (RUNTIME §9, §9.3; INTERFACE §5.2)
     e.finish()
 
 suite "run.routes: establish, renew and close (RUNTIME §4, §9.3)":
-  test "[RUN-0557] [RUN-0943] [RUN-0542] [RUN-1180] [RUN-0184] [RUN-0536] [RUN-0593] [RUN-0782] [RUN-0942] a single route to a ready provider (§9.3 l.3135-3146)":
+  test "[RUN-0557] [RUN-0943] [RUN-0542] [RUN-1180] [RUN-0184] [RUN-0536] [RUN-0593] [RUN-0782] [RUN-0942] a single route to a ready provider (§9.3 l.3038-3049)":
     let e = fixtureEngine(config())
     let m = e.started(meter())
     let (c, rc) = e.startClient()
@@ -622,7 +622,7 @@ suite "run.routes: establish, renew and close (RUNTIME §4, §9.3)":
       kept.invocation = Opt.none(LogosNSRuntimeControlInvocationDescriptor)
       check e.routes().mapIt(encode(it).tryGet) == @[encode(kept).tryGet]
     else:
-      check rec.invocation.isNone # a direct route (l.3469)
+      check rec.invocation.isNone # a direct route (l.3329)
       check e.routes().mapIt(encode(it).tryGet) == @[encode(rec).tryGet]
     e.finish()
 
@@ -697,7 +697,7 @@ suite "run.routes: establish, renew and close (RUNTIME §4, §9.3)":
     check up.routesOf.routes[0].access == scope
     e.finish()
 
-  test "[IMPL-DECISION G52] [IMPL-DECISION G169] [RUN-1168] [RUN-0162] [RUN-0850] [RUN-0186] [RUN-0278] [RUN-0553] [RUN-0563] [RUN-0564] [RUN-0573] [CAP-0041] authorization at establishment (§9 l.1626, l.3138; G52)":
+  test "[IMPL-DECISION G52] [IMPL-DECISION G169] [RUN-1168] [RUN-0162] [RUN-0850] [RUN-0186] [RUN-0278] [RUN-0553] [RUN-0563] [RUN-0564] [RUN-0573] [CAP-0041] authorization at establishment (§9 l.1626, l.3041; G52)":
     for rule in [
       deny(action = Opt.some(aaRuntimeControl), operation = "establish_route"),
       deny(action = Opt.some(aaRoute)),
@@ -719,7 +719,7 @@ suite "run.routes: establish, renew and close (RUNTIME §4, §9.3)":
     check rc.establish("k").code == ecOk
     e.finish()
 
-  test "[RUN-0568] [RUN-0944] [RUN-0945] [RUN-0947] request_key replay (§9.3 l.3176-3183)":
+  test "[RUN-0568] [RUN-0944] [RUN-0945] [RUN-0947] request_key replay (§9.3 l.3072-3082)":
     let e = fixtureEngine(config())
     let m = e.create(meter()).tryGet
     let (_, rc) = e.startClient()
@@ -740,7 +740,7 @@ suite "run.routes: establish, renew and close (RUNTIME §4, §9.3)":
     check e.routes().len == 2
     e.finish()
 
-  test "[RUN-0277] [RUN-0279] [RUN-0556] [RUN-0557] [RUN-0558] [RUN-0280] all-runtime-visible and single selection (§9.3 l.3140-3146)":
+  test "[RUN-0277] [RUN-0279] [RUN-0556] [RUN-0557] [RUN-0558] [RUN-0280] all-runtime-visible and single selection (§9.3 l.3043-3049)":
     let e = fixtureEngine(config())
     let a = e.started(meter())
     let b = e.create(meter()).tryGet
@@ -865,7 +865,7 @@ suite "run.routes: establish, renew and close (RUNTIME §4, §9.3)":
     h.release()
     e.finish()
 
-  test "[IMPL-DECISION G170] [RUN-1181] [TXT-0194] close_route (§9.3 l.3486-3492)":
+  test "[IMPL-DECISION G170] [RUN-1181] [TXT-0194] close_route (§9.3 l.3346-3354)":
     let e = fixtureEngine(
       config(
         denying(
@@ -939,7 +939,7 @@ suite "run.routes: route handles (INTERFACE §2.5, §5.2; RUNTIME §4.1, §7.5)"
     h.release()
     e.finish()
 
-  test "[IFC-0448] [IFC-0930] [RUN-0086] logos.schema is answered by the boundary (INTERFACE l.3275-3277)":
+  test "[IFC-0448] [IFC-0930] [RUN-0086] logos.schema is answered by the boundary (INTERFACE l.3224-3225)":
     let e = fixtureEngine(config())
     discard e.started(meter())
     let (_, rc) = e.startClient()
@@ -951,7 +951,7 @@ suite "run.routes: route handles (INTERFACE §2.5, §5.2; RUNTIME §4.1, §7.5)"
     h.release()
     e.finish()
 
-  test "[CAP-0044] [IFC-0537] narrowed access never narrows the contract logos.schema returns (CA §3.1 l.268)":
+  test "[CAP-0044] [IFC-0537] narrowed access never narrows the contract logos.schema returns (CA §3.1 l.268-269)":
     let e = fixtureEngine(config())
     discard e.started(meter())
     let (_, rc) = e.startClient()
@@ -1014,7 +1014,7 @@ suite "run.routes: route handles (INTERFACE §2.5, §5.2; RUNTIME §4.1, §7.5)"
     h.release()
     e.finish()
 
-  test "[RUN-0154] [RUN-0866] [RUN-0188] the access scope and the per-call decision (§9.3 l.3003-3004; l.1732)":
+  test "[RUN-0154] [RUN-0866] [RUN-0188] the access scope and the per-call decision (§9.3 l.2935-2938; l.1641)":
     let e = fixtureEngine(
       config(denying(deny(action = Opt.some(aaCall), consumer = "denied")))
     )
@@ -1107,7 +1107,7 @@ suite "run.routes: route handles (INTERFACE §2.5, §5.2; RUNTIME §4.1, §7.5)"
     h.release()
     e.finish()
 
-  test "[IFC-0512] [IFC-0513] [IFC-0514] [IFC-0515] [IFC-0943] [IFC-0945] [IFC-0946] [IFC-0947] [RUN-0146] [RUN-0147] [RUN-0184] [RUN-0531] materialize_route failures (INTERFACE §5.2 l.3884-3890)":
+  test "[IFC-0512] [IFC-0513] [IFC-0514] [IFC-0515] [IFC-0943] [IFC-0945] [IFC-0946] [IFC-0947] [RUN-0146] [RUN-0147] [RUN-0184] [RUN-0531] materialize_route failures (INTERFACE §5.2 l.3915-3921)":
     let e = fixtureEngine(
       config(
         denying(
@@ -1141,7 +1141,7 @@ suite "run.routes: route handles (INTERFACE §2.5, §5.2; RUNTIME §4.1, §7.5)"
     check rc.materialize(route)[0] == ecNotReady
     e.finish()
 
-  test "[IFC-0942] describe_provider's descriptor bytes are not construction input; projected to the selected contract as one logos.schema_response they are (INTERFACE §5.2 l.3870)":
+  test "[IFC-0942] describe_provider's descriptor bytes are not construction input; projected to the selected contract as one logos.schema_response they are (INTERFACE §5.2 l.3901)":
     let e = fixtureEngine(config())
     let m = e.started(meter())
     let (_, rc) = e.startClient()
@@ -1180,7 +1180,7 @@ suite "run.routes: route handles (INTERFACE §2.5, §5.2; RUNTIME §4.1, §7.5)"
     p.release()
     e.finish()
 
-  test "[IFC-0944] semantic CDDL, document-set and resource-limit failures of the construction input are INVALID_PARAMS without validation detail (INTERFACE §5.2 l.3886)":
+  test "[IFC-0944] semantic CDDL, document-set and resource-limit failures of the construction input are INVALID_PARAMS without validation detail (INTERFACE §5.2 l.3917)":
     let e = fixtureEngine(config(extra = @[sensorReg]))
     discard e.started(meter())
     discard e.started(sensor(), "s1")
@@ -1216,7 +1216,7 @@ suite "run.routes: route handles (INTERFACE §2.5, §5.2; RUNTIME §4.1, §7.5)"
     h.release()
     e.finish()
 
-  test "[RUN-0087] an interface route's logos.schema is the provider's validated interface contract, never a consumer's construction input or the primary contract (RUNTIME §2.4 l.432-434)":
+  test "[RUN-0087] an interface route's logos.schema is the provider's validated interface contract, never a consumer's construction input or the primary contract (RUNTIME §2.4 l.407-409)":
     let e = fixtureEngine(config(extra = @[sensorReg]))
     discard e.started(sensor(), "s1")
     let (_, rc) = e.startClient()
@@ -1253,7 +1253,7 @@ suite "run.routes: route handles (INTERFACE §2.5, §5.2; RUNTIME §4.1, §7.5)"
     h.release()
     e.finish()
 
-  test "[RUN-0155] each direct route reaches the context of its own selected instance, never another initialization of the binding (RUNTIME §4.1 l.858)":
+  test "[RUN-0155] each direct route reaches the context of its own selected instance, never another initialization of the binding (RUNTIME §4.1 l.808)":
     var cfg = config()
     cfg.stateRoot = Opt.some(cfg.workDir / "state")
     let e = fixtureEngine(cfg)
@@ -1287,7 +1287,7 @@ suite "run.routes: route handles (INTERFACE §2.5, §5.2; RUNTIME §4.1, §7.5)"
     hb.release()
     e.finish()
 
-  test "[IFC-0656] [IFC-0657] [IFC-0659] [IFC-0661] [IFC-0663] [IFC-0664] [RUN-0256] [RUN-0837] [RUN-0839] [RUN-0840] observe_end and closure (INTERFACE §2.5 l.1474-1497)":
+  test "[IFC-0656] [IFC-0657] [IFC-0659] [IFC-0661] [IFC-0663] [IFC-0664] [RUN-0256] [RUN-0837] [RUN-0839] [RUN-0840] observe_end and closure (INTERFACE §2.5 l.1442-1465)":
     let e = fixtureEngine(config())
     discard e.started(meter())
     let (_, rc) = e.startClient()
@@ -1346,7 +1346,7 @@ suite "run.routes: route handles (INTERFACE §2.5, §5.2; RUNTIME §4.1, §7.5)"
     late.release()
     e.finish()
 
-  test "[IFC-0660] [SPEC INTERFACE l.1483] observe_end past the local registration capacity is MODULE_ERROR and changes no registration (DECISIONS I86)":
+  test "[IFC-0660] [SPEC INTERFACE l.1451] observe_end past the local registration capacity is MODULE_ERROR and changes no registration (DECISIONS I86)":
     var cfg = config()
     cfg.limits.endRegsPerConsumer = 2
     let e = fixtureEngine(cfg)
@@ -1381,7 +1381,7 @@ suite "run.routes: route handles (INTERFACE §2.5, §5.2; RUNTIME §4.1, §7.5)"
     again.release()
     e.finish()
 
-  test "[IFC-0516] a released handle gets no terminal callback (INTERFACE §5.2 l.3912-3916)":
+  test "[IFC-0516] a released handle gets no terminal callback (INTERFACE §5.2 l.3926-3930)":
     let e = fixtureEngine(config())
     discard e.started(meter())
     let (_, rc) = e.startClient()
@@ -1538,7 +1538,7 @@ suite "run.routes: routes follow their provider and consumer (RUNTIME §3.4, §9
     let rec = e.routes()[0]
     check rec.state.kind == LogosNSRuntimeControlRouteStateKind.Failed
     check rec.failure.get.code == "provider-unavailable"
-    # Restarting the provider does not revive the route (§9.3 l.3217).
+    # Restarting the provider does not revive the route (§9.3 l.3342).
     check e.start(m.instance).tryGet.state == msReady
     check h.read(5).error.code == ecNotReady
     check rc.renew("r", route).code == ecNotReady
@@ -1558,7 +1558,7 @@ suite "run.routes: routes follow their provider and consumer (RUNTIME §3.4, §9
     let rec = e.routes().filterIt(it.route == route)
     check rec.len == 1
     check rec[0].state.kind == LogosNSRuntimeControlRouteStateKind.Failed
-    # [SPEC RUNTIME l.3482, l.3553] Never retargeted: it still names `a`, a
+    # [SPEC RUNTIME l.3342, l.3418] Never retargeted: it still names `a`, a
     # renewal does not revive it and it cannot be materialized.
     check rec[0].target_provider.provider == a.providerId
     check rc.renew("r", route).code == ecNotReady
@@ -1598,7 +1598,7 @@ suite "run.routes: routes follow their provider and consumer (RUNTIME §3.4, §9
     check failed.failure.get.code == "consumer-unavailable"
     e.finish()
 
-  test "[IFC-0740] [IFC-0287] [IFC-0288] [RUN-0299] [RUN-0300] an admitted call holds its provider's release and sees cancellation (§3.4 l.623)":
+  test "[IFC-0740] [IFC-0287] [IFC-0288] [RUN-0299] [RUN-0300] an admitted call holds its provider's release and sees cancellation (§3.4 l.588)":
     var cfg = config()
     cfg.stopDeadline = PassingStop
     let e = fixtureEngine(cfg)
@@ -1625,12 +1625,12 @@ suite "run.routes: routes follow their provider and consumer (RUNTIME §3.4, §9
     gate.store(false)
     joinThread(t)
     when declared(transportParity):
-      # [G260; TRANSPORT l.543] Past the stop deadline the session closed: the
+      # [G260; TRANSPORT l.527] Past the stop deadline the session closed: the
       # caller's call failed TRANSPORT_ERROR, and the late result was not sent.
       check bgCode.load == ord(ecTransport)
     else:
       check bgCode.load == 0
-      check bgValue.load == 1 # INTERFACE l.2101-2102: marked cancelled
+      check bgValue.load == 1 # INTERFACE l.2060-2061: marked cancelled
     check waitUntil(
       proc(): bool =
         destroyed.load == before + 1
@@ -1645,7 +1645,7 @@ suite "run.routes: routes follow their provider and consumer (RUNTIME §3.4, §9
     e.finish()
 
 suite "run.routes: ended route records (RUNTIME §7.5, §9.3)":
-  test "[RUN-0584] [RUN-0570] [RUN-0564] [RUN-0946] [IMPL] each consumer keeps its newest ended records; a dropped id is unknown (l.3180, l.3249)":
+  test "[RUN-0584] [RUN-0570] [RUN-0564] [RUN-0946] [IMPL] each consumer keeps its newest ended records; a dropped id is unknown (l.3086, l.3135)":
     var cfg = config()
     cfg.endedRoutes = 2
     let e = fixtureEngine(cfg)
@@ -1662,7 +1662,7 @@ suite "run.routes: ended route records (RUNTIME §7.5, §9.3)":
       check rc.close(ids[^1]).code == ecOk
     # One consumer's ended routes do not evict another's.
     check e.routes().mapIt(it.route) == @[theirs, ids[2], ids[3]]
-    # A dropped id answers as one that never existed (l.3157-3159, l.3188).
+    # A dropped id answers as one that never existed (l.3060-3061, l.3094).
     let unknown = rc.renew("u", "route-unknown")
     for r in [rc.renew("r1", ids[0]), rc.close(ids[1])]:
       check r.code == ecNotAuthorised
@@ -1671,7 +1671,7 @@ suite "run.routes: ended route records (RUNTIME §7.5, §9.3)":
     # A kept one still answers by its state.
     check rc.renew("r3", ids[3]).code == ecNotReady
     check rc.close(ids[3]).code == ecOk
-    # [SPEC RUNTIME l.3175-3176] A replay returns the retained result; its use
+    # [SPEC RUNTIME l.3079-3082] A replay returns the retained result; its use
     # stays subject to the current checks.
     let again = rc.establish("k1")
     check again.code == ecOk
@@ -1682,7 +1682,7 @@ suite "run.routes: ended route records (RUNTIME §7.5, §9.3)":
     check e.routes().len == 3
     e.finish()
 
-  test "[RUN-0838] [IMPL] a record that a live handle reaches is kept and not counted (§7.5 l.1346)":
+  test "[RUN-0838] [IMPL] a record that a live handle reaches is kept and not counted (§7.5 l.1266)":
     var cfg = config()
     cfg.endedRoutes = 1
     let e = fixtureEngine(cfg)
@@ -1706,7 +1706,7 @@ suite "run.routes: ended route records (RUNTIME §7.5, §9.3)":
     check rc.renew("r", c).code == ecNotAuthorised
     e.finish()
 
-  test "[RUN-0838] [IMPL] a handle stops reaching its record once its attempt's context is destroyed (INTERFACE l.2004-2006)":
+  test "[RUN-0838] [IMPL] a handle stops reaching its record once its attempt's context is destroyed (INTERFACE l.1960-1962)":
     var cfg = config()
     cfg.endedRoutes = 0
     let e = fixtureEngine(cfg)
@@ -1743,7 +1743,7 @@ suite "run.routes: ended route records (RUNTIME §7.5, §9.3)":
     timedOut.terminate(rtRevoked, Opt.some(rfAuthorityExpired))
     check timedOut.endCode == ecNotReady
 
-suite "run.routes: lifecycle through Runtime Control (RUNTIME §9.3 l.3640-3690)":
+suite "run.routes: lifecycle through Runtime Control (RUNTIME §9.3 l.3509-3558)":
   test "[RUN-0664] [RUN-1031] [RUN-1032] [RUN-1033] [RUN-1034] [RUN-1035] [RUN-1036] [RUN-1037] [RUN-1042] selection by instance, by name and by provider":
     let e = fixtureEngine(config())
     let m = e.create(meter(), "m1").tryGet
@@ -1829,7 +1829,7 @@ suite "run.routes: lifecycle through Runtime Control (RUNTIME §9.3 l.3640-3690)
       Opt.some("s1")
     e.finish()
 
-  test "[RUN-0665] [RUN-1038] [RUN-1039] [RUN-1040] name-only selection needs observation authority first (l.3666-3670)":
+  test "[RUN-0665] [RUN-1038] [RUN-1039] [RUN-1040] name-only selection needs observation authority first (l.3533-3538)":
     let e = fixtureEngine(config(denying(deny(action = Opt.some(aaObserve)))))
     discard e.create(meter(), "m1").tryGet
     let (_, rc) = e.startClient()
@@ -1912,7 +1912,7 @@ suite "run.routes: lifecycle through Runtime Control (RUNTIME §9.3 l.3640-3690)
     )
     e.finish()
 
-  test "[RUN-0671] [RUN-0673] [RUN-0674] [RUN-1051] shutdown_runtime is Runtime-wide and acknowledges acceptance (l.3695-3700)":
+  test "[RUN-0671] [RUN-0673] [RUN-0674] [RUN-1051] shutdown_runtime is Runtime-wide and acknowledges acceptance (l.3562-3567)":
     block:
       let e = fixtureEngine(
         config(
@@ -1937,7 +1937,7 @@ suite "run.routes: lifecycle through Runtime Control (RUNTIME §9.3 l.3640-3690)
       check v.execution.intent == inRequested # shutdown preserves intent
     check e.close()
 
-suite "run.rc: get_readiness (RUNTIME §9.3 l.3494-3496, l.3656-3675, l.3702-3712)":
+suite "run.rc: get_readiness (RUNTIME §9.3 l.3358-3360, l.3523-3543, l.3571-3576)":
   test "[RUN-0627] [RUN-0991] a local instance's state and execution from one snapshot, with its exact instance and no provider":
     let e = fixtureEngine(config())
     discard e.create(meter(), "m1").tryGet

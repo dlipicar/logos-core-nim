@@ -11,11 +11,11 @@ export results
 
 const
   ExporterLabel* = "EXPORTER-Channel-Binding"
-    ## [SPEC TRANSPORT §8.4.1] RFC 9266's registered label (l.1281).
-  ChannelBindingLen* = 32 ## [SPEC TRANSPORT §8.4.1] the output length (l.1282)
+    ## [SPEC TRANSPORT §8.4.1] RFC 9266's registered label (l.1266).
+  ChannelBindingLen* = 32 ## [SPEC TRANSPORT §8.4.1] the output length (l.1267)
   SigAlgEcdsaP256Sha256* = 0x0403'u16
     ## `ecdsa_secp256r1_sha256`, the only signature algorithm offered or accepted
-    ## (T l.1238-1239; G326).
+    ## (T l.1222-1223; G326).
   GroupsList* = "X25519MLKEM768:X25519:P-256"
     ## [IMPL] G326: the pinned default first, then RFC 8446 §9.1's recommended
     ## X25519 and mandatory secp256r1, for other peers.
@@ -130,7 +130,7 @@ func isLdhLabel(s: string): bool =
   true
 
 func checkServerName*(name: string): Result[void, string] =
-  ## [SPEC TRANSPORT §8.4.1] l.1271: a `server_name` is sent as RFC 6066
+  ## [SPEC TRANSPORT §8.4.1] l.1256: a `server_name` is sent as RFC 6066
   ## `host_name` SNI, so it must be a DNS name valid for that extension: ASCII
   ## LDH labels of 1 to 63 octets, at most 253 octets, no trailing dot, and not
   ## an IP literal. A last label of digits only is refused as an IPv4 literal

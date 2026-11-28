@@ -73,7 +73,7 @@ proc destroyModule(t: Tuner) =
 proc applyConfiguration(
     t: Tuner, config: TunerConfig
 ): Result[void, InvocationFailure] =
-  ## [SPEC CONFIG §8 l.258-266] Success only once the new value governs; on
+  ## [SPEC CONFIG §8 l.308-317] Success only once the new value governs; on
   ## failure the previous value stays in force.
   if config.station == "hold":
     tunerHeld += 1

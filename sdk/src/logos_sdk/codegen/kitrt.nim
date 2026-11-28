@@ -22,7 +22,7 @@
 ## - Every failure becomes a `logos_result_t` whose message and detail live in
 ##   thread-local storage until the next call on that thread (§2.7), which
 ##   zeroes them first.
-## - Marked payloads (INTERFACE §1.2.1, l.380-386; DECISIONS G276): a marked
+## - Marked payloads (INTERFACE §1.2.1, l.360-366; DECISIONS G276): a marked
 ##   request is validated in the marked scope, the generated route and typed
 ##   entries wipe a marked method's trees and typed values, and every dispatch
 ##   response buffer and failure copy is zeroed once released, marked or not.
@@ -89,11 +89,11 @@ type
       ## the `configuration_input` as received: in a configured kit, checked
       ## and also given to `initModule` as its typed value
     configurationRevision*: Opt[uint64]
-      ## [SPEC CONFIG §6 l.226] in a configured kit, the delivered value's
+      ## [SPEC CONFIG §6 l.224] in a configured kit, the delivered value's
       ## revision
 
   ConfigurationRoots* = object
-    ## [SPEC CONFIG §2, §6 l.228-231] The configuration-schema commitment a
+    ## [SPEC CONFIG §2, §6 l.231-234] The configuration-schema commitment a
     ## module was built against: the schema root and its root type's subtree
     ## root. The other commitment fields are the pinned identifiers.
     schemaRoot*, subtreeRoot*: array[32, byte]
@@ -471,7 +471,7 @@ proc kitApply*(
     len: csize_t,
     apply: ApplyFn,
 ): LogosResult =
-  ## [SPEC INTERFACE §2.6; CONFIG §8 l.258-266] `_MODULE_apply_configuration`:
+  ## [SPEC INTERFACE §2.6; CONFIG §8 l.308-317] `_MODULE_apply_configuration`:
   ## one complete `configuration_input`, always present (INTERFACE §5.2);
   ## `LOGOS_OK` once the author reports that the new value governs.
   if module == nil:
@@ -486,7 +486,7 @@ proc kitApply*(
 # Configuration (DECISIONS I87) -----------------------------------------------------
 
 proc sameCommitment(v: CborValue, expected: ConfigurationRoots): bool =
-  ## [SPEC CONFIG l.228-231] Field by field, against the pinned identifiers
+  ## [SPEC CONFIG l.231-234] Field by field, against the pinned identifiers
   ## and the module's own roots.
   if v.entries.len != 5:
     return false
@@ -507,13 +507,13 @@ proc checkConfigurationInput*(
     schema: GeneratedSchema,
     root: string,
 ): Result[(CborValue, uint64), InvocationFailure] =
-  ## [SPEC CONFIG §6 l.226-231 (CFG-0068..0071)] One
+  ## [SPEC CONFIG §6 l.229-234 (CFG-0068..0071)] One
   ## `logos.module_configuration.configuration_input` as `_MODULE_init` or
   ## `_MODULE_apply_configuration` receives it, for a handwritten Nim module
   ## as for the generated glue: its value, checked against `root` of
   ## `schema`, and its value revision. [IMPL] Bytes that are not a
   ## `configuration_input` are INVALID_PARAMS; a schema commitment other than
-  ## `expected` is VERSION_MISMATCH before the value is read (as CONFIG l.196
+  ## `expected` is VERSION_MISMATCH before the value is read (as CONFIG l.195
   ## answers a stale commitment); a value that is not a deterministic-CBOR
   ## value of `root` is INVALID_PARAMS.
   let input = decodePayload(bytes).valueOr:
@@ -548,7 +548,7 @@ proc kitConfiguration*(
     schema: GeneratedSchema,
     root: string,
 ): Result[CborValue, InvocationFailure] =
-  ## [SPEC CONFIG §6 l.222-231] A configured kit's `_MODULE_init`: the input
+  ## [SPEC CONFIG §6 l.225-234] A configured kit's `_MODULE_init`: the input
   ## carries a configuration (else INVALID_PARAMS [IMPL]) that
   ## `checkConfigurationInput` accepts. Sets `configurationRevision`.
   if init.configuration.isNone:
@@ -559,7 +559,7 @@ proc kitConfiguration*(
   ok(v)
 
 proc kitNoConfiguration*(init: ModuleInit): Result[void, InvocationFailure] =
-  ## [SPEC CONFIG §6 l.222] A kit generated without a configuration receives
+  ## [SPEC CONFIG §6 l.225] A kit generated without a configuration receives
   ## none: INVALID_PARAMS before any author code [IMPL].
   if init.configuration.isSome:
     return err(failure(ecInvalidParams, "the module declares no configuration"))

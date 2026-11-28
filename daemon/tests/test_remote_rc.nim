@@ -16,7 +16,7 @@
 ## - the listener and export records over remote Runtime Control, and Q4's
 ##   durable disables across restarts, a SIGKILL, a changed configuration
 ##   entry, `remote exposure reset` and a failing write;
-## - the methods' errors (l.3434-3449), the interim of G413 left (Runtime
+## - the methods' errors (l.3292-3307), the interim of G413 left (Runtime
 ##   Control event subscriptions) and a forwarded `establish_route` (G414).
 ##
 ## These cases evidenced 33 units of core's remote layer until step 5-7a-3

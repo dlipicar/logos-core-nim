@@ -25,7 +25,7 @@
 ##   completion would (DECISIONS G464). No completion procedure of the
 ##   module's own reaches the binding.
 ## - `subscribe(set, eventId, <Event>, onEvent, …)` subscribes to one Runtime
-##   Control event (l.3868), typed as a route's events are, with `onEnd` for a
+##   Control event (INTERFACE l.3868), typed as a route's events are, with `onEnd` for a
 ##   subscription the binding ended (l.1476-1483). The binding's
 ##   `observe_subscription_end` is registered once, before the first one
 ##   (`consumert.BindingEvents`); a module uses these subscriptions or its own

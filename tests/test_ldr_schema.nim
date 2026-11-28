@@ -102,16 +102,16 @@ suite "ldr.schema: the Module Loader contract (LOADER §3-§10)":
           check r.methods[m] != r.methods[n]
     check loaderContract().schema_root == r.contract
 
-  test "[LDR-0014] logos.module_loader.realization_descriptor (§3 l.147)":
+  test "[LDR-0014] logos.module_loader.realization_descriptor (§3 l.146)":
     holds "logos.module_loader.realization_descriptor"
 
-  test "[LDR-0015] logos.module_loader.hosted_placement (§3 l.165)":
+  test "[LDR-0015] logos.module_loader.hosted_placement (§3 l.164)":
     holds "logos.module_loader.hosted_placement"
 
-  test "[LDR-0016] logos.module_loader.artifact (§3 l.170)":
+  test "[LDR-0016] logos.module_loader.artifact (§3 l.169)":
     holds "logos.module_loader.artifact"
 
-  test "[LDR-0017] logos.module_loader.static_binding (§3 l.177)":
+  test "[LDR-0017] logos.module_loader.static_binding (§3 l.176)":
     holds "logos.module_loader.static_binding"
 
   test "[LDR-0030] logos.module_loader.capabilities (§4 l.234)":
@@ -156,25 +156,25 @@ suite "ldr.schema: the Module Loader contract (LOADER §3-§10)":
   test "[LDR-0096] logos.module_loader.get_status_response (§7 l.459)":
     holds "logos.module_loader.get_status_response"
 
-  test "[LDR-0111] logos.module_loader.apply_configuration_request (§8 l.511)":
+  test "[LDR-0111] logos.module_loader.apply_configuration_request (§8 l.510)":
     holds "logos.module_loader.apply_configuration_request"
 
-  test "[LDR-0112] logos.module_loader.apply_configuration_response (§8 l.517)":
+  test "[LDR-0112] logos.module_loader.apply_configuration_response (§8 l.516)":
     holds "logos.module_loader.apply_configuration_response"
 
-  test "[LDR-0115] logos.module_loader.release_request (§9 l.548)":
+  test "[LDR-0115] logos.module_loader.release_request (§9 l.546)":
     holds "logos.module_loader.release_request"
 
-  test "[LDR-0116] logos.module_loader.release_response (§9 l.554)":
+  test "[LDR-0116] logos.module_loader.release_response (§9 l.552)":
     holds "logos.module_loader.release_response"
 
-  test "[LDR-0127] logos.module_loader.error (§10 l.599)":
+  test "[LDR-0127] logos.module_loader.error (§10 l.596)":
     holds "logos.module_loader.error"
 
-  test "[LDR-0128] logos.module_loader.error_code (§10 l.604)":
+  test "[LDR-0128] logos.module_loader.error_code (§10 l.601)":
     holds "logos.module_loader.error_code"
 
-  test "[LDR-0129] a response arm is chosen by its keys: success with an error, or a failure with both, is refused (§10 l.616-620)":
+  test "[LDR-0129] a response arm is chosen by its keys: success with an error, or a failure with both, is refused (§10 l.613-617)":
     let errorValue = cborMap([(cbor("code"), cbor("invalid-request"))])
     let active = cborMap(
       [
@@ -219,7 +219,7 @@ suite "ldr.schema: the Module Loader contract (LOADER §3-§10)":
     ).isErr
     check model.g.check(caps, cborMap([(cbor("force_release"), cbor(false))])).isErr
 
-  test "[LDR-0014] a descriptor's arm is chosen by its strategy literal and keys (§3 l.147-163)":
+  test "[LDR-0014] a descriptor's arm is chosen by its strategy literal and keys (§3 l.146-162)":
     let d = "logos.module_loader.realization_descriptor"
     let binding = cborMap([(cbor("binding"), cbor("b"))])
     check model.g.check(

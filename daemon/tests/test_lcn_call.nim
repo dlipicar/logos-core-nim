@@ -679,7 +679,7 @@ when defined(posix):
       check grantId.len > 0
       l.stream(subscribeOf("meter_module", "changed"))
       check within(streamLines().eventsIn.len >= 1, l.publish())
-      # [SPEC CA l.906-914] The revocation drops the decisions it allowed: the
+      # [SPEC CA l.931-944] The revocation drops the decisions it allowed: the
       # next delivery is denied, the provider's side ends the subscription,
       # and lcn_call's observer ends the stream with NOT_AUTHORISED. The
       # route was established under the meter's rule and stays.

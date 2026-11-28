@@ -585,7 +585,7 @@ suite "ldr.module: failed realizations kept (LOADER §7, §8, §9)":
     check h.release(id, "c1").released and destroys.load == 1
     check h.status("c1").statusError == Opt.some(lecRealizationNotFound)
 
-suite "ldr.module: the caller (LOADER l.80, l.426; RUNTIME l.1652-1667)":
+suite "ldr.module: the caller (LOADER l.80, l.426; RUNTIME l.1568-1583)":
   teardown:
     h.close()
 
@@ -817,7 +817,7 @@ suite "ldr.module: errors (LOADER §10)":
       declared.add(($k).toLowerAscii.replace('_', '-'))
     check produced.sorted == declared.sorted
 
-suite "ldr.module: the invocation context and cancellation (INTERFACE l.2170; LOADER l.633-634)":
+suite "ldr.module: the invocation context and cancellation (INTERFACE l.2129; LOADER l.630-631)":
   teardown:
     h.close()
 
@@ -848,7 +848,7 @@ suite "ldr.module: the invocation context and cancellation (INTERFACE l.2170; LO
     deinitLock(ticket.lock)
     freeShared(ticket)
 
-suite "ldr.module: wiring (LOADER l.676-677; BCP l.287)":
+suite "ldr.module: wiring (LOADER l.675-676; BCP l.292)":
   teardown:
     h.close()
 

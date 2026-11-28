@@ -1,9 +1,9 @@
-## TRANSPORT §8.4.1 l.1223-1226, l.1245-1254; RUNTIME l.2005-2028, l.2669-2723;
+## TRANSPORT §8.4.1 l.1206-1209, l.1229-1238; RUNTIME l.2604-2627, l.2592-2678;
 ## owner decisions B2, B3 (2026-11-17); I99: the trust snapshot the tls-tcp
 ## verifier checks a peer against. It is built from protected input (5-7a loads
 ## the remote trust anchors and the enrollment records at start, B3) and never
 ## changes afterwards: nothing a peer presents adds an anchor or an enrollment
-## (T l.1223-1224). No BoringSSL here.
+## (T l.1206-1207). No BoringSSL here.
 
 {.push raises: [].}
 
@@ -15,31 +15,31 @@ export results
 type
   RecordStatus* = enum
     rsActive ## the current record is `active`
-    rsRevoked ## the current record is `revoked`: no new or existing session (R l.2699)
-    rsConflicting ## two different records at the current revision (R l.2697-2698)
+    rsRevoked ## the current record is `revoked`: no new or existing session (R l.2655)
+    rsConflicting ## two different records at the current revision (R l.2653-2654)
 
   EnrollmentRecord* = object
     ## The current `logos.remote.tls-tcp` record of one Runtime: the loader keeps
-    ## the highest revision (R l.2694-2696), so a stale record never gets here.
+    ## the highest revision (R l.2650-2652), so a stale record never gets here.
     runtime*: string ## the enrolled Runtime's id (lowercase UUIDv4)
     revision*: uint64
     status*: RecordStatus
     anchor*: string ## `active`: the trust anchor's identifier
     spkis*: seq[seq[byte]]
-      ## `active`: one or two DER `SubjectPublicKeyInfo` (R l.2019-2021);
+      ## `active`: one or two DER `SubjectPublicKeyInfo` (R l.2618-2620);
       ## `conflicting`: every key either record names, so that an inbound key
-      ## held by a conflicting identity fails (T l.1253-1254)
+      ## held by a conflicting identity fails (T l.1237-1238)
 
   TrustSnapshot* = ref object
     ## The anchors of the remote trust-anchor set (identifier to certificate
-    ## DER, B2: each a direct anchor) at one set revision (R l.2718-2723), and
+    ## DER, B2: each a direct anchor) at one set revision (R l.2673-2678), and
     ## the current tls-tcp record of each enrolled Runtime. Immutable.
     anchorRevision: uint64
     anchors: Table[string, seq[byte]]
     records: Table[string, EnrollmentRecord]
 
 func isRuntimeId*(s: string): bool =
-  ## [SPEC RUNTIME §9.4] l.2669-2670: for the remote profiles a Runtime id is a
+  ## [SPEC RUNTIME §9.3] l.2592-2593: for the remote profiles a Runtime id is a
   ## lowercase canonical UUIDv4 (8-4-4-4-12 hex digits, version 4, the RFC 9562
   ## variant).
   if s.len != 36:

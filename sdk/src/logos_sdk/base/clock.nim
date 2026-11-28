@@ -3,7 +3,7 @@
 ## (DECISIONS I84).
 ##
 ## `wallMs` is Unix time in milliseconds: the CA's `logos.capability_authority.timestamp`
-## (CA l.505). `monoNs` is a monotonic reading for deadlines.
+## (CA l.537). `monoNs` is a monotonic reading for deadlines.
 ##
 ## The system clock is the default value, `Clock()`. A test clock is frozen: it
 ## moves only when a test sets or advances it, so expiry and validity checks

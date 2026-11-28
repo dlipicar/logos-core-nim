@@ -1,7 +1,7 @@
 ## Step 7 (DECISIONS I86): the list snapshots of Runtime Control
 ## `list_modules` and `list_routes`, and since 5-7a-2 `list_remote_listeners`
 ## and `list_provider_exports` (G412), their cursors and their limits (RUNTIME
-## §9.3 l.3372-3413). Runtime thread only.
+## §9.3 l.3230-3271). Runtime thread only.
 ##
 ## [IMPL] A snapshot is built once, after method authorization, filters and
 ## per-record visibility, and keeps each record's value with the facts its
@@ -9,11 +9,11 @@
 ## continues gets a fresh cursor: 32 bytes from the operating system's CSPRNG
 ## as unpadded base64url (43 characters), one per page position. A cursor resolves only for the
 ## consumer, method, effective filters and effective limit of the query that
-## made the snapshot (l.3386); anything else, and an expired or evicted
+## made the snapshot (l.3244); anything else, and an expired or evicted
 ## snapshot, is unknown. A retried cursor returns the same page, and the same
 ## next cursor, while its snapshot lives and the decision is unchanged.
 ##
-## Accounting (l.3394-3398): per consumer at most `snapshotsPerConsumer`
+## Accounting (l.3252-3256): per consumer at most `snapshotsPerConsumer`
 ## snapshots and `snapshotBytesPerConsumer` bytes, its least recently used
 ## snapshot evicted first; in all at most `snapshotsTotal` and
 ## `snapshotBytesTotal`, past which, after reclaiming expired snapshots, a new
@@ -111,7 +111,7 @@ proc reclaim*(s: var Snapshots, now: MonoTime) =
     s.forget(x)
 
 proc endAttempt*(s: var Snapshots, attempt: string) =
-  ## The consumer's Runtime Control binding is gone (RUNTIME l.629): so are
+  ## The consumer's Runtime Control binding is gone (RUNTIME l.594): so are
   ## its snapshots.
   var gone: seq[ListSnapshot]
   for mine in s.byConsumer.values:
@@ -130,7 +130,7 @@ proc nextReclaim*(s: Snapshots): Opt[MonoTime] =
         result = Opt.some(at)
 
 proc retain*(s: var Snapshots, x: ListSnapshot, now: MonoTime): Result[void, string] =
-  ## [SPEC RUNTIME l.3394-3402] Accounts `x` to its consumer, evicting that
+  ## [SPEC RUNTIME l.3252-3260] Accounts `x` to its consumer, evicting that
   ## consumer's least recently used snapshots to make room; refuses it when it
   ## cannot fit, leaving every other snapshot as it was.
   let l = s.limits
@@ -182,7 +182,7 @@ proc resolve*(
     limit: int,
     now: MonoTime,
 ): Opt[(ListSnapshot, int)] =
-  ## [SPEC RUNTIME l.3386-3391] The snapshot and position of a cursor, when
+  ## [SPEC RUNTIME l.3244-3249] The snapshot and position of a cursor, when
   ## it is known, unexpired, and bound to exactly this query. The snapshot
   ## becomes its consumer's most recently used.
   let x = s.byToken.getOrDefault(token)
@@ -215,7 +215,7 @@ proc page*(
     first, budget: int,
     admits: proc(s: Subject): bool {.gcsafe, raises: [].},
 ): Result[Page, string] =
-  ## [SPEC RUNTIME l.3379-3384, l.3389, l.3392] The page from `first`: at
+  ## [SPEC RUNTIME l.3237-3242, l.3247, l.3250] The page from `first`: at
   ## most the limit, fewer to stay within `budget` bytes, only records the
   ## current decision still admits; `next` exactly when a later record is
   ## admitted now. A first admitted record that alone exceeds the budget is an

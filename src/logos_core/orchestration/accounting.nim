@@ -1,12 +1,12 @@
 ## The reference orchestration module's retry accounting (DECISIONS I94;
-## RUNTIME l.3511, l.3789; C-9).
+## RUNTIME l.3376, l.3651; C-9).
 ##
 ## One file, `<state directory>/orchestrator-state.cbor`
 ## (`logos-core-nim.orchestrator-state.v1`, `state.cddl`): one episode per
 ## instance and intent revision. Only charged calls are written, each before it
 ## is made (write-ahead) and again when it is answered; uncharged calls are
 ## spaced in memory (I94). The file survives orchestration restart, Runtime
-## restart and lost answers (l.3789), so a file that does not decode or breaks
+## restart and lost answers (l.3651), so a file that does not decode or breaks
 ## a rule fails the module's start: it never starts over with lost accounting.
 ## The operator's remedy is to delete it (docs/HOST-CONFIG.md), which resets the
 ## accounting.
@@ -101,14 +101,14 @@ proc encodeState*(a: Accounting): Result[seq[byte], string] =
 proc openAccounting*(
     stateDir: Opt[string], s: Settings
 ): Result[(Accounting, DurableLock), string] =
-  ## [SPEC RUNTIME l.3789; I94] The directory locked and its file loaded. No
+  ## [SPEC RUNTIME l.3651; I94] The directory locked and its file loaded. No
   ## state directory is accepted only when every policy is disabled; then
   ## nothing is counted.
   if stateDir.isNone or stateDir.get.len == 0:
     if s.needsStateDir:
       return err(
         "the orchestration module needs a state directory for its retry " &
-          "accounting (RUNTIME l.3789)"
+          "accounting (RUNTIME l.3651)"
       )
     return ok((Accounting(), DurableLock()))
   let dir = stateDir.get

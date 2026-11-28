@@ -1,5 +1,5 @@
 ## The protected attribute source of the Capability Authority [IMPL]
-## (CA §3 l.71-81, l.103-108; decision G47; DECISIONS I84).
+## (CA §2 l.71-82, l.106-111; decision G47; DECISIONS I84).
 ##
 ## `SharedFacts` holds what the Runtime knows about its local module
 ## instances: each instance's module name and execution selection, and which
@@ -39,7 +39,7 @@ type
 
   FactsLookupKind* = enum
     flFound
-    flUnknown ## the Runtime does not know it (CA l.77: `invalid-request`)
+    flUnknown ## the Runtime does not know it (CA l.76: `invalid-request`)
     flUnavailable ## the source is lost (CAP-0278: `authority-unavailable`)
 
   FactsLookup* = object

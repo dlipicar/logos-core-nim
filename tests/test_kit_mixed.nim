@@ -312,7 +312,7 @@ when defined(posix):
     thread: Atomic[uint64] ## the module thread its first answer named
 
   proc posts(p: ptr Poster) {.thread.} =
-    ## Posts to its own key through its own handle (INTERFACE l.1980): the
+    ## Posts to its own key through its own handle (INTERFACE l.1935): the
     ## instance keeps the totals in a GC'd table on its module thread.
     let key = "t" & $p.index
     for i in 1 .. PostsPerThread:

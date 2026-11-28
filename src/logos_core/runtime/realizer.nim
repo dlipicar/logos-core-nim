@@ -7,7 +7,7 @@
 ##   through it when the Runtime calls the Loader's contract;
 ## - the Runtime's bootstrap mechanism keeps one whose only static
 ##   registration is the Loader's own, and realizes the Loader instance
-##   through it (RUNTIME l.212, l.1641; BCP l.287; G57).
+##   through it (RUNTIME l.203, l.1554; BCP l.292; G57).
 ##
 ## A realizer is shaped like the Loader contract (realize, release,
 ## get_status, its descriptors, records and error codes). Its strategy
@@ -30,7 +30,7 @@
 ## configuration (§8): it stays, failed, until it is released.
 ## The configuration handoff (CONFIG §6; I87) carries the encoded
 ## `configuration_input` into `_MODULE_init`; a request without one gets the
-## absent representation (INTERFACE l.3914).
+## absent representation (INTERFACE l.3945).
 ## [IMPL] A realizer is owned by one thread; calls on it are serialized, which
 ## gives LOADER §11's per-instance total order. Module code runs in separate
 ## phases (`runBind`, `initModule`, a `Teardown`, an `ApplyHook`) that take
@@ -154,7 +154,7 @@ type
     stateDir*: Opt[string]
     live*: bool ## [SPEC LOADER §8] its startup handoff declared live reconfiguration
     initCommitment*: Opt[SchemaRoots]
-      ## [SPEC CONFIG §8 l.296] the schema commitment of the configuration it
+      ## [SPEC CONFIG §8 l.301] the schema commitment of the configuration it
       ## was initialized with; none without a configuration
     hosted*: bool
       ## [plan §2.5] a `hosted_dynamic` realization: its context lives in a
@@ -179,7 +179,7 @@ type
     status*: RealizationStatus
     callSurface*: Opt[seq[byte]] ## an active provider realization only
     providerEndpoint*: Opt[string]
-      ## [SPEC LOADER §5.3, l.479] an active hosted provider realization only
+      ## [SPEC LOADER §5.3, l.486] an active hosted provider realization only
     failure*: Opt[LoaderError]
 
   Capabilities* = object ## [SPEC LOADER §4] `logos.module_loader.capabilities`
@@ -488,7 +488,7 @@ proc stageArtifact*(
 ): Result[string, LoaderError] {.gcsafe.} =
   ## [SPEC LOADER §3 l.212-214] The verified, read-only private copy. A staging
   ## control that cannot be established is `realization-failed` [SPEC LOADER
-  ## l.628; C-08].
+  ## l.625; C-08].
   let path = stage(a, dir, name).valueOr:
     return err(
       loaderError(
@@ -533,7 +533,7 @@ proc completeProbe*(
   ok(b)
 
 func checkLive*(live: bool, b: NativeBinding): Result[void, LoaderError] =
-  ## [SPEC RUNTIME l.1386-1392 (RUN-1086); CONFIG l.264 (CFG-0091)] A live
+  ## [SPEC RUNTIME l.3918 (RUN-1086); CONFIG l.283 (CFG-0091)] A live
   ## declaration needs the apply hook; checked per instance, since bindings
   ## are shared.
   if live and b.applyConfiguration.isNil:
@@ -563,7 +563,7 @@ proc initInputFor*(
     invocationAccess: services.invocationAccess,
   )
   if configuration != nil:
-    # [SPEC CONFIG l.224-226 (CFG-0066, CFG-0067); RUNTIME RUN-0291] The
+    # [SPEC CONFIG l.227-229 (CFG-0066, CFG-0067); RUNTIME RUN-0291] The
     # snapshot's bytes, borrowed for the call.
     input.configurationCbor = configuration
     input.configurationCborLen = csize_t(configurationLen)
@@ -1039,7 +1039,7 @@ func liveCount*(r: Realizer): int =
 proc failEndedHosts*(
     r: Realizer, ended: proc(host: pointer): bool {.nimcall, gcsafe, raises: [].}
 ) =
-  ## [SPEC LOADER l.497-499] An active hosted realization whose Module Host
+  ## [SPEC LOADER l.496-498] An active hosted realization whose Module Host
   ## ended without a release is `failed`, owned until its release.
   if ended.isNil:
     return

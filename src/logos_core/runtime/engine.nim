@@ -21,20 +21,20 @@
 ## default) for every realization: it starts when the execution attempt is
 ## accepted and covers binding, `_MODULE_init()` and the readiness checks. On
 ## expiry the instance enters `error` with `startup-timeout`, and the attempt
-## can no longer make it ready (§3.4 l.664-668). [G61, amended 2026-11-14] The
+## can no longer make it ready (§3.4 l.628-632). [G61, amended 2026-11-14] The
 ## Module Loader's start has its own (`loaderStartupDeadline`, 120 s by
 ## default), from the open through its binding checks; at its expiry the open
 ## fails. Module code still running is never interrupted, destroyed or
 ## unloaded: a valid context it returns later is destroyed through the
 ## realizer, and until then cleanup is unresolved, so `start` is NOT_READY
-## (l.613). An explicit stop has a stop deadline (10 s) from the moment the
+## (l.578). An explicit stop has a stop deadline (10 s) from the moment the
 ## instance enters `stopping`, and shutdown a shutdown grace (10 s); past
 ## either, the cleanup failure is recorded: the instance enters `error` with
-## `cleanup-timeout` (§10.2 l.3835-3838,
-## l.3873-3874). A direct realization is never force-released (l.3838): its
-## cleanup goes on and `start` is NOT_READY until it ends (§3.4 l.613). Its
-## end does not by itself leave `error` (l.611), and the classification stays
-## (§9.3 l.3757); a later stop then makes the instance `unloaded` at once.
+## `cleanup-timeout` (§10.2 l.3699-3705,
+## l.3741-3742). A direct realization is never force-released (l.3705): its
+## cleanup goes on and `start` is NOT_READY until it ends (§3.4 l.578). Its
+## end does not by itself leave `error` (l.573), and the classification stays
+## (§9.3 l.3611); a later stop then makes the instance `unloaded` at once.
 ##
 ## [IMPL] Runtime Control and direct routes (step 3). Each execution attempt
 ## gets its own Runtime Control binding and invocation access
@@ -47,15 +47,15 @@
 ## consumer's routes close when it is stopped and fail when it fails (§3.4
 ## l.589-591).
 ##
-## [IMPL] Route retention (§9.3 l.3180, l.3249: a deployment concern). An
+## [IMPL] Route retention (§9.3 l.3086, l.3135: a deployment concern). An
 ## ended route keeps its record while anything can still reach it by its id:
-## an unreleased handle of a live consumer attempt (§7.5 l.1346), an admitted
+## an unreleased handle of a live consumer attempt (§7.5 l.1266), an admitted
 ## call, or a submitted asynchronous call. After that it is droppable, and
 ## each consumer keeps its newest `endedRoutes` droppable records (4096 by
 ## default), dropping the oldest first. A dropped id is unknown: renew, close
 ## and materialize get NOT_AUTHORISED, as for an id that never existed
-## (l.3157-3159, l.3188); a `request_key` replay still returns its retained
-## result (l.3175-3176).
+## (l.3060-3061, l.3094); a `request_key` replay still returns its retained
+## result (l.3079-3082).
 ##
 ## [SPEC RUNTIME l.1824-1833] The order of checks for a Runtime Control
 ## request: the method (1); the caller's association and the method's own
@@ -90,7 +90,7 @@
 ## [IMPL] Persistent Runtime state (step 6, `store.nim`; DECISIONS I82). With
 ## a `storeDir` the engine keeps one snapshot of the Runtime-owned persistent
 ## state, rewritten on the Runtime thread at every commit before the change is
-## exposed (RUNTIME l.3505). A commit that accepts an operation (`accept`:
+## exposed (RUNTIME l.3369). A commit that accepts an operation (`accept`:
 ## intent, an attempt, a creation, a retirement, a refreshed record) is written
 ## first and rolled back, MODULE_ERROR, when the write fails. `ready` is
 ## written first too; while its write fails the instance stays `loaded` and
@@ -100,7 +100,7 @@
 ## write fails nothing is exposed: observers keep the last written view, and a
 ## reply that would carry the view is MODULE_ERROR. The write is retried every
 ## second, at every commit and before every lifecycle request; the first that
-## succeeds exposes every change held back (U6 option (b); l.3507). Without a
+## succeeds exposes every change held back (U6 option (b); l.3371). Without a
 ## `storeDir` nothing is written and every commit is exposed at once.
 ##
 ## Not yet built: the other Runtime Control methods, Runtime Control
@@ -177,7 +177,7 @@ type
     apDone
 
   RealizationStatus = enum
-    ## [SPEC RUNTIME l.3530-3534] `get_execution_summary`'s `realization`
+    ## [SPEC RUNTIME l.3395-3399] `get_execution_summary`'s `realization`
     rsAbsent
     rsCurrent
     rsUnknown
@@ -215,7 +215,7 @@ type
       ## was spawned; 0: none
     hostedPath: string
       ## the path of `hostedEndpoint` as made, which its Loader record names
-      ## even after shutdown stopped it serving (RUNTIME l.3846-3849)
+      ## even after shutdown stopped it serving (RUNTIME l.3713-3716)
     systemEndpoint: EndpointId
       ## [G492] the marked Package Manager's system-service endpoint, made
       ## beside `hostedEndpoint`; 0: none
@@ -272,7 +272,7 @@ type
       ## `realization`; 0: none
     inflight: int
       ## route calls admitted into `realization` and not yet left, deferred
-      ## invocations included until they are idle (INTERFACE l.2155-2158)
+      ## invocations included until they are idle (INTERFACE l.2114-2117)
     releasePending: bool ## `realization` is released once `inflight` is zero
     orchestration: bool ## [G53] the instance the bootstrap input names
     created: bool ## made by `create_module`, not named by the host
@@ -297,13 +297,13 @@ type
       ## [G168 extended] the classification an authority stop in progress
       ## leaves on `unloaded`
     surface: seq[byte]
-      ## [SPEC RUNTIME l.540-541; I86] the call surface validated at its last
+      ## [SPEC RUNTIME l.505; I86] the call surface validated at its last
       ## bind, kept for `describe_provider` after the realization ends
     surfaceContracts: seq[Digest]
       ## the exact contracts of `surface`: the primary, its interfaces, then
       ## the earlier contracts it extends (`servedroots.servedRoots`)
     schemas: Table[Digest, seq[byte]]
-      ## [SPEC RUNTIME §2.4 l.432-434] by contract root: the deterministic
+      ## [SPEC RUNTIME §2.4 l.407-409] by contract root: the deterministic
       ## `logos.schema_response` of the primary and of each interface of
       ## `surface`, built from its exact documents (DECISIONS I88). An earlier
       ## contract's is built when used and held by the route (G394).
@@ -318,7 +318,7 @@ type
     rcHandlers: int
       ## [G178] handlers of its subscriptions admitted and not yet returned:
       ## its realization is released, and a context it made destroyed, only
-      ## once none is left (INTERFACE l.1465, l.1999)
+      ## once none is left (INTERFACE l.1434, l.1955)
     heldAttempt: Attempt ## [G178] an attempt whose context waits for `rcHandlers`
     heldContext: ptr LogosModuleContext
     seen: bool ## [G178] its creation was exposed to observers
@@ -376,7 +376,7 @@ type
     collection: InvKind
     facts: seq[Subject]
       ## a pending hint: the affected subjects its decisions admitted (RUNTIME
-      ## l.3419-3421), retained so a removal can still be judged (l.3420)
+      ## l.3277-3279), retained so a removal can still be judged (l.3278)
     keys: HashSet[string]
     overflowed: bool ## [G178 (D2)] an admitted subject was not retained
     gen, invalidations: uint64 ## the binding and invalidations it was judged under
@@ -437,7 +437,7 @@ type
     q: Request
     decided: Table[string, AuthzAnswer]
     reserved: Table[string, string]
-      ## by provider: the route ids `establish_route` allocated (l.3155)
+      ## by provider: the route ids `establish_route` allocated (l.3067)
     passes: int
     waited: Table[string, int]
       ## by route: the re-authorization it waited for (`routeAuthorized`)
@@ -505,10 +505,10 @@ type
       ## reply, so a host resolved while the call is out stays valid for it
 
   LoaderLink = object
-    ## [SPEC RUNTIME l.1641-1667; plan §2.6, §2.10] The Module Loader instance
+    ## [SPEC RUNTIME l.1554-1583; plan §2.6, §2.10] The Module Loader instance
     ## and the Runtime's system-service binding to it.
     inst: Inst ## the instance `LoaderInstanceId`, established at open
-    bound: bool ## [SPEC RUNTIME l.1654] the binding is valid
+    bound: bool ## [SPEC RUNTIME l.1570] the binding is valid
     token: string ## the realization the binding checked
     capabilities: Capabilities
     checking: bool ## the binding's `list_capabilities` is out
@@ -526,7 +526,7 @@ type
     calls: Table[int, LoaderCall] ## by job id
     issued: HashSet[string] ## [plan §2.8] every realization id this Loader gave
     lost: bool
-      ## [SPEC RUNTIME l.3813-3825; plan §2.11 (G246, RT-05 interim)] its
+      ## [SPEC RUNTIME l.3675-3689; plan §2.11 (G246, RT-05 interim)] its
       ## record is `error`: it reported its failure or gave an invalid
       ## response. Never undone in this process.
     termination: seq[string]
@@ -628,7 +628,7 @@ type
     nextLockTry: MonoTime ## [G275] when the held restart locks are tried again
     tombstones: OrderedTable[string, Opt[string]]
       ## retired host-assigned instance ids, with the state assignment each
-      ## keeps reserved (RUNTIME l.3582, l.3587)
+      ## keeps reserved (RUNTIME l.3447, l.3452)
     createKeys: seq[CreateKey] ## `create_module` key associations
     xfers: Table[string, XferRecord]
       ## [I96] the `xfer` records of live transfer targets: the sweep reads
@@ -774,7 +774,7 @@ func hostOf(x: Inst): Host =
     result = hostIn(x.attempt.services)
 
 proc endHost(x: Inst, reason: string) =
-  ## [SPEC RUNTIME l.669, l.3835; G269] The Runtime's protected supervision
+  ## [SPEC RUNTIME l.633, l.3699; G269] The Runtime's protected supervision
   ## ends `x`'s Module Host; the classification already recorded stays [R7
   ## (d)]. Its cleanup resolves when the end is confirmed (`hostEnded`).
   let h = x.hostOf
@@ -822,11 +822,11 @@ proc workerLoop(s: ptr Shared) =
       let res = job.apply(job.applyContext, job.applyData, csize_t(job.applyLen))
       s.post(Msg(kind: mkApplied, job: job.id, res: res))
     of jkLoader:
-      # [SPEC RUNTIME l.1652-1667; plan §2.6, §2.8] One Loader method with a
+      # [SPEC RUNTIME l.1568-1583; plan §2.6, §2.8] One Loader method with a
       # SYSTEM_SERVICE context; the response is read and checked here.
       let j = job.loader
       if s.loaderLost.load(moAcquire) and not j.confirming:
-        # [SPEC RUNTIME l.1657; plan §2.11 step 1] The binding is invalid: a
+        # [SPEC RUNTIME l.1573; plan §2.11 step 1] The binding is invalid: a
         # queued call is answered without reaching the Loader.
         let failure = InvocationFailure(
           code: ecModule, message: Opt.some("the Module Loader has failed")
@@ -1017,7 +1017,7 @@ proc overflow(st: State, calls: bool) =
     discard # tried again after the next delay
 
 proc diagnose(st: State, text: string, warn = false) =
-  ## [SPEC RUNTIME l.1227] Kept for observation, the oldest dropped first.
+  ## [SPEC RUNTIME l.1149] Kept for observation, the oldest dropped first.
   ## [I95 amended 2026-11-16] Each is one line and numbered from the start, so
   ## a reader drains them with a cursor and learns how many it missed.
   if st.diagnostics.len >= MaxDiagnostics:
@@ -1035,7 +1035,7 @@ func moduleText(f: Failure): bool =
 
 func diagnosticReason(f: Failure, by: string): string =
   ## `f`'s reason in a diagnostic: a module's text quoted, cut and attributed
-  ## to `by`, the instance that gave it (`logtext.supplied`; BCP l.551).
+  ## to `by`, the instance that gave it (`logtext.supplied`; BCP l.558).
   if f.moduleText:
     supplied(f.reason, by)
   else:
@@ -1070,7 +1070,7 @@ func exposed(x: Inst): InstanceView =
 
 var
   rcCaptures {.threadvar.}: Table[pointer, CallCapture]
-    ## [SPEC CA l.1176-1177; I85] Runtime thread: the applied Runtime Control
+    ## [SPEC CA l.1219-1220; I85] Runtime thread: the applied Runtime Control
     ## call decisions that require a call record, by their call's reply
     ## channel, until that call is answered (`captureRc`).
   rcCapturesHooked {.threadvar.}: bool
@@ -1114,7 +1114,7 @@ proc answerTyped(r: ReplyChannel, code: RcErrorCode, current = Opt.none(uint64))
 
 proc answerView(r: ReplyChannel, x: Inst) =
   ## The state an operation reached; MODULE_ERROR while that state is not
-  ## written (I82; RUNTIME l.3442).
+  ## written (I82; RUNTIME l.3300).
   if x.pending:
     r.answerError(ecModule, NotPersisted)
   else:
@@ -1208,7 +1208,7 @@ proc endRc(st: State, rec: RcRec, reason: ErrorCode) =
 proc loseRc(st: State, rec: RcRec, why: string) =
   ## [DECISIONS G225; SPEC INTERFACE l.1479] One of the Runtime's bounds
   ## ends the subscription: MODULE_ERROR, with a diagnostic. The subscriber
-  ## resynchronizes by query (RUNTIME l.3426, l.3428).
+  ## resynchronizes by query (RUNTIME l.3284, l.3286).
   if rec.active:
     st.diagnose(
       "Runtime Control subscription " & $rec.id & " of " & rec.subscriber & " lost: " &
@@ -1362,7 +1362,7 @@ proc publishRc(st: State, event: RcEvent, subject: Subject, bytes: seq[byte]) =
     st.offerRc(rec, RcEntry(blob: blob, subject: subject))
 
 proc hintRc(st: State, collection: InvKind, subject: Subject) =
-  ## [SPEC RUNTIME l.3415-3421; G178 (D2)] A membership or record change of
+  ## [SPEC RUNTIME l.3273-3279; G178 (D2)] A membership or record change of
   ## one record in `collection`, `subject` the facts its list method judges.
   if st.rcByEvent[reInventory].len == 0:
     return
@@ -1390,7 +1390,7 @@ func recordSubject(r: Route): Subject =
   routeSubject(r.id, r.selected.module, r.providerInstance, r.provider)
 
 proc routeEndedRc(st: State, r: Route, before: RouteState) =
-  ## [SPEC RUNTIME l.3226-3229, l.3717; G226] A route's end: its
+  ## [SPEC RUNTIME l.3123, l.3586-3589; G226] A route's end: its
   ## `route_state_changed` with the target's module and provider, no
   ## `reason` (route, module and provider are its facts), then a `routes`
   ## hint.
@@ -1415,7 +1415,7 @@ proc routeEndedRc(st: State, r: Route, before: RouteState) =
   st.hintRc(InvKind.Routes, recordSubject(r))
 
 proc routeChangedRc(st: State, r: Route, decision: string, expires: Opt[uint64]) =
-  ## [SPEC RUNTIME l.3417-3418] A renewal or re-authorization that changed
+  ## [SPEC RUNTIME l.3275-3276] A renewal or re-authorization that changed
   ## the record's `decision_id` or `expires_at` is a record change; one that
   ## changed neither produces no hint (RUN-0978).
   if r.decisionId != decision or r.expiresAt != expires:
@@ -1432,7 +1432,7 @@ proc freeTicket(t: ptr CallTicket) =
   freeShared(t)
 
 proc cancelInvocation(st: State, a: AsyncRec) =
-  ## [SPEC INTERFACE l.2101-2102, l.2143-2150] Sticky; a deferred invocation
+  ## [SPEC INTERFACE l.2060-2061, l.2102-2109] Sticky; a deferred invocation
   ## gets its `request_cancel` once that is due.
   if a.cancelled:
     return
@@ -1461,7 +1461,7 @@ proc settle(st: State, r: Route) =
     if old != nil and not old.dropped:
       old.dropped = true
       inc st.dropped
-      # [SPEC RUNTIME l.3417, l.3420] A membership change, judged by the facts
+      # [SPEC RUNTIME l.3275, l.3278] A membership change, judged by the facts
       # retained with it.
       st.hintRc(InvKind.Routes, recordSubject(old))
 
@@ -1493,7 +1493,7 @@ proc maybeForget(st: State, a: AsyncRec) =
 
 proc asyncTerminal(st: State, a: AsyncRec, cancel = true) =
   ## The call's terminal outcome is decided: its invocation-scoped destination
-  ## closes (RUNTIME l.1281); a cancellation, a timeout or an end also cancels
+  ## closes (RUNTIME l.1200); a cancellation, a timeout or an end also cancels
   ## the invocation, unless `cancel` is false because the caller marks it
   ## later (`endByRoute`); the completion callback runs on a worker while the
   ## consumer's realization lasts, and is suppressed after it [IMPL].
@@ -1582,8 +1582,8 @@ proc endByRoute(st: State, a: AsyncRec) =
 
 proc refuseQueuedCall(st: State, stalled = false) =
   ## [IMPL; I88, deviation 5] The oldest call no call worker has begun is
-  ## decided MODULE_ERROR (INTERFACE l.2041, a capacity limit, by analogy);
-  ## its completion is an ordinary completion job (l.2053). [G242 revised]
+  ## decided MODULE_ERROR (INTERFACE l.1998, a capacity limit, by analogy);
+  ## its completion is an ordinary completion job (l.2010). [G242 revised]
   ## `stalled`: the long bound's refusal, while a call worker takes no job.
   var waiting: seq[AsyncRec]
   for a in st.asyncCalls.values:
@@ -1695,11 +1695,11 @@ proc endServices(st: State, s: ptr AttemptServices, instance: string) =
   let token = attemptOf(s)
   st.liveAttempts.excl(token)
   st.linksOfAttemptEnded(token)
-  # [SPEC RUNTIME l.629; I86] Its list snapshots go with its binding, and so
+  # [SPEC RUNTIME l.594; I86] Its list snapshots go with its binding, and so
   # do the Runtime Control subscriptions its module never unsubscribed.
   st.snapshots.endAttempt(token)
   st.freeRcAttempt(st.instances.getOrDefault(instance), token)
-  # [SPEC INTERFACE l.2004-2006] None of the attempt's handles remains valid.
+  # [SPEC INTERFACE l.1960-1962] None of the attempt's handles remains valid.
   for r in st.routes.values:
     if r.consumer == instance and r.pins.len > 0:
       var kept: seq[Pin]
@@ -1855,7 +1855,7 @@ proc endTransported(st: State, r: Route) =
   ## at which the consumer fails those TRANSPORT_ERROR (TRANSPORT l.966-979;
   ## RUNTIME l.1271; P5 Q3 (a)). An end that leaves no usable session closes at
   ## once. A readiness end drains: no new admission, what was admitted answers
-  ## until the bound, then ProtocolError NOT_READY and close (l.977; K13).
+  ## until the bound, then ProtocolError NOT_READY and close (TRANSPORT l.977; K13).
   discard st.tickets.revokeRoute(r.id)
   if r.mode == rmRemoteTransport:
     # [G414] A remote session with no leg yet has nothing to order: its
@@ -1900,10 +1900,10 @@ when defined(lcnTestHooks):
       sleep(late)
 
 proc endRoute(st: State, r: Route, state: RouteState, failure: Opt[RouteFailureCode]) =
-  ## [SPEC RUNTIME §7.5, §9.3 l.3226-3229; INTERFACE §2.5] The route takes no
+  ## [SPEC RUNTIME §7.5, §9.3 l.3123; INTERFACE §2.5] The route takes no
   ## new calls, its subscriptions are deactivated, and each handle observing
   ## it gets its terminal callback once, on a worker. The invocations admitted
-  ## through it are marked cancelled (INTERFACE l.2101-2102) and learn its end
+  ## through it are marked cancelled (INTERFACE l.2060-2061) and learn its end
   ## cause under their ticket's lock (RUNTIME l.1212). A revoked or expired
   ## route ends its asynchronous calls at once (`endByRoute`: an admitted one
   ## TRANSPORT_ERROR, l.1271); a closed or failed one lets them complete
@@ -1915,7 +1915,7 @@ proc endRoute(st: State, r: Route, state: RouteState, failure: Opt[RouteFailureC
   st.routeEndedRc(r, before)
   st.linksEnded(r)
   if state == rtRevoked and r.calls.len > 0:
-    # [SPEC CA l.917-918; CAP-0193, CAP-0194; I85] Provider code already
+    # [SPEC CA l.947-948; CAP-0193, CAP-0194; I85] Provider code already
     # running cannot be interrupted: its invocation is marked cancelled, no
     # response is committed through the route, and the limitation is kept.
     st.diagnose(
@@ -1958,7 +1958,7 @@ proc endRoute(st: State, r: Route, state: RouteState, failure: Opt[RouteFailureC
   st.settle(r)
 
 proc routesFollow(st: State, x: Inst) =
-  ## [SPEC RUNTIME §3.4 l.589-591, §9.3 l.3225] A provider that is no longer
+  ## [SPEC RUNTIME §3.4 l.589-591, §9.3 l.3121] A provider that is no longer
   ## `ready` fails its routes; a consumer that is no longer live closes its
   ## routes during any stop (explicit, enforcement, reconciliation or
   ## shutdown; RUN-1093) and fails them when it enters `error`.
@@ -1979,7 +1979,7 @@ proc routesFollow(st: State, x: Inst) =
 proc releaseCallers(st: State, x: Inst) =
   ## [IMPL] Runtime Control calls of `x` still waiting for another instance
   ## (`start_module`, `stop_module`) end with NOT_READY once its binding is
-  ## invalidated (§3.4 l.629-631), so its threads can return.
+  ## invalidated (§3.4 l.594-596), so its threads can return.
   for y in st.instances.values:
     let pe = y.pendingExec
     if pe != nil:
@@ -2059,7 +2059,7 @@ proc storeFailure(st: State, error: string) =
   st.nextStoreTry = getMonoTime() + StoreRetry
 
 proc expose(st: State, x: Inst) =
-  ## The change joins the ordered log (§9.1 l.1851).
+  ## The change joins the ordered log (§9.1 l.1748).
   x.pending = false
   if st.store.isPersistent:
     x.shown = x.view
@@ -2157,9 +2157,9 @@ when defined(lcnTestHooks):
 
 proc commit(st: State, x: Inst) =
   ## Records one committed change that follows from an operation, a failure
-  ## or cleanup: the execution revision advances (§9.3 l.3504-3505), the
+  ## or cleanup: the execution revision advances (§9.3 l.3368-3369), the
   ## routes that depend on the instance follow it and its callers are
-  ## released, at once (withdrawal never waits for a write, l.3507); then the
+  ## released, at once (withdrawal never waits for a write, l.3371); then the
   ## store is written, then the change is exposed. When the write fails the
   ## change is held back (I82).
   inc x.revision
@@ -2208,12 +2208,12 @@ proc restore(x: Inst, s: Saved) =
 const Exhausted = "the execution revision is exhausted"
 
 func exhausted(st: State, revision: uint64): bool =
-  ## [SPEC RUNTIME l.3507; IMPL] This start's accepting commits for the
+  ## [SPEC RUNTIME l.3371; IMPL] This start's accepting commits for the
   ## instance reached the budget (I82).
   (revision and RevisionMask) >= st.budget
 
 proc accept(st: State, x: Inst, saved: Saved, exempt = false): Opt[EngineError] =
-  ## [SPEC RUNTIME §9.3 l.3505, l.3507; IMPL] Records a change that accepts an
+  ## [SPEC RUNTIME §9.3 l.3369, l.3371; IMPL] Records a change that accepts an
   ## operation: written before it is exposed and before anything it permits
   ## happens. When the revision is exhausted (unless `exempt`) or the write
   ## fails, `x` is as it was (`saved`) and the error is returned (I82).
@@ -2254,7 +2254,7 @@ func addressOf(st: State, id: string): LogosNSRuntimeModuleInstanceAddress =
   )
 
 proc publishConfig(st: State, x: Inst) =
-  ## [SPEC CONFIG l.324-331; C29] After every committed revision change, in
+  ## [SPEC CONFIG l.335-342; C29] After every committed revision change, in
   ## revision order: the summary, never a value (CFG-0106, CFG-0108).
   if st.rcByEvent[reConfigurationState].len == 0:
     return
@@ -2270,7 +2270,7 @@ proc publishConfig(st: State, x: Inst) =
   )
 
 proc persistConfig(st: State, x: Inst, next: ConfigState): Opt[EngineError] =
-  ## [SPEC CONFIG §3 l.93; I87] A revision change of `x`'s configuration:
+  ## [SPEC CONFIG §3 l.94; I87] A revision change of `x`'s configuration:
   ## written to its `cfg` side record before it is exposed, then taken and
   ## published. On a failed write nothing changes: MODULE_ERROR.
   let bytes = configBytes(next).valueOr:
@@ -2290,7 +2290,7 @@ func profiled(st: State): bool =
   st.profile.selected
 
 proc publishSettings(st: State, x: Inst) =
-  ## [SPEC RUNTIME l.2603-2604; RUN-0482] After every committed settings
+  ## [SPEC RUNTIME l.2531-2532; RUN-0482] After every committed settings
   ## change, in commit order; delivery is authorized per subscriber and
   ## target as every Runtime Control event's is.
   if st.rcByEvent[rePermissionSettings].len == 0:
@@ -2307,7 +2307,7 @@ proc publishSettings(st: State, x: Inst) =
   )
 
 proc persistSettings(st: State, x: Inst, next: SettingsState): Opt[EngineError] =
-  ## [SPEC RUNTIME l.2588; I93] A settings change of `x`: written to its `prm`
+  ## [SPEC RUNTIME l.2514; I93] A settings change of `x`: written to its `prm`
   ## side record before it is exposed (RUN-0477), then taken and published.
   ## On a failed write nothing changes: MODULE_ERROR.
   let bytes = prmBytes(next).valueOr:
@@ -2344,7 +2344,7 @@ func remainsOf(st: State, x: Inst): Remains =
   ## access it was admitted with (its stop deadline passed, its cleanup
   ## failed, or its Loader was lost). [4b-4 plan R25, R26] A hosted one whose
   ## host the Runtime ends by force can still establish absence: the forced
-  ## end does (RUNTIME l.669, l.3821; owner batch C 13), so it is not one
+  ## end does (RUNTIME l.633, l.3683; owner batch C 13), so it is not one
   ## that may persist. Nor is a hosted instance whose Module Host of the
   ## previous run may still run (G275; owner batch C 11): nothing is known
   ## until its restart lock is taken. A hosted end that schedules no forced
@@ -2365,7 +2365,7 @@ func remainsOf(st: State, x: Inst): Remains =
   rmRunning
 
 proc settleSettings(st: State, x: Inst) =
-  ## [SPEC RUNTIME l.2591, l.2600; G281, G285; plan §2.5] `pending` settings
+  ## [SPEC RUNTIME l.2519, l.2528; G281, G285; plan §2.5] `pending` settings
   ## settle once no realization remains (`applied`, or `failed` for an
   ## inactive definition) or once one may persist past its deadline
   ## (`failed`; the instance keeps its classification). Written before it is
@@ -2402,12 +2402,12 @@ proc retrySettlements(st: State, now: MonoTime) =
     st.settleSettings(x)
 
 proc settingsRefusal(st: State, x: Inst): Opt[EngineError] =
-  ## [IMPL-DECISION G284 (S4b4-1; extends G168); CA l.364; RUNTIME l.2538,
-  ## l.2591; plan §2.6] Before an execution decision is asked: `failed`
+  ## [IMPL-DECISION G284 (S4b4-1; extends G168); CA l.360; RUNTIME l.2465,
+  ## l.2519; plan §2.6] Before an execution decision is asked: `failed`
   ## settings, or `applied` ones lacking a minimum permission of the profile,
   ## refuse the start or recovery NOT_AUTHORISED, the state unchanged, intent
   ## and origin kept, `failure` naming why. No authority decision exists for
-  ## it (R l.1756); a diagnostic line explains it. `pending` cannot be reached
+  ## it (R l.1661); a diagnostic line explains it. `pending` cannot be reached
   ## here (R5): NOT_READY. The Loader never comes here: its protected
   ## construction is its authorization (G253).
   if not st.profiled:
@@ -2435,7 +2435,7 @@ proc settingsRefusal(st: State, x: Inst): Opt[EngineError] =
   Opt.some(engineError(ecNotAuthorised, "execution is not authorised"))
 
 proc initialFor(st: State, module, id: string): seq[PermissionSetting] =
-  ## [SPEC RUNTIME l.2541-2543; G110, G253] A new instance's protected initial
+  ## [SPEC RUNTIME l.2468-2470; G110, G253] A new instance's protected initial
   ## settings: the Loader's construction gives the profile's minimum; else
   ## the entry naming the instance, else its module's entry, else none.
   if id == LoaderInstanceId:
@@ -2451,7 +2451,7 @@ proc initialFor(st: State, module, id: string): seq[PermissionSetting] =
   byModule.get(newSeq[PermissionSetting]())
 
 proc endAttempted(x: Inst) =
-  ## [SPEC CONFIG §6 l.238-242 (CFG-0074, CFG-0075)] The attempt can no
+  ## [SPEC CONFIG §6 l.241-246 (CFG-0074, CFG-0075)] The attempt can no
   ## longer promote its snapshot: it is dropped and nothing else changes. A
   ## live application's snapshot ends with its own outcome.
   if x.configurable and x.config.attempted.isSome and x.apply.isNil:
@@ -2480,7 +2480,7 @@ proc releaseWaiters(st: State, x: Inst) =
 proc takeEnforced(x: Inst): Opt[Failure] =
   ## [G168 extended (I85)] What a stop reaching `unloaded` leaves as
   ## `failure`: the classification of an authority stop, once; none for any
-  ## other stop (RUNTIME l.3757).
+  ## other stop (RUNTIME l.3611).
   result = x.enforced
   x.enforced = Opt.none(Failure)
 
@@ -2603,7 +2603,7 @@ proc destroyContext(st: State, a: Attempt, ctx: ptr LogosModuleContext) =
     # binding begins from now on; a running one counts in `rcHandlers`.
     a.services.subEnd.suppress()
   if x.rcHandlers > 0:
-    # [G178; INTERFACE l.1999] Its Runtime Control handlers return first.
+    # [G178; INTERFACE l.1955] Its Runtime Control handlers return first.
     x.heldAttempt = a
     x.heldContext = ctx
     return
@@ -2616,7 +2616,7 @@ proc destroyContext(st: State, a: Attempt, ctx: ptr LogosModuleContext) =
 # The Module Loader ---------------------------------------------------------------
 
 proc loaderRefusal(st: State, meth: LoaderMethod): Opt[string] =
-  ## [SPEC RUNTIME l.1654-1657 (RUN-0853, RUN-0854); plan §2.6] Each call
+  ## [SPEC RUNTIME l.1570-1573 (RUN-0853, RUN-0854); plan §2.6] Each call
   ## checks the binding first: bound, the Loader `ready` with the realization
   ## the binding checked. During shutdown only `release` and `get_status`
   ## pass (RUN-1076).
@@ -2637,7 +2637,7 @@ proc callLoader(
     realization = Opt.none(string),
     confirming = false,
 ): int =
-  ## [SPEC RUNTIME l.1652-1667; plan §2.6] One Loader method on a lifecycle
+  ## [SPEC RUNTIME l.1568-1583; plan §2.6] One Loader method on a lifecycle
   ## worker through the Loader realization's generic dispatch, with a
   ## SYSTEM_SERVICE context; no module consumer is fabricated (RUN-0858).
   ## The Loader's in-flight count holds its realization until the reply.
@@ -2685,9 +2685,9 @@ func systemBinding(st: State, id: string, rec: ModuleRecord): bool =
   false
 
 func classify(e: LoaderError, phase: Opt[FailedPhase]): Failure =
-  ## [SPEC RUNTIME §9.3 l.3750-3756; plan §2.7] A typed Loader error is
+  ## [SPEC RUNTIME §9.3 l.3602-3610; plan §2.7] A typed Loader error is
   ## `loader-<code>`, except `realization-failed` with the failed phase
-  ## `init`, which is `initialization-failed` (l.1568-1569; S4b1-2 (b),
+  ## `init`, which is `initialization-failed` (l.1488; S4b1-2 (b),
   ## owner batch A 3). The Loader's message is diagnostics only (I88).
   if e.code == lecRealizationFailed and phase == Opt.some(fpInit):
     Failure(kind: fkInitializationFailed, reason: e.message)
@@ -2714,7 +2714,7 @@ func ownedBy(x: Inst, st: State): bool =
     (x.attempt != nil and x.attempt.phase == apRealize)
 
 proc loaderOwns(st: State): bool =
-  ## [SPEC RUNTIME l.3863; plan §2.10 (K5, R3)] The Loader owns a
+  ## [SPEC RUNTIME l.3729; plan §2.10 (K5, R3)] The Loader owns a
   ## realization: active, failed, being made or released, or unresolved.
   for y in st.instances.values:
     if not st.isLoader(y) and y.ownedBy(st):
@@ -2722,13 +2722,13 @@ proc loaderOwns(st: State): bool =
   false
 
 proc loaderMissing(st: State, x: Inst): Opt[string] =
-  ## [SPEC RUNTIME l.3816-3817 (RUN-0702); plan §2.10 (K4)] A start or
+  ## [SPEC RUNTIME l.3678-3679 (RUN-0702); plan §2.10 (K4)] A start or
   ## recovery that needs the Loader while it is not bound; or of the Loader
   ## itself, which only the Runtime's bootstrap establishes.
   if st.isLoader(x):
     return Opt.some("the Module Loader is established only by the Runtime's bootstrap")
   if st.ldr.lost:
-    # [SPEC RUNTIME l.3814 (K4); plan §2.11 step 7] Until a host restart.
+    # [SPEC RUNTIME l.3676 (K4); plan §2.11 step 7] Until a host restart.
     return Opt.some("the Module Loader has failed")
   if not st.ldr.bound:
     return Opt.some("the Module Loader is not available")
@@ -2750,10 +2750,10 @@ proc releaseRealization(st: State, x: Inst) =
     # when it has not handed it over yet (`adoptRealization` failing).
     x.attempt.services.subEnd.suppress()
   if x.inflight > 0 or x.rcHandlers > 0 or x.apply != nil:
-    # [IMPL] Calls already inside the provider finish first (§3.4 l.623), and
-    # so do its Runtime Control handlers [G178] (INTERFACE l.1465, l.1999)
+    # [IMPL] Calls already inside the provider finish first (§3.4 l.588), and
+    # so do its Runtime Control handlers [G178] (INTERFACE l.1434, l.1955)
     # and a live configuration application [I87] (LOADER §11 (LDR-0136);
-    # CONFIG l.272 (CFG-0137, CFG-0138)).
+    # CONFIG l.277 (CFG-0137, CFG-0138)).
     x.releasePending = true
     return
   x.releasePending = false
@@ -2819,7 +2819,7 @@ func lostView(st: State, id: string): RealizationView =
   )
 
 proc orphan(st: State, x: Inst, reason: string) =
-  ## [SPEC RUNTIME l.613, l.3820-3825 (RUN-1067-RUN-1069); plan §2.9 (R5),
+  ## [SPEC RUNTIME l.578, l.3682-3689 (RUN-1067-RUN-1069); plan §2.9 (R5),
   ## §2.11 step 3] Nobody can say whether `x`'s realization, or the one its
   ## attempt was making, still exists: `error` with `other`, cleanup
   ## ownership kept (summary `unknown`, RUN-1067), intent and origin kept,
@@ -2839,7 +2839,7 @@ proc orphan(st: State, x: Inst, reason: string) =
   x.provider = false
   let run = x.apply
   if run != nil:
-    # [SPEC CONFIG §8 l.269-272] Its outcome is unknown; the request bytes
+    # [SPEC CONFIG §8 l.274-277] Its outcome is unknown; the request bytes
     # are the Loader's own copy, so the input goes now.
     x.apply = nil
     st.applies.del(run.job)
@@ -2860,7 +2860,7 @@ proc orphan(st: State, x: Inst, reason: string) =
   st.releaseWaiters(x)
 
 proc loaderLost(st: State, f: Failure) =
-  ## [SPEC RUNTIME l.1657, l.3813-3825; plan §2.11 (RT-05 interim;
+  ## [SPEC RUNTIME l.1573, l.3675-3689; plan §2.11 (RT-05 interim;
   ## IMPL-DECISION G246, G249)] The Module Loader has failed, in one step:
   ## its record is `error` and the binding invalid, so queued calls get an
   ## invocation failure. Owning nothing, it is released as any failed
@@ -2896,7 +2896,7 @@ proc loaderLost(st: State, f: Failure) =
   for x in owned:
     st.orphan(x, "its Module Loader failed")
   for x in owned:
-    # [SPEC RUNTIME l.3821-3823; plan §2.9] A hosted one's envelope is its
+    # [SPEC RUNTIME l.3683-3685; plan §2.9] A hosted one's envelope is its
     # Module Host, which the Runtime's own supervision ends; its cleanup
     # resolves once that end is confirmed (`hostEnded`), never by a Loader.
     # [P5 §0.4 item 2; IMPL-DECISION G360] It resolves now when that end
@@ -2914,7 +2914,7 @@ proc loaderLost(st: State, f: Failure) =
     if not st.loaderOwns():
       st.releaseRealization(l)
     return
-  # [SPEC RUNTIME l.3823; IMPL-DECISION G249 (R19)] Termination required.
+  # [SPEC RUNTIME l.3685; IMPL-DECISION G249 (R19)] Termination required.
   st.ldr.termination = affected
   st.diagnose(
     "termination required: the host process must end to clean " & affected.join(", ")
@@ -2923,7 +2923,7 @@ proc loaderLost(st: State, f: Failure) =
     st.cfg.onTerminationRequired(st.cfg.terminationData, affected)
 
 proc resolve(st: State, c: LoaderCall) =
-  ## [SPEC RUNTIME l.3793; plan §2.9] A `realize` or `release` whose
+  ## [SPEC RUNTIME l.3655; plan §2.9] A `realize` or `release` whose
   ## invocation failed: `get_status` says whether its realization exists.
   ## While it is out the instance still counts as owned by the Loader.
   let x = c.inst
@@ -2953,7 +2953,7 @@ proc resolve(st: State, c: LoaderCall) =
     x.teardown = id
 
 proc resolved(st: State, c: LoaderCall, reply: LoaderReply) =
-  ## [SPEC RUNTIME l.3793; plan §2.9; IMPL-DECISION G252] What `get_status`
+  ## [SPEC RUNTIME l.3655; plan §2.9; IMPL-DECISION G252] What `get_status`
   ## answered. Not found: nothing was made (`realize`) or absence
   ## (`release`). Found: the engine owns it, so it is released (`realize`)
   ## or kept `current` with `cleanup-failed` (`release`). Another invocation
@@ -3021,11 +3021,11 @@ proc lateReply(st: State, c: LoaderCall, reply: LoaderReply) =
       x.realization.id = reply.record.realization
 
 proc bootstrapFailure(e: LoaderError): Failure =
-  ## [SPEC RUNTIME §9.3 l.3753-3757] The bootstrap mechanism's errors while
+  ## [SPEC RUNTIME §9.3 l.3605-3611] The bootstrap mechanism's errors while
   ## it realizes the Module Loader instance: `_MODULE_init()` failing is
   ## `initialization-failed`. The mechanism is implementation-local, not a
-  ## Module Loader (RUNTIME l.212; G57), so its other errors are no "typed
-  ## Module Loader error" (l.3754): they are `other`, with the realizer's code
+  ## Module Loader (RUNTIME l.203; G57), so its other errors are no "typed
+  ## Module Loader error" (l.3607): they are `other`, with the realizer's code
   ## and message kept for diagnostics only (I88).
   if e.code == lecRealizationFailed and e.cause.isSome:
     Failure(kind: fkInitializationFailed, reason: e.message)
@@ -3095,7 +3095,7 @@ when defined(lcnTestHooks):
   proc sysTestHook(st: State, q: Request) {.gcsafe.}
 
 proc adoptRealization(st: State, a: Attempt, r: RealizationView) =
-  ## [SPEC RUNTIME §3.4, l.540-541; LOADER l.481-490] A realization made for
+  ## [SPEC RUNTIME §3.4, l.505; LOADER l.481-489] A realization made for
   ## the attempt, by either mechanism: its validated surface for
   ## `describe_provider` (kept after the realization ends; I86), then the
   ## checks before `ready`.
@@ -3111,7 +3111,7 @@ proc adoptRealization(st: State, a: Attempt, r: RealizationView) =
   if r.provider:
     x.surface = r.callSurface
     x.surfaceContracts = r.contracts.servedRoots
-    # [SPEC RUNTIME §2.4 l.432-434] `logos.schema` answers from these, never
+    # [SPEC RUNTIME §2.4 l.407-409] `logos.schema` answers from these, never
     # from a consumer's construction input. [G394; synthesis §3] An earlier
     # contract's answer is not stored per entry: the realization keeps the
     # binding, and a route that selects one builds it (`earlierAnswer`).
@@ -3123,7 +3123,7 @@ proc adoptRealization(st: State, a: Attempt, r: RealizationView) =
       if v.isOk:
         x.schemas[root] = encodeCbor(v.get)
   if not (a.cancelled or a.expired or a.failed) and getMonoTime() >= a.deadline:
-    # [SPEC RUNTIME §3.4 l.664-669] The deadline passed before the Runtime
+    # [SPEC RUNTIME §3.4 l.628-633] The deadline passed before the Runtime
     # thread's next check: the attempt can no longer make the instance ready,
     # however soon after it the realization arrived.
     st.failAttempt(
@@ -3131,7 +3131,7 @@ proc adoptRealization(st: State, a: Attempt, r: RealizationView) =
     )
     a.expired = true
   if a.cancelled or a.expired or a.failed:
-    # [SPEC RUNTIME §3.4 l.668] A valid context after expiry, a stop or a
+    # [SPEC RUNTIME §3.4 l.632] A valid context after expiry, a stop or a
     # reported failure is cleaned through the mechanism that made it.
     a.phase = apCleanup
     st.releaseRealization(x)
@@ -3192,13 +3192,13 @@ proc initialized(st: State, a: Attempt, res: LogosResult, ctx: ptr LogosModuleCo
   st.adoptRealization(a, viewOf(made.get))
 
 proc promote(st: State, a: Attempt) {.gcsafe.} =
-  ## [SPEC RUNTIME §3.4, l.3505; IMPL] `ready`, written before it is exposed.
+  ## [SPEC RUNTIME §3.4, l.3369; IMPL] `ready`, written before it is exposed.
   ## While the write fails the instance stays `loaded`, its realization made,
   ## and the write is tried again every second until the startup deadline
   ## (`checkDeadlines`; I82).
   let x = a.inst
   if x.configurable and x.config.attempted.isSome:
-    # [SPEC CONFIG §6 l.233-236 (CFG-0072, CFG-0073); I87 C3] The snapshot
+    # [SPEC CONFIG §6 l.236-239 (CFG-0072, CFG-0073); I87 C3] The snapshot
     # becomes current, written before `ready` is: a separate accepting write.
     # When it fails nothing changes and the attempt fails with `other`.
     let next = x.config.promoted
@@ -3219,7 +3219,7 @@ proc promote(st: State, a: Attempt) {.gcsafe.} =
     return
   x.services = a.services
   a.services = nil
-  # [SPEC RUNTIME l.1679-1680] A Capability Authority is bound before its
+  # [SPEC RUNTIME l.1595-1596] A Capability Authority is bound before its
   # start is answered.
   st.checkBinding()
   st.checkSystemBinding()
@@ -3229,7 +3229,7 @@ proc abandon(st: State, a: Attempt) =
   ## [IMPL] An attempt whose `ready` was never written can no longer make the
   ## instance ready (a stop, a reported failure, its deadline): the
   ## realization it made is released through the realizer, as one made after
-  ## the deadline (§3.4 l.668).
+  ## the deadline (§3.4 l.632).
   if a.phase == apReadyPending:
     a.phase = apCleanup
     st.releaseRealization(a.inst)
@@ -3328,7 +3328,7 @@ proc followPrerequisites(st: State) =
 # from the top, once every evaluation answered (at most `MaxPasses` passes).
 # This is safe because every handler obtains all its decisions before its
 # first mutation. A start or recovery, which mutates intent before execution
-# authorization (RUNTIME l.3644), waits in `PendingExec` instead
+# authorization (RUNTIME l.3512), waits in `PendingExec` instead
 # (`decideDetached`).
 
 proc handle(st: State, q: Request) {.gcsafe.}
@@ -3362,7 +3362,7 @@ proc evaluationDeadline(st: State): Duration =
   if d <= initDuration(): DefaultEvaluationDeadline else: d
 
 proc derivedRule(st: State, q: AuthzRequest): bool =
-  ## [SPEC RUNTIME l.1635-1650, l.1674-1680; plan §2.13] The rules protected
+  ## [SPEC RUNTIME l.1548-1566, l.1590-1596; plan §2.13] The rules protected
   ## input derives while no binding exists: orchestration may start, recover,
   ## stop and observe the authority instance, which executes with
   ## orchestration as its origin. Before the first binding they are bootstrap
@@ -3386,7 +3386,7 @@ proc derivedRule(st: State, q: AuthzRequest): bool =
     false
 
 proc failure(st: State, q: AuthzRequest, reason: string): AuthzAnswer =
-  ## [SPEC RUNTIME l.1740-1744; CAP-0153] No valid decision was obtained:
+  ## [SPEC RUNTIME l.1650-1653; CAP-0153] No valid decision was obtained:
   ## retained as an evaluation failure, never as a deny.
   st.authorizer.issue(q, azEvaluationFailed, psAuthority, reason)
 
@@ -3403,7 +3403,7 @@ proc immediate(st: State, q: AuthzRequest): Opt[AuthzAnswer] =
   if not st.authorityMode:
     return Opt.some(st.authorizer.decide(q))
   if q.consumer.len == 0:
-    # [SPEC RUNTIME l.1640, l.1690; RUN-0858] The host's protected input; the
+    # [SPEC RUNTIME l.1553, l.1605; RUN-0858] The host's protected input; the
     # engine is never a consumer.
     return Opt.some(st.authorizer.issue(q, azAllow, psBootstrap))
   if st.caInst.isNil:
@@ -3411,13 +3411,13 @@ proc immediate(st: State, q: AuthzRequest): Opt[AuthzAnswer] =
       return Opt.some(
         st.authorizer.issue(q, azAllow, (if st.everBound: psRecovery else: psBootstrap))
       )
-    # [SPEC RUNTIME l.245-257, l.1674-1680, l.3813-3818; RUN-0050, RUN-0051,
+    # [SPEC RUNTIME l.236-248, l.1590-1596, l.3675-3680; RUN-0050, RUN-0051,
     # RUN-0859; CAP-0260] Nothing falls back to less constrained behaviour.
     return Opt.some(st.failure(q, "no Capability Authority binding"))
   Opt.none(AuthzAnswer)
 
 func bypassesCache(q: AuthzRequest): bool =
-  ## [SPEC CA l.857, l.859; RUNTIME l.3184, l.3539; I85] Each needs a new
+  ## [SPEC CA l.883, l.885; RUNTIME l.3090, l.3404; I85] Each needs a new
   ## evaluation and is never stored.
   q.action in {aaExecute, aaStop} or
     (q.action == aaRoute and q.operation == "renew_route")
@@ -3475,7 +3475,7 @@ proc startEval(
     return
   if not q.renewal and st.evalBusy >= EvalWorkers + EvalQueue:
     # [IMPL] An admission failure before evaluation begins. [CA §5.1
-    # l.592-595] Ordinary saturation never takes the renewal lane's place;
+    # l.584-587] Ordinary saturation never takes the renewal lane's place;
     # there is at most one renewal per running instance (`MaxInstances`).
     st.fill(p, i, st.failure(q, "the evaluation queue is full"))
     return
@@ -3595,7 +3595,7 @@ func subjectKey(s: Subject): string =
 func rcRequests(rec: RcRec, e: RcEntry): seq[AuthzRequest] =
   ## [G161 extension (TF-09)] The event's own decision, asked without a
   ## subject (its allow is applied to each); a hint also needs the list
-  ## method's (RUNTIME l.3419), the one that method itself asks.
+  ## method's (RUNTIME l.3277), the one that method itself asks.
   result.add(
     AuthzRequest(
       action: aaObserveEvent,
@@ -3615,7 +3615,7 @@ func rcRequests(rec: RcRec, e: RcEntry): seq[AuthzRequest] =
     )
 
 proc rcAdmits(st: State, s: Subject, answers: seq[AuthzAnswer]): bool =
-  ## Every decision admits the subject `s` (CA l.565-567; G226).
+  ## Every decision admits the subject `s` (CA l.557-559; G226).
   for a in answers:
     if not st.admits(a, a.request.operation, s):
       return false
@@ -3740,7 +3740,7 @@ proc rerun(st: State, op: OpCtx) =
   st.op = saved
 
 proc captureOf(st: State, q: AuthzRequest, a: AuthzAnswer): CallCapture =
-  ## [SPEC CA l.1176-1180; CAP-0389 to CAP-0392] The snapshot of an applied
+  ## [SPEC CA l.1219-1224; CAP-0389 to CAP-0392] The snapshot of an applied
   ## call decision: its own id (a cached decision's too), the enforced call
   ## scope and its retention; empty when it requires no record.
   if not a.allows or not (a.retainRequest or a.retainResponse):
@@ -3757,7 +3757,7 @@ proc captureOf(st: State, q: AuthzRequest, a: AuthzAnswer): CallCapture =
   )
 
 proc captureRc(st: State, reqs: openArray[AuthzRequest], answers: seq[AuthzAnswer]) =
-  ## [SPEC CA l.1184-1188; CAP-0209] The decision applied to a Runtime Control
+  ## [SPEC CA l.1228-1232; CAP-0209] The decision applied to a Runtime Control
   ## call is the one over its Runtime Control scope (a `stop_module`'s
   ## execution decision is not); its capture goes back with the call's reply
   ## (`answer`), and the caller records the call after its outcome.
@@ -3841,7 +3841,7 @@ func notAuthorised(): EngineError =
   engineError(ecNotAuthorised, "not authorised")
 
 proc check(st: State, reqs: varargs[AuthzRequest]): Opt[EngineError] =
-  ## [SPEC RUNTIME l.1737-1748; TL-04] None when every request is allowed;
+  ## [SPEC RUNTIME l.1646-1653; TL-04] None when every request is allowed;
   ## otherwise NOT_AUTHORISED, the same for a deny, an evaluation failure and
   ## an allow that excludes the operation (the code is only retained), or
   ## `Parked`.
@@ -3861,7 +3861,7 @@ template require(st: State, q: Request, reqs: varargs[AuthzRequest]) =
 proc requestBytes(st: State, q: AuthzRequest): seq[byte] =
   encodeRequest(q, st.runtimeId).get(newSeq[byte]())
 
-# Execution authorization over time (CA §8 l.828-866; plan §2.9, §2.10) ---------------
+# Execution authorization over time (CA §8 l.854-892; plan §2.9, §2.10) ---------------
 
 func executing(x: Inst): bool =
   ## An attempt or realization running under an authorization that ends.
@@ -3875,7 +3875,7 @@ func failureKind(e: ExecEnding): FailureKind =
   of eeNone, eeFailed: fkAuthorityEvaluationFailed
 
 proc stopForAuthority(st: State, x: Inst, kind: FailureKind) =
-  ## [SPEC RUNTIME §10.1 l.3801-3804; CA l.854; plan §2.10] An ended execution
+  ## [SPEC RUNTIME §10.1 l.3663-3666; CA l.880; plan §2.10] An ended execution
   ## authorization stops the instance at once, without waiting for a
   ## re-evaluation or a renewal answer (CAP-0349): its Runtime Control binding
   ## and admissions into it end as it enters `stopping` (RUN-0904), its
@@ -3903,7 +3903,7 @@ proc endExecution(st: State, x: Inst, ending: ExecEnding) =
     st.stopForAuthority(x, ending.failureKind)
 
 proc execRenewed(st: State, x: Inst, serial: int, a: AuthzAnswer) =
-  ## [SPEC CA l.855-862; plan §2.9] A renewal's answer, unless the
+  ## [SPEC CA l.881-888; plan §2.9] A renewal's answer, unless the
   ## authorization it renews has ended meanwhile.
   if x.execSerial != serial or not x.executing:
     return
@@ -3916,7 +3916,7 @@ proc execRenewed(st: State, x: Inst, serial: int, a: AuthzAnswer) =
   st.endExecution(x, x.exec.get.renewed(a, st.gen, st.wallNow, st.monoNow))
 
 proc renewExecution(st: State, x: Inst) =
-  ## [SPEC CA §5.1 l.577-579, l.855-856; CAP-0304, CAP-0311] Before the
+  ## [SPEC CA §5.1 l.569-571, l.881-882; CAP-0304, CAP-0311] Before the
   ## validity end: the same decision for the same retained consumer, target
   ## and scopes, with `execution_renewal`, on the renewal lane. The field is
   ## set only here, while the authorization is valid.
@@ -3937,7 +3937,7 @@ proc renewExecution(st: State, x: Inst) =
   )
 
 proc checkExecutions(st: State) =
-  ## [SPEC CA l.857-858; CAP-0342, CAP-0352] A validity end reached on either
+  ## [SPEC CA l.883-884; CAP-0342, CAP-0352] A validity end reached on either
   ## clock stops the instance as `authority-expired`, with no grace; a
   ## renewal is asked for when it is due, during shutdown too [SPEC RUNTIME
   ## l.3731 (RUN-1199); I85 amended].
@@ -3984,7 +3984,7 @@ proc endExecutions(st: State, ending: Ending) =
 # The binding -----------------------------------------------------------------------------
 
 proc bindingRefusal(st: State, x: Inst): string =
-  ## [SPEC RUNTIME l.1652-1667: RUN-0314 to RUN-0317; CA §1: CAP-0003,
+  ## [SPEC RUNTIME l.1568-1583: RUN-0314 to RUN-0317; CA §1: CAP-0003,
   ## CAP-0005, CAP-0006] A local instance realized in direct mode (every
   ## realization here is), `ready`, whose primary contract is the pinned
   ## Capability Authority contract, with a generic dispatch through which
@@ -3993,9 +3993,9 @@ proc bindingRefusal(st: State, x: Inst): string =
   if x.realization.isNil or x.services.isNil:
     return "it has no realization"
   if x.providerId.len == 0:
-    # [SPEC RUNTIME l.165-173, l.1647; I88] A system service provider is a
+    # [SPEC RUNTIME l.156-164, l.1563; I88] A system service provider is a
     # provider backed by its instance: a record that declares no contract
-    # has no provider record (l.1420-1421), so it is not bound.
+    # has no provider record (l.1349-1350), so it is not bound.
     return "it has no provider record"
   let roots = caRoots()
   let root = toDigest(roots.contract)
@@ -4052,7 +4052,7 @@ proc failOutstanding(st: State, reason: string, shutdown = false) =
           st.fill(p, i, st.failure(p.reqs[i], reason))
 
 proc loseBinding(st: State, reason: string, orderly = false) =
-  ## [SPEC CA §8 l.826-832, l.872-878; plan §2.3] In one step: admission
+  ## [SPEC CA §8 l.852-858, l.898-904; plan §2.3] In one step: admission
   ## under the old generation closes (CAP-0344, CAP-0346), parked evaluations
   ## are answered as evaluation failures and their late results discarded,
   ## and the cache is cleared (CAP-0172, CAP-0345). [I85 amended] Shutdown is
@@ -4072,7 +4072,7 @@ proc loseBinding(st: State, reason: string, orderly = false) =
     return
   st.diagnose("the Capability Authority binding is lost: " & reason)
   st.failOutstanding("the Capability Authority binding was lost")
-  # [SPEC CA l.828; plan §2.13; I85] Every execution it authorized ends,
+  # [SPEC CA l.854; plan §2.13; I85] Every execution it authorized ends,
   # classified `authority-evaluation-failed`; bootstrap- and
   # recovery-authorized ones (orchestration, the authority) keep running.
   st.endExecutions(
@@ -4082,7 +4082,7 @@ proc loseBinding(st: State, reason: string, orderly = false) =
   st.invalidateRoutes()
 
 proc checkBinding(st: State) {.gcsafe.} =
-  ## [SPEC RUNTIME l.1652-1667, l.1679-1680; plan §2.3] After every step: the
+  ## [SPEC RUNTIME l.1568-1583, l.1595-1596; plan §2.3] After every step: the
   ## binding is lost when its instance leaves `ready` or its realization
   ## changes, and established, with a fresh generation and its notification
   ## path, once the configured instance is `ready`, exposed and passes the
@@ -4215,7 +4215,7 @@ proc pathLoss(st: State, reason: string) =
   st.checkSystemBinding()
 
 proc grantEnded(st: State, grant: string, expired: bool) =
-  ## [SPEC CA l.884-891, l.913; CAP-0185, CAP-0170] A revoked or expired
+  ## [SPEC CA l.884-891, l.943; CAP-0185, CAP-0170] A revoked or expired
   ## grant: the decisions listing it are no longer used, and the executions
   ## whose authorization used it end.
   inc st.invalidations
@@ -4235,7 +4235,7 @@ proc grantEnded(st: State, grant: string, expired: bool) =
   st.reauthRoutes(grant)
 
 proc policyChanged(st: State, n: Notice) =
-  ## [SPEC CA l.845-850, l.899-903; CAP-0184, CAP-0166 to CAP-0169] The cache
+  ## [SPEC CA l.871-876, l.920; CAP-0184, CAP-0166 to CAP-0169] The cache
   ## is cleared and every execution authorization not kept by the retention
   ## rule ends as revoked (`execauth.onPolicyChange`).
   inc st.invalidations
@@ -4249,7 +4249,7 @@ proc policyChanged(st: State, n: Notice) =
   st.reauthRoutes("")
 
 proc notice(st: State, q: Request) =
-  ## [SPEC CA §8 l.884-903; RUNTIME l.1660-1667; plan §2.8] A notice from the
+  ## [SPEC CA §8 l.910-928; RUNTIME l.1576-1583; plan §2.8] A notice from the
   ## publishing thread, in order with every admission (CAP-0341). Under
   ## internal policy it is an ordinary publication (`admitted` false).
   ## Otherwise it is consumed: one not from the bound authority's current
@@ -4307,7 +4307,7 @@ proc dropFacts(st: State, x: Inst) =
 # Routes under authority ------------------------------------------------------------------
 
 proc expired(st: State, r: Route): bool =
-  ## [SPEC RUNTIME l.2996, l.3168-3176; RUN-0939] At `expires_at` by the wall
+  ## [SPEC RUNTIME l.2940-2946; RUN-0939] At `expires_at` by the wall
   ## clock or by the monotonic deadline fixed when it was set.
   r.expiresAt.isSome and (
     st.wallNow >= r.expiresAt.get or
@@ -4317,7 +4317,7 @@ proc expired(st: State, r: Route): bool =
 proc expireIfDue(st: State, r: Route) =
   ## [TL-03 interim (G218)] An expired route is `revoked` with
   ## `authority-expired`: its handles and observers get NOT_AUTHORISED
-  ## (RUN-0550, CAP-0050, RUN-0836) and it cannot be renewed (l.3188).
+  ## (RUN-0550, CAP-0050, RUN-0836) and it cannot be renewed (l.3094).
   if r != nil and not r.isTerminal and st.expired(r):
     st.endRoute(r, rtRevoked, Opt.some(rfAuthorityExpired))
 
@@ -4337,7 +4337,7 @@ proc expireRoutes(st: State) =
     st.endRoute(r, rtRevoked, Opt.some(rfAuthorityExpired))
 
 proc setValidity(st: State, r: Route, a: AuthzAnswer) =
-  ## [SPEC RUNTIME l.3157-3166; RUN-0938] A Capability Authority route allow
+  ## [SPEC RUNTIME l.3066-3070; RUN-0938] A Capability Authority route allow
   ## sets `expires_at` to its `valid_until`. [SPEC RUNTIME l.2893-2895; G414]
   ## A remote route always has one: without the authority's, the decision is
   ## valid for `RemoteRouteValidityMs` from now [IMPL; plan §3.10], and it
@@ -4486,7 +4486,7 @@ proc executeDecided(st: State, x: Inst, pe: PendingExec, a: AuthzAnswer) =
     )
     return
   # The attempt is accepted: `loaded`, failure cleared (§9.3 l.3611), written
-  # before the attempt begins (l.3505).
+  # before the attempt begins (l.3369).
   var waiters = pe.waiters
   for op in pe.joined:
     waiters.add(Waiter(reply: op.q.reply, origin: op.q.origin.instance))
@@ -4510,7 +4510,7 @@ proc executeDecided(st: State, x: Inst, pe: PendingExec, a: AuthzAnswer) =
     for w in waiters:
       w.reply.answerError(refused.get.code, refused.get.message)
     return
-  # [SPEC CA §8 l.828-866; plan §2.9] The authorization the attempt runs
+  # [SPEC CA §8 l.854-892; plan §2.9] The authorization the attempt runs
   # under, with its validity end and renewal time.
   x.exec = Opt.some(authorization(a, st.gen, st.wallNow, st.monoNow))
   inc x.execSerial
@@ -4596,12 +4596,12 @@ proc staleExecution(x: Inst): EngineError =
     typedError(recStaleRevision, Opt.some(x.revision))
 
 proc lookup(st: State, q: Request, operation: string): Result[Inst, EngineError] =
-  ## [SPEC RUNTIME §9.3 l.3661-3662] For a module consumer, an unknown target
+  ## [SPEC RUNTIME §9.3 l.3528-3529] For a module consumer, an unknown target
   ## and a refused one are the same NOT_AUTHORISED; a module-name mismatch is
-  ## INVALID_PARAMS only after authorization (l.3663-3664). [I85] Under the
+  ## INVALID_PARAMS only after authorization (l.3530-3531). [I85] Under the
   ## Capability Authority an unknown target is refused without an evaluation,
-  ## which could not name it (CA l.77), and `stop_module` also needs the
-  ## `module_execution` `stop` constraint (CA l.335), decided with it.
+  ## which could not name it (CA l.76), and `stop_module` also needs the
+  ## `module_execution` `stop` constraint (CA l.331), decided with it.
   let x = st.instances.getOrDefault(q.instance)
   if not q.origin.host:
     if x.isNil and st.authorityMode:
@@ -4637,12 +4637,12 @@ proc lookup(st: State, q: Request, operation: string): Result[Inst, EngineError]
   if q.module.len > 0 and q.module != x.record.module:
     return err(engineError(ecInvalidParams, "the module name does not match"))
   if q.expectedRevision.isSome and q.expectedRevision.get != x.revision:
-    # [SPEC RUNTIME §9.1 l.1832-1833] compared atomically with acceptance
+    # [SPEC RUNTIME §9.1 l.1727-1728] compared atomically with acceptance
     return err(x.staleExecution)
   ok(x)
 
 proc originReady(st: State, q: Request): Opt[EngineError] =
-  ## [SPEC RUNTIME §3.4 l.629-631, §10.2; l.1832, step 7] Checked after the
+  ## [SPEC RUNTIME §3.4 l.594-596, §10.2; l.1832, step 7] Checked after the
   ## table's rows, before a success: a Runtime Control binding that is
   ## invalidated, or a Runtime that is shutting down, is NOT_READY. A request
   ## that comes through no binding (the host API) has only the second.
@@ -4681,20 +4681,20 @@ proc start(st: State, q: Request) =
   case x.state
   of msLoaded, msReady:
     st.requireReady(q)
-    q.reply.answerView(x) # §9.1 l.1837: no new realization, intent unchanged
+    q.reply.answerView(x) # §9.1 l.1732: no new realization, intent unchanged
     return
   of msStopping:
     q.reply.answerError(ecNotReady, "the module instance is stopping")
     return
   of msError:
     if x.attempt != nil or x.teardown != 0 or x.realization != nil:
-      # [SPEC RUNTIME §3.4 l.613-614] intent and origin unchanged
+      # [SPEC RUNTIME §3.4 l.578-579] intent and origin unchanged
       q.reply.answerError(ecNotReady, "cleanup of the previous realization is pending")
       return
   of msUnloaded:
     discard
   if x.prevHost:
-    # [G275; SPEC RUNTIME l.613] Its earlier execution envelope may still run.
+    # [G275; SPEC RUNTIME l.578] Its earlier execution envelope may still run.
     q.reply.answerError(ecNotReady, PrevHost)
     return
   let missing = st.loaderMissing(x)
@@ -4710,7 +4710,7 @@ proc start(st: State, q: Request) =
     q.reply.answerError(ecModule, Exhausted)
     return
   st.requireReady(q)
-  # [SPEC RUNTIME §9.3 l.3644-3647] Acceptance establishes `requested` intent
+  # [SPEC RUNTIME §9.3 l.3512-3515] Acceptance establishes `requested` intent
   # with this origin, before execution authorization or startup.
   let saved = x.save
   x.intent = inRequested
@@ -4725,7 +4725,7 @@ proc start(st: State, q: Request) =
 proc transferredMissing(st: State, x: Inst): Opt[string] {.gcsafe.}
 
 proc realizeThroughLoader(st: State, a: Attempt) =
-  ## [SPEC LOADER §6; RUNTIME l.1641, l.3816-3817; plan §2.6] Every instance
+  ## [SPEC LOADER §6; RUNTIME l.1554, l.3678-3679; plan §2.6] Every instance
   ## but the Loader: its private handoffs into the side table (D14), then
   ## `realize` with the accepted record's descriptor.
   let x = a.inst
@@ -4850,7 +4850,7 @@ proc beginAttempt(st: State, a: Attempt) {.gcsafe.} =
   ## live, its Runtime Control binding and invocation access are made, the
   ## configuration record selected before acceptance is snapshotted, and the
   ## bound Module Loader realizes it; the Loader itself is realized by the
-  ## bootstrap mechanism (BOOTSTRAP l.287-288).
+  ## bootstrap mechanism (BOOTSTRAP l.292-293).
   let x = a.inst
   let id = a.id
   if x.orchestration and st.bootstrapReply != nil:
@@ -4867,7 +4867,7 @@ proc beginAttempt(st: State, a: Attempt) {.gcsafe.} =
     services: services,
   )
   if a.selected.isSome:
-    # [SPEC CONFIG §6 l.220-224 (CFG-0063, CFG-0064); LOADER l.300-302] The
+    # [SPEC CONFIG §6 l.223-227 (CFG-0063, CFG-0064); LOADER l.300-302] The
     # attempt's immutable snapshot, delivered as one `configuration_input`.
     let r = a.selected.get
     a.selected = Opt.none(ValueRecord)
@@ -4948,7 +4948,7 @@ proc stopInstance(
   x.exec = Opt.none(ExecAuth)
   inc x.execSerial
   if not keepIntent:
-    # [SPEC RUNTIME l.3757] An explicit stop clears the classification.
+    # [SPEC RUNTIME l.3611] An explicit stop clears the classification.
     x.enforced = Opt.none(Failure)
   let pe = x.pendingExec
   if pe != nil:
@@ -4964,11 +4964,11 @@ proc stopInstance(
         for op in pe.joined:
           op.q.reply.answerView(x)
   if not keepIntent and x.intent != inStopped:
-    # [SPEC RUNTIME §9.1 l.1839] An explicit stop cancels retained intent.
+    # [SPEC RUNTIME §9.1 l.1735] An explicit stop cancels retained intent.
     x.intent = inStopped
     st.commit(x)
   if not keepIntent and x.state == msUnloaded and x.failure.isSome:
-    # [SPEC RUNTIME l.3757, l.3760; I85] It completes at once, so the
+    # [SPEC RUNTIME l.3611, l.3618; I85] It completes at once, so the
     # classification an authority refusal or stop left is cleared.
     x.failure = Opt.none(Failure)
     st.commit(x)
@@ -4977,7 +4977,7 @@ proc stopInstance(
     reply.answerView(x)
     return
   of msLoaded:
-    # [SPEC RUNTIME §9.1 l.1840-1841] The incomplete start can no longer make
+    # [SPEC RUNTIME §9.1 l.1737-1738] The incomplete start can no longer make
     # the instance ready; its outcome is cleaned, then `unloaded`.
     let a = x.attempt
     a.cancelled = true
@@ -5032,9 +5032,9 @@ proc stop(st: State, q: Request) =
     q.answerFailure(error)
     return
   if st.isLoader(x) and st.loaderOwns():
-    # [plan §2.10 (K5, decision 5); RUNTIME l.3563-3569 by analogy] Not while
+    # [plan §2.10 (K5, decision 5); RUNTIME l.3428-3434 by analogy] Not while
     # it owns a realization; owning none, it is stopped as any instance and
-    # the binding ends (l.3816-3817).
+    # the binding ends (l.3678-3679).
     q.reply.answerError(ecNotReady, "the Module Loader still owns realizations")
     return
   st.requireReady(q)
@@ -5050,10 +5050,10 @@ proc stop(st: State, q: Request) =
   st.stopInstance(x, q.reply, keepIntent = false, q.origin.instance)
 
 proc recover(st: State, q: Request) =
-  ## [SPEC RUNTIME §9.3 recover_module, l.3537-3544; §10.1] A new attempt for
+  ## [SPEC RUNTIME §9.3 recover_module, l.3402-3409; §10.1] A new attempt for
   ## retained `requested` intent, its origin and its record unchanged, once
   ## the earlier realization is cleaned. Execution is authorized for the
-  ## retained origin, not the requester (l.3540). Answers as `start` does.
+  ## retained origin, not the requester (l.3405). Answers as `start` does.
   ## [SPEC RUNTIME l.1826-1833] Authority, the module name and the revision
   ## (`lookup`), the table's rows in order, then readiness before the join
   ## or the new attempt.
@@ -5064,7 +5064,7 @@ proc recover(st: State, q: Request) =
     q.answerFailure(error)
     return
   if x.intent != inRequested:
-    # [SPEC RUNTIME l.3538, l.1914] after an explicit stop (l.3790) or before
+    # [SPEC RUNTIME l.3403, l.1809] after an explicit stop (l.3652) or before
     # any start
     q.reply.answerError(ecNotReady, "the execution intent is not requested")
     return
@@ -5072,7 +5072,7 @@ proc recover(st: State, q: Request) =
     q.reply.answerError(ecNotReady, "the module instance is " & $x.state)
     return
   if x.attempt != nil or x.teardown != 0 or x.realization != nil:
-    # [SPEC RUNTIME l.3538; G20] cleanup of the earlier realization first
+    # [SPEC RUNTIME l.3403; G20] cleanup of the earlier realization first
     q.reply.answerError(ecNotReady, "cleanup of the previous realization is pending")
     return
   if x.prevHost:
@@ -5104,13 +5104,13 @@ proc reportFailure(st: State, q: Request, success = Reply()) =
     return
   let f = Failure(kind: fkReportedByModule, reason: q.reason)
   if st.isLoader(x) and x.state == msReady:
-    # [SPEC RUNTIME l.3813-3825; plan §2.11] The Loader's own report: it has
+    # [SPEC RUNTIME l.3675-3689; plan §2.11] The Loader's own report: it has
     # failed (RT-05 interim).
     st.loaderLost(f)
     q.reply.answer(success)
     return
   if x.state == msLoaded:
-    # [SPEC RUNTIME §9.3 l.3604] A report during initialization keeps that
+    # [SPEC RUNTIME §9.3 l.3472] A report during initialization keeps that
     # realization from becoming ready.
     let a = x.attempt
     st.failAttempt(a, f)
@@ -5124,11 +5124,11 @@ proc reportFailure(st: State, q: Request, success = Reply()) =
   q.reply.answer(success)
 
 proc known(st: State, id: string): bool =
-  ## [SPEC RUNTIME §9.2 l.2632-2633] An address that is or was in use here.
+  ## [SPEC RUNTIME §9.2 l.2559-2560] An address that is or was in use here.
   id in st.instances or id in st.tombstones
 
 proc assignmentInUse(st: State, assignment: string, skip = ""): Opt[string] =
-  ## [SPEC RUNTIME §8 l.1468, §9.3 l.3587] The instance, live or retired, that
+  ## [SPEC RUNTIME §8 l.1383, §9.3 l.3452] The instance, live or retired, that
   ## holds `assignment`.
   for y in st.instances.values:
     if y.id != skip and y.record.stateAssignment == Opt.some(assignment):
@@ -5146,7 +5146,7 @@ type RetireUndo = object
   tombstone: bool
 
 proc retireMutation(st: State, y: Inst): RetireUndo =
-  ## [SPEC RUNTIME l.3585-3588, l.3595] The in-memory part of a retirement,
+  ## [SPEC RUNTIME l.3450-3453, l.3460] The in-memory part of a retirement,
   ## before its one durable write: the instance and its provider record leave
   ## the inventory, a host-assigned id is kept as a tombstone with the state
   ## assignment it reserves, and its `create_module` keys are dropped
@@ -5183,9 +5183,9 @@ proc createInst(
     retiring: Inst = nil,
 ): Result[Inst, EngineError] =
   ## A local module-instance record: `unloaded`, intent `uninitialized`
-  ## (§9.3 l.3623), written before it is exposed. Records come from the host
+  ## (§9.3 l.3492), written before it is exposed. Records come from the host
   ## or, through `create_module`, from its declarations (G55); `key` is that
-  ## request's key association, written with the record (l.3627-3628). A
+  ## request's key association, written with the record (l.3496-3497). A
   ## configurable record comes with its accepted declaration, whose state
   ## (`initialState`) is written to its side record first (I87 C2).
   ## [I96] `retiring`, a state transfer's live source, is retired in the same
@@ -5203,7 +5203,7 @@ proc createInst(
       err(engineError(ecInvalidParams, "the record names the reserved Module Loader"))
   if record.configuration.isSome != configuration.isSome or
       (configuration.isSome and configuration.get.digest != record.configuration.get):
-    # [SPEC RUNTIME §8 l.1386-1387 (RUN-0259)] Only an accepted declaration
+    # [SPEC RUNTIME §8 l.1308-1309 (RUN-0259)] Only an accepted declaration
     # gives a record its binding.
     return err(
       engineError(
@@ -5213,7 +5213,7 @@ proc createInst(
     )
   var id = instance
   if id.len == 0:
-    # [SPEC RUNTIME §9.2 l.2630-2633; IMPL] The random prefix keeps a fresh
+    # [SPEC RUNTIME §9.2 l.2557-2560; IMPL] The random prefix keeps a fresh
     # address apart from every earlier one; a collision fails closed.
     inc st.created
     id = "m-" & st.prefix & "-" & $st.created
@@ -5223,13 +5223,13 @@ proc createInst(
     return
       err(engineError(ecInvalidParams, "an instance id must have 1 to 128 UTF-8 bytes"))
   elif id in st.tombstones:
-    # [SPEC RUNTIME §9.3 l.3582] A retired address never comes back.
+    # [SPEC RUNTIME §9.3 l.3447] A retired address never comes back.
     return err(engineError(ecInvalidParams, "the instance id was retired"))
   if id in st.instances:
     return err(engineError(ecInvalidParams, "the instance id is already in use"))
   if record.stateAssignment.isSome:
-    # [SPEC RUNTIME §8 l.1468] no shared state assignment by default; a
-    # retired instance keeps its own reserved (l.3587)
+    # [SPEC RUNTIME §8 l.1383] no shared state assignment by default; a
+    # retired instance keeps its own reserved (l.3452)
     if st.assignmentInUse(record.stateAssignment.get).isSome:
       return err(engineError(ecInvalidParams, "the state assignment is in use"))
   let x = Inst(
@@ -5241,7 +5241,7 @@ proc createInst(
     created: created,
   )
   if record.primaryContract.isSome or record.implements.len > 0:
-    # [SPEC RUNTIME §9.3 l.2862-2871] Its provider record, kept across stop,
+    # [SPEC RUNTIME §9.3 l.2799-2806] Its provider record, kept across stop,
     # start and restart [IMPL: one per instance].
     inc st.providerCount
     x.providerId = "p-" & st.prefix & "-" & $st.providerCount
@@ -5268,7 +5268,7 @@ proc createInst(
       x.config.release()
       return err(engineError(ecModule, ConfigNotPersisted))
   if st.profiled:
-    # [SPEC RUNTIME l.2541-2543; I93 (R17)] Its permission settings, written
+    # [SPEC RUNTIME l.2468-2470; I93 (R17)] Its permission settings, written
     # before the snapshot names it, as its configuration is: the protected
     # provisioning, else revision 1 with none (G281). Never from
     # `requested_permissions` (RUN-0894).
@@ -5296,9 +5296,9 @@ proc createInst(
   st.putFacts(x)
   var undo: Opt[RetireUndo]
   if retiring != nil:
-    # [SPEC RUNTIME l.3548; I96] The deployment's stop and the source's
+    # [SPEC RUNTIME l.3413; I96] The deployment's stop and the source's
     # retirement, in the write that creates its replacement. Its intent goes
-    # with its record, so no intent revision is owed (l.3504).
+    # with its record, so no intent revision is owed (l.3368).
     undo = Opt.some(st.retireMutation(retiring))
   let refused = st.accept(x, x.save)
   if refused.isSome:
@@ -5315,7 +5315,7 @@ proc createInst(
       discard st.store.deleteSide(PrmSide, id)
     return err(refused.get)
   if x.configurable and x.config.revision > 0:
-    # [SPEC CONFIG l.324-325] The source's staging, after the creation.
+    # [SPEC CONFIG l.335-336] The source's staging, after the creation.
     st.publishConfig(x)
   ok(x)
 
@@ -5480,7 +5480,7 @@ proc beginShutdown(st: State) =
     # lost by it.
     st.failOutstanding("the Runtime is shutting down", shutdown = true)
     st.cache.clear()
-    # [SPEC RUNTIME l.3846-3849; plan §2.9] No endpoint takes a new
+    # [SPEC RUNTIME l.3713-3716; plan §2.9] No endpoint takes a new
     # connection; established sessions drain as their routes end.
     st.sv.stopServingAll()
   st.shutdownStep()
@@ -5496,7 +5496,7 @@ proc answerEncoded(r: ReplyChannel, bytes: Result[seq[byte], string]) =
     r.answer(Reply(bytes: bytes.get))
 
 proc caller(st: State, q: Request): Result[Inst, EngineError] =
-  ## [SPEC RUNTIME §9.3 l.2553-2560] The module consumer a binding
+  ## [SPEC RUNTIME §9.3 l.2481-2488] The module consumer a binding
   ## authenticates; none is NOT_AUTHORISED. Whether the binding is still
   ## usable is checked after the method's authorization (`originReady`).
   ## [SPEC RUNTIME l.1691-1697; G413] A forwarded consumer is the one its
@@ -5541,7 +5541,7 @@ proc selectLifecycle(
     provider: Opt[LogosNSRuntimeModuleProviderAddress],
     expected: Opt[uint64],
 ): Result[string, EngineError] =
-  ## [SPEC RUNTIME §9.3 l.3656-3675] The local instance a Runtime Control
+  ## [SPEC RUNTIME §9.3 l.3523-3543] The local instance a Runtime Control
   ## `start_module` or `stop_module` request selects. No remote-module facade
   ## exists here, so a provider selector names a local implementation.
   if instance.isSome and provider.isSome:
@@ -5578,7 +5578,7 @@ proc selectLifecycle(
     )
   if instance.isSome:
     return ok(instance.get)
-  # [SPEC RUNTIME §9.3 l.3666-3670] Observation authority over the whole name
+  # [SPEC RUNTIME §9.3 l.3533-3538] Observation authority over the whole name
   # scope comes first, whatever the number of matches.
   let refused = st.check(
     AuthzRequest(
@@ -5655,10 +5655,10 @@ func rcExecution(v: InstanceView): LogosNSRuntimeControlExecutionState =
   )
 
 proc observedRc(st: State, x: Inst) {.gcsafe.} =
-  ## [SPEC RUNTIME l.3509, l.3715-3717, l.3417; G178] What one exposure of
+  ## [SPEC RUNTIME l.3373, l.3578-3579, l.3275; G178] What one exposure of
   ## `x` produces, in this order: `module_state_changed` from the state last
   ## exposed to the new one, with the new state's failure and never
-  ## `provider` (l.3496); `execution_state_changed`; a `modules` hint. Changes
+  ## `provider` (l.3360); `execution_state_changed`; a `modules` hint. Changes
   ## held back by a failed write collapse into this one exposure. The first
   ## exposure, the instance's creation, produces only the hint (C7).
   let v = x.view
@@ -5691,7 +5691,7 @@ proc observedRc(st: State, x: Inst) {.gcsafe.} =
   st.hintRc(InvKind.Modules, instanceSubject(v.module, v.instance, x.providerId))
 
 proc readiness(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §9.3 get_readiness, l.3656-3675, l.3494-3496] The
+  ## [SPEC RUNTIME §9.3 get_readiness, l.3523-3543, l.3358-3360] The
   ## selected local instance's lifecycle and execution state from one
   ## committed snapshot. Selection as for start and stop; the selected record
   ## needs observation authority (aaObserve; G161 interim for name-only
@@ -5747,10 +5747,10 @@ proc rcRecover(st: State, q: Request, x: Inst) =
   st.recover(r)
 
 proc retireCommitted(st: State, y: Inst) =
-  ## [SPEC RUNTIME l.3576, l.3586] After the retirement's write: its change-log
+  ## [SPEC RUNTIME l.3442, l.3451] After the retirement's write: its change-log
   ## entries, its configuration and permission settings records go; its
-  ## `xfer` record stays with the tombstone (l.3588; I96).
-  # [SPEC RUNTIME l.3576] Nothing later publishes a change of the retired
+  ## `xfer` record stays with the tombstone (l.3453; I96).
+  # [SPEC RUNTIME l.3442] Nothing later publishes a change of the retired
   # record (RUN-1012).
   st.changes.keepItIf(it.view.instance != y.id)
   if y.configurable:
@@ -5760,7 +5760,7 @@ proc retireCommitted(st: State, y: Inst) =
       st.diagnose("the configuration of retired " & y.id & " was not removed: " & error)
     y.config.release()
   if st.profiled:
-    # [SPEC RUNTIME l.3586; RUN-0923; I93] Its settings go with it; a crash
+    # [SPEC RUNTIME l.3451; RUN-0923; I93] Its settings go with it; a crash
     # before this leaves a record `reapSides` removes.
     st.store.deleteSide(PrmSide, y.id).isOkOr:
       st.diagnose(
@@ -5775,12 +5775,12 @@ proc retireCommitted(st: State, y: Inst) =
       st.diagnose(
         "the protected input of retired " & y.id & " was not removed: " & error
       )
-  # [SPEC RUNTIME l.3417, l.3420] A membership change, judged by the retained
+  # [SPEC RUNTIME l.3275, l.3278] A membership change, judged by the retained
   # facts of the record that left.
   st.hintRc(InvKind.Modules, instanceSubject(y.record.module, y.id, y.providerId))
 
 proc retireInst(st: State, y: Inst): Result[void, string] =
-  ## [SPEC RUNTIME l.3585-3588, l.3595] One durable write before the answer
+  ## [SPEC RUNTIME l.3450-3453, l.3460] One durable write before the answer
   ## (`retireMutation`); on a failed write nothing changes. The state
   ## directory, packages, grants and history stay; nothing is transferred.
   let u = st.retireMutation(y)
@@ -5793,7 +5793,7 @@ proc retireInst(st: State, y: Inst): Result[void, string] =
   ok()
 
 proc ownsNothing(st: State, y: Inst): bool =
-  ## [SPEC RUNTIME l.3563-3566] What the Runtime owns for `y`, not its state
+  ## [SPEC RUNTIME l.3428-3431] What the Runtime owns for `y`, not its state
   ## alone: no attempt, realization or destroy job, no call or deferred
   ## invocation in it, no stop waiting on it, no execution decision pending,
   ## no Module Host of an earlier run that may hold it (G275), and no
@@ -5808,20 +5808,20 @@ proc ownsNothing(st: State, y: Inst): bool =
   true
 
 proc retire(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §9.3 retire_module, l.3556-3595] Removes a stopped
+  ## [SPEC RUNTIME §9.3 retire_module, l.3421-3460] Removes a stopped
   ## instance's record for good. [SPEC RUNTIME l.1826-1833] The target's
-  ## Runtime and this method's own authority (l.3557; step 4), the revision
+  ## Runtime and this method's own authority (l.3422; step 4), the revision
   ## (5), the absence of every realization, cleanup, call and dependency
   ## (the table's rows, 6), then readiness (7).
   let req = q.rc.retire
   if req.target.runtime_instance_id != st.runtimeId:
-    # [G194 interim (TF-30 point 1)] INVALID_PARAMS without detail, as l.3659
+    # [G194 interim (TF-30 point 1)] INVALID_PARAMS without detail, as l.3526
     # answers a provider address on another Runtime.
     q.reply.answerError(ecInvalidParams, "the target names another Runtime")
     return
   let id = req.target.module_instance_id
   let y = st.instances.getOrDefault(id)
-  # [SPEC RUNTIME l.3557, l.3561] Authorized on its own; an unknown target
+  # [SPEC RUNTIME l.3422, l.3426] Authorized on its own; an unknown target
   # and a refused one are the same.
   if y.isNil and st.authorityMode:
     q.reply.answerError(ecNotAuthorised, "not authorised")
@@ -5841,7 +5841,7 @@ proc retire(st: State, q: Request, x: Inst) =
     q.reply.answerError(ecNotAuthorised, "not authorised")
     return
   if req.expected_execution_revision != y.revision:
-    # [SPEC RUNTIME l.3559-3560] no mutation
+    # [SPEC RUNTIME l.3424-3425] no mutation
     q.answerFailure(y.staleExecution)
     return
   if not st.ownsNothing(y):
@@ -5851,8 +5851,8 @@ proc retire(st: State, q: Request, x: Inst) =
     q.reply.answerError(ecNotReady, "the execution intent is requested")
     return
   for z in st.instances.values:
-    # [SPEC RUNTIME l.3568-3570] Retained intent that names it as origin;
-    # stopped or replaced intent does not count (l.3578).
+    # [SPEC RUNTIME l.3433-3435] Retained intent that names it as origin;
+    # stopped or replaced intent does not count (l.3443).
     if z != y and z.intent == inRequested and not z.intentOrigin.host and
         z.intentOrigin.instance == y.id:
       q.reply.answerError(
@@ -5860,12 +5860,12 @@ proc retire(st: State, q: Request, x: Inst) =
       )
       return
   if st.isLoader(y):
-    # [SPEC RUNTIME l.3566, l.3572; plan §2.10] The Runtime's bootstrap
+    # [SPEC RUNTIME l.3431, l.3437; plan §2.10] The Runtime's bootstrap
     # (protected deployment input) depends on it.
     q.reply.answerError(ecNotReady, "the Runtime's bootstrap names the Module Loader")
     return
   if y.configured:
-    # [SPEC RUNTIME l.3581-3582] The host configuration still names it.
+    # [SPEC RUNTIME l.3446-3447] The host configuration still names it.
     q.reply.answerError(ecNotReady, "the host configuration names the module instance")
     return
   st.requireReady(q)
@@ -5874,7 +5874,7 @@ proc retire(st: State, q: Request, x: Inst) =
     q.reply.answerError(ecModule, NotPersisted)
     return
   st.dropFacts(y)
-  # [SPEC RUNTIME l.3591] The retirement stands whether or not the answer
+  # [SPEC RUNTIME l.3456] The retirement stands whether or not the answer
   # arrives.
   q.reply.answerEncoded(
     encode(
@@ -5885,7 +5885,7 @@ proc retire(st: State, q: Request, x: Inst) =
   )
 
 proc createModule(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §9.3 create_module, l.3613-3634] A fresh instance from the
+  ## [SPEC RUNTIME §9.3 create_module, l.3480-3503] A fresh instance from the
   ## one accepted declaration for `module` (G55), once per request key.
   ## [SPEC RUNTIME l.1826-1833] Authority (step 4), a key reused for another
   ## module (row 2), readiness (step 7), then the replay, or
@@ -5901,7 +5901,7 @@ proc createModule(st: State, q: Request, x: Inst) =
       module: req.module,
     ),
   )
-  # [SPEC RUNTIME l.3627-3631] The key's scope is this method, this consumer
+  # [SPEC RUNTIME l.3496-3500] The key's scope is this method, this consumer
   # and this Runtime; the Runtime thread serializes requests, so one key
   # creates one instance (RUN-0663).
   for k in st.createKeys:
@@ -5937,12 +5937,12 @@ proc createModule(st: State, q: Request, x: Inst) =
     q.reply.answerTyped(recDeclarationUnavailable)
     return
   if st.instances.len >= MaxInstances:
-    # [SPEC RUNTIME l.3442-3443; BCP l.369] a resource bound, not readiness
+    # [SPEC RUNTIME l.3300-3301; BCP l.375] a resource bound, not readiness
     q.reply.answerError(ecModule, "the Runtime holds as many instances as it can")
     return
   var record = d.record
   if d.persistentState:
-    # [SPEC RUNTIME §8 l.1451] its own fresh state assignment
+    # [SPEC RUNTIME §8 l.1383] its own fresh state assignment
     inc st.assignments
     record.stateAssignment = Opt.some("s-" & st.prefix & "-" & $st.assignments)
   let y = st.createInst(
@@ -5967,7 +5967,7 @@ proc createModule(st: State, q: Request, x: Inst) =
 
 proc newRouteId(st: State): string =
   ## [IMPL] Never reused by this engine; the random prefix keeps engines apart
-  ## (§9.3 l.3172-3175).
+  ## (§9.3 l.3076-3079).
   inc st.routeCount
   "route-" & st.prefix & "-" & $st.routeCount
 
@@ -5993,7 +5993,7 @@ proc accessBytes(a: LogosNSRuntimeControlRouteAccess): seq[byte] =
   encode(a).get(newSeq[byte]())
 
 func answerOf(r: Route, p: Inst): seq[byte] =
-  ## [SPEC RUNTIME §2.4 l.432-434; INTERFACE §5.1] The schema answer of the
+  ## [SPEC RUNTIME §2.4 l.407-409; INTERFACE §5.1] The schema answer of the
   ## route's selected contract: an earlier contract's is the route's own
   ## (G394); the others are the provider's, kept at its bind.
   if r.answer.len > 0:
@@ -6059,7 +6059,7 @@ proc issueRemoteTicket(
   ok((address: l.get.record.address, ticket: t))
 
 proc establish(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §4.2, §9.3 l.3086-3183] Local direct routes for consumer `x`.
+  ## [SPEC RUNTIME §4.2, §9.3 l.2986-3089] Local direct routes for consumer `x`.
   ## [SPEC RUNTIME l.2755-2766, l.2879-2904, l.2939; G414] For a forwarded
   ## consumer, remote-transport routes: only to a provider with an enabled
   ## export through an enabled listener, refused before readiness when the
@@ -6067,7 +6067,7 @@ proc establish(st: State, q: Request, x: Inst) =
   const op = "establish_route"
   let req = q.rc.establish
   let remote = x.id.isForwarded
-  # [SPEC RUNTIME l.1626, l.3138] The method itself; no provider access yet.
+  # [SPEC RUNTIME l.1540, l.3041] The method itself; no provider access yet.
   st.require(q, AuthzRequest(action: aaRuntimeControl, operation: op, consumer: x.id))
   checkAccessOrder(req.access).isOkOr:
     q.reply.answerError(ecInvalidParams, error)
@@ -6088,7 +6088,7 @@ proc establish(st: State, q: Request, x: Inst) =
       (req.provider.isSome and l != nil and req.provider.get.provider == l.providerId):
     # [IMPL-DECISION G251 (S4b1-3, owner batch A 4)] No route reaches the
     # Module Loader, whatever the policy, and no decision is asked: only the
-    # Runtime's binding calls it (RUNTIME l.168; CA l.357; LOADER l.80,
+    # Runtime's binding calls it (RUNTIME l.159; CA l.353; LOADER l.80,
     # l.426). The Loader serves only a SYSTEM_SERVICE caller as well.
     q.reply.answerError(ecNotAuthorised, "not authorised")
     return
@@ -6120,10 +6120,10 @@ proc establish(st: State, q: Request, x: Inst) =
       q.reply.answerError(ecNotAuthorised, "not authorised")
       return
     if d[0].source == psAuthority:
-      # [SPEC CA l.247-248; CAP-0041] A discover allow may disclose fewer
+      # [SPEC CA l.249; CAP-0041] A discover allow may disclose fewer
       # providers; the others are not candidates.
       shown = providersOf(d[0], st.requestBytes(discover), st.runtimeId)
-  # [SPEC RUNTIME §9.3 l.3088-3112] Candidates: the provider records whose
+  # [SPEC RUNTIME §9.3 l.2988-3008] Candidates: the provider records whose
   # module record expects the contract, in creation order; readiness is
   # applied after the route decision.
   var candidates: seq[Inst]
@@ -6164,7 +6164,7 @@ proc establish(st: State, q: Request, x: Inst) =
     candidates = ordered
   var reqs: seq[AuthzRequest]
   for y in candidates:
-    # [SPEC RUNTIME l.3155] The identifier is allocated before evaluation,
+    # [SPEC RUNTIME l.3067] The identifier is allocated before evaluation,
     # once per operation whatever its passes (I85).
     var id = ""
     if st.op != nil:
@@ -6279,18 +6279,18 @@ proc establish(st: State, q: Request, x: Inst) =
         continue
       listener = l.get.key
     if not remote and sel.get.sensitive.len > 0 and not st.erases(mode):
-      # [SPEC INTERFACE l.388; DECISIONS G277, re-deciding G244] A contract
+      # [SPEC INTERFACE l.368; DECISIONS G277, re-deciding G244] A contract
       # that marks a payload is routed only on a path kind whose participants
-      # the Runtime controls erase it (l.381-386): every local kind does in
-      # this build, and each module answers for its own copies (l.400-401).
+      # the Runtime controls erase it (l.361-366): every local kind does in
+      # this build, and each module answers for its own copies (l.380-381).
       # On any other kind no route is made ready and no handle is returned
-      # (RUNTIME l.3197). The request is valid and authorized: the
-      # internal-capability failure (l.3442, by analogy).
+      # (RUNTIME l.3102). The request is valid and authorized: the
+      # internal-capability failure (l.3300, by analogy).
       q.reply.answerError(ecModule, MarkedUnsupported)
       return
     var routeAccess = req.access
     if ans.source == psAuthority:
-      # [SPEC RUNTIME l.3164-3166; RUN-0567, CAP-0051] A narrowed allow's
+      # [SPEC RUNTIME l.3068-3070; RUN-0567, CAP-0051] A narrowed allow's
       # access becomes the route's.
       let narrowed = routeAccessOf(ans, st.requestBytes(rq), st.runtimeId)
       if narrowed.isSome:
@@ -6377,7 +6377,7 @@ proc establish(st: State, q: Request, x: Inst) =
         response.routes.add(rec.liveRemote(t.get.address, st.runtimeId, t.get.ticket))
     else:
       response.routes.add(rec)
-    st.hintRc(InvKind.Routes, recordSubject(r)) # [SPEC RUNTIME l.3417]
+    st.hintRc(InvKind.Routes, recordSubject(r)) # [SPEC RUNTIME l.3275]
   if issueFailed:
     for (r, _) in made:
       st.endRoute(r, rtFailed, Opt.some(rfOther))
@@ -6392,11 +6392,11 @@ proc establish(st: State, q: Request, x: Inst) =
   st.keys.retain(x.id, req.request_key, op, q.rc.request, kept)
   q.reply.answer(Reply(bytes: bytes))
 
-# Route re-authorization (CA l.869-873, l.906-914; S8b-2 interim, TF-33) ----------------
+# Route re-authorization (CA l.895-899, l.931-944; S8b-2 interim, TF-33) ----------------
 
 proc reauthRequest(r: Route): AuthzRequest =
   ## The `renew-route` decision for the route as it is bound: its id, provider
-  ## and access (CA l.284-293).
+  ## and access (CA l.277-286).
   AuthzRequest(
     action: aaRoute,
     operation: "renew_route",
@@ -6482,7 +6482,7 @@ proc pumpReauth(st: State) =
       st.startReauth(r)
 
 proc reauthRoutes(st: State, grant: string) =
-  ## [SPEC CA l.906-914; CAP-0188, CAP-0359; S8b-2 interim (TF-33)] After a
+  ## [SPEC CA l.931-944; CAP-0188, CAP-0359; S8b-2 interim (TF-33)] After a
   ## `policy_changed` (`grant` empty) or the revocation or expiry of a grant
   ## its decision used, every dependent ready route is re-authorized at once,
   ## eagerly, a bounded number at a time; meanwhile it is unusable and the
@@ -6496,7 +6496,7 @@ proc reauthRoutes(st: State, grant: string) =
   st.pumpReauth()
 
 proc invalidateRoutes(st: State) =
-  ## [SPEC CA l.869-873; CAP-0173, CAP-0174] Binding loss: every route the
+  ## [SPEC CA l.895-899; CAP-0173, CAP-0174] Binding loss: every route the
   ## authority decided is unusable until it is re-authorized, at its next use
   ## under a new binding; nothing is evaluated now.
   st.reauthQueue.clear()
@@ -6505,7 +6505,7 @@ proc invalidateRoutes(st: State) =
       r.reauth = raNeeded
 
 proc routeAuthorized(st: State, r: Route): Opt[EngineError] =
-  ## [SPEC CA l.869-873, l.906-911; CAP-0173, CAP-0174, CAP-0188] None when
+  ## [SPEC CA l.895-899, l.931-936; CAP-0173, CAP-0174, CAP-0188] None when
   ## `r` may carry a protected operation. A route waiting for its
   ## re-authorization parks the operation (`Parked`) until it answers; one
   ## that needs it, or whose last one failed, is re-authorized now. An
@@ -6538,7 +6538,7 @@ template requireRoute(st: State, q: Request, r: Route) =
     return
 
 proc renew(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §9.3 l.3183-3190, l.3471-3484] A new authority check for
+  ## [SPEC RUNTIME §9.3 l.3089-3097, l.3331-3344] A new authority check for
   ## an existing ready route. An allow replaces the decision and, from the
   ## Capability Authority, `expires_at`, and makes a route waiting for its
   ## re-authorization usable again; a deny makes the route unusable [G170
@@ -6583,8 +6583,8 @@ proc renew(st: State, q: Request, x: Inst) =
     return
   st.expireIfDue(r)
   if r.state == rtRevoked and r.endCode == ecNotAuthorised:
-    # [SPEC RUNTIME §7.5 l.1347] A known authorization failure comes first;
-    # an expired route cannot be renewed (l.3188; TL-03 interim).
+    # [SPEC RUNTIME §7.5 l.1267] A known authorization failure comes first;
+    # an expired route cannot be renewed (l.3094; TL-03 interim).
     q.reply.answerError(ecNotAuthorised, "the route is " & $r.state)
     return
   let d = st.decide(
@@ -6606,7 +6606,7 @@ proc renew(st: State, q: Request, x: Inst) =
   let ans = d[0]
   if not ans.allows:
     # [G170 interim (TF-17)] No call is served under a decision a later check
-    # withdrew (CA l.906-911); a terminal route keeps its first end. TL-04:
+    # withdrew (CA l.931-936); a terminal route keeps its first end. TL-04:
     # the outcome, never its code, picks the failure; a narrowed allow is
     # `authority-denied` as a deny is (CA l.940; re-pin P4c M9).
     case ans.outcome
@@ -6630,7 +6630,7 @@ proc renew(st: State, q: Request, x: Inst) =
       return
   st.requireReady(q)
   if r.isTerminal:
-    # [SPEC RUNTIME l.3482-3483] Revoked: by its cause (§7.5).
+    # [SPEC RUNTIME l.3342-3343] Revoked: by its cause (§7.5).
     q.reply.answerError(
       (if r.state == rtRevoked: r.endCode else: ecNotReady), "the route is " & $r.state
     )
@@ -6645,7 +6645,7 @@ proc renew(st: State, q: Request, x: Inst) =
   let rec = r.record(st.runtimeId)
   var answer = rec
   if r.mode == rmLocalTransport:
-    # [SPEC RUNTIME l.3481; plan §2.4] A fresh ticket; the earlier unused one
+    # [SPEC RUNTIME l.3341; plan §2.4] A fresh ticket; the earlier unused one
     # expires on its own [IMPL].
     let t = st.issueTicket(r).valueOr:
       st.diagnose("no ticket was issued for route " & r.id & ": " & error)
@@ -6673,7 +6673,7 @@ proc renew(st: State, q: Request, x: Inst) =
   q.reply.answer(Reply(bytes: bytes))
 
 proc closeRoute(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §9.3 l.3486-3492] One decision for the method on that
+  ## [SPEC RUNTIME §9.3 l.3346-3354] One decision for the method on that
   ## route decides for its own consumer and for any other.
   let req = q.rc.close
   st.require(
@@ -6703,13 +6703,13 @@ proc closeRoute(st: State, q: Request, x: Inst) =
 # Observation (step 7; DECISIONS I86) ----------------------------------------------
 
 proc realizationStatus(x: Inst): RealizationStatus =
-  ## [SPEC RUNTIME l.3530-3534] `current` while the Runtime owns a realization
+  ## [SPEC RUNTIME l.3395-3399] `current` while the Runtime owns a realization
   ## for the instance, one retained for cleanup within its deadline included;
   ## `unknown` while a Loader bind is unresolved (static bindings resolve
   ## inside the accepting step) or a bind, `_MODULE_init` or cleanup has
   ## outlived its deadline (G180); `absent` otherwise, after a restart too.
   if x.prevHost:
-    # [G275; SPEC RUNTIME l.3533] A host of the previous run may hold it.
+    # [G275; SPEC RUNTIME l.3398] A host of the previous run may hold it.
     return rsUnknown
   let a = x.attempt
   if a != nil and a.phase == apRealize:
@@ -6717,7 +6717,7 @@ proc realizationStatus(x: Inst): RealizationStatus =
     # is not known until it is.
     return rsUnknown
   if x.realization != nil and x.realization.unresolved:
-    # [SPEC RUNTIME l.3533] cleanup ownership kept, its outcome unknown
+    # [SPEC RUNTIME l.3398] cleanup ownership kept, its outcome unknown
     return rsUnknown
   if a != nil and a.phase in {apBind, apInit}:
     if a.phase == apBind or a.expired:
@@ -6734,9 +6734,9 @@ proc followRealizations(st: State) =
   ## [IMPL-DECISION G227 (TL-08)] After every step on the Runtime thread: an
   ## instance whose realization status moved without a commit of its own in
   ## that step is committed (its revision advances, it is written and
-  ## exposed), so the change is observable (RUNTIME l.3504, l.3509). A guarded
-  ## request prepared before it then carries a stale revision (l.1833,
-  ## l.1913).
+  ## exposed), so the change is observable (RUNTIME l.3368, l.3373). A guarded
+  ## request prepared before it then carries a stale revision (l.1728,
+  ## l.1819).
   for x in st.instances.values:
     let now = x.realizationStatus
     if x.id in st.stepCommitted:
@@ -6786,7 +6786,7 @@ func providerOf(st: State, provider: string): LogosNSRuntimeModuleProviderAddres
   )
 
 proc moduleRecord(st: State, y: Inst): (LogosNSRuntimeControlModuleRecord, Subject) =
-  ## [SPEC RUNTIME l.3494, l.3406-3413; RUN-0627] A local instance's record:
+  ## [SPEC RUNTIME l.3358, l.3264-3271; RUN-0627] A local instance's record:
   ## its state, execution and failure from one committed view; `provider`
   ## when it has a provider record (keyed by it); never `remote`.
   let v = y.exposed
@@ -6831,7 +6831,7 @@ proc listAuthority(
   Opt.some(d[0])
 
 proc listLimit(q: Request, limit: Opt[uint16]): Opt[int] =
-  ## [SPEC RUNTIME l.3379-3380; RUN-0954, RUN-0955]
+  ## [SPEC RUNTIME l.3237-3238; RUN-0954, RUN-0955]
   if limit.isNone:
     return Opt.some(DefaultListLimit)
   let n = int(limit.get)
@@ -6841,7 +6841,7 @@ proc listLimit(q: Request, limit: Opt[uint16]): Opt[int] =
   Opt.some(n)
 
 const BadCursor = "the cursor is not valid"
-  ## [SPEC RUNTIME l.3391] one message for every refused cursor
+  ## [SPEC RUNTIME l.3249] one message for every refused cursor
 
 proc answerPage(
     st: State,
@@ -6851,7 +6851,7 @@ proc answerPage(
     a: AuthzAnswer,
     retained: bool,
 ) =
-  ## [SPEC RUNTIME l.3379-3402] One page of `snap` under the current decision
+  ## [SPEC RUNTIME l.3237-3260] One page of `snap` under the current decision
   ## `a`. A first page that continues retains its snapshot, or fails
   ## MODULE_ERROR rather than return a page without a continuation.
   let operation = $snap.kind
@@ -6904,7 +6904,7 @@ proc continueList(
     cursor: string,
     a: AuthzAnswer,
 ) =
-  ## [SPEC RUNTIME l.3386-3392] After the method's authority: the cursor
+  ## [SPEC RUNTIME l.3244-3250] After the method's authority: the cursor
   ## (INVALID_PARAMS without detail, one message), readiness, the page.
   let found = st.snapshots.resolve(cursor, x.id, kind, filters, limit, getMonoTime())
   if found.isNone:
@@ -6921,7 +6921,7 @@ func optKey(v: Opt[string]): string =
     "0"
 
 proc listModules(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §9.3 l.3350-3357, l.3372-3413] Every local instance the
+  ## [SPEC RUNTIME §9.3 l.3213-3217, l.3230-3271] Every local instance the
   ## caller may observe, instance-keyed records first, from one snapshot.
   let req = q.rc.listModules
   let a = st.listAuthority(q, x, $rmListModules).valueOr:
@@ -6935,7 +6935,7 @@ proc listModules(st: State, q: Request, x: Inst) =
   st.requireReady(q)
   var keyed: seq[(int, string, LogosNSRuntimeControlModuleRecord, Subject)]
   for y in st.instances.values:
-    # [SPEC RUNTIME l.3376; RUN-0953] Both filters match; they grant nothing.
+    # [SPEC RUNTIME l.3234; RUN-0953] Both filters match; they grant nothing.
     if req.module.isSome and y.record.module != req.module.get:
       continue
     if req.instance.isSome and y.id != req.instance.get:
@@ -6948,7 +6948,7 @@ proc listModules(st: State, q: Request, x: Inst) =
     let (r, subject) = st.moduleRecord(y)
     if not st.admits(a, $rmListModules, subject):
       continue
-    # [SPEC RUNTIME l.3407-3411] Instance keys before provider keys, each by
+    # [SPEC RUNTIME l.3265-3269] Instance keys before provider keys, each by
     # its identifier's bytes; every provider key names this Runtime.
     if y.providerId.len > 0:
       keyed.add((1, y.providerId, r, subject))
@@ -6972,7 +6972,7 @@ proc listModules(st: State, q: Request, x: Inst) =
   st.answerPage(q, snap, 0, a, retained = false)
 
 proc listRoutes(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §9.3 l.3359-3365, l.3372-3413] Every route record the
+  ## [SPEC RUNTIME §9.3 l.3219-3223, l.3230-3271] Every route record the
   ## caller may observe, ended ones still kept included, by route id, without
   ## `invocation`.
   let req = q.rc.listRoutes
@@ -7065,7 +7065,7 @@ proc localTarget(
   Opt.some(y)
 
 proc summary(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §9.3 get_execution_summary, l.3513-3535] Authorized for
+  ## [SPEC RUNTIME §9.3 get_execution_summary, l.3378-3400] Authorized for
   ## the target on its own; state, execution and failure from one committed
   ## view; the realization as the Runtime owns it now.
   let y = st.localTarget(q, x, q.rc.summary.target, aaObserve, $rmGetExecutionSummary).valueOr:
@@ -7086,7 +7086,7 @@ proc summary(st: State, q: Request, x: Inst) =
       of stDirectDynamic:
         C(kind: K.Direct_dynamic)
       of stHostedDynamic:
-        # [SPEC RUNTIME l.3523-3528; plan §2.6] with the record's placement.
+        # [SPEC RUNTIME l.3388-3393; plan §2.6] with the record's placement.
         type P =
           LogosNSRuntimeControlExecutionSelectionImplementationARHostedDynamicPlacementChoiceKind
 
@@ -7129,7 +7129,7 @@ func exportSubject(e: ExportEntry): Subject =
   instanceSubject(e.module, e.instance, e.provider)
 
 proc remoteList(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME l.3225-3227, l.3372-3413; G412] `list_remote_listeners`
+  ## [SPEC RUNTIME l.3225-3227, l.3230-3271; G412] `list_remote_listeners`
   ## and `list_provider_exports`: authorized like every list method, then the
   ## limit, the cursor, readiness and a page of one snapshot. Listeners are
   ## ordered by their address's deterministic-CBOR bytes, exports by those of
@@ -7231,7 +7231,7 @@ proc commitListener(
 ): seq[string] =
   ## [G412] Assigns a listener record through Runtime Control. A changed
   ## record, or a new one, is audited with its origin and hinted (RUNTIME
-  ## l.3156-3158, l.3415-3418); an unchanged one keeps its origin. Disabling
+  ## l.3156-3158, l.3274-3276); an unchanged one keeps its origin. Disabling
   ## a listener stops new connections at it (its process ends, `RemoteWork`),
   ## and turning off its Runtime Control stops new requests on its sessions
   ## (checked at each request). [G413] Either ends its remote Runtime Control
@@ -7282,10 +7282,10 @@ proc exportOwner(st: State, provider: string): Inst =
       return y
 
 proc setExport(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME l.3289-3312, l.3434-3442; G412] `set_provider_export`. A
+  ## [SPEC RUNTIME l.3289-3312, l.3292-3300; G412] `set_provider_export`. A
   ## provider of another Runtime is an invalid export request the request
   ## itself discloses: INVALID_PARAMS. The provider is the target: unknown,
-  ## hidden or denied is one non-revealing NOT_AUTHORISED (l.3439), as for
+  ## hidden or denied is one non-revealing NOT_AUTHORISED (l.3297), as for
   ## `describe_provider`. Then an address that contradicts its profile, or a
   ## listener with no record, is INVALID_PARAMS without detail (l.3296-3298,
   ## l.3309-3310), and readiness. An export may be enabled while its listener
@@ -7349,7 +7349,7 @@ proc setExport(st: State, q: Request, x: Inst) =
   q.reply.answer(Reply(bytes: bytes.get, remote: w))
 
 proc setListener(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME l.2768-2769, l.3289-3306; G412, G298 re-decided]
+  ## [SPEC RUNTIME l.2769-2770, l.3289-3306; G412, G298 re-decided]
   ## `set_remote_listener`: authorized, then an address that contradicts its
   ## profile is INVALID_PARAMS without detail (l.3295-3298), then readiness.
   ## A record exists for every valid address once set, disabled or not; only
@@ -7584,13 +7584,13 @@ proc remoteRouteHello(st: State, q: Request) =
   q.reply.answer(Reply(id: token, bytes: hello.get, legPath: target.ep.path))
 
 proc describeProvider(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §2.4 l.448-458; CA l.250-257] The exact call surface
+  ## [SPEC RUNTIME §2.4 l.422-432; CA l.251-255] The exact call surface
   ## validated at the provider's last bind. Order: a foreign Runtime id
   ## (INVALID_PARAMS, RUN-0091); the provider and the method's authority over
   ## it (one non-revealing NOT_AUTHORISED, RUN-0093); a `discover` decision
   ## for each exact contract (CAP-0042, CAP-0043), asked before readiness so a
   ## caller without them never learns whether it was bound (RUNTIME
-  ## l.1347-1348); then readiness: never bound is NOT_READY (l.660).
+  ## l.1267-1268); then readiness: never bound is NOT_READY (l.624).
   ## [SPEC RUNTIME l.2765-2767; G413] A forwarded consumer discovers only a
   ## provider with an enabled export through an enabled listener: any other
   ## is the same NOT_AUTHORISED as an unknown one.
@@ -7659,7 +7659,7 @@ proc describeProvider(st: State, q: Request, x: Inst) =
       q.reply.answerError(ecNotAuthorised, "not authorised")
       return
     if a.source == psAuthority:
-      # [SPEC CA l.247-248] A discover allow may disclose fewer providers.
+      # [SPEC CA l.249] A discover allow may disclose fewer providers.
       let shown = providersOf(a, st.requestBytes(reqs[i]), st.runtimeId)
       if shown.isSome and p.provider notin shown.get:
         q.reply.answerError(ecNotAuthorised, "not authorised")
@@ -7698,7 +7698,7 @@ proc settingsAnswer(st: State, q: Request, y: Inst, update: bool) =
     )
 
 proc profiledSettings(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §9.3 l.2526-2604; I93; plan §2.4; l.1826-1833] Under a
+  ## [SPEC RUNTIME §9.3 l.2450-2532; I93; plan §2.4; l.1826-1833] Under a
   ## selected profile, in this order: an unordered or repeated array
   ## (INVALID_PARAMS without detail, RUN-1141; step 3, reading R3); the
   ## caller and the target (`localTarget`: authority over the exact target,
@@ -7760,7 +7760,7 @@ proc profiledSettings(st: State, q: Request, x: Inst) =
     # [SPEC RUNTIME l.2518 (RUN-1142); RUN-0914, RUN-1066; G281] Stop the
     # realization: a running realization is stopped as an enforcement stop with
     # no classification, intent and origin kept, asking no stop grant (CA
-    # l.338-339); a stop or cleanup already running is awaited. The engine
+    # l.334-335); a stop or cleanup already running is awaited. The engine
     # never restarts it (RUN-0915).
     y.reconciling = true
     if y.state in {msLoaded, msReady}:
@@ -7775,12 +7775,12 @@ proc profiledSettings(st: State, q: Request, x: Inst) =
   st.settingsAnswer(q, y, update)
 
 proc permissionSettings(st: State, q: Request, x: Inst) =
-  ## [IMPL-DECISION G229] The constant form RUNTIME l.2536 and l.2541 give
+  ## [IMPL-DECISION G229] The constant form RUNTIME l.2462 and l.2468 give
   ## when no permission profile is selected: every local instance has
-  ## revision 1, no permission and `applied` (l.2545: it grants nothing); a
+  ## revision 1, no permission and `applied` (l.2472: it grants nothing); a
   ## replacement naming any permission names an unknown definition
-  ## (INVALID_PARAMS without detail, l.2536); an empty replacement at revision
-  ## 1 gives the existing state (l.2584). Nothing is stored. Under a profile:
+  ## (INVALID_PARAMS without detail, l.2462); an empty replacement at revision
+  ## 1 gives the existing state (l.2512). Nothing is stored. Under a profile:
   ## `profiledSettings`.
   if st.profiled:
     st.profiledSettings(q, x)
@@ -7867,7 +7867,7 @@ proc updateRefusal(
     expectedRevision: uint64,
     expected: LogosNSModuleConfigurationSchemaCommitment,
 ): Opt[EngineError] =
-  ## [SPEC CONFIG §5 l.192-196] Rows 1-3, in order, without detail.
+  ## [SPEC CONFIG §5 l.192-195] Rows 1-3, in order, without detail.
   if not y.configurable:
     return Opt.some(noBinding())
   if expectedRevision != y.config.revision:
@@ -7932,11 +7932,11 @@ proc configRead(st: State, q: Request, x: Inst) =
   q.reply.answer(Reply(config: retained(y.config)))
 
 proc configUpdate(st: State, q: Request, x: Inst) =
-  ## [SPEC CONFIG §5 l.180-213] Rows 1-3 here. A `stage` ends phase 1 with
+  ## [SPEC CONFIG §5 l.180-216] Rows 1-3 here. A `stage` ends phase 1 with
   ## the binding and the decisions' conditions: its value is validated on
   ## the caller's thread, then committed by `configCommit` (I87 §2.7), which
   ## tests readiness after every row, so phase 1 does not. A `discard` is one
-  ## step; with nothing staged it changes nothing (l.207).
+  ## step; with nothing staged it changes nothing (l.210).
   let u = q.rc.cfgUpdate
   let y = st.configTarget(q, x, u.target, aaLifecycle).valueOr:
     return
@@ -7966,7 +7966,7 @@ proc configCommit(st: State, q: Request) =
   ## check runs again, so a mutation ordered in between makes this request
   ## stale. A value that is not one of the root carries its detail only to a
   ## caller that also holds `get_configuration_schema` authority over the
-  ## target (CONFIG l.172, l.202).
+  ## target (CONFIG l.172, l.205).
   let x = st.caller(q).valueOr:
     q.reply.answerError(error.code, error.message)
     return
@@ -8068,7 +8068,7 @@ proc applyRefusal(y: Inst, expectedRevision: uint64): Opt[EngineError] =
   Opt.none(EngineError)
 
 proc configApply(st: State, q: Request, x: Inst) =
-  ## [SPEC CONFIG §8 l.276-319; LOADER §8, §11] `apply_configuration`: the
+  ## [SPEC CONFIG §8 l.281-330; LOADER §8, §11] `apply_configuration`: the
   ## staged record is snapshotted as the attempted one (l.301-302) and its
   ## `configuration_input` handed to `_MODULE_apply_configuration` on a
   ## lifecycle worker (CFG-0092), under the apply deadline. The caller is
@@ -8147,11 +8147,11 @@ proc configApply(st: State, q: Request, x: Inst) =
   )
 
 proc applyFailed(st: State, x: Inst, f: Failure) =
-  ## [SPEC CONFIG §8 l.311-313 (CFG-0101, CFG-0148)] An application whose
+  ## [SPEC CONFIG §8 l.319-321 (CFG-0101, CFG-0148)] An application whose
   ## outcome is indeterminate, or whose success could not be recorded:
   ## `error`, no further provider work, the realization released once the
   ## hook has returned. A later cause replaces an earlier one (RUNTIME
-  ## l.3757). [SPEC CONFIG l.327-329; G237 settled] During a stop nothing
+  ## l.3611). [SPEC CONFIG l.327-329; G237 settled] During a stop nothing
   ## changes: the stop continues, and the caller already has MODULE_ERROR.
   case x.state
   of msReady:
@@ -8169,14 +8169,14 @@ proc applyFailed(st: State, x: Inst, f: Failure) =
     discard
 
 proc applyExpired(st: State, x: Inst) =
-  ## [SPEC CONFIG §8 l.269-272 (CFG-0136, CFG-0137)] No valid result before
+  ## [SPEC CONFIG §8 l.274-277 (CFG-0136, CFG-0137)] No valid result before
   ## the apply deadline: the outcome is indeterminate, not a rejection. The
   ## caller gets MODULE_ERROR now, nothing is promoted, the hook's result is
   ## ignored when it comes (CFG-0139), and the context stays owned until then.
   let run = x.apply
   run.expired = true
   if x.hostOf != nil:
-    # [G269; plan R9; CONFIG l.272] The hook may run on: the release waits for
+    # [G269; plan R9; CONFIG l.277] The hook may run on: the release waits for
     # it, for a stop deadline from now; then the Runtime ends the host. The
     # deadline is the instance's own figure (IMPL-DECISION G561).
     run.hostKill = Opt.some(st.newStopDeadline(x))
@@ -8193,7 +8193,7 @@ proc applyDone(
 ) {.gcsafe.}
 
 proc applied(st: State, job: int, res: LogosResult) =
-  ## [SPEC CONFIG §8 l.305-319; LOADER §8] The hook returned. Unless its
+  ## [SPEC CONFIG §8 l.312-330; LOADER §8] The hook returned. Unless its
   ## deadline already passed: success promotes the attempted record, written
   ## before it is exposed, and answers its value revision (CONFIG l.315;
   ## G236), without any lifecycle change (CFG-0103), whatever the
@@ -8215,7 +8215,7 @@ proc appliedThroughLoader(st: State, job: int, reply: LoaderReply) =
   ## [SPEC LOADER §8, §11; plan §2.6] `apply_configuration` returned through
   ## the Loader: `succeeded`, `configuration-rejected`, or a failed record
   ## (the outcome is indeterminate: `configuration-indeterminate`, the more
-  ## specific Runtime classification, l.3754).
+  ## specific Runtime classification, RUNTIME l.3607).
   var x: Inst
   if not st.applies.pop(job, x):
     return
@@ -8312,14 +8312,14 @@ proc rc(st: State, q: Request) =
       discard
   case q.rc.m
   of rmGetSelf:
-    # [SPEC RUNTIME §9.3 l.2553-2560] Caller-bound: no policy grant. [l.2485;
+    # [SPEC RUNTIME §9.3 l.2481-2488] Caller-bound: no policy grant. [l.2485;
     # G413] A forwarded consumer's address names its own Runtime.
     st.requireReady(q)
     q.reply.answerEncoded(
       encode(LogosNSRuntimeControlGetSelfResponse(consumer: st.addressOf(x.id)))
     )
   of rmGetExecutionPermissions:
-    # [SPEC RUNTIME §9.3 l.2562-2574] Caller-bound. [IMPL-DECISION G282] The
+    # [SPEC RUNTIME §9.3 l.2490-2502] Caller-bound. [IMPL-DECISION G282] The
     # snapshot the caller's own realization was admitted with (RUN-0906,
     # RUN-0907, RUN-0909); without a profile nothing is installed:
     # `unavailable` (RUN-0908).
@@ -8392,7 +8392,7 @@ proc rc(st: State, q: Request) =
   of rmSetRemoteListener:
     st.setListener(q, x)
   of rmShutdownRuntime:
-    # [SPEC RUNTIME §9.3 l.3695-3700] Runtime-wide; the response acknowledges
+    # [SPEC RUNTIME §9.3 l.3562-3567] Runtime-wide; the response acknowledges
     # acceptance and is attempted before teardown.
     st.require(
       q,
@@ -8547,7 +8547,7 @@ func digestText(d: openArray[byte]): string =
 proc reconcile(st: State, configured: seq[BootstrapInstance]): Opt[EngineError] =
   ## [IMPL-DECISION G160 (TF-08)] The configured instances against the
   ## retained ones, all checked before any is changed. A retired id is
-  ## refused (l.3582). A retained id is the same logical instance while its
+  ## refused (l.3447). A retained id is the same logical instance while its
   ## declaration facts are equal (the record without `local_path` and
   ## permission reasons, `store.factBytes`). When they differ: a retained
   ## `direct_static` instance is not refused but mismatched
@@ -8561,7 +8561,7 @@ proc reconcile(st: State, configured: seq[BootstrapInstance]): Opt[EngineError] 
   ## names a static binding never registered is refused here, as the host
   ## did before the store was open; a retained one is mismatched instead
   ## (l.1321). A configured state assignment that another instance, live or
-  ## retired, holds is refused (l.1468, l.3587).
+  ## retired, holds is refused (l.1383, l.3452).
   let registered = st.registered
   for b in configured:
     if namesLoader(b.instance, b.record):
@@ -8686,7 +8686,7 @@ proc sweepTransfers(st: State): Opt[EngineError] =
   ## live targets are swept: a retired target's directory may be gone for
   ## good (moved on, or purged). A target whose directory and source are both
   ## missing is reported and left; nothing realizes it until its directory
-  ## exists again (`transferredMissing`, BCP l.405).
+  ## exists again (`transferredMissing`, BCP l.410).
   if not st.store.isPersistent or st.cfg.stateRoot.isNone:
     return Opt.none(EngineError)
   let root = st.cfg.stateRoot.get
@@ -8747,7 +8747,7 @@ proc sweepTransfers(st: State): Opt[EngineError] =
   Opt.none(EngineError)
 
 proc transferredMissing(st: State, x: Inst): Opt[string] =
-  ## [I96; owner's condition 2 (batch F item 21); BCP l.405] A transfer
+  ## [I96; owner's condition 2 (batch F item 21); BCP l.410] A transfer
   ## target whose state directory is missing: realizing it would make an
   ## empty one (`realizer.stateDirFor`) and silently drop the state it was
   ## given.
@@ -8761,7 +8761,7 @@ proc transferredMissing(st: State, x: Inst): Opt[string] =
 proc checkTransfers(
     st: State, configured: seq[BootstrapInstance], transfers: seq[StateTransfer]
 ): Result[seq[bool], EngineError] =
-  ## [SPEC RUNTIME l.3546-3553, l.3563-3570; IMPL-DECISION I96, G305-G307]
+  ## [SPEC RUNTIME l.3411-3418, l.3428-3435; IMPL-DECISION I96, G305-G307]
   ## Every entry, before anything changes (plan §2.4). Returns, per entry,
   ## whether it is still to apply (false: an earlier start applied it). The
   ## codes are a deployment action's: INVALID_PARAMS for input, NOT_READY for
@@ -8857,7 +8857,7 @@ proc checkTransfers(
             )
           )
       if y.prevHost:
-        # 8 [G275; SPEC RUNTIME l.2641, l.977] The source's Module Host of an
+        # 8 [G275; SPEC RUNTIME l.2568, l.912] The source's Module Host of an
         # earlier run may still run: its holder is found by the lock file.
         return err(
           transferError(
@@ -8868,14 +8868,14 @@ proc checkTransfers(
           )
         )
       if not st.ownsNothing(y) or y.realizationStatus != rsAbsent:
-        # 8 [SPEC RUNTIME l.3548, l.3532, l.3563-3566]
+        # 8 [SPEC RUNTIME l.3413, l.3397, l.3428-3431]
         return err(
           transferError(
             ecNotReady, t, "the transfer source still has a realization or its cleanup"
           )
         )
       for z in st.instances.values:
-        # 9 [SPEC RUNTIME l.3568-3570]
+        # 9 [SPEC RUNTIME l.3433-3435]
         if z != y and z.intent == inRequested and not z.intentOrigin.host and
             z.intentOrigin.instance == y.id:
           return err(
@@ -8889,7 +8889,7 @@ proc checkTransfers(
         # 11 [IMPL]
         return err(transferError(ecModule, t, "copy is not supported on this platform"))
       else:
-        # 10 [BCP l.369-370; I96] measured, metadata only, before anything
+        # 10 [BCP l.375; I96] measured, metadata only, before anything
         # is written: content is the entry's (INVALID_PARAMS), a bound or the
         # space the deployment's (MODULE_ERROR)
         let limit = (if t.maxBytes == 0: DefaultTransferBytes else: t.maxBytes)
@@ -8925,7 +8925,7 @@ proc applyTransfers(
     transfers: seq[StateTransfer],
     todo: seq[bool],
 ): Opt[EngineError] =
-  ## [SPEC RUNTIME l.3546-3553; IMPL-DECISION I96; plan §2.5] Each entry
+  ## [SPEC RUNTIME l.3411-3418; IMPL-DECISION I96; plan §2.5] Each entry
   ## still to apply, in order, with its own commit: for `copy`, the source's
   ## tree copied into its staging directory and flushed (F1: through this
   ## process, one zeroed buffer); the target's `xfer` record; one write that
@@ -9020,7 +9020,7 @@ proc applyTransfers(
   Opt.none(EngineError)
 
 proc bootstrap(st: State, q: Request) =
-  ## [SPEC RUNTIME l.187-192, l.1640, §13.2] Bootstrap policy is in place (the
+  ## [SPEC RUNTIME l.178-183, l.1553, §13.2] Bootstrap policy is in place (the
   ## authorizer exists before this request). Completes the state transfers an
   ## earlier start committed (`sweepTransfers`), reconciles the configured
   ## instances with the retained ones (`reconcile`), checks and applies this
@@ -9029,12 +9029,12 @@ proc bootstrap(st: State, q: Request) =
   ## records the orchestration role, and re-establishes that one instance
   ## [G191 interim (TF-26)]: retained `requested` intent with the host's
   ## origin is resumed through the recovery path, intent, origin and intent
-  ## revision kept (l.3539); otherwise the ordinary start path establishes
+  ## revision kept (l.3404); otherwise the ordinary start path establishes
   ## `requested` intent with the host's protected-input origin, with a
-  ## diagnostic when it replaces retained intent (l.1640, l.3808). Either
+  ## diagnostic when it replaces retained intent (l.1553, l.3670). Either
   ## path authorizes execution, applies the startup deadline, binds, runs
   ## `_MODULE_init` with its Runtime Control binding and checks the
-  ## contracts. No other instance is started (l.3774).
+  ## contracts. No other instance is started (l.3631).
   if st.bootstrapped:
     q.reply.answerError(ecNotReady, "the Runtime has already been bootstrapped")
     return
@@ -9052,7 +9052,7 @@ proc bootstrap(st: State, q: Request) =
     q.reply.answerError(ecInvalidParams, "no orchestration instance was configured")
     return
   if st.authorityMode and st.cfg.authority.get.instance == q.instance:
-    # [SPEC RUNTIME l.1654-1656; C8] The authority is never the orchestration
+    # [SPEC RUNTIME l.1550; C8] The authority is never the orchestration
     # instance: the derived rules would let it start itself (RUN-0701).
     q.reply.answerError(
       ecInvalidParams, "the orchestration instance cannot be the Capability Authority"
@@ -9162,12 +9162,12 @@ proc loaderRecord(): ModuleRecord =
   )
 
 proc provisionBootstrapSettings(st: State, x: Inst) =
-  ## [SPEC RUNTIME l.2538, l.2543, l.2549; plan §2.6 step 3 (R9);
+  ## [SPEC RUNTIME l.2465, l.2470, l.2476; plan §2.6 step 3 (R9);
   ## IMPL-DECISION G253] The protected construction supplies the Loader's
   ## permission settings: the selected profile's minimum, saved by
   ## `createInst` (or restored, `restoreSettings`) before the instance is
   ## first exposed. Its realization installs them: its construction is its
-  ## authorization (CA l.343), so no decision narrows them. [G229] Without a
+  ## authorization (CA l.339), so no decision narrows them. [G229] Without a
   ## profile nothing is installed.
   x.installed =
     if st.profiled:
@@ -9176,12 +9176,12 @@ proc provisionBootstrapSettings(st: State, x: Inst) =
       Opt.none(seq[PermissionSetting])
 
 proc establishLoader(st: State) =
-  ## [SPEC RUNTIME l.1635-1641, l.1667, l.1685; BOOTSTRAP l.287-288; plan §2.6
+  ## [SPEC RUNTIME l.1548-1554, l.1583, l.1600; BOOTSTRAP l.292-293; plan §2.6
   ## steps 1-4] Before the open is answered: the Loader instance, created or
   ## retained and re-established as G191 does for orchestration (a retained
   ## `requested` intent of the host is resumed; any other is replaced, with a
   ## diagnostic), authorized by the protected construction itself (no
-  ## decision and no `execute` check, CA l.343 [IMPL-DECISION G253]), then
+  ## decision and no `execute` check, CA l.339 [IMPL-DECISION G253]), then
   ## realized by the bootstrap mechanism under its own startup deadline
   ## [IMPL-DECISION G61, amended 2026-11-14], which runs from here through
   ## its binding checks.
@@ -9247,7 +9247,7 @@ proc keepMaterial(st: State, r: Route, path: string, t: RouteTicket) {.gcsafe.} 
   )
 
 proc releaseCredit(st: State, l: Link, credit: int) =
-  ## [SPEC TRANSPORT l.721-725] The I/O thread holds an Event's bytes until
+  ## [SPEC TRANSPORT l.790-801] The I/O thread holds an Event's bytes until
   ## the owner is done with them; a closed connection's go with it.
   if credit > 0 and l.state == lkOpen and not l.closeSent:
     discard st.shared.tport.submitOwner(
@@ -9269,7 +9269,7 @@ proc dropLinkSubs(st: State, l: Link) =
   l.subs.clear()
 
 proc endLinkSubs(st: State, l: Link, code: ErrorCode) =
-  ## [SPEC INTERFACE l.1462-1465; TRANSPORT l.596-599; plan §2.7] The handle's
+  ## [SPEC INTERFACE l.1431-1434; TRANSPORT l.582-585; plan §2.7] The handle's
   ## path ended (its route, its connection or its consumer): no handler begins
   ## from now on and undelivered Events go. A Subscribe still waiting fails
   ## with `code`; an Unsubscribe still waiting gets `code` and its
@@ -9321,14 +9321,14 @@ proc dropHosted(st: State, l: Link) =
     l.host = nil
 
 proc hostedFired(st: State, l: Link) =
-  ## [INTERFACE l.1486-1490; I86] A hosted handle's first terminal cause is
+  ## [INTERFACE l.1454-1458; I86] A hosted handle's first terminal cause is
   ## known: an installed observer runs in its host, and its registration goes.
   if l.observing and l.observed.isSome:
     l.observing = false
     st.endRegsGone(l.consumer, 1)
 
 proc linkObserved(st: State, l: Link) =
-  ## [Rev R4; INTERFACE l.1486-1490] The handle's path ended before its route:
+  ## [Rev R4; INTERFACE l.1454-1458] The handle's path ended before its route:
   ## its observer, if one is installed, gets the first cause once.
   let r = st.route(l.route)
   if r.isNil:
@@ -9472,9 +9472,9 @@ proc linkConnected(st: State, conn: ConnId) =
 proc linkAdmits(
     st: State, l: Link, r: Route, consumer, attempt, bare: string
 ): Opt[EngineError] =
-  ## [SPEC RUNTIME §4.1, l.1343-1347; plan §2.6 step 1] A new call through a
+  ## [SPEC RUNTIME §4.1, l.1261-1267; plan §2.6 step 1] A new call through a
   ## transported handle, in the order of a direct call's admission up to the
-  ## per-call decision, which the provider side makes (l.1732): the method
+  ## per-call decision, which the provider side makes (l.1641): the method
   ## and the route's scope, then the route's end cause or the closed
   ## connection's, then the consumer's liveness.
   template refuse(code: ErrorCode, message: string): untyped =
@@ -9529,7 +9529,7 @@ proc linkSubmit(st: State, a: AsyncRec, c: ptr AsyncCall) =
   ## [plan §2.6; I90] An asynchronous call through a transported handle: the
   ## Runtime thread admits it as `linkCall` does and sends it itself; no call
   ## worker is involved. Its Response decides it (`linkResponse`); until then
-  ## it holds its link (IF l.1506, l.2044-2047).
+  ## it holds its link (IF l.1487, l.2001-2004).
   let bare = c.methodOf
   let l = st.links.getOrDefault(c.link)
   let refused = st.linkAdmits(l, st.route(a.route), a.consumer, a.attempt, bare)
@@ -9574,7 +9574,7 @@ proc linkDecide(st: State, p: pointer, r: sink Result[seq[byte], InvocationFailu
 
 proc linkResponse(st: State, conn: ConnId, tag: uint64, o: sink CallOutcome) =
   ## [SPEC TRANSPORT §3.2, §3.4] A call's terminal outcome on a link,
-  ## including the synthetic TRANSPORT_ERROR of a lost connection (l.543). A
+  ## including the synthetic TRANSPORT_ERROR of a lost connection (l.527). A
   ## late Response after Cancel finds its call decided and is discarded.
   ## [DECISIONS G276] What is not handed on is wiped.
   var o = o
@@ -9636,9 +9636,9 @@ proc linkLocalFailure(st: State, ev: IoEvent) =
 proc linkClosed(st: State, ev: IoEvent) =
   ## [plan §2.6, §2.8 step 5; Rev R4] The link's connection ended. Calls still
   ## awaiting it were answered TRANSPORT_ERROR by the I/O thread first (T
-  ## l.543). Unless the route ended first, the handle's first cause is the
+  ## l.527). Unless the route ended first, the handle's first cause is the
   ## connection's (`closedCode`: TF-15, G256); the route stays as it is (R
-  ## l.3475), and `renew_route` with a new materialization gives a working
+  ## l.3335), and `renew_route` with a new materialization gives a working
   ## handle.
   let l = st.links.getOrDefault(ev.conn)
   if l.isNil:
@@ -9658,7 +9658,7 @@ proc linkClosed(st: State, ev: IoEvent) =
         failure(ecTransport, "the connection closed")
       ),
     )
-  # [SPEC TRANSPORT l.596-599, §3.2] Its subscriptions end with it.
+  # [SPEC TRANSPORT l.582-585, §3.2] Its subscriptions end with it.
   st.endLinkSubs(l, l.routeCause.get(closedCode(ev.cause, ev.code)))
   if l.held and l.observe(closedCode(ev.cause, ev.code)):
     st.linkObserved(l)
@@ -9702,7 +9702,7 @@ proc linksEnded(st: State, r: Route) {.gcsafe.} =
     )
 
 proc linksOfAttemptEnded(st: State, token: string) {.gcsafe.} =
-  ## [SPEC INTERFACE l.2004-2006] None of the attempt's handles remains valid:
+  ## [SPEC INTERFACE l.1960-1962] None of the attempt's handles remains valid:
   ## their links close; a materialization still connecting is NOT_READY.
   var mine: seq[Link]
   for l in st.links.values:
@@ -9854,7 +9854,7 @@ proc hostedClosed(st: State, l: Link, code: ErrorCode) =
   st.hostedFired(l)
 
 proc hostedAdmit(st: State, q: Request) =
-  ## [SPEC RUNTIME §4.1, l.1343-1347; INTERFACE §2.5; plan §2.8] One
+  ## [SPEC RUNTIME §4.1, l.1261-1267; INTERFACE §2.5; plan §2.8] One
   ## operation through a hosted handle, decided as a direct transported
   ## handle's before anything goes on its connection: a call (`linkAdmits`),
   ## a subscribe, an unsubscribe, an observer's installation (`observeEnd`).
@@ -9906,7 +9906,7 @@ proc hostedAdmit(st: State, q: Request) =
       return
     if st.endRegs.getOrDefault(r.consumer) >= st.limits.endRegsPerConsumer or
         st.endRegsTotal >= st.limits.endRegsTotal:
-      # [SPEC INTERFACE l.1483-1484; IFC-0660; I86]
+      # [SPEC INTERFACE l.1451-1452; IFC-0660; I86]
       q.reply.answerError(ecModule, "no local registration capacity")
       return
     l.observing = true
@@ -9928,7 +9928,7 @@ proc hostedClosedReport(st: State, q: Request) =
   q.reply.answer(Reply(first: l.observed.get(l.routeCause.get(q.code))))
 
 proc hostedReleased(st: State, q: Request) =
-  ## [SPEC INTERFACE §5.2 l.3895-3897] A hosted handle was released: its pin
+  ## [SPEC INTERFACE §5.2 l.3926-3928] A hosted handle was released: its pin
   ## and its observer's registration go with its link.
   let l = st.hostedLink(q)
   if l.isNil:
@@ -9951,7 +9951,7 @@ proc hostedReleased(st: State, q: Request) =
 # Route handles ------------------------------------------------------------------
 
 proc materialize(st: State, q: Request) =
-  ## [SPEC INTERFACE §5.2 l.3880-3890] Ownership and non-disclosure first,
+  ## [SPEC INTERFACE §5.2 l.3911-3921] Ownership and non-disclosure first,
   ## then authorization and readiness (§7.5), then the contract root [IMPL:
   ## readiness before the root].
   let x = st.caller(q).valueOr:
@@ -9963,7 +9963,7 @@ proc materialize(st: State, q: Request) =
     return
   st.expireIfDue(r)
   if not st.authorityMode:
-    # [SPEC RUNTIME §4.3 l.982-984] The caller's access to the selected
+    # [SPEC RUNTIME §4.3 l.917-918] The caller's access to the selected
     # provider is verified before a handle is returned [IMPL: one route
     # decision]. [I85] Under the Capability Authority the route's own allow
     # and its validity are that verification: CA has no materialize action.
@@ -10001,7 +10001,7 @@ proc materialize(st: State, q: Request) =
   q.reply.answer(Reply())
 
 proc isAuthorityContract(st: State, sel: SelectedContract): bool =
-  ## [SPEC CA l.88-91] Whether a route selects the pinned Capability Authority
+  ## [SPEC CA l.89-92] Whether a route selects the pinned Capability Authority
   ## contract. [IMPL] Its root is computed only for a contract that could be
   ## it.
   if "evaluate" notin sel.methods:
@@ -10011,7 +10011,7 @@ proc isAuthorityContract(st: State, sel: SelectedContract): bool =
   st.caRoot == Opt.some(sel.root)
 
 proc refusal(st: State, q: Request) =
-  ## [S8b-1 interim (TF-31); RUNTIME l.1745-1748] A routed call to a
+  ## [S8b-1 interim (TF-31); RUNTIME l.1650-1653] A routed call to a
   ## Capability Authority method refused at the invocation boundary is kept
   ## among the retained answers as its own kind.
   let r = st.route(q.route)
@@ -10042,9 +10042,9 @@ proc consumerLive(st: State, r: Route, attempt: string): bool =
   x != nil and x.current == attempt and x.state in {msLoaded, msReady}
 
 proc admit(st: State, q: Request) =
-  ## [SPEC RUNTIME §4.1, §6.4, §7.5, l.1732] Step 1 of a direct route call
+  ## [SPEC RUNTIME §4.1, §6.4, §7.5, l.1641] Step 1 of a direct route call
   ## (`bindings.nim`): the method and its scope, then authorization, then
-  ## readiness, so a known authorization failure takes precedence (l.1347).
+  ## readiness, so a known authorization failure takes precedence (l.1267).
   let r = st.route(q.route)
   if r.isNil or r.consumer != q.origin.instance:
     q.reply.answerError(ecNotAuthorised, "not authorised")
@@ -10076,13 +10076,13 @@ proc admit(st: State, q: Request) =
   if r.isTerminal:
     q.reply.answerError(r.endCode, "the route is " & $r.state)
     return
-  # [SPEC CA l.1176-1177] The applied call decision, captured with its
+  # [SPEC CA l.1219-1220] The applied call decision, captured with its
   # retention at admission.
   let capture = st.captureOf(callReq, st.op.decided.getOrDefault(callReq.key))
   let marked = r.selected.marked(q.bare)
   if (capture.retainRequest and marked.request) or
       (capture.retainResponse and marked.response):
-    # [SPEC INTERFACE l.395-397; CA l.479] A retention requirement on a
+    # [SPEC INTERFACE l.375-377; CA l.471] A retention requirement on a
     # marked payload refuses the call before dispatch, per side: an
     # enforcement failure, retained as a refusal [IMPL].
     discard st.authorizer.issue(callReq, azRefused, psBoundary, "sensitive-retention")
@@ -10092,11 +10092,11 @@ proc admit(st: State, q: Request) =
     q.reply.answerError(ecNotReady, "the consumer is not live")
     return
   if r.selected.isWellKnown(q.bare):
-    # [SPEC INTERFACE l.3275-3277; RUNTIME l.429-431] The boundary answers;
+    # [SPEC INTERFACE l.3224-3225; RUNTIME l.405-406] The boundary answers;
     # no provider code runs and no invocation context is made current. [SPEC
-    # RUNTIME l.432-434, l.513-514] It answers from the provider's validated
+    # RUNTIME l.407-409, l.486] It answers from the provider's validated
     # surface; a provider never bound has none [IMPL: NOT_READY, as
-    # `describe_provider` (l.660)] (DECISIONS I88).
+    # `describe_provider` (l.624)] (DECISIONS I88).
     let p = st.instances.getOrDefault(r.providerInstance)
     if p.isNil or p.surface.len == 0:
       q.reply.answerError(ecNotReady, "the provider has not been bound")
@@ -10153,7 +10153,7 @@ proc admit(st: State, q: Request) =
   )
 
 proc observeEnd(st: State, q: Request) =
-  ## [SPEC INTERFACE §2.5 l.1477-1491] Installed in order with termination.
+  ## [SPEC INTERFACE §2.5 l.1445-1459] Installed in order with termination.
   let r = st.route(q.route)
   if r.isNil:
     q.reply.answerError(ecNotAuthorised, "not authorised")
@@ -10171,7 +10171,7 @@ proc observeEnd(st: State, q: Request) =
     return
   if st.endRegs.getOrDefault(r.consumer) >= st.limits.endRegsPerConsumer or
       st.endRegsTotal >= st.limits.endRegsTotal:
-    # [SPEC INTERFACE l.1483-1484; IFC-0660; I86] Nothing is installed or
+    # [SPEC INTERFACE l.1451-1452; IFC-0660; I86] Nothing is installed or
     # retained, and the existing registrations stay as they are.
     q.reply.answerError(ecModule, "no local registration capacity")
     return
@@ -10202,7 +10202,7 @@ proc subEndAdmit(st: State, q: Request) =
 proc releaseHandle(st: State, q: Request) =
   ## No terminal callback is scheduled for the handle after this, and its
   ## subscriptions are inactive; they go back to the releasing thread, which
-  ## waits for their handlers (INTERFACE l.1465, l.3895-3897).
+  ## waits for their handlers (INTERFACE l.1434, l.3926-3928).
   let r = st.route(q.route)
   var gone: seq[pointer]
   if not r.isNil:
@@ -10225,7 +10225,7 @@ proc releaseHandle(st: State, q: Request) =
     st.settle(r)
   let l = st.links.getOrDefault(linkOf(q.handle))
   if l != nil:
-    # [SPEC TRANSPORT l.596-599; TRN-0290] Its subscriptions are abandoned:
+    # [SPEC TRANSPORT l.582-585; TRN-0290] Its subscriptions are abandoned:
     # their Events are no longer delivered, and they go back to the releasing
     # thread, which waits for a handler still running.
     for ls in l.subs.values:
@@ -10248,7 +10248,7 @@ proc releaseHandle(st: State, q: Request) =
       gone.add(ls.sub)
     l.subs.clear()
     # [Rev R5] The handle's reference goes; the connection closes once no
-    # asynchronous call prepared on it awaits its Response (IF l.1506).
+    # asynchronous call prepared on it awaits its Response (IF l.1487).
     l.held = false
     st.settleLink(l)
   q.reply.answer(Reply(subs: gone))
@@ -10256,7 +10256,7 @@ proc releaseHandle(st: State, q: Request) =
 # Events -----------------------------------------------------------------------------
 
 proc subscribe(st: State, q: Request) =
-  ## [SPEC INTERFACE §2.5 l.1417-1432; RUNTIME §4.4 l.1018-1021, §7.5; G175]
+  ## [SPEC INTERFACE §2.5 l.1384-1400; RUNTIME §4.4 l.947-952, §7.5; G175]
   ## Ownership, then the event under the selected contract and the route's
   ## subscribe scope, a revoked route and the subscribe-event decision
   ## (NOT_AUTHORISED), then readiness. The id is written before activation.
@@ -10273,7 +10273,7 @@ proc subscribe(st: State, q: Request) =
     return
   if q.bare in [GrantChangedName, PolicyChangedName] and
       st.isAuthorityContract(r.selected):
-    # [SPEC RUNTIME l.1660-1667; RUN-0856, RUN-0857] The Capability
+    # [SPEC RUNTIME l.1576-1583; RUN-0856, RUN-0857] The Capability
     # Authority's notices reach the Runtime on its protected path only, never
     # through an ordinary subscription, whatever scope a grant gives, and
     # whatever the policy kind: an instance that is not bound is no exception.
@@ -10331,7 +10331,7 @@ proc markEnded(st: State, r: Route, s: ptr SubState, reason: ErrorCode) =
       break
 
 proc endAtBound(st: State, r: Route, s: ptr SubState) =
-  ## [SPEC INTERFACE l.1469-1470, l.1479; DECISIONS G176; P3 §10.2] A
+  ## [SPEC INTERFACE l.1472-1473, l.1479; DECISIONS G176; P3 §10.2] A
   ## publisher found the subscription's delivery queue at its bound and
   ## deactivated it there: it ends with MODULE_ERROR and a diagnostic, once.
   if s.ended or not s.atBound:
@@ -10344,10 +10344,10 @@ proc endAtBound(st: State, r: Route, s: ptr SubState) =
   st.markEnded(r, s, ecModule)
 
 proc unsubscribe(st: State, q: Request) =
-  ## [SPEC INTERFACE §2.5 l.1446-1459; RUNTIME §7.5 l.1341-1347] An ended
+  ## [SPEC INTERFACE §2.5 l.1416-1428; RUNTIME §7.5 l.1259-1267] An ended
   ## route answers with its code first; an id that names no active
-  ## subscription of this handle is INVALID_PARAMS (TRANSPORT l.748 through
-  ## RUNTIME l.1012-1016) and changes nothing. [SPEC INTERFACE l.1482; G225]
+  ## subscription of this handle is INVALID_PARAMS (TRANSPORT l.731 through
+  ## RUNTIME l.941-945) and changes nothing. [SPEC INTERFACE l.1482; G225]
   ## One the Runtime ended answers LOGOS_OK once (`endDirect`). [P3 §12.1]
   ## So does one a publisher deactivated at its queue's bound before the
   ## Runtime thread heard of it: the binding ended it first, so this ends and
@@ -10388,7 +10388,7 @@ proc candidates(st: State, q: Request) =
           retain(s)
           r.subs.add(p)
       if route.mode == rmLocalTransport:
-        # [SPEC RUNTIME l.1236-1237; plan §2.7] Each session with an active
+        # [SPEC RUNTIME l.1159; plan §2.7] Each session with an active
         # subscription to the event gets its own Event (E1).
         for conn in route.sessions:
           let s = st.sv.session(conn)
@@ -10399,7 +10399,7 @@ proc candidates(st: State, q: Request) =
   q.reply.answer(r)
 
 proc scoped(st: State, q: Request) =
-  ## [SPEC RUNTIME §7.3.1 l.1254-1273; INTERFACE l.2193-2196] The destination
+  ## [SPEC RUNTIME §7.3.1 l.1173-1192; INTERFACE l.2154-2158] The destination
   ## of one invocation: the active subscriptions to `q.bare` on its route and
   ## path generation. An event outside `publish_events` or a revoked route is
   ## NOT_AUTHORISED; `ready` says whether the destination is open.
@@ -10436,7 +10436,7 @@ proc endDirect(st: State, r: Route, s: ptr SubState, reason = ecNotAuthorised) =
   st.markEnded(r, s, reason)
 
 proc queueBound(st: State, q: Request) =
-  ## [SPEC INTERFACE l.1469-1470, l.1479; DECISIONS G176] The publisher's
+  ## [SPEC INTERFACE l.1472-1473, l.1479; DECISIONS G176] The publisher's
   ## word that it found the bound: the end (`endAtBound`), unless the route
   ## ended or the subscription left it first (an `unsubscribe` in between
   ## ended it itself, P3 §12.1).
@@ -10447,7 +10447,7 @@ proc queueBound(st: State, q: Request) =
   q.reply.answer(Reply())
 
 proc deliver(st: State, q: Request) =
-  ## [SPEC RUNTIME l.1229-1231, l.1275-1283; CA l.973-975; G175] The admission
+  ## [SPEC RUNTIME l.1152-1154, l.1194-1202; CA l.1003-1005; G175] The admission
   ## of one handler invocation, decided afresh for each: the subscription is
   ## active, the route ready, the consumer live, both access scopes hold, and
   ## the publish-event and subscribe-event decisions allow it. An ordinary
@@ -10576,7 +10576,7 @@ proc linkConsumer(st: State, l: Link): Inst =
 proc linkSubscribeRefusal(
     st: State, l: Link, r: Route, q: Request
 ): Opt[EngineError] {.gcsafe.} =
-  ## [SPEC INTERFACE §2.5 l.1417-1432; RUNTIME §4.4 l.1018-1024; plan §2.7] A
+  ## [SPEC INTERFACE §2.5 l.1384-1400; RUNTIME §4.4 l.947-955; plan §2.7] A
   ## transported handle's `subscribe` checks: a direct one's local checks
   ## (ownership, the event under the selected contract and the route's
   ## subscribe scope, the route's end), then the handle's code and the
@@ -10633,7 +10633,7 @@ proc linkSubscribe(st: State, q: Request) =
     q.reply.answerError(ecNotReady, "the transport is stopping")
 
 proc linkUnsubscribe(st: State, q: Request) =
-  ## [SPEC INTERFACE §2.5 l.1446-1459; plan §2.7] An ended route answers with
+  ## [SPEC INTERFACE §2.5 l.1416-1428; plan §2.7] An ended route answers with
   ## its code first, as on a direct handle, then an ended connection with the
   ## handle's (G22); an id that names no active subscription of the handle is
   ## INVALID_PARAMS. Otherwise no handler of it begins from now on, and the
@@ -10692,7 +10692,7 @@ proc linkSubscription(st: State, ev: IoEvent) =
       return
     ls.subscribing = nil
     if f.isNone and l.routeCause.isNone and l.state == lkOpen:
-      # [SPEC INTERFACE l.1427-1429; Rev R7] The id is written, then the
+      # [SPEC INTERFACE l.1394-1397; Rev R7] The id is written, then the
       # subscription is active, before the subscriber returns: an Event that
       # follows on the wire is queued, not dropped.
       ls.outId[] = ls.id
@@ -10750,7 +10750,7 @@ proc linkSubscriptionEnd(st: State, ev: IoEvent) =
   st.reportOnHandle(l.consumer, l.handle, ls.id, reason)
 
 proc linkEvent(st: State, ev: sink IoEvent) =
-  ## [SPEC RUNTIME l.1184; TRANSPORT §5.2, l.721-725; plan §2.7] An Event for
+  ## [SPEC RUNTIME l.1105; TRANSPORT §5.2, l.790-801; plan §2.7] An Event for
   ## a subscription of a link: queued, in commitment order, while the
   ## subscription is active (also while an Unsubscribe is pending, in case it
   ## fails); otherwise its bytes are released at once.
@@ -10842,7 +10842,7 @@ proc servedSubscribe(st: State, ev: IoEvent) =
   )
 
 proc servedActivate(st: State, q: Request) =
-  ## [SPEC RUNTIME §4.4 l.1018-1024, §7.5; G175 (TF-24); plan §2.7, Rev R7,
+  ## [SPEC RUNTIME §4.4 l.947-955, §7.5; G175 (TF-24); plan §2.7, Rev R7,
   ## R9 (a)] The activation of a Subscribe on a session, in a direct
   ## subscription's order: the event under the selected contract and the
   ## route's subscribe scope, the route's end, its re-authorization and the
@@ -10926,7 +10926,7 @@ proc endServed(st: State, s: Session, event: string) =
     )
 
 proc deliverConn(st: State, q: Request) =
-  ## [SPEC RUNTIME l.1229-1231, l.1275-1283; G175; plan §2.7] The admission
+  ## [SPEC RUNTIME l.1152-1154, l.1194-1202; G175; plan §2.7] The admission
   ## of one Event to one transported subscriber connection, decided afresh
   ## as a direct handler invocation is (`deliver`): the session open, the
   ## route ready, both access scopes, the consumer live, the route's
@@ -11034,7 +11034,7 @@ proc deliverConn(st: State, q: Request) =
   q.reply.answer(reply)
 
 proc scopedConn(st: State, q: Request) =
-  ## [SPEC RUNTIME §7.3.1 l.1254-1273; INTERFACE l.2193-2196] A served
+  ## [SPEC RUNTIME §7.3.1 l.1173-1192; INTERFACE l.2154-2158] A served
   ## invocation's destination, before its payload is validated, as `scoped`
   ## judges a direct one's: an event outside `publish_events` or a revoked
   ## route is NOT_AUTHORISED; `ready` says whether the session and the
@@ -11059,7 +11059,7 @@ proc scopedConn(st: State, q: Request) =
   )
 
 proc publishFailure(st: State, route: string, f: PublishFailure): InvocationFailure =
-  ## [SPEC INTERFACE l.2189-2196; plan §2.7, Rev R17] The code of a scoped
+  ## [SPEC INTERFACE l.2150-2158; plan §2.7, Rev R17] The code of a scoped
   ## publication the session did not commit: a closed destination or
   ## connection is NOT_READY, or NOT_AUTHORISED after an authority end; a
   ## terminating session its termination code (TRANSPORT §8.1); an oversized
@@ -11136,9 +11136,9 @@ proc publicationsClosed(st: State, conn: ConnId) =
 # Runtime Control subscriptions (step 7b; DECISIONS I86) --------------------------------
 
 proc subscribeRc(st: State, q: Request) =
-  ## [SPEC INTERFACE §2.5 l.1417-1432, l.3837; G178; G175 extended (TF-24)]
+  ## [SPEC INTERFACE §2.5 l.1384-1400, l.3868; G178; G175 extended (TF-24)]
   ## Association, then the name (not a Runtime Control event: NOT_AUTHORISED,
-  ## TRANSPORT l.735-736 by analogy), then the event's decision without a
+  ## TRANSPORT l.719 by analogy), then the event's decision without a
   ## subject (a denial is NOT_AUTHORISED; a narrowed allow filters what is
   ## delivered), then readiness (NOT_READY), then capacity (MODULE_ERROR).
   ## The id is written, then the subscription is active.
@@ -11181,7 +11181,7 @@ proc subscribeRc(st: State, q: Request) =
   q.reply.answer(Reply())
 
 proc unsubscribeRc(st: State, q: Request) =
-  ## [SPEC INTERFACE §2.5 l.1446-1459, l.2004; RUNTIME l.622; G178, G225]
+  ## [SPEC INTERFACE §2.5 l.1416-1428, l.1960; RUNTIME l.587; G178, G225]
   ## Ownership discharge: no authority or readiness check, so it works while
   ## stopping and inside `_MODULE_destroy`. A subscription of this binding the
   ## Runtime already ended is LOGOS_OK too; an id it never gave, or one
@@ -11233,7 +11233,7 @@ proc fresh(st: State, e: RcEntry): bool =
     (e.validUntil.isNone or st.wallNow < e.validUntil.get)
 
 proc deliverable(st: State, rec: RcRec, e: RcEntry, answers: seq[AuthzAnswer]): bool =
-  ## [SPEC RUNTIME l.3498, l.3419-3421] An event: current authority admits
+  ## [SPEC RUNTIME l.3362, l.3277-3279] An event: current authority admits
   ## its subject. A hint: it admits at least one retained subject. A hint
   ## with none admitted that did not retain every subject may be owed for one
   ## it dropped: the subscription is lost instead of silent [G178 (D2), G225].
@@ -11252,7 +11252,7 @@ proc handOver(x: Inst, e: RcEntry, reply: ReplyChannel) =
   reply.answer(Reply(admitted: true, name: e.blob.name, bytes: e.blob.bytes))
 
 proc deliverRc(st: State, q: Request) =
-  ## [G178; SPEC RUNTIME l.3498, l.3419] An event worker draining a
+  ## [G178; SPEC RUNTIME l.3362, l.3277] An event worker draining a
   ## subscription asks for its next entry. It is admitted when the
   ## subscription is active, its binding current and live, and current
   ## authority admits it: judged again when the decisions it was judged by may
@@ -11560,14 +11560,14 @@ proc handle(st: State, q: Request) {.gcsafe.} =
       q.reply.answerError(ecNotReady, "module code is still running")
       return
     if st.ldr.termination.len > 0:
-      # [SPEC RUNTIME l.3837, l.4079 (RUN-1072); IMPL-DECISION G249] Module
+      # [SPEC RUNTIME l.3704, l.3946 (RUN-1072); IMPL-DECISION G249] Module
       # code of the orphaned realizations may still reach what `close` frees.
       q.reply.answerError(
         ecNotReady, "the Module Loader failed: the host process must end"
       )
       return
     if st.ldr.inst != nil and st.ldr.inst.realization != nil:
-      # [SPEC RUNTIME l.4079; plan §2.10 (R3)] The Loader is released only
+      # [SPEC RUNTIME l.3946; plan §2.10 (R3)] The Loader is released only
       # once it owns no realization: until then its code may still run.
       q.reply.answerError(ecNotReady, "module code is still running")
       return
@@ -11697,7 +11697,7 @@ proc destroyed(st: State, job: int) =
     st.finishAttempt(a)
 
 proc cleanupFailed(st: State, x: Inst, reason: string) =
-  ## [SPEC RUNTIME l.611-613, §10.2 step 6] Absence could not be established:
+  ## [SPEC RUNTIME l.573-578, §10.2 step 6] Absence could not be established:
   ## the realization stays `current` and is never used or released again;
   ## start and recovery are NOT_READY.
   x.teardown = 0
@@ -11717,7 +11717,7 @@ proc releasedThroughLoader(st: State, x: Inst, reply: LoaderReply) =
   ## a failed record is a cleanup failure; an invocation failure is resolved
   ## by `get_status` (§2.9). A typed error or any other answer breaks the
   ## contract for a pair the engine holds (idempotent success is `succeeded`,
-  ## LOADER l.591): [SPEC RUNTIME l.3687; G360] a failed operation of a
+  ## LOADER l.588): [SPEC RUNTIME l.3687; G360] a failed operation of a
   ## `ready` Loader, resolved by `get_status` like a failed invocation, whose
   ## "not found" then ends the teardown.
   case reply.kind
@@ -11745,10 +11745,10 @@ proc releasedThroughLoader(st: State, x: Inst, reply: LoaderReply) =
 proc hostFailed(st: State, x: Inst, f: Failure) =
   ## [G268, G270] `x`'s Module Host ended by itself while its realization was
   ## live: `error` with `host-terminated` (a later cause replaces an earlier
-  ## one, RUNTIME l.3757), its routes failed and its callers released in the
+  ## one, RUNTIME l.3611), its routes failed and its callers released in the
   ## same step (`commit`; RUN-0812, RUN-0813), a live configuration
   ## application in flight answered MODULE_ERROR (K9, owner batch C 12), and
-  ## the Loader's failed record released (LOADER l.497-499; RUNTIME l.668).
+  ## the Loader's failed record released (LOADER l.496-498; RUNTIME l.632).
   ## Intent is kept and nothing restarts the host (LOADER l.105).
   let run = x.apply
   if run != nil:
@@ -11776,11 +11776,11 @@ proc hostFailed(st: State, x: Inst, f: Failure) =
 proc servedClosed(st: State, conn: ConnId) {.gcsafe.}
 
 proc hostGone(st: State, x: Inst) =
-  ## [SPEC RUNTIME l.3821-3822, l.576, l.3606; plan §2.9; P5 Q5, Q6] The
+  ## [SPEC RUNTIME l.3683-3684, l.576, l.3606; plan §2.9; P5 Q5, Q6] The
   ## confirmed end of the Module Host of a realization whose cleanup was
   ## ordered before, and which nothing will release (its Loader was lost, or
   ## its cleanup failed or went unanswered): absent now. An `error` instance
-  ## stays `error` (l.611); a `stopping` one completes its stop (l.576).
+  ## stays `error` (l.573); a `stopping` one completes its stop (l.576).
   ## P5c's `loaderLost` calls it for a host already gone.
   x.realization = nil
   x.teardown = 0
@@ -11806,10 +11806,10 @@ proc hostEnded(st: State, h: Host, e: HostEndNote) =
   ## - any other end is `host-terminated`, its reason the carrier's failure
   ##   when that came first (e; S4b3-1);
   ## - while a release is outstanding, the end belongs to that release, which
-  ##   then succeeds (LOADER l.573, l.590).
+  ##   then succeeds (LOADER l.571, l.587).
   ##
   ## [RUN-0228; G273] Its sessions ended with it, and the endpoint it served
-  ## stops serving: it is removed once they are closed (RUNTIME l.1166).
+  ## stops serving: it is removed once they are closed (RUNTIME l.1088).
   ##
   ## [P5 §0.4 item 2; IMPL-DECISION G360] The end is recorded on the host at
   ## every end: a Loader that fails later resolves the instance at once
@@ -11904,7 +11904,7 @@ proc realized(st: State, a: Attempt, reply: LoaderReply) =
     # [SPEC LOADER §5.3, l.479-480] A hosted provider's record names the
     # endpoint the Runtime made for it; every other record names none. The
     # path is the one made: a shutdown that began while `realize` ran has
-    # stopped the endpoint already (RUNTIME l.3846-3849), which is no fault
+    # stopped the endpoint already (RUNTIME l.3713-3716), which is no fault
     # of the Loader's, and `adoptRealization` then fails the attempt.
     let expected =
       if a.hostedEndpoint != 0:
@@ -11964,7 +11964,7 @@ proc realized(st: State, a: Attempt, reply: LoaderReply) =
     a.phase = apCleanup
     st.releaseRealization(x)
   of lrFailed:
-    # [SPEC LOADER l.633-634; RUNTIME l.3793; plan §2.9] An invocation
+    # [SPEC LOADER l.630-631; RUNTIME l.3655; plan §2.9] An invocation
     # failure is not a Loader error: `get_status` says whether anything was
     # made.
     st.diagnose(
@@ -11987,12 +11987,12 @@ func failureText(f: Failure): string =
     result.add(": " & f.reason)
 
 proc loaderCheckExpired(st: State) =
-  ## [IMPL-DECISION G61, amended 2026-11-14; SPEC RUNTIME l.664-665] The
+  ## [IMPL-DECISION G61, amended 2026-11-14; SPEC RUNTIME l.628-629] The
   ## Loader's startup deadline passed during its binding checks, which the
   ## deadline covers: the binding is never made, the record is `error` with
   ## `startup-timeout`, and the open fails TIMEOUT (l.3955) once the
   ## realization is released (`answerConfigure`; a call inside it returns
-  ## first, l.623).
+  ## first, l.588).
   let l = st.ldr.inst
   let f = Failure(kind: fkStartupTimeout, reason: "the startup deadline passed")
   l.state = msError
@@ -12037,14 +12037,14 @@ proc answerConfigure(st: State) =
   st.done = true
 
 proc loaderChecked(st: State, reply: LoaderReply) =
-  ## [SPEC RUNTIME l.1645-1650 (RUN-0313-RUN-0317); plan §2.6 step 5] The
+  ## [SPEC RUNTIME l.1561-1566 (RUN-0313-RUN-0317); plan §2.6 step 5] The
   ## binding's last check: the path is usable, `list_capabilities` succeeds
   ## and names at least one strategy.
   st.ldr.checking = false
   let l = st.ldr.inst
   if st.ldr.configure != nil and st.ldr.cannotStart.isNone and l.state == msReady and
       l.current == st.ldr.checked and getMonoTime() >= st.ldr.deadline:
-    # [SPEC RUNTIME l.664-665] It answered after the deadline, before the
+    # [SPEC RUNTIME l.628-629] It answered after the deadline, before the
     # Runtime thread's next check: too late all the same.
     st.loaderCheckExpired()
     return
@@ -12060,7 +12060,7 @@ proc loaderChecked(st: State, reply: LoaderReply) =
   st.ldr.capabilities = c
 
 proc loaderBindingRefusal(st: State, l: Inst): string =
-  ## [SPEC RUNTIME l.1645-1649] A local instance (every one here is), `ready`,
+  ## [SPEC RUNTIME l.1561-1565] A local instance (every one here is), `ready`,
   ## whose validated call surface's primary contract is the pinned Module
   ## Loader contract. Empty when bindable.
   let r = l.realization
@@ -12073,9 +12073,9 @@ proc loaderBindingRefusal(st: State, l: Inst): string =
   ""
 
 proc checkLoader(st: State) =
-  ## [SPEC RUNTIME l.1641-1657; plan §2.6, §2.10] After every step: the
+  ## [SPEC RUNTIME l.1554-1573; plan §2.6, §2.10] After every step: the
   ## binding follows the Loader instance (invalid once it is not `ready` or
-  ## its realization changed, l.1657); a Loader `ready` and unbound is
+  ## its realization changed, l.1573); a Loader `ready` and unbound is
   ## checked; the open is answered; during shutdown, a Loader that owns
   ## nothing and runs no call is released.
   let l = st.ldr.inst
@@ -12152,7 +12152,7 @@ when defined(lcnTestHooks):
     ## realization (orphaned, or left by a cleanup failure) is released
     ## through the Loader directly (an injected failure left it working),
     ## found by `get_status` when its id was never learnt; once those
-    ## returned they are absent (their instances stay `error`, R l.611) and a
+    ## returned they are absent (their instances stay `error`, R l.573) and a
     ## lost Loader is released, so the engine can close.
     let q = st.ldr.confirm
     if q.isNil:
@@ -13039,7 +13039,7 @@ proc hello(st: State, ev: IoEvent) =
   ## Hello checks against the endpoint, then [Rev R9 (e)] the state behind
   ## the binding, then the atomic redemption. The state checks should never
   ## fail, since every route end revokes its tickets first; a failure is
-  ## NOT_AUTHORISED (TRANSPORT l.1013-1014) and consumes nothing.
+  ## NOT_AUTHORISED (TRANSPORT l.996-997) and consumes nothing.
   let e = st.sv.endpoints.getOrDefault(ev.helloEndpoint)
   if e != nil and e.system:
     st.sysHello(ev, e)
@@ -13159,7 +13159,7 @@ proc servedDispatch(st: State, ev: IoEvent) =
   st.dispatchCall(a)
 
 proc servedStop(st: State, conn: ConnId, id: uint64) =
-  ## [SPEC TRANSPORT l.869-871, l.887-889] The session committed CANCELLED:
+  ## [SPEC TRANSPORT l.854-856, l.872-874] The session committed CANCELLED:
   ## the served invocation is cancelled and answers nothing more.
   let s = st.sv.session(conn)
   if s.isNil:
@@ -13175,8 +13175,8 @@ proc servedStop(st: State, conn: ConnId, id: uint64) =
 proc servedClosed(st: State, conn: ConnId) {.gcsafe.} =
   ## [plan §2.5] `SessionAuthority.sessionEnded`: each served invocation still
   ## listed is cancelled and answers nothing; its work leaves the in-flight
-  ## count as it ends, and its worker writes its record (CA l.1193). The
-  ## route stays as it is (RUNTIME l.3475).
+  ## count as it ends, and its worker writes its record (CA l.1237). The
+  ## route stays as it is (RUNTIME l.3335).
   st.publicationsClosed(conn)
   let s = st.sv.closed(conn)
   if s.isNil:
@@ -13210,7 +13210,7 @@ proc servedClosed(st: State, conn: ConnId) {.gcsafe.} =
     st.endRemoteSession(rs, why, close = false)
 
 proc endpointFailed(st: State, id: EndpointId, why: string) =
-  ## [SPEC RUNTIME l.2516; plan §2.5] The I/O thread could not serve the
+  ## [SPEC RUNTIME l.2440; plan §2.5] The I/O thread could not serve the
   ## endpoint: every transported route to it fails with `transport-error`.
   let e = st.sv.serveFailed(id)
   if e.isNil:
@@ -13221,7 +13221,7 @@ proc endpointFailed(st: State, id: EndpointId, why: string) =
       st.endRoute(r, rtFailed, Opt.some(rfTransportError))
 
 proc servedBy(st: State, conn: ConnId): string =
-  ## [I95 amended 2026-11-16; BCP l.551] Who supplied text an event of served
+  ## [I95 amended 2026-11-16; BCP l.558] Who supplied text an event of served
   ## connection `conn` carries: the I/O loop serving its provider, which is a
   ## Module Host's for a hosted provider (G273).
   let s = st.sv.session(conn)
@@ -13426,7 +13426,7 @@ proc sessionExpired(st: State, s: Session) =
     endOrderPause(calls.len)
 
 proc checkTransported(st: State, now: MonoTime) =
-  ## [Rev R17] Expired tickets are deleted (TRANSPORT l.963, l.1062); sessions
+  ## [Rev R17] Expired tickets are deleted (TRANSPORT l.945, l.1043); sessions
   ## past their decision terminate; draining sessions past their deadline
   ## close.
   let mono = st.monoNow
@@ -13498,7 +13498,7 @@ proc checkDeadlines(st: State) =
   st.retrySettlements(now)
   for a in st.records:
     if not a.terminal and a.deadline.isSome and now >= a.deadline.get:
-      # [SPEC INTERFACE l.2059-2068] TIMEOUT, without waiting for the provider.
+      # [SPEC INTERFACE l.2016-2027] TIMEOUT, without waiting for the provider.
       st.endCall(a, failure(ecTimeout, "the call timed out"), okTimeout)
   if st.ldr.configure != nil and st.ldr.checking and st.ldr.cannotStart.isNone and
       now >= st.ldr.deadline:
@@ -13507,7 +13507,7 @@ proc checkDeadlines(st: State) =
     let a = x.attempt
     if a != nil and a.phase in {apBind, apInit, apRealize} and not a.expired and
         not a.cancelled and not a.failed and now >= a.deadline:
-      # [SPEC RUNTIME §3.4 l.664-669] The attempt can no longer make the
+      # [SPEC RUNTIME §3.4 l.628-633] The attempt can no longer make the
       # instance ready; the module code still running is not interrupted.
       st.failAttempt(
         a, Failure(kind: fkStartupTimeout, reason: "the startup deadline passed")
@@ -13516,7 +13516,7 @@ proc checkDeadlines(st: State) =
       if a.ticket != nil:
         a.ticket.cancelled.store(true)
       if a.phase == apRealize:
-        # [SPEC RUNTIME l.669; G269] A Module Host still initializing is ended
+        # [SPEC RUNTIME l.633; G269] A Module Host still initializing is ended
         # at once; the Loader's `realize` then fails and nothing remains.
         x.endHost("the startup deadline passed")
     if a != nil and a.phase == apReadyPending:
@@ -13628,9 +13628,9 @@ const
   StopAcrossRuns = "the stop did not complete before the previous run ended"
 
 proc restore(st: State, snap: Snapshot) =
-  ## [SPEC RUNTIME §9.3 l.3500-3506; IMPL] The retained instances, each with
+  ## [SPEC RUNTIME §9.3 l.3364-3370; IMPL] The retained instances, each with
   ## its id, provider id, record, intent, intent revision, origin and failure
-  ## (RUN-0646), and a revision past every value exposed before (l.3506): the
+  ## (RUN-0646), and a revision past every value exposed before (l.3370): the
   ## epoch's first. No direct realization survives the previous process (the
   ## store lock is the evidence: its open file description is the holder, so
   ## no second open reaches here while a direct cleanup is outstanding, and
@@ -13692,7 +13692,7 @@ proc restore(st: State, snap: Snapshot) =
   st.createKeys = snap.createKeys
 
 proc restoreConfigs(st: State): Opt[string] =
-  ## [SPEC CONFIG §7 l.249-254; I87] Each configurable instance's state from
+  ## [SPEC CONFIG §7 l.253-259; I87] Each configurable instance's state from
   ## its side record, nothing re-accepted or re-validated (CFG-0048,
   ## CFG-0131). A missing record, or one that does not hold the binding its
   ## instance record names, refuses the open, naming the instance: the
@@ -13712,7 +13712,7 @@ proc restoreConfigs(st: State): Opt[string] =
   Opt.none(string)
 
 proc restoreSettings(st: State): Opt[string] =
-  ## [SPEC RUNTIME l.2544, l.2591-2600; I93 (R6, R17)] Each instance's
+  ## [SPEC RUNTIME l.2471, l.2519-2528; I93 (R6, R17)] Each instance's
   ## settings from its `prm` side record, its revision and status kept; the
   ## store must agree with the selection, fail closed [IMPL]: a record with no
   ## profile selected, or one naming a permission the profile does not define
@@ -13723,7 +13723,7 @@ proc restoreSettings(st: State): Opt[string] =
   ## with no event. [G275 amended; owner batch C 11; 4b-4 plan R26] A hosted
   ## instance whose restart lock is still held keeps its `pending` settings
   ## until the lock is taken (`retryLocks`): a Module Host of the previous
-  ## run may still hold the old access (RUNTIME l.2600). An instance with
+  ## run may still hold the old access (RUNTIME l.2528). An instance with
   ## no record was created without a profile: it gets the default (the
   ## Loader: its construction's minimum). What changed is written back.
   let stored = st.store.listSide(PrmSide).valueOr:
@@ -13947,7 +13947,7 @@ proc runtimeLoop(s: ptr Shared) =
   doAssert first.kind == mkRequest and first.request.kind == rqConfigure
   let cfg = first.request.config
   # [IMPL] 128 random bits per start keep every name this engine makes apart
-  # from every earlier one (RUNTIME l.2633, l.3172-3175; I82).
+  # from every earlier one (RUNTIME l.2560, l.3084-3086; I82).
   var rnd: array[16, byte]
   doAssert urandom(rnd), "no system randomness"
   var prefix = ""
@@ -13969,7 +13969,7 @@ proc runtimeLoop(s: ptr Shared) =
   for reg in cfg.statics:
     if reg.binding == LoaderBindingId or reg.module == LoaderModuleName:
       # [IMPL-DECISION G246] Only the bootstrap mechanism holds the Loader's
-      # registration, so bootstrap is non-recursive (BOOTSTRAP l.287, K4).
+      # registration, so bootstrap is non-recursive (BOOTSTRAP l.292, K4).
       first.request.reply.answer(
         Reply(
           error: Opt.some(
@@ -14155,7 +14155,7 @@ proc openEngine*(cfg: EngineConfig): Result[Engine, EngineError] =
     return err(engineError(ecInvalidParams, "invalid runtime instance id"))
   if cfg.authority.isSome and cfg.authority.get.instance.len == 0:
     return err(engineError(ecInvalidParams, "the authority policy names no instance"))
-  # [IMPL-DECISION G61, amended 2026-11-14; SPEC RUNTIME l.664] finite and
+  # [IMPL-DECISION G61, amended 2026-11-14; SPEC RUNTIME l.628] finite and
   # positive.
   if cfg.loaderStartupDeadline <= DurationZero or
       cfg.loaderStartupDeadline > MaxLoaderStartupDeadline:
@@ -14165,7 +14165,7 @@ proc openEngine*(cfg: EngineConfig): Result[Engine, EngineError] =
         "the Module Loader's startup deadline is not above zero and at most an hour",
       )
     )
-  # [SPEC INTERFACE §4.5.1 l.3150; IF-02, I88] one setting, at least 128.
+  # [SPEC INTERFACE §4.5.1 l.3104; IF-02, I88] one setting, at least 128.
   let depth = (if cfg.maxPayloadDepth == 0: DefaultMaxDepth else: cfg.maxPayloadDepth)
   if depth < MinMaxDepth or depth > DefaultMaxDepth:
     return err(
@@ -14650,7 +14650,7 @@ proc runtimeInstanceId*(e: Engine): string =
 proc cleanupPending*(e: Engine, instance: string): bool =
   ## [IMPL] Host and test observation: `instance` is `unloaded` or `error` and
   ## the cleanup of its previous realization has not completed, so a start or
-  ## a recovery answers NOT_READY (RUNTIME §3.4 l.613, l.3538; G20). The
+  ## a recovery answers NOT_READY (RUNTIME §3.4 l.578, l.3403; G20). The
   ## view does not show it: an instance reaches `error` before its cleanup
   ## ends. False for an unknown instance.
   e.call(Request(kind: rqCleanup, instance: instance)).pending
@@ -14661,7 +14661,7 @@ proc routes*(e: Engine): seq[LogosNSRuntimeControlRouteRecord] =
   e.call(Request(kind: rqRoutes)).routes
 
 proc diagnostics*(e: Engine): seq[string] =
-  ## [SPEC RUNTIME l.1227] The retained diagnostics, oldest first: dropped
+  ## [SPEC RUNTIME l.1149] The retained diagnostics, oldest first: dropped
   ## publications, ignored provider completions, long delivery waits.
   for d in e.call(Request(kind: rqDiagnostics)).diagnostics:
     result.add(d.text)
@@ -14669,7 +14669,7 @@ proc diagnostics*(e: Engine): seq[string] =
 proc diagnosticsAfter*(
     e: Engine, cursor: uint64
 ): tuple[entries: seq[Diagnostic], overwritten: uint64] =
-  ## [SPEC RUNTIME l.1227; I95 amended 2026-11-16] The retained diagnostics
+  ## [SPEC RUNTIME l.1149; I95 amended 2026-11-16] The retained diagnostics
   ## after `cursor` (the serial of the last one read; 0: none), oldest first,
   ## and how many after it the ring dropped before this read (it keeps
   ## `MaxDiagnostics`). The next cursor is the last entry's serial.
@@ -14679,7 +14679,7 @@ proc diagnosticsAfter*(
 proc stopForAuthority*(
     e: Engine, instance: string, ending: FailureKind
 ): Result[InstanceView, EngineError] =
-  ## [SPEC RUNTIME §10.1 l.3801-3804; plan §2.10; C26] Stops a running
+  ## [SPEC RUNTIME §10.1 l.3663-3666; plan §2.10; C26] Stops a running
   ## instance whose execution authority ended for a reason the Runtime did
   ## not see itself, as the engine does for its own (intent and origin kept,
   ## `unloaded` with `ending` as `failure`). `ending` is one of
@@ -14702,7 +14702,7 @@ proc bootstrap*(
     orchestration: string,
     transfers = newSeq[StateTransfer](),
 ): Result[InstanceView, EngineError] =
-  ## [SPEC RUNTIME l.1640, §13.2, l.3939-3940] Creates `instances` and starts
+  ## [SPEC RUNTIME l.1553, §13.2, l.3939-3940] Creates `instances` and starts
   ## `orchestration`, one of them; returns once it is `ready`, or with the
   ## code its failure maps to (`checkBootstrap`). [I96] `transfers` are
   ## applied first, once; a refused one fails the bootstrap before anything

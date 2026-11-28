@@ -2,7 +2,7 @@
 ## §12). A line is one line: no character in it can end it, start another or
 ## move a terminal's cursor. Text the Runtime did not write is also cut to a
 ## bound and named by the instance that supplied it, since it is that instance's
-## word and no evidence of another's identity (BCP l.551).
+## word and no evidence of another's identity (BCP l.558).
 
 {.push raises: [], gcsafe.}
 

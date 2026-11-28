@@ -1,20 +1,20 @@
 ## INTERFACE §3, §3.2: the reverse mapper's input set and its includes.
 ##
-## [SPEC INTERFACE §3 l.2203-2219, §3.2 l.2288-2298] The input is an explicitly
+## [SPEC INTERFACE §3 l.2165-2181, §3.2 l.2252-2262] The input is an explicitly
 ## supplied set of header sources identified by logical names. Contract-header
 ## includes resolve against those names only: never the filesystem, a network or
-## include-search paths (l.2295). Every supplied body is parsed and kept with its
-## macro definitions (l.2205), whether it is included once, several times or not
-## at all (l.2297, l.2300).
+## include-search paths (l.2259). Every supplied body is parsed and kept with its
+## macro definitions (l.2167), whether it is included once, several times or not
+## at all (l.2261, l.2264).
 ##
 ## [IMPL-DECISION G317] The fixed common header is exactly `#include
 ## "logos_types.h"`, which is never resolved against the set; its declarations
 ## are the predefined environment, in scope whether or not a header includes it
-## (l.2217-2219, l.2640). The allowed standard headers are `<stdbool.h>`,
+## (l.2179-2181, l.2605). The allowed standard headers are `<stdbool.h>`,
 ## `<stddef.h>` and `<stdint.h>`: the headers `logos_types.h` itself includes
-## (l.3432-3434), which declare the §3.1 table's `bool`, `size_t` and
-## fixed-width types (l.2298 points at §3.1, which names none). An include
-## cycle is rejected, which is stricter than the text: l.2297 only makes a
+## (l.3373-3375), which declare the §3.1 table's `bool`, `size_t` and
+## fixed-width types (l.2262 points at §3.1, which names none). An include
+## cycle is rejected, which is stricter than the text: l.2261 only makes a
 ## repeated include the same header.
 
 {.push raises: [].}
@@ -26,7 +26,7 @@ import ./[cparse, creject]
 export results, creject, cparse
 
 const
-  FixedHeader* = "logos_types.h" ## [SPEC INTERFACE §3.2 l.2298, §5.2]
+  FixedHeader* = "logos_types.h" ## [SPEC INTERFACE §3.2 l.2262, §5.2]
   StandardHeaders* = ["stdbool.h", "stddef.h", "stdint.h"] ## [IMPL-DECISION G317]
   MaxSetBytes* = 16_777_216 ## [IMPL-DECISION G321] one input set
   MaxHeaders* = 1024 ## [IMPL-DECISION G321]
@@ -51,7 +51,7 @@ type
       ## contract header spliced in at its first inclusion
 
 func checkLogicalName*(name: string): Result[void, string] =
-  ## [SPEC INTERFACE §3.2 l.2289] Nonempty, slash-separated and relative, with no
+  ## [SPEC INTERFACE §3.2 l.2253] Nonempty, slash-separated and relative, with no
   ## empty, `.` or `..` component and no backslash.
   if name.len == 0:
     return err("an empty logical name")
@@ -69,7 +69,7 @@ func dirOf(name: string): seq[string] =
   parts[0 ..^ 2]
 
 func resolveInclude*(includer, target: string): Result[string, (RejectReason, string)] =
-  ## [SPEC INTERFACE §3.2 l.2291-2294] `target` resolved against the including
+  ## [SPEC INTERFACE §3.2 l.2255-2258] `target` resolved against the including
   ## header's logical directory, with `.` removed and `..` resolved.
   if target.len == 0:
     return err((rkIncludeName, "an empty include name"))

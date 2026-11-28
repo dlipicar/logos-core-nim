@@ -1,6 +1,6 @@
 ## Module Host supervision (Tier 4b step 4b-3; DECISIONS G264, G265, G267,
 ## G271; plan §2.3, R2, R3) [IMPL]: the protected host supervision of RUNTIME
-## l.669 and l.3823. One `HostSupervisor` per engine, made when
+## l.633 and l.3685. One `HostSupervisor` per engine, made when
 ## `runtime.module_host` is configured; it outlives a failed Module Loader.
 ##
 ## - **Hosts.** The Runtime makes one `Host` per hosted attempt (`newHost`):
@@ -914,7 +914,7 @@ when defined(posix):
     ok()
 
   proc terminate*(h: Host, reason: string, byRuntime = false): bool {.discardable.} =
-    ## [SPEC RUNTIME l.669; G61] Ends the host's process group; idempotent,
+    ## [SPEC RUNTIME l.633; G61] Ends the host's process group; idempotent,
     ## returns at once. `awaitEnd` waits for the confirmation. `byRuntime`
     ## [R7 (d)]: the Runtime ends it at a deadline or after its Loader's loss,
     ## also when the host is already ending for another reason.
@@ -1462,7 +1462,7 @@ when defined(posix):
             )
       h.reply(r)
     of K.lcn_Carrier_rc_deliver:
-      # [SPEC RUNTIME l.1225-1231; G175] Each delivery admitted afresh; the
+      # [SPEC RUNTIME l.1147-1154; G175] Each delivery admitted afresh; the
       # sessions whose contract did not take the payload are diagnostics.
       let c = m.arm_lcn_Carrier_rc_deliver
       var conns: seq[uint64]
@@ -1533,10 +1533,10 @@ when defined(posix):
       # [plan §2.8; part 4b-3.3] The Runtime's §4.1 checks against its current
       # state; the host connects itself with what it retained.
       let c = m.arm_lcn_Carrier_rc_materialize
-      # [SPEC RUNTIME l.965 (RUN-0177); INTERFACE §5.2 l.3904-3906] The
+      # [SPEC RUNTIME l.900 (RUN-0177); INTERFACE §5.2 l.3904-3906] The
       # construction input as the module gave it: the Runtime rebuilds the
       # contract itself, as the direct binding does, and never takes the
-      # host's word for it (RUNTIME l.954).
+      # host's word for it (RUNTIME l.902).
       let set = acceptSchemaResponse(c.schema, AcceptOptions(system: true)).valueOr:
         h.reply(
           LcnCarrierRcReply(
@@ -1744,7 +1744,7 @@ when defined(posix):
       if p != nil:
         var ahead = false
         withLock h.lock:
-          # [SPEC RUNTIME l.954, l.956; G267] The host's frames are untrusted
+          # [SPEC RUNTIME l.889, l.891; G267] The host's frames are untrusted
           # input: an acknowledgement of an entry not yet sent would let later
           # entries pass before its handler returned (G178).
           if d.seq > p.sent:

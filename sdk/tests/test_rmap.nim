@@ -268,7 +268,7 @@ suite "ifc.c-reverse: the C subset and the header frame (INTERFACE §2, §3.1)":
         check it.children.len > 0
         for r in it.roots:
           check r.len == 21 and r.startsWith("0x") and r.endsWith("ULL")
-    # checks and includes stay outside every guard (INTERFACE §3.2 l.2325)
+    # checks and includes stay outside every guard (INTERFACE §3.2 l.2289)
     let ok1 = parsedOk(guarded.replace("BODY", "typedef uint64_t logos_x_V_t;\n"))
     check ok1.items[0].name == "x"
     check parseRefused(guarded.replace("BODY", "#include \"b.h\"\n")) == rkConditional
@@ -291,7 +291,7 @@ suite "ifc.c-reverse: the C subset and the header frame (INTERFACE §2, §3.1)":
     let ok1 = parsedOk(g.replace("BODY", "typedef uint64_t logos_x_V_t;\n"))
     check ok1.includeGuard == "DEMO_H"
     check ok1.items.len == 1
-    # the usual hand-written shape (INTERFACE §3.2 l.2298, l.2325)
+    # the usual hand-written shape (INTERFACE §3.2 l.2262, l.2289)
     let ok2 = parsedOk(
       g.replace(
         "BODY",
@@ -738,7 +738,7 @@ proc rebuilt(sources: openArray[HeaderSource], opts: RmapOptions): Reconstructio
 
 proc refusal(sources: openArray[HeaderSource], opts: RmapOptions): RejectReason =
   ## The reason the set is rejected: no document comes back (INTERFACE §3.9.5
-  ## l.2941).
+  ## l.2907).
   let r = reconstruct(sources, opts)
   if r.isOk:
     checkpoint "reconstructed: " & sources.mapIt(it.name).join(", ")

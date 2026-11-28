@@ -1,4 +1,4 @@
-## TRANSPORT §8.4.1 l.1238-1239; RUNTIME l.2599-2621; I99; Q2 (a) of the 5-7a
+## TRANSPORT §8.4.1 l.1222-1223; RUNTIME l.2599-2621; I99; Q2 (a) of the 5-7a
 ## plan (DECISIONS G409, G410): the P-256 credential of `logos.remote.tls-tcp`
 ## in BoringSSL's libcrypto only: a key, its PKCS#8 form, a self-signed X.509
 ## v3 certificate, the DER `SubjectPublicKeyInfo` an enrollment holds, and
@@ -82,7 +82,7 @@ type
     ## The certificate `selfSignedCertificate` makes. `keyUsage` and
     ## `extendedKeyUsage` are X.509 v3 configuration values ("" leaves the
     ## extension out).
-    commonName*: string ## for people only: identity comes from enrollment (T l.1269)
+    commonName*: string ## for people only: identity comes from enrollment (T l.1254)
     notBefore*: int64 ## POSIX seconds
     notAfter*: int64 ## POSIX seconds
     keyUsage*: string ## e.g. "critical,digitalSignature"
@@ -158,7 +158,7 @@ proc fromPkcs8*(der: openArray[byte]): Result[P256Key, string] =
   ok(P256Key(pkey: pkey))
 
 proc spkiDer*(k: P256Key): Result[seq[byte], string] =
-  ## [SPEC RUNTIME l.2682-2683] the DER `SubjectPublicKeyInfo` an enrollment's
+  ## [SPEC RUNTIME l.2639-2640] the DER `SubjectPublicKeyInfo` an enrollment's
   ## `subject_public_keys` holds.
   if k == nil or k.pkey == nil:
     return err("no key")

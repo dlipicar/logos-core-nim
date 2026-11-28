@@ -242,7 +242,7 @@ suite "cddl: self vectors (sdk/tests/vectors/cddl/vectors.cbor)":
       "unsupported-size-reversed-range",
     ]:
       check category("unsupported").anyIt(it.name == name)
-    # A parenthesized bound is not a literal written directly (cdCDDLe l.181).
+    # A parenthesized bound is not a literal written directly (cdCDDLe l.172).
     for src in ["a = (1)..2\n", "a = 1..(2)\n", "a = tstr .size ((1)..(8))\n"]:
       let r = parseCddl(src)
       checkpoint src

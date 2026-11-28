@@ -1,6 +1,6 @@
 ; lcn_orchestrator configuration (DECISIONS I94): the reference orchestration
-; module's start list, lifecycle ordering and restart policy (RUNTIME l.183,
-; l.194, l.746-751, l.3786-3790). A supporting schema, resolved against itself
+; module's start list, lifecycle ordering and restart policy (RUNTIME l.174,
+; l.185, l.705-710, l.3648-3652). A supporting schema, resolved against itself
 ; and the common schema only.
 
 lcn_orchestrator.config = {

@@ -5,20 +5,20 @@
 ##
 ## - **Form** (`checkScopeSet`, `checkShape`): every set-valued array is
 ##   strictly ascending by its elements' deterministic-CBOR bytes with no
-##   duplicates (CA l.130-138), and every `actions`, `uses`, `scopes`,
+##   duplicates (CA l.135-140), and every `actions`, `uses`, `scopes`,
 ##   `providers`, `routes`, `modules`, `instances`, `modes`, `placements`
-##   array is non-empty (l.128-129). Method and event root lists may be empty:
-##   an empty one permits none of that kind (l.126). Nothing is ever sorted
+##   array is non-empty (l.133-134). Method and event root lists may be empty:
+##   an empty one permits none of that kind (l.129). Nothing is ever sorted
 ##   (CAP-0025). A failure is `invalid-request` (G205, TL-04 interim).
 ## - **Containment** (`covers`): required identity fields equal, constrained
 ##   lists of the narrower scope subsets of the broader one, absent optional
-##   identities and lists unconstrained (l.119-127). An omitted provider
-##   runtime id means the local Runtime, for comparison only (l.229-232). A
+##   identities and lists unconstrained (l.122-130). An omitted provider
+##   runtime id means the local Runtime, for comparison only (l.231-234). A
 ##   permission scope is contained through its definition in the selected
 ##   profile (CAP-0021; DECISIONS I93); with no profile it never is.
 ## - **Permissions** (`validateScopes`): a name the profile does not define is
 ##   `unknown-permission`, constraints that do not conform `invalid-constraints`
-##   (CA l.388-392; G205 amended). A permission scope is evaluated only beside a
+##   (CA l.384-388; G205 amended). A permission scope is evaluated only beside a
 ##   `module-execution` `start` (G207 amended, K47).
 ## - **The contracts.** The Capability Authority and Runtime Control
 ##   commitments and declaration roots are computed from the mirrored spec
@@ -138,7 +138,7 @@ proc enc*[T](x: T): seq[byte] =
     encodeCbor(toCbor(x))
 
 proc isSet*[T](xs: openArray[T]): bool =
-  ## [SPEC CA l.130-136] Strictly ascending by deterministic-CBOR bytes.
+  ## [SPEC CA l.135-138] Strictly ascending by deterministic-CBOR bytes.
   var prev: seq[byte]
   for i in 0 ..< xs.len:
     let e = enc(xs[i])
@@ -229,7 +229,7 @@ proc rcEventRoot*(name: string): Root =
   doAssert name in rcInfo().events, "no Runtime Control event " & name
   rcInfo().events.getOrDefault(name)
 
-# Restricted coverage (CAP-0248, CAP-0356; CA l.898, l.1375-1376) ------------------------
+# Restricted coverage (CAP-0248, CAP-0356; CA l.924, l.1419-1420) ------------------------
 
 proc restrictedEvents(): seq[Root] =
   @[caEventRoot("grant_changed"), caEventRoot("policy_changed")]
@@ -289,7 +289,7 @@ proc checkAccess(a: Opt[RouteAccess]): Result[void, CaError] =
   ok()
 
 proc checkScope*(s: Scope): Result[void, CaError] =
-  ## [SPEC CA l.128-138] The set-valued arrays of one scope.
+  ## [SPEC CA l.133-140] The set-valued arrays of one scope.
   case s.kind
   of skProvider:
     ?checkList(s.pa.actions, true, "actions")
@@ -351,7 +351,7 @@ proc checkScopeSet*(
   ok()
 
 proc checkShape*(s: Scope): Result[void, CaError] =
-  ## [SPEC CA l.303, l.323-327] Rules within one scope.
+  ## [SPEC CA l.296, l.319-323] Rules within one scope.
   case s.kind
   of skExecution:
     let m = s.me
@@ -361,7 +361,7 @@ proc checkShape*(s: Scope): Result[void, CaError] =
       return err(invalid("artifact without package"))
     if m.placements.isSome:
       # placements require local-transport, and direct execution omits them
-      # (l.324-325): every listed mode is local-transport.
+      # (l.320-321): every listed mode is local-transport.
       if m.modes.isNone:
         return err(invalid("placements without local-transport"))
       for x in m.modes.get:
@@ -378,7 +378,7 @@ func isForeign(p: ProviderAddress, local: string): bool =
   p.runtime_instance_id.isSome and p.runtime_instance_id.get != local
 
 proc checkLocality*(s: Scope, localRuntime: string): Result[void, CaError] =
-  ## [SPEC CA l.229-232; G205] Remote enrollment and other Runtimes are not
+  ## [SPEC CA l.231-234; G205] Remote enrollment and other Runtimes are not
   ## supported here: `unsupported-scope`.
   let unsupported = caError(CaCode.Unsupported_scope)
   case s.kind
@@ -406,12 +406,12 @@ proc checkLocality*(s: Scope, localRuntime: string): Result[void, CaError] =
 proc checkEvaluateShape*(
     scopes: openArray[Scope], maxScopes: int
 ): Result[void, CaError] =
-  ## [IMPL] The rules for one evaluated operation (CA l.483-487; G207 interim,
+  ## [IMPL] The rules for one evaluated operation (CA l.475-479; G207 interim,
   ## "TL-04, extended", amended by I93): exactly one non-permission scope, one
   ## action per action-bearing scope, and for a call, publication or
-  ## subscription one route and the one declaration being checked (l.288-289).
+  ## subscription one route and the one declaration being checked (l.281-282).
   ## Permission scopes stand only beside a `module-execution` `start` (CA
-  ## l.345, l.351-353, l.489; K47): a form rule, with and without a profile.
+  ## l.341, l.347-349, l.481; K47): a form rule, with and without a profile.
   if scopes.len > maxScopes:
     return err(invalid("too many scopes"))
   var operations = 0
@@ -482,7 +482,7 @@ proc validateScopes*(
   ## amended by I93): form (`invalid-request`), locality
   ## (`unsupported-scope`), then permission scopes: every name first
   ## (`unknown-permission`, CAP-0073), then every constraints value
-  ## (`invalid-constraints`, CAP-0074), both through `profile` (CA l.388-392).
+  ## (`invalid-constraints`, CAP-0074), both through `profile` (CA l.384-388).
   ## Form includes the bound on the encoded array (`MaxScopesBytes`, CA
   ## l.1199); `maxScopes` stays an admission bound beside it (l.1203).
   if scopes.len > maxScopes:
@@ -558,7 +558,7 @@ proc canonicalOrder*(scopes: var seq[Scope]) =
       discard
   sortSet(scopes)
 
-# Containment (CA l.119-127) ---------------------------------------------------------
+# Containment (CA l.122-130) ---------------------------------------------------------
 
 func local(p: ProviderAddress, localRuntime: string): (string, string) =
   (p.runtime_instance_id.get(localRuntime), p.provider)
@@ -609,7 +609,7 @@ func identityCovers[T](broad, narrow: Opt[T]): bool =
   broad.isNone or (narrow.isSome and narrow.get == broad.get)
 
 func accessCovers*(broad, narrow: Opt[RouteAccess]): bool =
-  ## [SPEC CA l.124-125] A broader `access` needs a narrower one, with the
+  ## [SPEC CA l.129-131] A broader `access` needs a narrower one, with the
   ## Runtime's absent-list and empty-list semantics.
   if broad.isNone:
     return true
@@ -621,7 +621,7 @@ func accessCovers*(broad, narrow: Opt[RouteAccess]): bool =
     listCovers(b.subscribe_events, n.subscribe_events)
 
 func covers*(broader, narrower: Scope, localRuntime: string): bool =
-  ## [SPEC CA l.119-127] Whether `narrower` is equal to or narrower than
+  ## [SPEC CA l.122-130] Whether `narrower` is equal to or narrower than
   ## `broader`. A permission scope never covers here: its containment is its
   ## definition's, through a profile (the overload below).
   if broader.kind != narrower.kind:
@@ -667,7 +667,7 @@ proc covers*(
     broader, narrower: Scope, localRuntime: string, profile: PermissionProfile
 ): bool =
   ## `covers`, with a permission scope contained through its definition in
-  ## `profile` (CA l.129; CAP-0021): the same name, and the narrower
+  ## `profile` (CA l.132; CAP-0021): the same name, and the narrower
   ## constraints equal to or narrower than the broader ones.
   if broader.kind == skPermission and narrower.kind == skPermission:
     broader.pm.permission == narrower.pm.permission and
@@ -725,7 +725,7 @@ proc coversEach*(
 func coversAlternatives*(
     broader: openArray[Scope], narrower: Scope, localRuntime: string
 ): bool =
-  ## [SPEC CA l.565-567] Runtime Control scopes that differ only in their
+  ## [SPEC CA l.557-559] Runtime Control scopes that differ only in their
   ## subject selectors are alternatives: `narrower` must fit one of them whole.
   ## Selector fields from different alternatives are never combined.
   for b in broader:

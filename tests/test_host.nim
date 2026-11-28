@@ -313,7 +313,7 @@ suite "run.host-config: logos-core-nim.app-config.v1 (RUNTIME §13.3; G76)":
     c.modules[2].primary_contract =
       Opt.some(SchemaCommitment(schema_root: caRoots().contract))
     check c.decoded.isOk
-    # [RUNTIME l.1637] The orchestration instance is never the authority.
+    # [RUNTIME l.1550] The orchestration instance is never the authority.
     c = caConfig()
     c.orchestration = "ca"
     check c.decoded.rejects("reserved logos_ prefix")
@@ -1351,7 +1351,7 @@ var
   orchCalls: Atomic[int]
     ## calls through its binding not yet past `release_response`: a module
     ## releases every response before its `_MODULE_destroy` returns (INTERFACE
-    ## l.1619, l.3831), so the destroy waits for these, the test's own included
+    ## l.1592, l.3862), so the destroy waits for these, the test's own included
   orchThread: Thread[ptr LogosRuntimeControlBinding]
 
 proc copyBytes(p: ptr UncheckedArray[uint8], n: csize_t): seq[byte] =
@@ -1430,7 +1430,7 @@ proc readiness(
   ok(LogosNSRuntimeControlGetReadinessResponse.decode(response).tryGet)
 
 proc orchestrate(rc: ptr LogosRuntimeControlBinding) {.thread.} =
-  ## [SPEC RUNTIME l.3709-3712; RUN-0025] The orchestrator's own logic: a
+  ## [SPEC RUNTIME l.185; RUN-0025] The orchestrator's own logic: a
   ## conditional start of every target that was never started.
   var meterRevision = 0'u64
   for i, (module, instance) in Targets:
@@ -1932,7 +1932,7 @@ suite "run.host-api: registration (RUNTIME §13.3)":
 
 # Startup ------------------------------------------------------------------------------
 
-suite "run.host-api: startup (RUNTIME §13.2, l.1640, l.3838-3940) [G191]":
+suite "run.host-api: startup (RUNTIME §13.2, l.1553, l.3838-3940) [G191]":
   setup:
     resetOrchestrator()
 
@@ -2492,7 +2492,7 @@ proc onTermination(
   hookNames.store(unresolved.len)
   hookData.store(data)
 
-suite "run.host-api: the termination hook (RUNTIME l.3823-3824) [IMPL-DECISION G304] [IMPL-DECISION G249]":
+suite "run.host-api: the termination hook (RUNTIME l.3685-3688) [IMPL-DECISION G304] [IMPL-DECISION G249]":
   setup:
     resetOrchestrator()
     hookCalls.store(0)

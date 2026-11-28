@@ -1,5 +1,5 @@
 ## logosd's reaction to a Module Loader failure after start (Tier 4b step
-## 4b-6; E1; DECISIONS G249, G302, G304; RUNTIME l.3823-3824, l.3985).
+## 4b-6; E1; DECISIONS G249, G302, G304; RUNTIME l.3685-3688, l.3850).
 ## daemon/docs/DAEMON.md §15.
 ##
 ## 1. The engine calls `terminationHook` on a Runtime thread with the
@@ -14,7 +14,7 @@
 ##    restart lock in `work/hosts/` becoming free, polled every 20 ms for at
 ##    most 10 s. A lock still held is logged.
 ## 5. logosd never calls `runtimeDestroy` after a loss, which stays NOT_READY
-##    (l.3985): it flushes, releases the session lock and `_exit(4)`s, so the
+##    (l.3850): it flushes, releases the session lock and `_exit(4)`s, so the
 ##    orphaned in-process realizations end with the process, and the service
 ##    manager restarts it (decision 5).
 

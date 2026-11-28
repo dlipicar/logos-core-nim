@@ -121,7 +121,7 @@ VALID = [
     ("presentation-whitespace-crlf", "a =\r\n uint\r\n", one(UINT)),
     ("presentation-whitespace-no-final-newline", "a = uint", one(UINT)),
     ("presentation-comments", "; leading\na = ; inside\n  uint ; trailing\n; last\n", one(UINT)),
-    # RFC 8610 PCHAR for comments (cdCDDLe §5 l.126-127): C1 controls admitted
+    # RFC 8610 PCHAR for comments (cdCDDLe §5 l.119-120): C1 controls admitted
     ("presentation-comment-c1-control", "a = uint ; x\u0080\u009f\n", one(UINT)),
     ("presentation-number-decimal", "a = 26\n", one(u(26))),
     ("presentation-number-hex", "a = 0x1a\n", one(u(26))),
@@ -292,7 +292,7 @@ INVALID = [
     ("unsupported-integer-too-small", "a = -18446744073709551617\n"),
     ("unsupported-named-range-bound", "a = 0 .. b\nb = 10\n", "G12"),
     ("unsupported-text-range-bound", 'a = "a" .. "z"\n'),
-    ("unsupported-range-parenthesized-bounds", "a = (1)..(2)\n"),  # §5.1 l.181
+    ("unsupported-range-parenthesized-bounds", "a = (1)..(2)\n"),  # §5.1 l.172
     ("unsupported-size-parenthesized-bound", "a = tstr .size ((1)..8)\n"),
     ("unsupported-size-named-target", "a = b .size 3\nb = tstr\n"),
     ("unsupported-size-literal-target", 'a = "x" .size 1\n'),

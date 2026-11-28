@@ -7,7 +7,7 @@
 ##
 ## The same library realized `direct_dynamic` on an engine with the same
 ## Runtime instance id is the reference: what the probe sees through Runtime
-## Control in a host is what it sees in process (RUNTIME l.970).
+## Control in a host is what it sees in process (RUNTIME l.905).
 ##
 ## S-1 (the Loader's capabilities with and without a host program) is in
 ## `test_loader`. Part 4b-3.1b adds S-4's request after the attempt ended and
@@ -776,7 +776,7 @@ when defined(posix):
       check direct.len == 2
       check run(true) == direct
 
-  suite "run.hosted: a host that ends by itself (RUNTIME l.975-976; G268)":
+  suite "run.hosted: a host that ends by itself (RUNTIME l.910-911; G268)":
     teardown:
       leftover()
       check noHostLeft()
@@ -1184,7 +1184,7 @@ when defined(posix):
 
   # S-14, S-15 ---------------------------------------------------------------------------
 
-  suite "run.hosted: the Module Loader's loss with live hosts (RUNTIME l.3813-3825)":
+  suite "run.hosted: the Module Loader's loss with live hosts (RUNTIME l.3675-3689)":
     teardown:
       if live != nil:
         live.clearLoaderFaultsForTests()

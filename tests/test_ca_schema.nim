@@ -112,152 +112,152 @@ suite "cap.schema: the Capability Authority contract (CAPABILITY AUTHORITY §3-�
         inc objects
     check objects > 0
 
-  test "[CAP-0026] the contract is the logos_capability_authority module (§3 l.143)":
+  test "[CAP-0026] the contract is the logos_capability_authority module (§3 l.145)":
     check model.moduleName == "logos_capability_authority"
 
-  test "[CAP-0027] logos.capability_authority.decision_id (§3 l.145)":
+  test "[CAP-0027] logos.capability_authority.decision_id (§3 l.147)":
     holds "logos.capability_authority.decision_id"
 
-  test "[CAP-0028] logos.capability_authority.route_access (§3 l.147)":
+  test "[CAP-0028] logos.capability_authority.route_access (§3 l.149)":
     holds "logos.capability_authority.route_access"
 
-  test "[CAP-0029] logos.capability_authority.execution_mode (§3 l.153)":
+  test "[CAP-0029] logos.capability_authority.execution_mode (§3 l.155)":
     holds "logos.capability_authority.execution_mode"
 
-  test "[CAP-0030] logos.capability_authority.hosted_placement (§3 l.157)":
+  test "[CAP-0030] logos.capability_authority.hosted_placement (§3 l.159)":
     holds "logos.capability_authority.hosted_placement"
 
-  test "[CAP-0031] logos.capability_authority.artifact_id (§3 l.162)":
+  test "[CAP-0031] logos.capability_authority.artifact_id (§3 l.164)":
     holds "logos.capability_authority.artifact_id"
 
-  test "[CAP-0032] logos.capability_authority.provider_access_scope (§3 l.164)":
+  test "[CAP-0032] logos.capability_authority.provider_access_scope (§3 l.166)":
     holds "logos.capability_authority.provider_access_scope"
 
-  test "[CAP-0033] logos.capability_authority.runtime_control_scope (§3 l.180)":
+  test "[CAP-0033] logos.capability_authority.runtime_control_scope (§3 l.182)":
     holds "logos.capability_authority.runtime_control_scope"
 
-  test "[CAP-0034] logos.capability_authority.module_execution_scope (§3 l.192)":
+  test "[CAP-0034] logos.capability_authority.module_execution_scope (§3 l.194)":
     holds "logos.capability_authority.module_execution_scope"
 
-  test "[CAP-0035] logos.capability_authority.remote_enrollment_scope (§3 l.205)":
+  test "[CAP-0035] logos.capability_authority.remote_enrollment_scope (§3 l.207)":
     holds "logos.capability_authority.remote_enrollment_scope"
 
-  test "[CAP-0036] logos.capability_authority.permission_scope (§3 l.212)":
+  test "[CAP-0036] logos.capability_authority.permission_scope (§3 l.214)":
     holds "logos.capability_authority.permission_scope"
 
-  test "[CAP-0037] logos.capability_authority.scope (§3 l.218)":
+  test "[CAP-0037] logos.capability_authority.scope (§3 l.220)":
     holds "logos.capability_authority.scope"
 
-  test "[CAP-0087] logos.capability_authority.commitment_retention (§4 l.433)":
+  test "[CAP-0087] logos.capability_authority.commitment_retention (§4 l.431)":
     holds "logos.capability_authority.commitment_retention"
 
-  test "[CAP-0088] logos.capability_authority.commitment_requirements (§4 l.435)":
+  test "[CAP-0088] logos.capability_authority.commitment_requirements (§4 l.433)":
     holds "logos.capability_authority.commitment_requirements"
 
-  test "[CAP-0099] logos.capability_authority.timestamp (§5 l.499)":
+  test "[CAP-0099] logos.capability_authority.timestamp (§5 l.491)":
     holds "logos.capability_authority.timestamp"
 
-  test "[CAP-0100] logos.capability_authority.grant_id (§5 l.500)":
+  test "[CAP-0100] logos.capability_authority.grant_id (§5 l.492)":
     holds "logos.capability_authority.grant_id"
 
-  test "[CAP-0101] logos.capability_authority.cursor (§5 l.501)":
+  test "[CAP-0101] logos.capability_authority.cursor (§5 l.493)":
     holds "logos.capability_authority.cursor"
 
-  test "[CAP-0102] logos.capability_authority.decision_result (§5 l.503)":
+  test "[CAP-0102] logos.capability_authority.decision_result (§5 l.495)":
     holds "logos.capability_authority.decision_result"
 
-  test "[CAP-0103] logos.capability_authority.denial_code (§5 l.505)":
+  test "[CAP-0103] logos.capability_authority.denial_code (§5 l.497)":
     holds "logos.capability_authority.denial_code"
 
-  test "[CAP-0104] logos.capability_authority.denial (§5 l.514)":
+  test "[CAP-0104] logos.capability_authority.denial (§5 l.506)":
     holds "logos.capability_authority.denial"
 
-  test "[CAP-0105] logos.capability_authority.evaluate_request (§5 l.519)":
+  test "[CAP-0105] logos.capability_authority.evaluate_request (§5 l.511)":
     holds "logos.capability_authority.evaluate_request"
 
-  test "[CAP-0106] logos.capability_authority.decision (§5 l.526)":
+  test "[CAP-0106] logos.capability_authority.decision (§5 l.518)":
     holds "logos.capability_authority.decision"
 
-  test "[CAP-0107] logos.capability_authority.evaluate_response (§5 l.540)":
+  test "[CAP-0107] logos.capability_authority.evaluate_response (§5 l.532)":
     holds "logos.capability_authority.evaluate_response"
 
-  test "[CAP-0123] logos.capability_authority.grant_status (§6 l.618)":
+  test "[CAP-0123] logos.capability_authority.grant_status (§6 l.610)":
     holds "logos.capability_authority.grant_status"
 
-  test "[CAP-0124] logos.capability_authority.grant (§6 l.630)":
+  test "[CAP-0124] logos.capability_authority.grant (§6 l.622)":
     holds "logos.capability_authority.grant"
 
-  test "[CAP-0125] logos.capability_authority.issue_grant_request (§6 l.643)":
+  test "[CAP-0125] logos.capability_authority.issue_grant_request (§6 l.635)":
     holds "logos.capability_authority.issue_grant_request"
 
-  test "[CAP-0126] logos.capability_authority.issue_grant_response (§6 l.651)":
+  test "[CAP-0126] logos.capability_authority.issue_grant_response (§6 l.643)":
     holds "logos.capability_authority.issue_grant_response"
 
-  test "[CAP-0127] logos.capability_authority.revoke_grant_request (§6 l.656)":
+  test "[CAP-0127] logos.capability_authority.revoke_grant_request (§6 l.648)":
     holds "logos.capability_authority.revoke_grant_request"
 
-  test "[CAP-0128] logos.capability_authority.revoke_grant_response (§6 l.662)":
+  test "[CAP-0128] logos.capability_authority.revoke_grant_response (§6 l.654)":
     holds "logos.capability_authority.revoke_grant_response"
 
-  test "[CAP-0129] logos.capability_authority.get_grant_request (§6 l.666)":
+  test "[CAP-0129] logos.capability_authority.get_grant_request (§6 l.658)":
     holds "logos.capability_authority.get_grant_request"
 
-  test "[CAP-0130] logos.capability_authority.get_grant_response (§6 l.671)":
+  test "[CAP-0130] logos.capability_authority.get_grant_response (§6 l.663)":
     holds "logos.capability_authority.get_grant_response"
 
-  test "[CAP-0131] logos.capability_authority.list_grants_request (§6 l.675)":
+  test "[CAP-0131] logos.capability_authority.list_grants_request (§6 l.667)":
     holds "logos.capability_authority.list_grants_request"
 
-  test "[CAP-0132] logos.capability_authority.list_grants_response (§6 l.683)":
+  test "[CAP-0132] logos.capability_authority.list_grants_response (§6 l.675)":
     holds "logos.capability_authority.list_grants_response"
 
-  test "[CAP-0150] logos.capability_authority.error_code (§7 l.767)":
+  test "[CAP-0150] logos.capability_authority.error_code (§7 l.759)":
     holds "logos.capability_authority.error_code"
 
-  test "[CAP-0151] logos.capability_authority.error (§7 l.778)":
+  test "[CAP-0151] logos.capability_authority.error (§7 l.770)":
     holds "logos.capability_authority.error"
 
-  test "[CAP-0158] logos.capability_authority.grant_changed_event (§8 l.800)":
+  test "[CAP-0158] logos.capability_authority.grant_changed_event (§8 l.826)":
     holds "logos.capability_authority.grant_changed_event"
 
-  test "[CAP-0159] logos.capability_authority.policy_changed_event (§8 l.804)":
+  test "[CAP-0159] logos.capability_authority.policy_changed_event (§8 l.830)":
     holds "logos.capability_authority.policy_changed_event"
 
-  test "[CAP-0197] logos.capability_authority.audit_value_commitment (§9 l.999)":
+  test "[CAP-0197] logos.capability_authority.audit_value_commitment (§9 l.1029)":
     holds "logos.capability_authority.audit_value_commitment"
 
-  test "[CAP-0198] logos.capability_authority.call_commitments (§9 l.1004)":
+  test "[CAP-0198] logos.capability_authority.call_commitments (§9 l.1034)":
     holds "logos.capability_authority.call_commitments"
 
-  test "[CAP-0199] logos.capability_authority.audit_record (§9 l.1011)":
+  test "[CAP-0199] logos.capability_authority.audit_record (§9 l.1041)":
     holds "logos.capability_authority.audit_record"
 
-  test "[CAP-0200] logos.capability_authority.query_audit_request (§9 l.1112)":
+  test "[CAP-0200] logos.capability_authority.query_audit_request (§9 l.1142)":
     holds "logos.capability_authority.query_audit_request"
 
-  test "[CAP-0201] logos.capability_authority.query_audit_response (§9 l.1122)":
+  test "[CAP-0201] logos.capability_authority.query_audit_response (§9 l.1152)":
     holds "logos.capability_authority.query_audit_response"
 
-  test "[CAP-0217] logos.capability_authority.call_evidence_profile (§9.1 l.1228)":
+  test "[CAP-0217] logos.capability_authority.call_evidence_profile (§9.1 l.1273)":
     holds "logos.capability_authority.call_evidence_profile"
 
-  test "[CAP-0218] logos.capability_authority.evidence_key_id (§9.1 l.1231)":
+  test "[CAP-0218] logos.capability_authority.evidence_key_id (§9.1 l.1276)":
     holds "logos.capability_authority.evidence_key_id"
 
-  test "[CAP-0219] logos.capability_authority.call_evidence_proofs (§9.1 l.1233)":
+  test "[CAP-0219] logos.capability_authority.call_evidence_proofs (§9.1 l.1278)":
     holds "logos.capability_authority.call_evidence_proofs"
 
-  test "[CAP-0220] logos.capability_authority.call_evidence_claim (§9.1 l.1238)":
+  test "[CAP-0220] logos.capability_authority.call_evidence_claim (§9.1 l.1283)":
     holds "logos.capability_authority.call_evidence_claim"
 
-  test "[CAP-0322] logos.capability_authority.grant_issuer (§6 l.620)":
+  test "[CAP-0322] logos.capability_authority.grant_issuer (§6 l.612)":
     holds "logos.capability_authority.grant_issuer"
 
-  test "[CAP-0361] logos.capability_authority.watch_changes_request (§8.1 l.928)":
+  test "[CAP-0361] logos.capability_authority.watch_changes_request (§8.1 l.958)":
     holds "logos.capability_authority.watch_changes_request"
 
-  test "[CAP-0362] logos.capability_authority.watch_changes_response (§8.1 l.932)":
+  test "[CAP-0362] logos.capability_authority.watch_changes_response (§8.1 l.962)":
     holds "logos.capability_authority.watch_changes_response"
 
-  test "[CAP-0363] logos.capability_authority.observed_change_event (§8.1 l.936)":
+  test "[CAP-0363] logos.capability_authority.observed_change_event (§8.1 l.966)":
     holds "logos.capability_authority.observed_change_event"

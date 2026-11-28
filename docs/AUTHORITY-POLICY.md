@@ -21,13 +21,13 @@ it has.
 
 ```cddl
 ; logos-core-nim.authority-policy.v1: the Capability Authority's policy input
-; (BCP l.360; DECISIONS I84). One Logos deterministic-CBOR lcn.authority_policy
+; (BCP l.365; DECISIONS I84). One Logos deterministic-CBOR lcn.authority_policy
 ; value. docs/AUTHORITY-POLICY.md documents each rule.
 ;
 ; Every array is a set: strictly ascending by its elements' deterministic-CBOR
-; bytes, with no duplicates (CA l.130-138 applied to this input), and non-empty,
+; bytes, with no duplicates (CA l.133-140 applied to this input), and non-empty,
 ; except a method or event list, which permits none of that kind when empty
-; (CA l.126). The checks the schema cannot express (order, non-empty arrays, the
+; (CA l.129). The checks the schema cannot express (order, non-empty arrays, the
 ; source pattern, bounds, names that resolve, restricted declarations, a
 ; target-denied rule that names no target) are applied when the policy is
 ; loaded (authority/policy.nim).
@@ -144,7 +144,7 @@ lcn.ap_module_execution = {
   ? placements: [* ("process" / "sandbox" / "container")],
 }
 
-; A permission scope (CA l.212-216; DECISIONS I93): the name, and the broadest
+; A permission scope (CA l.214-218; DECISIONS I93): the name, and the broadest
 ; constraints allowed (one deterministic-CBOR value of the definition); without
 ; constraints any conforming value. Both are checked against the selected
 ; permission profile when the policy is loaded. A start is allowed only by one

@@ -615,7 +615,7 @@ suite "run.transported: tickets and the Runtime-served endpoint (I90 part 4b-2a)
       )
     e.finish()
 
-  ltTest "[IMPL-DECISION G174] [IMPL-DECISION G260] a consumer failure drains to its bound: a call that outlives it fails TRANSPORT_ERROR (TRANSPORT l.543)":
+  ltTest "[IMPL-DECISION G174] [IMPL-DECISION G260] a consumer failure drains to its bound: a call that outlives it fails TRANSPORT_ERROR (TRANSPORT l.527)":
     var cfg = transported()
     cfg.stopDeadline = PassingStop
     let e = fixtureEngine(cfg)

@@ -13,10 +13,10 @@
 ##   address and the init function go to the caller.
 ## - **Order** (LOADER §11). Per module instance, mutations (`realize`,
 ##   `release`, `apply_configuration`) run one at a time in arrival order: a
-##   second one waits until the first completes (l.643-644). Different
-##   instances proceed concurrently (l.654). `get_status` and
+##   second one waits until the first completes (l.640-641). Different
+##   instances proceed concurrently (l.651). `get_status` and
 ##   `list_capabilities` do not wait: each answers from one consistent state
-##   (l.648-651).
+##   (l.645-648).
 ## - **Private handoffs** (D14). The outbound handoff of a realization is
 ##   written to the side table before the reply that makes it active, and
 ##   withdrawn once its `_MODULE_destroy` has returned. An error that came from
@@ -24,7 +24,7 @@
 ## - **Closing.** `closeCore` refuses new requests, answers the queued ones and
 ##   joins the thread. A realization still live then is left as it is: the
 ##   Runtime releases every realization the Loader owns before it destroys the
-##   Loader (RUNTIME l.3863; G247). A hosted one left after a loss has its
+##   Loader (RUNTIME l.3729; G247). A hosted one left after a loss has its
 ##   Module Host ended and dropped (plan §2.9).
 
 {.push raises: [], gcsafe.}
@@ -49,7 +49,7 @@ type
       ## [plan §2.5] a Module Host program is configured: the `hosted_dynamic`
       ## driver serves placement `process` (LDR-0033-LDR-0035)
     hostEnded*: proc(host: pointer): bool {.nimcall, gcsafe, raises: [].}
-      ## [L l.497-499] a hosted realization's host has ended (`hosted.nim`)
+      ## [L l.496-498] a hosted realization's host has ended (`hosted.nim`)
     endHosts*: proc(hosts: openArray[pointer]) {.nimcall, gcsafe, raises: [].}
       ## [plan §2.9] ends and drops the hosts still held when the thread stops
 
@@ -580,7 +580,7 @@ proc coreLoop(sh: ptr CoreShared) =
     discard
   c.run()
   if cfg.endHosts != nil:
-    # [SPEC RUNTIME l.3821; plan §2.9] No Module Host outlives the Loader that
+    # [SPEC RUNTIME l.3683; plan §2.9] No Module Host outlives the Loader that
     # owned it; the Runtime releases first what it can (G247).
     cfg.endHosts(c.r.takeHosts())
   c.r = nil

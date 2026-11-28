@@ -4,7 +4,7 @@
 ## checksum of its request bytes; the test answers it with the kit's own
 ## `_MODULE_dispatch` (`answerVault`). Between `complete` and
 ## `execution_release` the provider reads the request again: the Runtime keeps
-## it intact until execution is released (INTERFACE l.2121), whatever the
+## it intact until execution is released (INTERFACE l.2080), whatever the
 ## caller did meanwhile (`rereadIntact`, `rereadChanged`). `request_cancel` is
 ## counted and does nothing else.
 

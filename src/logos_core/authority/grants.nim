@@ -1,7 +1,7 @@
 ## The grant table [IMPL] (CA §6; NA-05, G51; DECISIONS I84).
 ##
 ## A grant is kept as issued, with its target's facts when issued (for
-## historical visibility, CA l.78-79) and its lifecycle audit records.
+## historical visibility, CA l.79-80) and its lifecycle audit records.
 ## `expired` is derived at every read from `now >= expires_at` (CAP-0140,
 ## CAP-0144), whether or not the expiry timer has run; the timer only does the
 ## transition work (event and record). Targets and scopes are never rewritten

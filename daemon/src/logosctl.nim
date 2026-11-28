@@ -12,7 +12,7 @@
 ## renders the responses' CBOR (G89). Offline commands read the session, and
 ## those that write hold its lock, so they are refused while logosd runs.
 ## Policy, grants and trust change through no online command (BOOTSTRAP
-## l.380-382): only the owner's files, offline. `audit evidence` reads the
+## l.385-387): only the owner's files, offline. `audit evidence` reads the
 ## call-evidence store and exports a record as call evidence, offline and
 ## read-only, while logosd runs or not (G301; DAEMON.md §9). `state list` and
 ## `state purge` read the Runtime's store under the session's lock and then
@@ -809,7 +809,7 @@ fields); --provider names an export of that listener."""
         let (_, bytes) = ?cl.callArm(
           LcnCtlMethodKind.Retire_module, req, LogosNSRuntimeControlRetireModuleResponse
         )
-        # [BCP l.395] Retirement keeps the state.
+        # [BCP l.400] Retirement keeps the state.
         ok(
           cl.done(
             "module retire",

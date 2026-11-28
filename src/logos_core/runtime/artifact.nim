@@ -40,7 +40,7 @@ type
     sfUnavailable ## `artifact-unavailable`: the source cannot be read
     sfIntegrity ## `artifact-integrity-failed`
     sfControls
-      ## [SPEC LOADER l.628; C-08, I88] `realization-failed`: the private copy,
+      ## [SPEC LOADER l.625; C-08, I88] `realization-failed`: the private copy,
       ## the control that maps the verified bytes without a path-replacement
       ## gap (l.214), cannot be created, written, protected or hashed
 
@@ -110,12 +110,12 @@ proc digestOf(path: string): Result[Blake3Digest, string] =
   ok(h.finish())
 
 proc stage*(a: ArtifactRecord, dir, name: string): Result[string, StageError] =
-  ## [SPEC LOADER §3 l.203-209] Copies `a.localPath` to `dir/name` (read-only)
+  ## [SPEC LOADER §3 l.208-214] Copies `a.localPath` to `dir/name` (read-only)
   ## and checks the copy against `a.hash` under `a.hashSuite`, which the caller
   ## has already checked is the pinned BLAKE3-256 suite. Returns the copy's
   ## path; a mismatching copy is removed. A source that cannot be read is
-  ## `sfUnavailable` (LOADER l.622); a copy that cannot be made, written,
-  ## protected or hashed is `sfControls` (l.628).
+  ## `sfUnavailable` (LOADER l.619); a copy that cannot be made, written,
+  ## protected or hashed is `sfControls` (l.625).
   doAssert a.hashSuite == HashSuiteId
   let dest = dir / (name & LibraryExtension)
   var src, dst: File

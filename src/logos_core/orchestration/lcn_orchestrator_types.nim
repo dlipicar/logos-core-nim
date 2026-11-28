@@ -10,7 +10,7 @@ import logos_sdk/codegen/common_types
 export nimrt, common_types
 
 const
-  primaryDocument = "; -- metadata --\x0A_module = \"lcn_orchestrator\"\x0A\x0A; The reference orchestration module (DECISIONS I94): a consumer-only module\x0A; with no method and no event. It requests and observes through its Runtime\x0A; Control binding only (RUNTIME l.182-184); the host\'s `orchestration` field,\x0A; not this name, gives it the role (l.187-192, G53). Its configuration is\x0A; config.cddl, its retry accounting state.cddl.\x0A\x0A; A module document declares at least one type: the module\'s name.\x0Alcn_orchestrator.name = \"lcn_orchestrator\"\x0A"
+  primaryDocument = "; -- metadata --\x0A_module = \"lcn_orchestrator\"\x0A\x0A; The reference orchestration module (DECISIONS I94): a consumer-only module\x0A; with no method and no event. It requests and observes through its Runtime\x0A; Control binding only (RUNTIME l.173-175); the host\'s `orchestration` field,\x0A; not this name, gives it the role (l.178-183, G53). Its configuration is\x0A; config.cddl, its retry accounting state.cddl.\x0A\x0A; A module document declares at least one type: the module\'s name.\x0Alcn_orchestrator.name = \"lcn_orchestrator\"\x0A"
   interfaceDocuments: array[0, string] = []
   supportingDocuments: array[0, string] = []
 

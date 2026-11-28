@@ -1047,7 +1047,7 @@ proc subscribeTyped*[E](
     onInvalid: InvalidEventProc = nil,
     user: pointer = nil,
 ): Result[Subscription, InvocationFailure] =
-  ## A Runtime Control event (l.3868): `event` is its schema event identifier,
+  ## A Runtime Control event (INTERFACE l.3868): `event` is its schema event identifier,
   ## `E` its type. The binding's end report is registered first, once.
   if onEvent.isNil:
     return err(failure(ecInvalidParams, "a null event handler"))
@@ -1355,7 +1355,7 @@ proc prepareTyped*[R](
 ): Result[PreparedCall, InvocationFailure] =
   ## The generated `prepareInvoke` of one method: `bare` is its wire name and
   ## `params` its request bytes. The completion is decoded with `R.decode`; a
-  ## nonzero `timeoutMs` is the call's deadline (TIMEOUT, l.2020, l.2024). A
+  ## nonzero `timeoutMs` is the call's deadline (TIMEOUT, INTERFACE l.2020, l.2024). A
   ## TRANSPORT_ERROR completion does not prove that the provider did not run
   ## the call (l.2026). With `marked`, the decoded response is erased once
   ## `onDone` returns (G276).

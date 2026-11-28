@@ -5,8 +5,8 @@
 ## Both read the Runtime's store under its lock (`store.openStore`: refused
 ## while a Runtime holds it) and never write its snapshot: the engine stays
 ## its only writer. A purge removes the preserved state directory of a
-## retired instance (RUNTIME l.3587-3588: retirement is not deletion; this is
-## the separately authorized disposal, BCP l.394-395): the directory is first
+## retired instance (RUNTIME l.3452-3453: retirement is not deletion; this is
+## the separately authorized disposal, BCP l.399-400): the directory is first
 ## renamed to a `+purge-…` name and `state_root` flushed, then removed without
 ## following any link, so an interrupted purge leaves a name the next start
 ## removes (`engine.sweepTransfers`). The tombstone keeps reserving the

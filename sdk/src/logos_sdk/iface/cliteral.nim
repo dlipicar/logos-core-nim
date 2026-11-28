@@ -1,11 +1,11 @@
 ## INTERFACE §3.5: recognizing a literal macro's replacement.
 ##
-## [SPEC INTERFACE §3.5 l.2537-2569] The reverse mapper accepts the generated
-## literal forms of §2.3 (l.1085-1095) and the handwritten forms of §3.5, and
+## [SPEC INTERFACE §3.5 l.2502-2534] The reverse mapper accepts the generated
+## literal forms of §2.3 (l.1054-1064) and the handwritten forms of §3.5, and
 ## recovers the same scalar kind and value from equivalent spellings. It never
 ## evaluates a macro: the standard macros `INTN_C`, `UINTN_C` (N = 8, 16, 32, 64),
 ## `INT64_MIN`, `true` and `false` are recognized by their specified meanings, and
-## any other identifier rejects the replacement (l.2567-2568).
+## any other identifier rejects the replacement (l.2532-2533).
 
 {.push raises: [].}
 
@@ -55,7 +55,7 @@ const
   StandardMacros* = [
     "INT8_C", "INT16_C", "INT32_C", "INT64_C", "UINT8_C", "UINT16_C", "UINT32_C",
     "UINT64_C", "INT64_MIN", "true", "false",
-  ] ## [SPEC INTERFACE §3.5 l.2568-2569] recognized, never redefined
+  ] ## [SPEC INTERFACE §3.5 l.2533-2534] recognized, never redefined
 
 func `==`*(a, b: CScalar): bool =
   if a.kind != b.kind:
@@ -95,7 +95,7 @@ func digitValue(c: char): int =
     99
 
 proc intConst(t: Token, header: string): Result[IntConst, Rejection] =
-  ## [SPEC INTERFACE §3.5 l.2544-2546] A decimal, octal or hexadecimal integer
+  ## [SPEC INTERFACE §3.5 l.2509-2511] A decimal, octal or hexadecimal integer
   ## constant with the C suffixes; the value fits uint64.
   if t.kind != tkNumber:
     return
@@ -176,7 +176,7 @@ proc strip(
 proc invocation(
     toks: openArray[Token], a, b: int, header: string
 ): Result[(bool, CScalar), Rejection] =
-  ## [SPEC INTERFACE §3.5 l.2547] `INTN_C(c)` or `UINTN_C(c)`: one unsuffixed
+  ## [SPEC INTERFACE §3.5 l.2515] `INTN_C(c)` or `UINTN_C(c)`: one unsuffixed
   ## integer constant that fits the N-bit range. (false, _) when [a, b) is not an
   ## invocation.
   if b - a != 4 or toks[a].kind != tkIdent or toks[a].text notin StandardIntMacros or
@@ -291,7 +291,7 @@ func utf8(cp: uint32): string =
       $char(0x80 or ((cp shr 6) and 0x3F)) & $char(0x80 or (cp and 0x3F))
 
 proc decodeString*(t: Token, header: string): Result[string, Rejection] =
-  ## [SPEC INTERFACE §3.5 l.2558-2564] The bytes of one ordinary string literal
+  ## [SPEC INTERFACE §3.5 l.2523-2529] The bytes of one ordinary string literal
   ## token, without its quotes: UTF-8 source characters, simple escapes, octal
   ## and hexadecimal byte escapes (0-255; a hexadecimal escape takes every
   ## following hexadecimal digit) and C17 universal character names.
@@ -374,7 +374,7 @@ proc decodeString*(t: Token, header: string): Result[string, Rejection] =
           )
         cp = cp * 16 + uint32(digitValue(s[i]))
         inc i
-      # [SPEC INTERFACE §3.5 l.2561] C17 §6.4.3p2: no surrogate, nothing beyond
+      # [SPEC INTERFACE §3.5 l.2526] C17 §6.4.3p2: no surrogate, nothing beyond
       # U+10FFFF, and below U+00A0 only $, @ and `.
       if cp in 0xD800'u32 .. 0xDFFF'u32 or cp > 0x10FFFF'u32 or
           (cp < 0xA0'u32 and cp notin [0x24'u32, 0x40, 0x60]):
@@ -401,7 +401,7 @@ proc recognizeLiteral*(
   let (a, b, pairs) = ?strip(toks, 0, toks.len, header)
   if a >= b:
     return err(fail(rkLiteralForm, header, line, "empty parentheses"))
-  # [SPEC INTERFACE §2.3 l.1090, §3.5 l.2553] the exact generated int64
+  # [SPEC INTERFACE §2.3 l.1059, §3.5 l.2521] the exact generated int64
   # minimum, whose outer parentheses are part of it
   block minimum:
     const want =
@@ -433,7 +433,7 @@ proc recognizeLiteral*(
           )
         )
       text.add(?decodeString(toks[k], header))
-    # [SPEC INTERFACE §3.5 l.2562] checked after concatenation
+    # [SPEC INTERFACE §3.5 l.2527] checked after concatenation
     if '\0' in text:
       return err(fail(rkLiteralText, header, first.line, "an embedded NUL"))
     if not isUtf8(text):

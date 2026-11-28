@@ -201,7 +201,7 @@ proc storeBytes(base: string): string =
 
 # Tests ------------------------------------------------------------------------------
 
-suite "run.transfer: a replacement instance filled by move (I96; RUNTIME l.3546-3553)":
+suite "run.transfer: a replacement instance filled by move (I96; RUNTIME l.3411-3418)":
   teardown:
     leftover()
 
@@ -684,7 +684,7 @@ proc reserved(base: string): seq[string] =
       found.add(f.path)
   found
 
-suite "run.transfer: a replacement instance filled by copy (I96; RUNTIME l.3546-3553)":
+suite "run.transfer: a replacement instance filled by copy (I96; RUNTIME l.3411-3418)":
   teardown:
     leftover()
 

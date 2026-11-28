@@ -11,7 +11,7 @@
 ## copy something on the path left behind. The scan sees the Nim heap only
 ## under orc and arc (`test_wipe_routes.nims`); elsewhere the hit counts are
 ## not checked, and every other check runs. The module keeps what it stores
-## outside the Nim heap: its own copies are its own (INTERFACE l.388, l.399).
+## outside the Nim heap: its own copies are its own (INTERFACE l.368, l.379).
 ##
 ## [DECISIONS G277] A refc build routes no marked contract: there, the cases
 ## that need a marked route are skipped, and W-10 checks the refusal on the
@@ -209,7 +209,7 @@ proc lookupBytes(bytes: seq[byte], key: string): seq[byte] =
 var engineWork: string ## the latest engine's work directory
 
 proc absentFrom(e: Engine): bool =
-  ## [SPEC INTERFACE l.3357-3367; SECURITY l.401-403] No pattern in a call
+  ## [SPEC INTERFACE l.3299-3311; SECURITY l.402-404] No pattern in a call
   ## record, a diagnostic or the engine's files.
   result = true
   for r in e.audit.records:
@@ -333,7 +333,7 @@ proc matrix(h: var LogosRouteHandle, local = true) =
   check r.detail.len > 0
   wipe(r)
   # A provider failure whose message holds the canary: forwarded to the
-  # caller only (INTERFACE l.3366).
+  # caller only (INTERFACE l.3310).
   b = storeReq(slot = 3, note = "echo")
   r = h.raw("store", b)
   wipe(b)
@@ -559,7 +559,7 @@ suite "wipe: generated code (W-8)":
     if scans:
       check hits() == 0
 
-  test "[IFC-0577] the generated call helpers keep a marked request and response marked; a handler that keeps the request keeps it intact (INTERFACE l.399)":
+  test "[IFC-0577] the generated call helpers keep a marked request and response marked; a handler that keeps the request keeps it intact (INTERFACE l.379)":
     when ChannelsMove:
       let (e, orch) = ready(wipeConfig())
       var h = orch.vaultHandle(e, Vault, "w8")
@@ -666,7 +666,7 @@ suite "wipe: G244 lifted (W-10)":
     leftover()
 
   test "[IFC-0578] [IFC-0579] a contract that marks a payload is routed on every local path kind of an orc or arc build; on a kind without erasure, and on every kind of a refc build, it is refused MODULE_ERROR with no handle (DECISIONS G277)":
-    # [SPEC INTERFACE l.388-389] Under refc the refusal is the product's own
+    # [SPEC INTERFACE l.368-369] Under refc the refusal is the product's own
     # (`ChannelsMove`); under orc and arc the hook stands for a kind without
     # erasure.
     let (e, orch) = ready(wipeConfig())
@@ -763,7 +763,7 @@ proc retention(e: Engine, orch: ptr LogosRuntimeControlBinding, vault = Vault) =
   var h = orch.vaultHandle(e, vault, "w9")
   arm()
   # Both sides retained: a marked request or response is refused before
-  # dispatch (INTERFACE l.395-397; CA l.479); the module never runs.
+  # dispatch (INTERFACE l.375-377; CA l.471); the module never runs.
   setScript(retaining())
   var b = storeReq()
   var r = h.raw("store", b)
@@ -829,7 +829,7 @@ suite "wipe: retention of a marked payload (W-9)":
       e.retention(orch)
       # On a path kind without erasure the route is refused after its authority
       # and contract checks, whatever the decision retains, and nothing is
-      # downgraded to ordinary handling (INTERFACE l.386-388; G277).
+      # downgraded to ordinary handling (INTERFACE l.366-368; G277).
       check e.setErasureMissingForTests({rmDirect}).isOk
       for i, keep in [true, false]:
         var rule = allow("establish")
@@ -928,7 +928,7 @@ proc deferredCalls(transported: bool) =
   done.canaries.store(0)
   arm()
   # A held `store` the caller cancels: the provider still reads its request
-  # intact after `complete` and before `execution_release` (INTERFACE l.2121).
+  # intact after `complete` and before `execution_release` (INTERFACE l.2080).
   var b = storeReq()
   var c = h.prepared("store", b)
   c.vtable.submit(addr c)

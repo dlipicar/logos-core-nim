@@ -75,8 +75,8 @@ type
     dbCleanup
       ## the drain deadline of the failed instance's cleanup release. [IMPL]
       ## That release has no deadline of its own in this engine: a direct
-      ## realization is never force-released (RUNTIME l.3838), and its
-      ## `_MODULE_destroy` waits for the calls inside it (l.623). So it is
+      ## realization is never force-released (RUNTIME l.3705), and its
+      ## `_MODULE_destroy` waits for the calls inside it (l.588). So it is
       ## `stop_deadline` from the route's end, the bound an explicit stop gives
       ## its own cleanup.
 
@@ -95,16 +95,16 @@ type
 # failure, a serve failure and K12 (TRANSPORT l.543). Every readiness end
 # drains. Batch B 7 named the provider stop, shutdown and `close_route`.
 # Fable's reading (2026-11-13) adds the consumer's stop and failure and the
-# provider's failure, as our choice within G260 (RUNTIME l.623, l.1065,
-# l.3226-3227, l.3850). It sets three conditions:
+# provider's failure, as our choice within G260 (RUNTIME l.588, l.1065,
+# l.3226-3227, l.3717). It sets three conditions:
 # - drain only while the session is intact: a side whose process or host is
-#   gone closes at once (`reSideGone`, TRANSPORT l.543);
+#   gone closes at once (`reSideGone`, TRANSPORT l.527);
 # - every in-flight invocation is still marked cancelled at the route's end
-#   and its provider notified (INTERFACE l.2101), which `endRoute` does for
+#   and its provider notified (INTERFACE l.2060), which `endRoute` does for
 #   every end, so a provider can finish early; a result that arrives within
 #   the bound is still delivered;
 # - nothing waits past the bound.
-# For every end, admission closes at once (RUNTIME l.3224, and l.621 for the
+# For every end, admission closes at once (RUNTIME l.3122, and l.586 for the
 # consumer's new outbound calls).
 const EndPolicies*: array[RouteEnd, EndPolicy] = [
   reRevoked: EndPolicy(order: soTerminate, bound: dbNone),

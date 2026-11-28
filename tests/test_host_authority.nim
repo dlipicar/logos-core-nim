@@ -186,7 +186,7 @@ suite "run.host-api: under 8a's Capability Authority (I85; C9)":
     check runtimeStart(rt).ec == ecOk
     let e = engineOf(rt)
     let orch = latestClient()
-    # [RUNTIME l.1635-1650] Bootstrap starts the orchestration instance, which
+    # [RUNTIME l.1548-1566] Bootstrap starts the orchestration instance, which
     # starts the authority under the derived rules; then it is bound.
     check not e.authorityBound()[0]
     check orch.lifecycle("start_module", "logos_capability_authority", Opt.some(Ca)).code ==
@@ -208,7 +208,7 @@ suite "run.host-api: under 8a's Capability Authority (I85; C9)":
     let route = r.routesOf.routes[0].route
     var h = orch.handle(route)
     check h.read(1).isOk
-    # [CA l.869-914] A revocation reaches the Runtime as `grant_changed`: the
+    # [CA l.895-944] A revocation reaches the Runtime as `grant_changed`: the
     # route it supported is re-authorized and denied.
     check a.revokeProtected(HostSource, reach.grant_id).isOk
     check waitUntil(
@@ -221,7 +221,7 @@ suite "run.host-api: under 8a's Capability Authority (I85; C9)":
     check h.read(1).isErr
     h.release()
     check e.view(Meter).tryGet.state == msReady
-    # [CA l.884-891] The execution it supported ends.
+    # [CA l.880-885] The execution it supported ends.
     check a.revokeProtected(HostSource, exec.grant_id).isOk
     check e.reaches(Meter, msUnloaded)
     let stopped = e.view(Meter).tryGet
@@ -308,7 +308,7 @@ suite "run.host-api: permissions under 8a's Capability Authority (I93)":
     check orch.lifecycle("start_module", "meter_module", Opt.some(Meter2)).code ==
       ecNotAuthorised
     check e.view(Meter2).tryGet.failure.get.kind == fkAuthorityDenied
-    # A grant of both lets it start; its revocation stops it (CA l.915-916).
+    # A grant of both lets it start; its revocation stops it (CA l.945-946).
     let a = authorityFor(dir / "state" / CaAssignment).get
     var scopes = @[
       meScope("meter_module", Opt.some(Meter2), runtimeId = RtId),

@@ -4,10 +4,10 @@
 ## `logosctl init` assigns the Runtime id and makes the key and its kid
 ## together. The kid is derived from the public key (the first 16 bytes of its
 ## BLAKE3-256), and `keys/evidence-<kid hex>.cbor` binds kid, Runtime id and
-## public key (CA l.1265, l.1269, l.1290). logosd refuses to start, and an
+## public key (CA l.1309, l.1313, l.1334). logosd refuses to start, and an
 ## export is refused, when the configured key, its kid and the Runtime id do
 ## not match the binding. A rotated key keeps its binding, marked retired,
-## and loses its secret half (CA l.1273).
+## and loses its secret half (CA l.1317).
 
 {.push raises: [].}
 

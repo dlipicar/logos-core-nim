@@ -11,7 +11,7 @@
 ##
 ## Text is tables and diagnostic notation. Anything a publisher supplied (a
 ## `reason`) is quoted and labelled "(declared)", never shown as an
-## identifier (BOOTSTRAP l.381).
+## identifier (BOOTSTRAP l.386).
 
 {.push raises: [].}
 
@@ -124,7 +124,7 @@ proc withResult*(env: JsonNode, r: JsonNode): JsonNode =
 # Text ---------------------------------------------------------------------------------
 
 func declaredText*(reason: string): string =
-  ## [BCP l.381] Publisher-supplied text, quoted and labelled.
+  ## [BCP l.386] Publisher-supplied text, quoted and labelled.
   escapeJson(reason) & " (declared)"
 
 func table*(header: openArray[string], rows: openArray[seq[string]]): string =

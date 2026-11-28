@@ -82,7 +82,7 @@ proc rcSubscribeOp(
     userData: pointer,
     outId: ptr LogosSubscriptionId,
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE l.3837; G178] `rcevents.rcSubscribe`.
+  ## [SPEC INTERFACE l.3868; G178] `rcevents.rcSubscribe`.
   bindingEnter()
   let s = servicesOf(binding)
   rcSubscribe(s.engine, $s.instance, $s.attempt, eventName, handler, userData, outId)
@@ -90,7 +90,7 @@ proc rcSubscribeOp(
 proc rcUnsubscribeOp(
     binding: ptr LogosRuntimeControlBinding, id: LogosSubscriptionId
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE l.3837; G178] `rcevents.rcUnsubscribe`.
+  ## [SPEC INTERFACE l.3868; G178] `rcevents.rcUnsubscribe`.
   bindingEnter()
   let s = servicesOf(binding)
   rcUnsubscribe(s.engine, $s.instance, $s.attempt, id)
@@ -138,7 +138,7 @@ proc rcConnectRemoteOp(
     return status(
       ecInvalidParams, "the address does not match the profile its transport selects"
     )
-  # [SPEC RUNTIME l.1783-1784] A valid endpoint names no enrolled Runtime:
+  # [SPEC RUNTIME l.1682-1683] A valid endpoint names no enrolled Runtime:
   # this Runtime has no enrollments yet. [IFC-0941 deferred] Authentication
   # and transport failures keep their codes once a connect path exists.
   status(ecNotAuthorised, "not authorised")
@@ -146,7 +146,7 @@ proc rcConnectRemoteOp(
 proc rcReleaseOp(
     binding: ptr LogosRuntimeControlBinding
 ) {.cdecl, lcnNoNimHeap: "does nothing".} =
-  ## [SPEC INTERFACE §5.2 l.3864] The initialization input's binding is
+  ## [SPEC INTERFACE §5.2 l.3899] The initialization input's binding is
   ## borrowed and never released by the module; a release is ignored [IMPL].
   discard
 
@@ -159,7 +159,7 @@ proc rcPrepareCallOp(
     callbacks: ptr LogosAsyncCallbacks,
     outCall: ptr LogosAsyncCall,
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §2.9, §2.9.1; RUNTIME §7.5 l.1360-1371]
+  ## [SPEC INTERFACE §2.9, §2.9.1; RUNTIME §7.5 l.1282-1293]
   bindingEnter()
   let s = servicesOf(binding)
   prepare(
@@ -257,7 +257,7 @@ proc routePrepareCallOp(
     callbacks: ptr LogosAsyncCallbacks,
     outCall: ptr LogosAsyncCall,
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §2.9.1; RUNTIME §4.1 l.880-884] The call keeps the
+  ## [SPEC INTERFACE §2.9.1; RUNTIME §4.1 l.827-831] The call keeps the
   ## handle's consumer, route, path generation and contract (`asynccall.nim`).
   bindingEnter()
   let h = handleOf(route)
@@ -281,7 +281,7 @@ proc routePrepareCallOp(
 proc routeObserveEndOp(
     route: ptr LogosRouteHandle, handler: LogosRouteEndHandler, userData: pointer
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §2.5 l.1474-1497] Installation is ordered with
+  ## [SPEC INTERFACE §2.5 l.1442-1465] Installation is ordered with
   ## termination on the Runtime thread; an already terminal handle returns its
   ## retained code and installs nothing.
   bindingEnter()
@@ -303,8 +303,8 @@ proc routeObserveEndOp(
   LogosResult()
 
 proc routeReleaseOp(route: ptr LogosRouteHandle) {.cdecl.} =
-  ## [SPEC INTERFACE §2.5 l.1461-1468, l.1484, l.1503-1506, §5.2 l.3895-3897,
-  ## l.3912-3916] The handle's subscriptions are deactivated and no callback
+  ## [SPEC INTERFACE §2.5 l.1461-1468, l.1484, l.1484-1487, §5.2 l.3895-3897,
+  ## l.3926-3930] The handle's subscriptions are deactivated and no callback
   ## begins after release; a handler, terminal callback or subscription-end
   ## report already running on another thread is waited for (G225). The
   ## logical route and the calls prepared through the handle stay as they
@@ -370,7 +370,7 @@ proc rcMaterializeOp(
     schemaLen: csize_t,
     outRoute: ptr LogosRouteHandle,
 ): LogosResult {.cdecl.} =
-  ## [SPEC INTERFACE §5.2 l.3880-3911; RUNTIME §4.1] Input and construction
+  ## [SPEC INTERFACE §5.2 l.3901-3924; RUNTIME §4.1] Input and construction
   ## input are checked here; ownership, readiness and the recorded contract
   ## on the Runtime thread, which reports a root mismatch only after them.
   ## [G177] Each handle is its own invocation-path generation.
@@ -385,7 +385,7 @@ proc rcMaterializeOp(
   if id.len == 0 or id.len > 128 or not isValidUtf8(id):
     return status(ecInvalidParams, "a route id has 1 to 128 UTF-8 bytes")
   let root: Digest = expectedRoot[]
-  # [SPEC INTERFACE §5.2 l.3904-3906] Malformed or invalid construction input
+  # [SPEC INTERFACE §5.2 l.3917-3918] Malformed or invalid construction input
   # is INVALID_PARAMS without detail [IMPL: detail is only permitted].
   let set = acceptSchemaResponse(
     schema.toOpenArray(0, int(schemaLen) - 1), AcceptOptions(system: true)
@@ -503,7 +503,7 @@ proc declareContractOp(
   )
 
 proc fill*(services: var InitServices, s: ptr AttemptServices) =
-  ## [SPEC RUNTIME §7.4 l.1305-1323] The attempt's Runtime Control binding, the
+  ## [SPEC RUNTIME §7.4 l.1224-1241] The attempt's Runtime Control binding, the
   ## engine's publish callback and invocation access: every attempt gets the
   ## same non-null callback, with its own user data.
   services.runtimeControl = addr s.binding

@@ -255,7 +255,7 @@ proc listen(h: var LogosRouteHandle, slot: int): LogosSubscriptionId =
   ).code == ecOk
 
 # A publication through a held invocation's context, from a thread of its own, whose
-# handler waits at a gate (INTERFACE §2.9.3 l.2175-2178).
+# handler waits at a gate (INTERFACE §2.9.3 l.2134-2137).
 
 const changed = [0xA1'u8, 0x65, 0x76, 0x61, 0x6C, 0x75, 0x65, 0x03] ## {"value": 3}
 
@@ -999,7 +999,7 @@ suite "run.async: deferred providers (INTERFACE §2.9.2, §2.9.3)":
     discard e.stop(m.instance) # answers at its deadline, still stopping
     check destroyed.load == gone
     when declared(transportParity):
-      # [G260; TRANSPORT l.543] The provider stop drains the session until its
+      # [G260; TRANSPORT l.527] The provider stop drains the session until its
       # stop deadline, the one `e.stop` answered at; then the session closes
       # and the call fails TRANSPORT_ERROR before its result. That failure may
       # arrive before or after `e.stop` returns, so the case waits for it. The
@@ -1096,7 +1096,7 @@ suite "run.async: deferred providers (INTERFACE §2.9.2, §2.9.3)":
     h.release()
     e.finish()
 
-  test "[IFC-0778] a publication whose handler completes and releases its own invocation keeps the invocation until it returns; stopping the provider waits for it (INTERFACE §2.9.3 l.2175)":
+  test "[IFC-0778] a publication whose handler completes and releases its own invocation keeps the invocation until it returns; stopping the provider waits for it (INTERFACE §2.9.3 l.2134)":
     # [plan §2.13, difference 5] Over local transport the handler runs on the
     # consumer's event worker after the publication returned: no publication
     # is still in its handler.
@@ -1140,7 +1140,7 @@ suite "run.async: deferred providers (INTERFACE §2.9.2, §2.9.3)":
     h.release()
     e.finish()
 
-  test "[IFC-0780] execution release from another thread closes admission and returns while a publication through the invocation is in its handler; the provider is destroyed only once the publication returns (INTERFACE §2.9.3 l.2175-2177)":
+  test "[IFC-0780] execution release from another thread closes admission and returns while a publication through the invocation is in its handler; the provider is destroyed only once the publication returns (INTERFACE §2.9.3 l.2134-2136)":
     # [plan §2.13, difference 5] As above: the handler does not run inside
     # the publication over local transport.
     directOnly()
@@ -1194,7 +1194,7 @@ suite "run.async: deferred providers (INTERFACE §2.9.2, §2.9.3)":
     h.release()
     e.finish()
 
-  test "[IFC-0952] a failed caller query leaves the output view as it was, padding included (INTERFACE §5.2 l.3901)":
+  test "[IFC-0952] a failed caller query leaves the output view as it was, padding included (INTERFACE §5.2 l.3932)":
     let e = fixtureEngine(config(extra = @[dmeterStatic]))
     discard e.started(dmeter())
     let (_, rc) = e.startClient()

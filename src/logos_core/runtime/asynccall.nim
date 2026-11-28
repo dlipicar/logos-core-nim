@@ -3,36 +3,36 @@
 ## provider completion.
 ##
 ## A prepared call (`AsyncCall`) lives on the shared heap with copies of what
-## it needs (RUNTIME l.880-884): its consumer and attempt, its route and path
+## it needs (RUNTIME l.827-831): its consumer and attempt, its route and path
 ## generation, the selected contract, the method and request. The consumer
 ## holds one reference until `release` returns; the Runtime thread holds one
 ## from submission until nothing of the call runs any more.
 ##
 ## [IMPL] Execution. `submit` only posts: the Runtime thread registers the
-## call and its deadline and hands it to a call worker (INTERFACE l.2016-2017),
+## call and its deadline and hands it to a call worker (INTERFACE l.1972-1973),
 ## which admits it as a synchronous call is admitted (`invoke.nim`) and then
 ## either runs `_MODULE_dispatch` or, when the provider exports a valid
 ## deferred surface, builds one provider invocation (`Deferred`) and calls its
-## `submit` with that invocation's context current (l.2166-2167).
+## `submit` with that invocation's context current (l.2125-2126).
 ##
 ## [IMPL] Terminal decisions. Under the call's lock the first terminal decision
-## wins (l.2065-2071): a result (from a call worker or a deferred `complete`),
+## wins (l.2022-2030): a result (from a call worker or a deferred `complete`),
 ## a local rejection, `cancel`, `release`, the timeout (the Runtime thread),
 ## or the end of its route or consumer (RUNTIME l.1271: an admitted call that
 ## its route's end ends is TRANSPORT_ERROR). Each completion callback runs on
 ## a lifecycle worker, never inline in `submit` or in a provider's `complete`;
 ## it is suppressed once the consumer's realization has ended. Its response
 ## owner frees a Runtime copy, so it outlives the call and the handle
-## (l.2089-2097).
+## (l.2048-2056).
 ##
 ## [IMPL] A deferred invocation counts its admitted entries (`submit`, the
 ## `request_cancel` hook, context operations) under one entry guard
 ## (`callside.enterGuard`); once `execution_release` came and the last entry
 ## returned, the Runtime thread is told it is idle, and only then does it leave
 ## its provider's in-flight count, which `_MODULE_destroy` waits for
-## (l.2155-2158). A cancellation, a timeout or the end of the route or consumer
+## (l.2114-2117). A cancellation, a timeout or the end of the route or consumer
 ## marks it cancelled and arranges one `request_cancel` after `submit`
-## returned, unless execution was already released (l.2143-2153).
+## returned, unless execution was already released (l.2102-2112).
 ##
 ## [IMPL; DECISIONS I90, plan §2.5] A served invocation of a transported route
 ## is an `AsyncCall` with a session origin: the Runtime thread makes it at
@@ -82,7 +82,7 @@ type
     okTimeout
     okEnded ## its route or its consumer's realization ended (RUNTIME l.1271)
 
-  Owned = object ## What one completion's response owner frees (INTERFACE l.2091-2093).
+  Owned = object ## What one completion's response owner frees (INTERFACE l.2050-2052).
     message: cstring
     detail: ptr UncheckedArray[uint8]
     detailLen: int
@@ -229,7 +229,7 @@ proc decideLocked(
 proc decide*(
     c: ptr AsyncCall, r: Result[seq[byte], InvocationFailure], kind: CallEnd
 ): bool =
-  ## [SPEC INTERFACE l.2065-2071] The first terminal decision wins; true when
+  ## [SPEC INTERFACE l.2022-2030] The first terminal decision wins; true when
   ## this one did. The caller then lets the Runtime thread schedule the
   ## completion (`aeTerminal`), unless it is the Runtime thread.
   withLock c.lock:
@@ -392,7 +392,7 @@ proc callEnd*(c: ptr AsyncCall): CallEnd =
     result = c.kind
 
 proc deadline*(c: ptr AsyncCall): Opt[MonoTime] =
-  ## [SPEC INTERFACE l.2059-2063] Measured from submission, monotonic.
+  ## [SPEC INTERFACE l.2016-2020] Measured from submission, monotonic.
   if not c.hasTimeout:
     return Opt.none(MonoTime)
   let ms = int64(min(c.timeoutMs, uint64(high(int64) div 2_000_000)))
@@ -507,12 +507,12 @@ when defined(lcnTestHooks):
 # Deferred provider invocations ----------------------------------------------------------
 
 proc releaseOwner(o: LogosResponseOwner) =
-  ## [SPEC INTERFACE l.2128] `complete` consumes the owner on every path.
+  ## [SPEC INTERFACE l.2087] `complete` consumes the owner on every path.
   if not o.release.isNil:
     o.release(o.state)
 
 proc hookDueLocked(d: ptr Deferred): bool =
-  ## [SPEC INTERFACE l.2143-2150] One `request_cancel` once cancellation is
+  ## [SPEC INTERFACE l.2102-2109] One `request_cancel` once cancellation is
   ## known and `submit` returned, unless execution was released; its entry
   ## guard is claimed here.
   if d.cancelKnown and d.submitReturned and not d.cancelNotified and not d.state.released and
@@ -530,7 +530,7 @@ proc completionOf(
     owner: LogosResponseOwner,
     trail: var CallTrail,
 ): Result[seq[byte], InvocationFailure] =
-  ## [SPEC INTERFACE l.2126-2135] The provider's completion as the ordinary
+  ## [SPEC INTERFACE l.2085-2094] The provider's completion as the ordinary
   ## boundary checks a result, copied before its owner is released.
   ## A copy that is not returned is zeroed [DECISIONS G276].
   let shape = completionShape(response, len, owner)
@@ -558,7 +558,7 @@ proc completionOf(
 proc recordDeferred(
     s: ptr InvocationState, audit: ptr SharedCapture, trail: CallTrail
 ) =
-  ## [SPEC CA l.1172-1174; I85] The deferred call's record after its outcome.
+  ## [SPEC CA l.1216-1218; I85] The deferred call's record after its outcome.
   if audit == nil:
     return
   var (capture, t) = unshare(audit)
@@ -604,7 +604,7 @@ proc completeOp(
   s.leaveGuard()
 
 proc executionReleaseOp(inv: ptr LogosProviderInvocation) {.cdecl.} =
-  ## [SPEC INTERFACE l.2137-2141] Closes admission through the invocation; it
+  ## [SPEC INTERFACE l.2096-2100] Closes admission through the invocation; it
   ## never waits for admitted entries, which keep the state until they return.
   bindingEnter()
   if inv == nil:
@@ -682,7 +682,7 @@ proc submitDeferred(
     executionRelease: executionReleaseOp,
   )
   c.engine.post(Msg(kind: mkAsync, event: aeDeferred, target: c, extra: d))
-  # [SPEC INTERFACE l.2166-2167] `current` returns its context during `submit`.
+  # [SPEC INTERFACE l.2125-2126] `current` returns its context during `submit`.
   var f = Frame(context: addr d.state.context, access: adm.access)
   push(f)
   d.api.submit(d.module, addr d.inv)
@@ -707,7 +707,7 @@ proc cancelKnown*(p: pointer): bool =
 
 proc runRequestCancel*(p: pointer) =
   ## Lifecycle worker: the hook, outside every lock, with the invocation's
-  ## context current (INTERFACE l.2151-2152, l.2166-2167).
+  ## context current (INTERFACE l.2110-2111, l.2125-2126).
   let d = cast[ptr Deferred](p)
   var f = Frame(context: addr d.state.context, access: d.state.access)
   push(f)
@@ -784,7 +784,7 @@ proc runRoute(c: ptr AsyncCall, bare: string, params: seq[byte]) =
     leave(e, adm)
     return
   if adm.asyncApi == nil:
-    # [SPEC INTERFACE l.2013-2017] Over the synchronous provider ABI.
+    # [SPEC INTERFACE l.1969-1973] Over the synchronous provider ABI.
     var r = callProvider(
       adm,
       e,
@@ -803,7 +803,7 @@ proc runRoute(c: ptr AsyncCall, bare: string, params: seq[byte]) =
     e.record(adm.capture, trail)
     leave(e, adm)
   else:
-    # [SPEC RUNTIME §4.1 l.833-841; RUN-0332] The request is validated and
+    # [SPEC RUNTIME §4.1 l.786-792; RUN-0332] The request is validated and
     # committed before `submit`, as on the synchronous path; then the same
     # check as `callProvider` [S8b-1 interim].
     let refused = block:
@@ -931,7 +931,7 @@ proc callOf(call: ptr LogosAsyncCall): ptr AsyncCall =
   cast[ptr AsyncCall](call.state)
 
 proc submitOp(call: ptr LogosAsyncCall) {.cdecl.} =
-  ## [SPEC INTERFACE l.2050-2063] Once; no result channel. The Runtime thread
+  ## [SPEC INTERFACE l.2007-2020] Once; no result channel. The Runtime thread
   ## takes a reference before anything else can run the call.
   bindingEnter()
   let c = callOf(call)
@@ -948,7 +948,7 @@ proc submitOp(call: ptr LogosAsyncCall) {.cdecl.} =
           failed(failure(ecCancelled, "the call was cancelled")), okCancelled
         )
       elif c.hasTimeout and c.timeoutMs == 0:
-        # [SPEC INTERFACE l.2061] Expires at once, without dispatch.
+        # [SPEC INTERFACE l.2017] Expires at once, without dispatch.
         c.decideLocked(failed(failure(ecTimeout, "the call timed out")), okTimeout)
   if not submitted:
     c.engine.diagnose("a second submit of an asynchronous call was ignored")
@@ -957,7 +957,7 @@ proc submitOp(call: ptr LogosAsyncCall) {.cdecl.} =
   c.engine.post(Msg(kind: mkAsync, event: aeSubmit, target: c))
 
 proc cancelOp(call: ptr LogosAsyncCall) {.cdecl.} =
-  ## [SPEC INTERFACE l.2065-2071] CANCELLED unless a terminal outcome exists;
+  ## [SPEC INTERFACE l.2022-2030] CANCELLED unless a terminal outcome exists;
   ## before submission it is recorded.
   bindingEnter()
   let c = callOf(call)
@@ -979,7 +979,7 @@ proc cancelOp(call: ptr LogosAsyncCall) {.cdecl.} =
     c.engine.post(Msg(kind: mkAsync, event: aeTerminal, target: c))
 
 proc releaseOp(call: ptr LogosAsyncCall) {.cdecl.} =
-  ## [SPEC INTERFACE l.2079-2087] An unsubmitted call is discarded; a submitted
+  ## [SPEC INTERFACE l.2038-2046] An unsubmitted call is discarded; a submitted
   ## one is cancelled if it has no terminal outcome, and its completion
   ## callback is waited for, never the provider.
   bindingEnter()
@@ -1004,7 +1004,7 @@ proc releaseOp(call: ptr LogosAsyncCall) {.cdecl.} =
   if won:
     c.engine.post(Msg(kind: mkAsync, event: aeTerminal, target: c))
   withLock c.lock:
-    # [IMPL] Never from the call's own callback (l.2085); if it is, that
+    # [IMPL] Never from the call's own callback (l.2044); if it is, that
     # callback is not waited for.
     while c.phase in {cpTerminal, cpCompleting} and c.completer != me:
       wait(c.cond, c.lock)
@@ -1032,7 +1032,7 @@ proc prepare*(
     outCall: ptr LogosAsyncCall,
     link = 0'u64,
 ): LogosResult =
-  ## [SPEC INTERFACE §2.9.1 l.2035-2048, §5.2 l.3901-3911] Copies what the call
+  ## [SPEC INTERFACE §2.9.1 l.1991-2005, §5.2 l.3932-3942] Copies what the call
   ## keeps; runs no provider code and no callback; reserves no authority. The
   ## route, admission and authority checks run at submission. A failure leaves
   ## the outputs null.

@@ -1,6 +1,6 @@
 ## The execution boundary does not change the contract (Tier 4b step 4b-3,
-## part 4b-3.4; DECISIONS I91; plan §4.3; INTERFACE Abstract l.52-66; RUNTIME
-## l.51-53, l.161, l.970): the case table of `support/invariance.nim` is run
+## part 4b-3.4; DECISIONS I91; plan §4.3; INTERFACE Abstract l.47-59; RUNTIME
+## l.48-50, l.153, l.905): the case table of `support/invariance.nim` is run
 ## by `probe_module`, the consumer, through one route handle to a kit provider,
 ## in four placements: each of the two `direct_dynamic` or `hosted_dynamic`,
 ## the same libraries either way. A route with a hosted end is local-transport
@@ -248,7 +248,7 @@ when defined(posix):
           checkpoint "here:   " & got[i]
         check got[i] == direct[i]
 
-  suite "run.boundary: the contract does not change with the execution boundary (INTERFACE Abstract; RUNTIME l.51-53, l.161, l.970)":
+  suite "run.boundary: the contract does not change with the execution boundary (INTERFACE Abstract; RUNTIME l.48-50, l.153, l.905)":
     teardown:
       leftover()
       check noHostLeft()

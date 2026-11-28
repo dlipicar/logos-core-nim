@@ -26,7 +26,7 @@
 ##    call record (K44 interim, G274: the provider host's verified roots).
 ##
 ## A host that ends first fails the call (MODULE_ERROR) and its record says
-## so (CA l.1193); its sessions are closed by the Runtime thread
+## so (CA l.1237); its sessions are closed by the Runtime thread
 ## (`hostEnded`).
 
 {.push raises: [], gcsafe.}
@@ -136,7 +136,7 @@ proc runHosted*(
       return err(failure(ecModule, "the Module Host's answer does not decode"))
     case m.kind
     of K.lcn_Carrier_scoped_check:
-      # [SPEC INTERFACE l.2187-2199] The module's bytes, checked as given.
+      # [SPEC INTERFACE l.2148-2161] The module's bytes, checked as given.
       let p = m.arm_lcn_Carrier_scoped_check
       var r = LcnCarrierScopedResult(id: p.id)
       let name = checkEventName(p.event)
@@ -190,7 +190,7 @@ proc runHosted*(
       )
     of K.lcn_Carrier_call_ended:
       let r = m.arm_lcn_Carrier_call_ended
-      # [SPEC CA l.1176-1177; IFC-0581] Only what the capture asked for.
+      # [SPEC CA l.1219-1220; IFC-0581] Only what the capture asked for.
       if r.request.isSome and adm.capture.retainRequest:
         let c = commitmentOf(r.request.get).valueOr:
           return err(failure(ecModule, "the Module Host's answer does not decode"))

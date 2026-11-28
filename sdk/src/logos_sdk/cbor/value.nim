@@ -230,7 +230,7 @@ func lookup*(v: CborValue, key: uint64): Opt[CborValue] =
   lookup(v, cbor(key))
 
 func wipe*(v: CborValue) =
-  ## [SPEC INTERFACE l.381; DECISIONS G276] Zeroes every leaf of the tree at
+  ## [SPEC INTERFACE l.361; DECISIONS G276] Zeroes every leaf of the tree at
   ## `v` in place (byte and text strings to their capacity, integers, tags,
   ## simple values and float bits) and empties its arrays and maps. Iterative,
   ## so a deep payload costs heap, not stack. The tree's last holder calls it:

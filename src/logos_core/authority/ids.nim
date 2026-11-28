@@ -1,8 +1,8 @@
-## Decision and grant ids [IMPL] (CA l.546-551; NA-08; DECISIONS I84).
+## Decision and grant ids [IMPL] (CA l.538-543; NA-08; DECISIONS I84).
 ##
 ## `d-<32 hex>-<16 hex>` and `g-<32 hex>-<16 hex>`: a 128-bit prefix drawn
 ## from protected entropy at every open, then a fixed-width counter from 0.
-## A restored counter alone never separates runs (l.549), so each issuer run
+## A restored counter alone never separates runs (l.541), so each issuer run
 ## gets fresh entropy, and cloned state gets a fresh prefix at its next open.
 ## The fixed width keeps one run's grant ids in issuance order.
 
@@ -29,7 +29,7 @@ proc systemEntropy*(dest: var openArray[byte]): bool =
   urandom(dest)
 
 proc newIdAllocator*(entropy: EntropyFn = systemEntropy): Result[IdAllocator, string] =
-  ## Fails when no entropy is available: the CA then does not open (l.551).
+  ## Fails when no entropy is available: the CA then does not open (l.543).
   var b: array[16, byte]
   if entropy == nil or not entropy(b):
     return err("no protected entropy for the id prefix")

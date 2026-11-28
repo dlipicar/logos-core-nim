@@ -5,18 +5,18 @@
 ## consumer and the target, and gets an allow or deny answer with a decision
 ## identifier and the scope it covered. The engine keeps the most recent
 ## answers, so allow and deny enforcement can be explained (RUNTIME
-## l.1756-1760), and keeps an evaluation failure apart from an explicit deny
-## (l.1740-1744).
+## l.1661-1663), and keeps an evaluation failure apart from an explicit deny
+## (l.1650-1653).
 ##
 ## Where an answer comes from is its `PolicySource` (step 8b, DECISIONS I85):
 ## - `psInternal`: the host configuration's `allow-all`, which RUNTIME permits
-##   for a local trusted deployment (l.1633-1634), optionally with rules that
+##   for a local trusted deployment (l.1547), optionally with rules that
 ##   deny or fail matching requests, so the tests reach every NOT_AUTHORISED
 ##   path. A policy is data, not code: it is handed to the Runtime thread like
 ##   any other input.
 ## - `psBootstrap`, `psRecovery`: the derived rules of protected input while
-##   no Capability Authority binding exists (`engine.nim`, RUNTIME l.1635-1650,
-##   l.1674-1680).
+##   no Capability Authority binding exists (`engine.nim`, RUNTIME l.1548-1566,
+##   l.1590-1596).
 ## - `psAuthority`: a Capability Authority decision (`authbinding.nim`). Its
 ##   denial and error codes are retained and never branched on (TL-04).
 ##
@@ -40,7 +40,7 @@ const
 
 type
   AuthzAction* = enum
-    ## The kinds of check (RUNTIME l.1636-1650, l.715, l.1732).
+    ## The kinds of check (RUNTIME l.1629-1639, l.674, l.1641).
     aaRuntimeControl = "runtime-control" ## a Runtime Control method
     aaLifecycle = "lifecycle" ## starting, stopping or controlling a module
     aaExecute = "execute" ## execution authorization before realization (§3.6)
@@ -48,7 +48,7 @@ type
     aaCall = "call" ## an ordinary provider method call
     aaPublishEvent = "publish-event"
       ## [G175] delivering a publisher's event on one subscriber route: the
-      ## consumer is the publisher, the target the subscriber (CA l.236-245)
+      ## consumer is the publisher, the target the subscriber (CA l.238-247)
     aaSubscribeEvent = "subscribe-event"
       ## [G175] a subscriber activating or receiving an event on its route
     aaDiscover = "discover" ## disclosing a provider set
@@ -58,7 +58,7 @@ type
       ## a Runtime Control event: `operation` is its bare name without
       ## `_event`, the consumer the subscriber
     aaStop = "stop"
-      ## [SPEC CA l.335] the `module_execution` `stop` constraint of a
+      ## [SPEC CA l.331] the `module_execution` `stop` constraint of a
       ## `stop_module`, decided with that request's `aaLifecycle`
 
   PolicySource* = enum
@@ -92,10 +92,10 @@ type
     providerSelector*: bool
       ## a lifecycle or observation request that selects by provider address
     renewal*: bool
-      ## [SPEC CA §5.1 l.577-578] an execution decision asked again for an
+      ## [SPEC CA §5.1 l.569-570] an execution decision asked again for an
       ## execution that is already running (`execution_renewal`)
     hosted*: bool
-      ## [SPEC CA l.324-325; plan §2.11; G272] an execution in a Module Host:
+      ## [SPEC CA l.320-321; plan §2.11; G272] an execution in a Module Host:
       ## mode `local-transport`, placement `process`; false: `direct`
     permissions*: seq[PermissionSetting]
       ## [TF-32 interim; G217 amended; I93] an execution request under a
@@ -105,7 +105,7 @@ type
       ## [IMPL; G161 extension, I86] an observation of many subjects (a list
       ## method, a Runtime Control event): it names no subject, and a
       ## narrowed allow filters the subjects it observes instead of excluding
-      ## the operation (RUNTIME l.3373, CA l.565-567)
+      ## the operation (RUNTIME l.3231, CA l.557-559)
 
   AuthzOutcome* = enum
     azAllow = "allow"
@@ -113,7 +113,7 @@ type
     azEvaluationFailed = "evaluation-failed" ## no valid decision was obtained
     azRefused = "refused"
       ## [S8b-1 interim (TF-31)] refused at the invocation boundary: neither a
-      ## deny nor an evaluation failure (RUNTIME l.1745-1748)
+      ## deny nor an evaluation failure (RUNTIME l.1650-1653)
 
   AuthzAnswer* = object
     decisionId*: string
@@ -212,7 +212,7 @@ func deny*(
 
 func initAuthorizer*(policy: AuthzPolicy, prefix: string): Authorizer =
   ## [IMPL] Decision ids are `d-<prefix>-<n>`: the engine's random prefix keeps
-  ## every run's ids apart from every earlier run's (CA l.548-550; I82).
+  ## every run's ids apart from every earlier run's (CA l.540-542; I82).
   Authorizer(policy: policy, prefix: prefix)
 
 func matches(r: AuthzRule, q: AuthzRequest): bool =

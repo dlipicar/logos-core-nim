@@ -287,7 +287,7 @@ static BOOL sid_of_token(HANDLE tok, char *out, size_t n) {
   return TRUE;
 }
 
-/* The operating-system identity of a token, as T l.1165 would compare it. */
+/* The operating-system identity of a token, as T l.1146 would compare it. */
 static void token_summary(HANDLE tok, char *out, size_t n) {
   char user[256] = "?";
   sid_of_token(tok, user, sizeof user);
@@ -411,7 +411,7 @@ static objinfo info_of(const char *path) {
   return o;
 }
 
-/* §8.2.1 l.1157's check: the object at path is the AF_UNIX socket object we
+/* §8.2.1 l.1138's check: the object at path is the AF_UNIX socket object we
  * recorded, and no ancestor below `trusted` is a reparse point. */
 static const char *validate(const char *path, const FILE_ID_INFO *expect, const char *trusted) {
   static char why[128];
@@ -2073,7 +2073,7 @@ static void q1_paths(void) {
   RemoveDirectoryA(dir);
 }
 
-/* ------------------------- Q5 (T l.1168): the peer query once the peer ended */
+/* ------------------------- Q5 (T l.1149): the peer query once the peer ended */
 
 static int role_connector(int argc, char **argv, const char *tag) {
   if (argc < 8) return 2;
