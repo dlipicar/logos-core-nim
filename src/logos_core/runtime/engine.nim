@@ -7867,7 +7867,8 @@ proc updateRefusal(
     expectedRevision: uint64,
     expected: LogosNSModuleConfigurationSchemaCommitment,
 ): Opt[EngineError] =
-  ## [SPEC CONFIG §5 l.192-195] Rows 1-3, in order, without detail.
+  ## [SPEC CONFIG §5 l.192-195] Row 1 (no binding), the revision check
+  ## (`stale-revision`), and row 2 (schema commitment), in order, without detail.
   if not y.configurable:
     return Opt.some(noBinding())
   if expectedRevision != y.config.revision:
@@ -7932,7 +7933,8 @@ proc configRead(st: State, q: Request, x: Inst) =
   q.reply.answer(Reply(config: retained(y.config)))
 
 proc configUpdate(st: State, q: Request, x: Inst) =
-  ## [SPEC CONFIG §5 l.180-216] Rows 1-3 here. A `stage` ends phase 1 with
+  ## [SPEC CONFIG §5 l.180-216] Row 1, the revision check, and row 2 here. A
+  ## `stage` ends phase 1 with
   ## the binding and the decisions' conditions: its value is validated on
   ## the caller's thread, then committed by `configCommit` (I87 §2.7), which
   ## tests readiness after every row, so phase 1 does not. A `discard` is one
