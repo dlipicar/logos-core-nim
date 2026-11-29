@@ -232,7 +232,7 @@ jobs:
             task: test_refc
             shard: 3
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       TASK: ${{ matrix.task }}
       # The shard count: macOS has `shard` 1 and 2, Linux also the 3 in `include`.

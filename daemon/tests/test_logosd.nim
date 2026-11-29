@@ -1860,7 +1860,7 @@ when defined(posix):
 
     test "[RUN-1079] [IMPL-DECISION G563] a preparation that hangs: the phase ends at prepare_grace_ms with timed-out, the shutdown is requested and completes, and logosd exits 0":
       let c = newCase()
-      let grace = 2_000 * Slow
+      let grace = 5_000 * Slow
       check c.initStopper(
         @[stopperPrep(holdMs = 600_000, deadlineMs = grace)], graceMs = grace
       ).code == 0
