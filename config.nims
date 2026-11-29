@@ -4,10 +4,9 @@ when withDir(thisDir(), system.fileExists("nimble.paths")):
   include "nimble.paths"
 # end Nimble config
 
-# Generated code and core import the SDK by package path (`logos_sdk/...`), and generated code
-# in core imports core by its own (`logos_core/...`).
+# Generated code in core imports core by package path (`logos_core/...`); the SDK's sources are
+# its install's (nimble.paths).
 switch("path", thisDir() & "/src")
-switch("path", thisDir() & "/sdk/src")
 
 switch("styleCheck", "usages")
 switch("styleCheck", "error")

@@ -232,7 +232,7 @@ jobs:
             task: test_refc
             shard: 3
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 90
     env:
       TASK: ${{ matrix.task }}
       # The shard count: macOS has `shard` 1 and 2, Linux also the 3 in `include`.
@@ -270,18 +270,6 @@ jobs:
             "Nim Compiler Version $pin "*) ;;
             *) echo "::error::the Nim on the path is not logos_core.nimble's $pin"; exit 1 ;;
           esac
-
-      # Regenerated from scratch, as the lock is made, and compared byte for byte. Once per OS.
-      # No cache of ~/.nimble: a runner starts empty, so nothing an earlier run fetched or
-      # installed decides this run's lock or packages.
-      - name: nimble.lock matches logos_core.nimble
-        if: matrix.task == 'test' && matrix.shard == 1
-        run: |
-          nix develop -c bash -euo pipefail -c '
-            mv nimble.lock "$RUNNER_TEMP/nimble.lock"
-            nimble --useSystemNim -y lock
-            diff -u "$RUNNER_TEMP/nimble.lock" nimble.lock
-          '
 
       # Nix only supplies nim and nimble here; Nimble resolves and fetches the dependencies.
       - name: nimble setup

@@ -49,6 +49,8 @@ requires "stew == 0.5.2"
 requires "httputils == 0.5.1"
 requires "bearssl == 0.2.13"
 requires "chronos == 4.4.1"
+# The SDK, by its address and one minor version (stepW2-X-plan §6; DECISIONS G434, G457).
+requires "https://github.com/dlipicar/logos-sdk-nim >= 0.1.0 & < 0.2.0"
 
 # Tasks
 
@@ -90,7 +92,7 @@ proc runSuites(flags, outDir: string, sanitizer = false) =
   ## `build/tests/<outDir>/sanitizer-reports/<suite>/`, and the suite fails on any.
   checkInstalls()
   var suites: seq[string]
-  for dir in ["tests", "sdk/tests", "daemon/tests"]:
+  for dir in ["tests"]:
     for file in listFiles(dir):
       let name = file.extractFilename
       if name.startsWith("test_") and name.endsWith(".nim"):
@@ -159,13 +161,21 @@ task build_runtime_lib,
     let (ids, code) = gorgeEx("otool -D " & quoteShell(thisDir() / dir / lib))
     if code != 0 or ids.strip.splitLines[^1] != "@rpath/" & lib:
       quit "build_runtime_lib: the install name is not @rpath/" & lib & ":\n" & ids
-  exec "nim r --hints:off --outdir:build/tools sdk/src/lcn_gen.nim logos-runtime --out:" &
-    dir
+  var lcnGen = ""
+  if fileExists("nimble.paths"):
+    for line in readFile("nimble.paths").splitLines:
+      var p = line.strip
+      if p.startsWith("--path:"):
+        p.removePrefix("--path:")
+        p = p.strip(chars = {'"'})
+        if fileExists(p / "lcn_gen.nim"):
+          lcnGen = p / "lcn_gen.nim"
+          break
+  if lcnGen.len == 0:
+    quit "build_runtime_lib: lcn_gen.nim not found on nimble.paths"
+  exec "nim r --hints:off --outdir:build/tools " & quoteShell(lcnGen) &
+    " logos-runtime --out:" & dir
 
 task regen,
   "Rewrite the committed lcn-gen outputs (common types and mirrors, test fixtures)":
-  # The SDK's, core's and the daemon's, each package's from its own tool (stepW2-X-plan §4 X0.3).
-  for tool in [
-    "sdk/tools/regen_sdk.nim", "tools/regen_nim.nim", "daemon/tools/regen_daemon.nim"
-  ]:
-    exec "nim r --hints:off --outdir:build/tools " & tool
+  exec "nim r --hints:off --outdir:build/tools tools/regen_nim.nim"

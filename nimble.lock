@@ -97,6 +97,20 @@
         "sha1": "38d45a837f3a9d51e5851615322bf48c90f7ac69"
       }
     },
+    "logos_sdk": {
+      "version": "0.1.0",
+      "vcsRevision": "e67054d7b72ec221b00537ce310bd31178041f7c",
+      "url": "https://github.com/dlipicar/logos-sdk-nim",
+      "downloadMethod": "git",
+      "dependencies": [
+        "nim",
+        "results",
+        "chronos"
+      ],
+      "checksums": {
+        "sha1": "1b6cf1fa261a6de5850971b295ff1cc7ec1f8d85"
+      }
+    },
     "boringssl": {
       "version": "0.0.16",
       "vcsRevision": "c3161dc2bda0bb6ca63a8b3b63a22889fd4b58e6",

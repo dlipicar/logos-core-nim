@@ -11,7 +11,6 @@
   "test_hosted",
   "test_hosted_permissions",
   "test_hosted_routes",
-  "test_kit_dylib",
   "test_kit_mixed",
   "test_lcn_call",
   "test_logosd",
@@ -28,8 +27,6 @@
   "test_standin_runtime",
   "test_storage_fetch",
   "test_system_binding",
-  "test_testing_bypath",
-  "test_testing_standin",
   "test_windows_profile",
   "test_wipe_cli",
   "test_wipe_routes"
