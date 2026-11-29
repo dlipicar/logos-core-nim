@@ -4,7 +4,7 @@ The Logos Core Runtime engine, Module Loader, Capability Authority, reference or
 
 Companion repositories:
 - `logos-sdk-nim`: layer-1 primitives, `lcn-gen`, module kit, `spectrace`, and shared Nix/lint tooling.
-- `logosd-nim`: the `logosd` daemon, `logosctl` CLI, `lcn_call`, and `logos_keyholder` (transitional commit 1: `daemon/` remains here until `logosd-nim` is lifted in commit 2).
+- `logosd-nim`: the `logosd` daemon, `logosctl` CLI, `lcn_call`, and `logos_keyholder`.
 
 ## Building and testing
 
@@ -27,3 +27,26 @@ nimble --useSystemNim test_refc
 nimble --useSystemNim test_release
 nimble --useSystemNim build_runtime_lib
 ```
+
+On macOS, sanitizers run through the Xcode toolchain:
+
+```bash
+nimble --useSystemNim test_asan
+nimble --useSystemNim test_tsan
+```
+
+To regenerate committed `lcn-gen` outputs:
+
+```bash
+nimble --useSystemNim regen
+```
+
+## Documentation
+
+- [docs/SPEC-STATUS.md](docs/SPEC-STATUS.md) — spec status and roadmap.
+- [docs/CONFORMANCE.md](docs/CONFORMANCE.md) — conformance claims and verification.
+- [docs/HOST-CONFIG.md](docs/HOST-CONFIG.md) — host configuration and orchestrator.
+- [docs/AUTHORITY-POLICY.md](docs/AUTHORITY-POLICY.md) — Capability Authority policy format.
+- [docs/PERMISSIONS.md](docs/PERMISSIONS.md) — permission profile.
+- [docs/REMOTE.md](docs/REMOTE.md) — remote Runtime transport (`tls-tcp`).
+- [docs/DECISIONS.md](docs/DECISIONS.md) — architectural and design decisions.

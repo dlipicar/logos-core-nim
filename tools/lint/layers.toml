@@ -1,61 +1,20 @@
-# The layer map of tools/lint/layers.py for logos-core-nim commit 1 (--keep-daemon).
+# The layer map of tools/lint/layers.py for logos-core-nim.
 
 strict = true
-scanned = ["src", "tests", "tools", "daemon"]
+scanned = ["src", "tests", "tools"]
 search_paths = ["src"]
-required_layers = ["core_testing", "daemon_cli", "daemon_tests"]
-
-daemon_tls_forbidden = [
-  "src/logos_core/transport/tls/boring.nim",
-  "src/logos_core/transport/tls/engine.nim",
-]
-daemon_binding_importers = ["src/logos_core/transport/tls/p256.nim"]
-
-daemon_allowlist = [
-  "authority/scopes",
-  "crypto/slhdsa",
-  "durable",
-  "loader/contract",
-  "orchestration",
-  "orchestration/needs",
-  "orchestration/prepare",
-  "orchestration/settings",
-  "package/resolver",
-  "package/trustdoc",
-  "permissions",
-  "pm/contractset",
-  "pm/input",
-  "remote/carrier",
-  "runtime/authscopes",
-  "runtime/bell",
-  "runtime/engine",
-  "runtime/evidence",
-  "runtime/host",
-  "runtime/host_config",
-  "runtime/hostsup",
-  "runtime/plumbing",
-  "runtime/sanitizervars",
-  "runtime/stateadmin",
-  "runtime/store",
-  "transport/io/peercred",
-  "transport/io/sock",
-  "transport/tls/p256",
-  "transport/tls/signing",
-  "transport/tls/trustsnap",
-  "transport/tls/x509",
-]
+required_layers = ["core_testing"]
 
 testing_importers = [
   "tools/regen_nim.nim",
-  "daemon/tools/regen_daemon.nim",
   "tools/check_installs.nim",
   "tools/pmbench.nim",
 ]
 
+# [DECISIONS G406] The Package Manager's import closure: external packages allowed in lifted core
+# (logos_sdk is an installed external package here).
 pm_roots = ["src/logos_core/pm/", "src/logos_core/package/"]
 pm_external_allowlist = ["chronos", "logos_sdk", "results", "zlib"]
 
 [layers]
 core_testing = ["src/logos_core/testing/"]
-daemon_cli = ["daemon/src/"]
-daemon_tests = ["daemon/tests/"]
