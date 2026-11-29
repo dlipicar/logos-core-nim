@@ -921,9 +921,14 @@ suite "run.host-config: logos-core-nim.app-config.v1 (RUNTIME §13.3; G76)":
     noRoot.runtime.state_root = Opt.none(string)
     check parse(noRoot).rejects("needs store_dir and state_root")
     let form = "m-" & repeat("0a", 16) & "-1"
+    # `from` may name an instance created by `create_module` (live or retired);
+    # `to` is always a host-assigned listed instance.
+    let okCreated = parse(withTransfers(@[transfer(form, "meter-1")])).tryGet
+    check okCreated.transfers ==
+      @[StateTransfer(source: form, target: "meter-1", mode: tmMove)]
     for (t, fragment) in [
       (transfer(LoaderInstanceId, "meter-1"), "reserved Module Loader"),
-      (transfer(form, "meter-1"), "Runtime-assigned name form"),
+      (transfer("meter-0", form), "Runtime-assigned name form"),
       (transfer("meter-1", "meter-1"), "same instance"),
       (transfer("orch", "meter-1"), "from is listed in modules"),
       (transfer("meter-0", "meter-9"), "to is not listed in modules"),

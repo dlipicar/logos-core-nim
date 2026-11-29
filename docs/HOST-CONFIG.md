@@ -625,8 +625,10 @@ present, not empty, and only with `store_dir` and `state_root`.
 | `max_bytes` | `copy` only: the most the copied tree's files may hold, 1 to 2^40; 1 GiB when absent. |
 
 An instance is the `from` of one entry at most and the `to` of one entry at most. Neither side may be
-the Module Loader's instance, a Runtime-assigned name, or the Capability Authority instance. Anything
-else is refused at `create` with `LOGOS_ERR_INVALID_PARAMS` and "state_transfers: …".
+the Module Loader's instance or the Capability Authority instance, and `to` may not be a
+Runtime-assigned name (`from` may name an instance created by `create_module`, live or retired, that
+kept a state assignment). Anything else is refused at `create` with `LOGOS_ERR_INVALID_PARAMS` and
+"state_transfers: …".
 
 ### `package_manager`
 

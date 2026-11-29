@@ -627,8 +627,9 @@ type
     nextStoreTry: MonoTime
     nextLockTry: MonoTime ## [G275] when the held restart locks are tried again
     tombstones: OrderedTable[string, Opt[string]]
-      ## retired host-assigned instance ids, with the state assignment each
-      ## keeps reserved (RUNTIME l.3447, l.3452)
+      ## retired host-assigned instance ids, plus retired Runtime-assigned
+      ## (`create_module`) ids that held a state assignment, with the state
+      ## assignment each keeps reserved (RUNTIME l.3447, l.3452)
     createKeys: seq[CreateKey] ## `create_module` key associations
     xfers: Table[string, XferRecord]
       ## [I96] the `xfer` records of live transfer targets: the sweep reads
@@ -5148,20 +5149,27 @@ type RetireUndo = object
 proc retireMutation(st: State, y: Inst): RetireUndo =
   ## [SPEC RUNTIME l.3450-3453, l.3460] The in-memory part of a retirement,
   ## before its one durable write: the instance and its provider record leave
-  ## the inventory, a host-assigned id is kept as a tombstone with the state
-  ## assignment it reserves, and its `create_module` keys are dropped
-  ## (RUN-1028). Nothing is transferred: a state transfer (I96) migrates the
-  ## preserved storage afterwards, under its own entry.
+  ## the inventory, a host-assigned id (or a `create_module` id that holds a
+  ## state assignment) is kept as a tombstone with the state assignment it
+  ## reserves, and its `create_module` keys are dropped (RUN-1028). Nothing is
+  ## transferred: a state transfer (I96) migrates the preserved storage
+  ## afterwards, under its own entry.
   # [Nim drafts 70, 80] `var` copies: a `let` copy of a seq aliases the
   # original under refc, and the rollback would restore nothing.
   var instances = st.instances
   var keys = st.createKeys
   result = RetireUndo(
-    inst: y, instances: instances, keys: keys, tombstone: not isRuntimeForm(y.id)
+    inst: y,
+    instances: instances,
+    keys: keys,
+    tombstone: not isRuntimeForm(y.id) or y.record.stateAssignment.isSome,
   )
   st.instances.del(y.id)
   if result.tombstone:
-    # [IMPL] A Runtime-assigned name never comes back anyway (I82, C-3).
+    # [IMPL] A Runtime-assigned name without a state assignment never comes
+    # back and reserves no directory (I82, C-3); one with a state assignment
+    # keeps its tombstone so the assignment stays reserved (l.3452) and
+    # remains transferable (`state_transfers`) or purgeable (`stateadmin`).
     st.tombstones[y.id] = y.record.stateAssignment
   st.createKeys.keepItIf(it.instance != y.id)
 

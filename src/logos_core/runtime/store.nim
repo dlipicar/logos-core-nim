@@ -60,7 +60,9 @@ type
       ## [G357] when `state` is `stopping`: the classification an enforcement
       ## stop leaves when it completes (RUNTIME l.3613)
 
-  RetiredId* = object ## A tombstone: a retired host-assigned instance id.
+  RetiredId* = object
+    ## A tombstone: a retired host-assigned instance id, or a retired
+    ## `create_module` instance id that keeps its state assignment reserved.
     instance*: string
     stateAssignment*: Opt[string] ## the assignment it keeps reserved
 

@@ -515,6 +515,130 @@ suite "run.transfer: a replacement instance filled by move (I96; RUNTIME l.3411-
     check readFile(stateOf(base, "b-state") / "data") == "a's state"
     e.finish()
 
+  test "[RUN-1020] [IMPL] move from a retired create_module instance: its tombstone keeps its state assignment":
+    let base = freshBase()
+    var cfg = pconfig(base)
+    cfg.declarations = @[
+      ModuleDeclaration(
+        record: ModuleRecord(
+          module: "holder_module", strategy: stDirectStatic, binding: "holder"
+        ),
+        persistentState: true,
+      ),
+      ModuleDeclaration(
+        record: ModuleRecord(
+          module: "stateless_module", strategy: stDirectStatic, binding: "holder"
+        ),
+        persistentState: false,
+      ),
+    ]
+    var e = openEngine(cfg).tryGet
+    check e.boot(@[]).isOk
+    let (_, rc) = e.startClient("c")
+    # Create one stateful and one stateless instance via create_module.
+    let cr = rcCall(
+      rc,
+      "create_module",
+      encode(
+        LogosNSRuntimeControlCreateModuleRequest(
+          module: "holder_module", request_key: "k-stateful"
+        )
+      ).tryGet,
+    )
+    check cr.code == ecOk
+    let created = LogosNSRuntimeControlCreateModuleResponse.decode(cr.response).tryGet
+    let cid = created.arm_Map_instance_module.instance
+    let cass = e.view(cid).tryGet.stateAssignment.get
+    check e.start(cid).tryGet.state == msReady
+    writeFile(stateOf(base, cass) / "data", "created's state")
+    check e.stop(cid).tryGet.state == msUnloaded
+
+    let crNoState = rcCall(
+      rc,
+      "create_module",
+      encode(
+        LogosNSRuntimeControlCreateModuleRequest(
+          module: "stateless_module", request_key: "k-stateless"
+        )
+      ).tryGet,
+    )
+    check crNoState.code == ecOk
+    let statelessId = LogosNSRuntimeControlCreateModuleResponse.decode(
+      crNoState.response
+    ).tryGet.arm_Map_instance_module.instance
+
+    # Retire both created instances.
+    for targetId in [cid, statelessId]:
+      let v = e.view(targetId).tryGet
+      let rr = rcCall(
+        rc,
+        "retire_module",
+        encode(
+          LogosNSRuntimeControlRetireModuleRequest(
+            target: LogosNSRuntimeModuleInstanceAddress(
+              runtime_instance_id: e.runtimeInstanceId, module_instance_id: targetId
+            ),
+            expected_execution_revision: v.execution.revision,
+          )
+        ).tryGet,
+      )
+      check rr.code == ecOk
+
+    # Stateful created instance kept a tombstone reserving its assignment;
+    # stateless created instance left no tombstone.
+    check retiredOf(base).anyIt(
+      it.instance == cid and it.stateAssignment == Opt.some(cass)
+    )
+    check not retiredOf(base).anyIt(it.instance == statelessId)
+
+    discard e.stop("c").tryGet
+    e.restart(base)
+    check e.boot(
+      @[BootstrapInstance(instance: "b", record: holder("b-state"))], @[mv(cid, "b")]
+    ).isOk
+    check readFile(stateOf(base, "b-state") / "data") == "created's state"
+    e.finish()
+
+  test "[RUN-0998] [IMPL] move from a live create_module instance retires it with a tombstone and transfers its state":
+    let base = freshBase()
+    var cfg = pconfig(base)
+    cfg.declarations = @[
+      ModuleDeclaration(
+        record: ModuleRecord(
+          module: "holder_module", strategy: stDirectStatic, binding: "holder"
+        ),
+        persistentState: true,
+      )
+    ]
+    var e = openEngine(cfg).tryGet
+    check e.boot(@[]).isOk
+    let (_, rc) = e.startClient("c")
+    let cr = rcCall(
+      rc,
+      "create_module",
+      encode(
+        LogosNSRuntimeControlCreateModuleRequest(
+          module: "holder_module", request_key: "k-live"
+        )
+      ).tryGet,
+    )
+    check cr.code == ecOk
+    let cid = LogosNSRuntimeControlCreateModuleResponse.decode(cr.response).tryGet.arm_Map_instance_module.instance
+    let cass = e.view(cid).tryGet.stateAssignment.get
+    check e.start(cid).tryGet.state == msReady
+    writeFile(stateOf(base, cass) / "data", "live created state")
+    check e.stop(cid).tryGet.state == msUnloaded
+    discard e.stop("c").tryGet
+    e.restart(base)
+    check e.boot(
+      @[BootstrapInstance(instance: "b", record: holder("b-state"))], @[mv(cid, "b")]
+    ).isOk
+    check readFile(stateOf(base, "b-state") / "data") == "live created state"
+    check retiredOf(base).anyIt(
+      it.instance == cid and it.stateAssignment == Opt.some(cass)
+    )
+    e.finish()
+
   test "[RUN-0998] [RUN-0927] a hosted source whose restart lock file is absent is refused":
     when not defined(posix):
       skip()

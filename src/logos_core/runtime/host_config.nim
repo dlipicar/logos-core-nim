@@ -857,8 +857,10 @@ proc checkTransfers(
   ## a listed instance with a state assignment and `from` not listed (RUNTIME
   ## l.3446), so no chain; one entry per instance on each side; never the
   ## authority instance (wired to its directory before bootstrap) nor the
-  ## Loader; no name of the Runtime's form; `max_bytes` only with `copy`.
-  ## Bootstrap checks the rest against the store (engine `checkTransfers`).
+  ## Loader; `to` never a name of the Runtime's form (`from` may name an
+  ## instance created by `create_module`, live or retired); `max_bytes` only
+  ## with `copy`. Bootstrap checks the rest against the store (engine
+  ## `checkTransfers`).
   if entries.isNone:
     return ok()
   if entries.get.len == 0:
@@ -876,10 +878,10 @@ proc checkTransfers(
     for id in [e.`from`, e.to]:
       if id == LoaderInstanceId:
         return err(configError(what & " names the reserved Module Loader"))
-      if isRuntimeForm(id):
-        return err(configError(what & " uses a Runtime-assigned name form"))
       if c.authority.isSome and id == c.authority.get.instance:
         return err(configError(what & " names the Capability Authority instance"))
+    if isRuntimeForm(e.to):
+      return err(configError(what & " uses a Runtime-assigned name form"))
     if e.`from` == e.to:
       return err(configError(what & ": from and to are the same instance"))
     if e.`from` in listed:
