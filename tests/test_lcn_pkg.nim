@@ -200,6 +200,38 @@ suite "pkg.cli: lcn-pkg producer commands":
         Platform(os: "linux", architecture: "x86_64", abi: Opt.some("gnu")),
       ).error.code == pecSignature
 
+  test "lgx pack refuses modified, missing, or undeclared variant files (end-list item 5)":
+    let
+      badPkg = work / "tampered.lgx"
+      badVariants = work / "tampered-variants"
+    removeDir(badVariants)
+    copyDir(variants, badVariants)
+    # 1. Modified artifact bytes after signing: refused, no archive written.
+    let target = badVariants / "linux-x86_64" / "lib" / "libalpha.so"
+    let orig = readFile(target)
+    put(target, orig & "!")
+    check:
+      lgxPack(manifestPath, cosePath, badVariants, badPkg) == 1
+      not fileExists(badPkg)
+    put(target, orig)
+    # 2. Missing declared artifact: refused, no archive written.
+    removeFile(target)
+    check:
+      lgxPack(manifestPath, cosePath, badVariants, badPkg) == 1
+      not fileExists(badPkg)
+    put(target, orig)
+    # 3. Extra undeclared file in a variant directory: refused, no archive written.
+    let extra = badVariants / "linux-x86_64" / "extra.tmp"
+    put(extra, "stray")
+    check:
+      lgxPack(manifestPath, cosePath, badVariants, badPkg) == 1
+      not fileExists(badPkg)
+    removeFile(extra)
+    # Restored directory packs cleanly again.
+    check:
+      lgxPack(manifestPath, cosePath, badVariants, badPkg) == 0
+      fileExists(badPkg)
+
 suite "pkg.cli: lcn-pkg catalog (G401)":
   test "[PKG-0472] catalog writes the canonical document of its entries and prints the digest":
     let src = work / "catalog.edn"

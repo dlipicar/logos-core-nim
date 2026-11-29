@@ -19,7 +19,7 @@
 ##   entries, `{"identity": {"package": ..., "version": ...}, "source": {"kind":
 ##   "lgx", "storage": BINDING, "object": h'LOCATOR'}}`, in any order.
 
-import std/[algorithm, json, os, parseopt, strutils]
+import std/[algorithm, json, os, parseopt, strutils, tables]
 import results
 import logos_sdk/base/hex
 import logos_sdk/cbor
@@ -345,6 +345,25 @@ proc lgxPack*(manifest, cose, variants, output: string): int =
   for v in m.variants:
     let files = variantFiles(variants / v.id).valueOr:
       return fail(error)
+    var byPath = initTable[string, seq[byte]]()
+    for (rel, data) in files:
+      byPath[rel] = data
+    var declared = initTable[string, bool]()
+    for a in v.artifacts:
+      declared[a.path] = true
+      if a.path notin byPath:
+        return fail(
+          "variant " & v.id & ": missing artifact " & a.path & " declared in manifest"
+        )
+      let actual = blake3(byPath[a.path])
+      if actual != a.hash:
+        return fail(
+          "variant " & v.id & ": artifact " & a.path & " digest mismatch (manifest " &
+            a.hash.toHex & ", on disk " & actual.toHex & ")"
+        )
+    for (rel, _) in files:
+      if rel notin declared:
+        return fail("variant " & v.id & ": undeclared file " & rel & " not in manifest")
     content.add((v.id, files))
   let archive = writeLgx(cbor, signature, content).valueOr:
     return fail(error)
