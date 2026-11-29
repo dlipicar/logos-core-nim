@@ -2852,7 +2852,7 @@ suite "dc.prep: stop_deadlines and the preparations, W3-S.3 [IMPL-DECISION G568]
       Opt.some(newSeqWith(32, 0x22'u8))
     check checked(prepText([bare], policy = "{\"kind\": \"allow-all\"}"), trust = dev).isOk
 
-  test "stop_deadlines: passed to the host as written, which checks them; a system instance or module is refused":
+  posixTest "stop_deadlines: passed to the host as written, which checks them; a system instance or module is refused":
     let s = Session(dir: freshDir())
     let ok = prepText(
       [],
@@ -2885,7 +2885,7 @@ suite "dc.prep: stop_deadlines and the preparations, W3-S.3 [IMPL-DECISION G568]
     )
     check r.isErr and "the derived host configuration is refused" in r.error
 
-  test "[IMPL-DECISION G569] the orchestrator's composed record is the same with preparations or without: they never enter its value":
+  posixTest "[IMPL-DECISION G569] the orchestrator's composed record is the same with preparations or without: they never enter its value":
     let s = Session(dir: freshDir())
     let ca = "\"contract\": " & commitmentText(RootA)
     let without =

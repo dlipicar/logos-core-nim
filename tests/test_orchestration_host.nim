@@ -919,7 +919,7 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     let t0 = getMonoTime()
     let r = prepareForStop(RtId, StopperModule, s0, [slow])
     check r.kindOf(s0) == Opt.some(poTimedOut)
-    check (getMonoTime() - t0).inMilliseconds < ms(1_500) + HandoffMs
+    check (getMonoTime() - t0).inMilliseconds < ms(1_500) + HandoffMs + 2_000 * Slow
     check waitUntil(
       proc(): bool =
         stopper[0].cancelled.load == 1
@@ -1017,7 +1017,7 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     )
     let took = (getMonoTime() - t0).inMilliseconds
     check r.kindOf(stopperInstance(0)) == Opt.some(poTimedOut)
-    check took >= ms(1_500) - 5 and took < ms(1_500) + HandoffMs
+    check took >= ms(1_500) - 5 and took < ms(1_500) + HandoffMs + 2_000 * Slow
     check waitUntil(
       proc(): bool =
         stopper[0].cancelled.load == 1

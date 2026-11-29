@@ -277,9 +277,11 @@ jobs:
       - name: nimble.lock matches logos_core.nimble
         if: matrix.task == 'test' && matrix.shard == 1
         run: |
-          mv nimble.lock "$RUNNER_TEMP/nimble.lock"
-          nix develop -c nimble --useSystemNim -y lock
-          diff -u "$RUNNER_TEMP/nimble.lock" nimble.lock
+          nix develop -c bash -euo pipefail -c '
+            mv nimble.lock "$RUNNER_TEMP/nimble.lock"
+            nimble --useSystemNim -y lock
+            diff -u "$RUNNER_TEMP/nimble.lock" nimble.lock
+          '
 
       # Nix only supplies nim and nimble here; Nimble resolves and fetches the dependencies.
       - name: nimble setup

@@ -424,7 +424,13 @@ when defined(posix):
       check c.initWith(baseConfig()).code == 0
       check c.ctl("trust", "development", "on").code == 0
       # [G300] Each socket command waits ten times the timeout first.
-      let timeoutMs = 3_000 * Slow
+      # Under MSan on a busy CI runner, logosd's own start-up can take more
+      # than 9 s before its first log line reaches logosd.log.
+      let timeoutMs =
+        when defined(msan):
+          10_000 * Slow
+        else:
+          3_000 * Slow
       c.editConfig(
         proc(dc: var LcnDaemonConfig) =
           dc.test_hooks = Opt.some(

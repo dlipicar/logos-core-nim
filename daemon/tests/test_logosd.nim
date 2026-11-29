@@ -521,7 +521,9 @@ when defined(posix):
 
   const StopperInstance = "stopper-1" ## the stopper kit's slot 1
 
-  proc stopperPrep(holdMs = 0, deadlineMs = 10_000, undo = true): LcnDcPreparation =
+  proc stopperPrep(
+      holdMs = 0, deadlineMs = 10_000 * Slow, undo = true
+  ): LcnDcPreparation =
     ## `stopper-1`'s `prepare`, holding `holdMs` (until cancelled), with
     ## `resume` as its undo when `undo` is set.
     LcnDcPreparation(
@@ -535,7 +537,9 @@ when defined(posix):
       deadline_ms: uint32(deadlineMs),
       undo:
         if undo:
-          Opt.some(LcnDcPreparationUndo(`method`: "resume", deadline_ms: 10_000))
+          Opt.some(
+            LcnDcPreparationUndo(`method`: "resume", deadline_ms: uint32(10_000 * Slow))
+          )
         else:
           Opt.none(LcnDcPreparationUndo),
     )
@@ -593,6 +597,7 @@ when defined(posix):
       let i = log.find(l, at)
       if i < 0:
         checkpoint("not found after offset " & $at & ": " & l)
+        checkpoint("log:\n" & log)
         return false
       at = i + l.len
     true
@@ -1855,18 +1860,19 @@ when defined(posix):
 
     test "[RUN-1079] [IMPL-DECISION G563] a preparation that hangs: the phase ends at prepare_grace_ms with timed-out, the shutdown is requested and completes, and logosd exits 0":
       let c = newCase()
+      let grace = 2_000 * Slow
       check c.initStopper(
-        @[stopperPrep(holdMs = 600_000, deadlineMs = 2_000)], graceMs = 2_000
+        @[stopperPrep(holdMs = 600_000, deadlineMs = grace)], graceMs = grace
       ).code == 0
       let d = c.start()
       c.expectReady(d)
       check c.reaches(StopperInstance, "ready")
       let t0 = getMonoTime()
       check d.stopped == 0
-      check (getMonoTime() - t0).inMilliseconds >= 2_000
+      check (getMonoTime() - t0).inMilliseconds >= grace
       check d.errText.inOrder(
         [
-          "SIGTERM: preparing first: 1 entry, at most 2000 ms",
+          "SIGTERM: preparing first: 1 entry, at most " & $grace & " ms",
           "orchestrator: lcn_orchestrator: preparation stopper-1 prepare: timed-out",
           "shutdown preparation: 1 timed-out", "stopped",
         ]

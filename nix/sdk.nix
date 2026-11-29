@@ -78,14 +78,18 @@ let
   mkDeps =
     {
       pkgs,
-      lockFile,
+      lockFile ? null,
+      lock ? null,
       hashesFile,
       overrides ? { },
     }:
-    import ./nimble-deps.nix {
-      inherit (pkgs) lib fetchgit;
-      inherit lockFile hashesFile overrides;
-    };
+    import ./nimble-deps.nix (
+      {
+        inherit (pkgs) lib fetchgit;
+        inherit lockFile hashesFile overrides;
+      }
+      // lib.optionalAttrs (lock != null) { inherit lock; }
+    );
 
   # Each suite by its path from the repository root, where every suite runs.
   testFilesIn =
@@ -641,30 +645,28 @@ let
           nimble-deps-dirnames =
             let
               readFixture =
-                lockFile:
-                mkDeps {
-                  inherit pkgs lockFile;
-                  hashesFile = ./tests/dirnames/fixture-deps.json;
-                };
-              fixtureDeps = readFixture ./tests/dirnames/fixture.lock;
-              fixture = builtins.fromJSON (builtins.readFile ./tests/dirnames/fixture.lock);
-              withVersion =
-                version:
-                builtins.toFile "spaced.lock" (
-                  builtins.toJSON (
-                    fixture
-                    // {
-                      packages = fixture.packages // {
-                        results = fixture.packages.results // {
-                          inherit version;
-                        };
-                      };
-                    }
-                  )
+                args:
+                mkDeps (
+                  {
+                    inherit pkgs;
+                    hashesFile = ./tests/dirnames/fixture-deps.json;
+                  }
+                  // args
                 );
+              fixtureDeps = readFixture { lockFile = ./tests/dirnames/fixture.lock; };
+              fixture = builtins.fromJSON (builtins.readFile ./tests/dirnames/fixture.lock);
+              withVersion = version:
+                fixture
+                // {
+                  packages = fixture.packages // {
+                    results = fixture.packages.results // {
+                      inherit version;
+                    };
+                  };
+                };
               # A control first, so the refusal below is the directory name's and not the hashes'.
-              control = (readFixture (withVersion "0.5.1")).results.dirName;
-              spaced = builtins.tryEval (readFixture (withVersion "0.5.1 beta")).results.dirName;
+              control = (readFixture { lock = withVersion "0.5.1"; }).results.dirName;
+              spaced = builtins.tryEval (readFixture { lock = withVersion "0.5.1 beta"; }).results.dirName;
               fixtureDerivation = mkNimDerivation {
                 inherit nim;
                 deps = fixtureDeps;
