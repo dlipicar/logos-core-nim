@@ -54,14 +54,29 @@ const
   Ms* = 1_000_000'i64
   Provider* = "storage_module"
 
-let
-  storageSet* = acceptContractSet(mirror("IFC/1.8.module.cddl")).get
-  storageRoot* = storageSet.primary.root
+var
+  storageSetLoaded = false
+  storageSetCache: ContractSet
+
+proc loadStorageSet*(): ContractSet =
+  ## Loaded lazily so `trnpeer squat` (G129, run under another OS user that
+  ## cannot traverse `/home/runner` to `nimbledeps/`) never reads spec mirrors.
+  if not storageSetLoaded:
+    storageSetCache = acceptContractSet(mirror("IFC/1.8.module.cddl")).get
+    storageSetLoaded = true
+  storageSetCache
+
+template storageSet*(): ContractSet =
+  loadStorageSet()
+
+template storageRoot*(): Digest =
+  loadStorageSet().primary.root
 
 proc storageInput*(): ContractInput =
+  let s = loadStorageSet()
   ContractInput(
-    root: storageRoot,
-    schema: encodeCbor(schemaResponse(storageSet, storageRoot).get),
+    root: s.primary.root,
+    schema: encodeCbor(schemaResponse(s, s.primary.root).get),
     system: false,
   )
 
