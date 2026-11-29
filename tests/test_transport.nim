@@ -853,11 +853,16 @@ suite "trn.dcbor: deterministic CBOR and validation (TRANSPORT §2.3, §8.3)":
 
   test "[IMPL-DECISION G38] only COSE_Sign1 and the diagnostic display ask for the generic data model":
     # Core's sources and the SDK's; the daemon's display is its own case
-    # (test_cli). The ends of `/`-separated paths; `walkDirRec` gives `\` on
+    # (test_cli). Under Nix overrides `sdkSrcDir` is the SDK's repository root
+    # (option (c)), which holds `tests/` beside `logos_sdk/`, so walk only the
+    # SDK's sources. The ends of `/`-separated paths; `walkDirRec` gives `\` on
     # Windows. Each one must match a file, or a skipped file would go unseen.
     let allowed = ["crypto/cose.nim", "cbor/decode.nim"]
     var scanned, skipped = 0
-    for f in coreSources() & toSeq(walkDirRec(sdkSrcDir)):
+    let sdkSources =
+      @[sdkSrcDir / "logos_sdk.nim", sdkSrcDir / "lcn_gen.nim"] &
+      toSeq(walkDirRec(sdkSrcDir / "logos_sdk"))
+    for f in coreSources() & sdkSources:
       if not f.endsWith(".nim"):
         continue
       inc scanned
