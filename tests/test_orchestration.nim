@@ -15,7 +15,7 @@
 
 import std/[algorithm, atomics, locks, monotimes, os, sequtils, strutils, tables, times]
 import unittest2
-import logos_sdk_common/testing/testdirs
+import logos_sdk/testing/kitdirs
 import ../src/logos_core/runtime/[configcheck, engine]
 from ../src/logos_core/runtime/rcevents import setRcDrainDelayForTests
 import ../src/logos_core/orchestration
@@ -424,7 +424,7 @@ suite "orch: the reference orchestration module (RUNTIME §10.1) [IMPL-DECISION 
 
   test "[RUN-0021] [RUN-0022] it requests only through its binding, as the origin of what it starts; the role confers nothing; it never calls the Loader":
     let src = repo / "src" / "logos_core"
-    var files = @[sdkSrcDir / "logos_sdk" / "kit" / "rcclient.nim"]
+    var files = @[kitSrcDir / "logos_sdk" / "kit" / "rcclient.nim"]
     for f in walkDir(src / "orchestration"):
       if f.path.endsWith(".nim"):
         files.add(f.path)

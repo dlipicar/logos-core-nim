@@ -10,6 +10,7 @@ import logos_sdk_common/iface/accept
 import logos_sdk_common/cddl/syntax
 import ../src/logos_core/package/[semver, signing]
 import logos_sdk_common/testing/[specdata, testdirs]
+import logos_sdk/testing/kitdirs
 
 # Fixtures --------------------------------------------------------------------------
 
@@ -1060,7 +1061,11 @@ suite "pkg.ownership: shared type ownership (PM §16)":
     # without the package layer: no module of theirs imports it.
     # Core's from the repository root, where the suites run (readRepoFile); the SDK's from
     # its installed sources (`sdkSrcDir`), wherever the package is.
-    let roots = [repoPath("src" / "logos_core"), sdkSrcDir / "logos_sdk"]
+    let roots = [
+      repoPath("src" / "logos_core"),
+      sdkSrcDir / "logos_sdk_common",
+      kitSrcDir / "logos_sdk",
+    ]
     var checked = 0
     for layer in ["iface", "transport", "commitment", "hash", "cbor", "cddl"]:
       var files: seq[string]

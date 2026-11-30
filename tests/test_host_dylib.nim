@@ -20,7 +20,7 @@ import ../src/logos_core/runtime/[host_config_types, store_types]
 import
   ./support/[hostbuild, withoutloader],
   logos_sdk_common/testing/[testdirs, tunerconfig],
-  logos_sdk/testing/kitbuild
+  logos_sdk/testing/[kitbuild, kitdirs]
 when defined(posix):
   from std/posix import Sigaction, SIGINT, SIGPIPE, SIGSEGV, sigemptyset
 
@@ -143,7 +143,7 @@ else:
 const meterSymbols = block:
   ## Every symbol the meter kit library exports, as its generated kit names them.
   var names: seq[string]
-  let kit = staticRead(hostPath(generatedDir / "meter_module_kit.nim"))
+  let kit = staticRead(hostPath(kitGeneratedDir / "meter_module_kit.nim"))
   var at = 0
   while true:
     let i = kit.find("exportc: \"", at)

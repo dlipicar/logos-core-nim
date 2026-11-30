@@ -10,6 +10,7 @@ import logos_sdk_common/iface/[accept, surface, outcome, payload]
 import logos_sdk_common/crypto/blake3
 import logos_sdk_common/base/hex
 import logos_sdk_common/testing/[specdata, testdirs]
+import logos_sdk/testing/kitdirs
 import ./support/coretree
 
 const Second = 1_000_000_000'i64
@@ -860,8 +861,13 @@ suite "trn.dcbor: deterministic CBOR and validation (TRANSPORT §2.3, §8.3)":
     let allowed = ["crypto/cose.nim", "cbor/decode.nim"]
     var scanned, skipped = 0
     let sdkSources =
-      @[sdkSrcDir / "logos_sdk.nim", sdkSrcDir / "lcn_gen.nim"] &
-      toSeq(walkDirRec(sdkSrcDir / "logos_sdk"))
+      @[
+        sdkSrcDir / "logos_sdk_common.nim",
+        sdkSrcDir / "lcn_common.nim",
+        kitSrcDir / "logos_sdk.nim",
+        kitSrcDir / "lcn_gen.nim",
+      ] & toSeq(walkDirRec(sdkSrcDir / "logos_sdk_common")) &
+      toSeq(walkDirRec(kitSrcDir / "logos_sdk"))
     for f in coreSources() & sdkSources:
       if not f.endsWith(".nim"):
         continue
