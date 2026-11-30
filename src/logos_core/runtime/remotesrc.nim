@@ -9,7 +9,8 @@
 ## Thread ownership (`--mm:refc` and `--mm:orc` safe): all mutable GC state
 ## (`bindings`, `byConn`, `openWaiters`, `routes`, `asyncs`, `enrolled`) lives
 ## exclusively on one dedicated actor thread (`actorMain`), reached via
-## `Channel[SrcMsg]` and answered via per-call `Channel[SrcReply]`. Module
+## `Channel[SrcMsg]` and answered via pooled `Channel[SrcReply]` slots (closed
+## only after `actorMain` joins). Module
 ## callbacks run on `cbMain` via `Channel[CbJob]`. No GC-managed value ever
 ## crosses thread heaps outside Nim's `Channel` deep-copy boundary.
 ##
@@ -19,7 +20,7 @@
 
 {.push raises: [], gcsafe.}
 
-import std/[atomics, monotimes, os, sysrand, tables, times, typedthreads]
+import std/[atomics, locks, monotimes, os, sysrand, tables, times, typedthreads]
 import results
 import logos_sdk_common/abi/types
 import logos_sdk_common/base/[entry, perthread, wipe]
@@ -241,11 +242,19 @@ type
     routes: Table[(string, string), RemoteSourceRoute] ## (consumer, routeId)
     asyncs: Table[uint64, AsyncEntry]
 
+  SrcReplySlot = object
+    ch: Channel[SrcReply]
+    nextFree: ptr SrcReplySlot
+    nextAll: ptr SrcReplySlot
+
   RemoteSrcObj = object
     engine: Engine
     sup: RemoteSupervisor
     inbox: Channel[SrcMsg]
     cbChan: Channel[CbJob]
+    slotLock: Lock
+    freeSlots: ptr SrcReplySlot
+    allSlots: ptr SrcReplySlot
     actorThread: Thread[ptr RemoteSrcObj]
     cbThread: Thread[ptr RemoteSrcObj]
     actorStarted: bool
@@ -273,19 +282,47 @@ proc answer(rep: var ptr Channel[SrcReply], ans: sink SrcReply) =
     rep[].send(ans)
     rep = nil
 
+proc takeSlot(r: RemoteSrc): ptr SrcReplySlot =
+  withLock r.slotLock:
+    result = r.freeSlots
+    if result != nil:
+      r.freeSlots = result.nextFree
+    else:
+      result = createShared(SrcReplySlot)
+      result.ch.open()
+      result.nextAll = r.allSlots
+      r.allSlots = result
+
+proc giveSlot(r: RemoteSrc, slot: ptr SrcReplySlot) =
+  withLock r.slotLock:
+    slot.nextFree = r.freeSlots
+    r.freeSlots = slot
+
+proc closeSlots(r: RemoteSrc) =
+  ## Closes and frees every reply channel: only after `actorThread` has been
+  ## joined, so no `send` can still be signaling its condvar.
+  var slot = r.allSlots
+  while slot != nil:
+    let next = slot.nextAll
+    while slot.ch.tryRecv()[0]:
+      discard
+    slot.ch.close()
+    freeShared(slot)
+    slot = next
+  r.allSlots = nil
+  r.freeSlots = nil
+
 proc ask(r: RemoteSrc, m: sink SrcMsg): SrcReply =
   if r == nil or r.closing.load:
     let f =
       InvocationFailure(code: ecNotReady, message: Opt.some("the Runtime is closing"))
     return
       SrcReply(ok: false, code: ecNotReady, msg: "the Runtime is closing", failure: f)
-  let rep = createShared(Channel[SrcReply])
-  rep[].open()
-  m.reply = rep
+  let slot = r.takeSlot()
+  m.reply = addr slot.ch
   r.inbox.send(m)
-  result = rep[].recv()
-  rep[].close()
-  freeShared(rep)
+  result = slot.ch.recv()
+  r.giveSlot(slot)
 
 proc postCb(r: RemoteSrc, j: sink CbJob) =
   if r.cbStarted:
@@ -1917,6 +1954,7 @@ proc newRemoteSrc*(
   let r = createShared(RemoteSrcObj)
   r.engine = e
   r.sup = sup
+  initLock(r.slotLock)
   r.inbox.open()
   r.cbChan.open()
   r.inbox.send(SrcMsg(kind: smInit, textA: localRuntimeId, list: enrolled))
@@ -1947,8 +1985,14 @@ proc closeRemoteSrc*(r: RemoteSrc) =
     r.cbChan.send(CbJob(kind: cbStop))
     joinThread(r.cbThread)
     r.cbStarted = false
+  while r.inbox.tryRecv()[0]:
+    discard
+  while r.cbChan.tryRecv()[0]:
+    discard
   r.inbox.close()
   r.cbChan.close()
+  r.closeSlots()
+  deinitLock(r.slotLock)
   freeShared(r)
 
 {.pop.}
