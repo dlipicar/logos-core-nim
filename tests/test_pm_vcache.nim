@@ -7,7 +7,7 @@
 
 import std/[sequtils, strutils]
 import unittest2
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ../src/logos_core/package/[errors, manifest, records, resolver, signing]
 import ../src/logos_core/pm/vcache
 import ./support/[lgxbuild, valueinspection], ../src/logos_core/testing/pmfixture

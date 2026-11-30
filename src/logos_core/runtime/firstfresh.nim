@@ -15,7 +15,7 @@
 ## module's library never saw, and under orc without `useMalloc` a missing
 ## registration faults there. A module compiled into the Runtime's own image
 ## shares its Nim runtime, which registered the thread, so there it proves
-## nothing; the probe (`logos_sdk/testing/freshthread`) covers that case.
+## nothing; the probe (`logos_sdk_common/testing/freshthread`) covers that case.
 ## Events a direct route delivers on the publishing thread stay there
 ## (INTERFACE l.1918-1920, RUNTIME l.1100-1103). Outside test hooks
 ## `firstOnFreshThread` is the call itself, and the callers' key procedures
@@ -31,7 +31,7 @@ type
 
 when defined(lcnTestHooks):
   import std/[atomics, locks, typedthreads]
-  import logos_sdk/base/[perthread, testhooks]
+  import logos_sdk_common/base/[perthread, testhooks]
 
   testHooksMarker("firstfresh")
 

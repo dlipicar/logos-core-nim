@@ -27,9 +27,9 @@
 
 import std/[atomics, locks, strutils]
 import results
-import logos_sdk/abi/types
-import logos_sdk/base/perthread
-import logos_sdk/iface/outcome
+import logos_sdk_common/abi/types
+import logos_sdk_common/base/perthread
+import logos_sdk_common/iface/outcome
 import ./[callside, entryframe, events, firstfresh, plumbing, subend]
 
 when defined(lcnTestHooks):

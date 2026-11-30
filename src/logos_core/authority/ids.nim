@@ -10,7 +10,7 @@
 
 import std/sysrand
 import results
-import logos_sdk/base/hex
+import logos_sdk_common/base/hex
 
 export results
 

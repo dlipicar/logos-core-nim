@@ -48,11 +48,11 @@
 
 import std/[atomics, locks, os]
 import results
-import logos_sdk/cbor
-import logos_sdk/abi/[checks, cstatus, types]
-import logos_sdk/base/[perthread, wipe]
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[accept, outcome, surface]
+import logos_sdk_common/cbor
+import logos_sdk_common/abi/[checks, cstatus, types]
+import logos_sdk_common/base/[perthread, wipe]
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[accept, outcome, surface]
 import ../transport/io/api except decodeMessage
 import ../transport/io/[loop, sock]
 import ../runtime/[carrier, entryframe, hostio, native, servedroots]

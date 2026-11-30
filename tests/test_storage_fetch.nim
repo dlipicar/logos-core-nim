@@ -10,17 +10,19 @@ import std/[atomics, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
 import ../src/logos_core/testing/sanitizerenv
 import ../src/logos_core/runtime/engine
-import logos_sdk/abi/[checks, types]
+import logos_sdk_common/abi/[checks, types]
 import ../src/logos_core/runtime/routes
-import logos_sdk/cbor
-import logos_sdk/commitment
-import logos_sdk/iface/[accept, outcome, provider, surface]
-import logos_sdk/codegen/common_types
-import logos_sdk/pins
-import logos_sdk/testing/[kitbuild, kitruntime, storagefetch, testdirs]
+import logos_sdk_common/cbor
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/[accept, outcome, provider, surface]
+import logos_sdk_common/codegen/common_types
+import logos_sdk_common/pins
+import
+  logos_sdk_common/testing/[kitruntime, testdirs],
+  logos_sdk/testing/[kitbuild, storagefetch]
 import logos_sdk/testing/fixtures/[meter_impl, fetch_fake_impl]
 import logos_sdk/testing/generated/meter_module_calls
-import logos_sdk/contracts/generated/lcn_storage_fetch_root
+import logos_sdk_common/contracts/generated/lcn_storage_fetch_root
 from logos_sdk/testing/generated/fetch_fake_module_calls import
   invoke, FetchFakeSetReadinessRequest, FetchFakeSetReadinessRequestReadinessChoice,
   FetchFakeSetReadinessRequestReadinessChoiceKind, FetchFakeSetFaultRequest
@@ -175,7 +177,7 @@ suite "lcn.storage_fetch under a test Runtime (G395)":
 
 when defined(posix):
   import ../src/logos_core/testing/[modulehostbuild, shortdir]
-  import logos_sdk/crypto/blake3
+  import logos_sdk_common/crypto/blake3
   from ./support/trnowner import fastConfig, Ms
   from ../src/logos_core/runtime/hostsup import traceMarkers, traced
 

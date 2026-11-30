@@ -76,8 +76,8 @@ import std/[algorithm, deques, monotimes, os, tables]
 import results
 import logos_sdk/confined
 import logos_sdk/kit/routes
-from logos_sdk/base/logtext import oneLine
-from logos_sdk/cbor/encode import cmpBytes
+from logos_sdk_common/base/logtext import oneLine
+from logos_sdk_common/cbor/encode import cmpBytes
 import
   logos_sdk/contracts/generated/[lcn_NS_storage_fetch_calls, lcn_storage_fetch_root]
 import ../durable

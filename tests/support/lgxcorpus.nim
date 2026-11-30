@@ -6,11 +6,11 @@
 
 import std/[algorithm, os, sequtils, strutils, tables]
 import unittest2
-import logos_sdk/base/hex
-import logos_sdk/[cbor, pins]
-import logos_sdk/crypto/blake3
-import logos_sdk/iface/accept
-from logos_sdk/iface/surface import schemaCommitment
+import logos_sdk_common/base/hex
+import logos_sdk_common/[cbor, pins]
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/iface/accept
+from logos_sdk_common/iface/surface import schemaCommitment
 import ../../src/logos_core/package/lgx
 
 export lgx, cbor, blake3, accept, tables, schemaCommitment

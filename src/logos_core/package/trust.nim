@@ -9,7 +9,7 @@
 
 import std/[sets, tables]
 import results
-import logos_sdk/base/hex
+import logos_sdk_common/base/hex
 import ../crypto/slhdsa
 
 export results, slhdsa

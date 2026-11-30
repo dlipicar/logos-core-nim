@@ -14,7 +14,7 @@ testing_importers = [
 # [DECISIONS G406] The Package Manager's import closure: external packages allowed in lifted core
 # (logos_sdk is an installed external package here).
 pm_roots = ["src/logos_core/pm/", "src/logos_core/package/"]
-pm_external_allowlist = ["chronos", "logos_sdk", "results", "zlib"]
+pm_external_allowlist = ["chronos", "logos_sdk", "logos_sdk_common", "results", "zlib"]
 
 [layers]
 core_testing = ["src/logos_core/testing/"]

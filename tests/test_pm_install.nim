@@ -5,7 +5,7 @@
 
 import std/[os, sequtils, strutils, tables]
 import unittest2
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ../src/logos_core/package/[errors, lgx, manifest, records, resolver]
 import ../src/logos_core/pm/input_types as pm_input_types
 import ./support/[lgxbuild, pmworld]

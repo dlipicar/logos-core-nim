@@ -8,9 +8,9 @@
 import std/[os, strutils]
 import unittest2
 import ../src/logos_core/loader/[contract, logos_module_loader_types]
-import logos_sdk/iface/accept
+import logos_sdk_common/iface/accept
 import ../src/logos_core/loader/logos_module_loader_kit as kit
-import logos_sdk/testing/schemasuite
+import logos_sdk_common/testing/schemasuite
 
 const Rules = [
   "logos.module_loader.realization_descriptor", "logos.module_loader.hosted_placement",

@@ -18,7 +18,7 @@
 
 import std/[algorithm, os, strutils, sysrand, tables]
 import results
-import logos_sdk/iface/outcome
+import logos_sdk_common/iface/outcome
 import ./[statexfer, store]
 
 export results, outcome

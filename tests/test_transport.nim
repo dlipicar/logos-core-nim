@@ -5,11 +5,11 @@
 
 import std/[importutils, os, sequtils, sets, strutils]
 import unittest2
-import logos_sdk/[cbor, hash, commitment], ../src/logos_core/transport
-import logos_sdk/iface/[accept, surface, outcome, payload]
-import logos_sdk/crypto/blake3
-import logos_sdk/base/hex
-import logos_sdk/testing/[specdata, testdirs]
+import logos_sdk_common/[cbor, hash, commitment], ../src/logos_core/transport
+import logos_sdk_common/iface/[accept, surface, outcome, payload]
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/base/hex
+import logos_sdk_common/testing/[specdata, testdirs]
 import ./support/coretree
 
 const Second = 1_000_000_000'i64

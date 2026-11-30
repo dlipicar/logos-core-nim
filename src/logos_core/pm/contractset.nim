@@ -10,8 +10,8 @@
 
 import std/strutils
 import results
-import logos_sdk/iface/accept
-import logos_sdk/kit/rc_types
+import logos_sdk_common/iface/accept
+import logos_sdk_common/contracts/rc_types
 import ../pins
 
 export results, accept

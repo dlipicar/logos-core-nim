@@ -27,13 +27,13 @@ import ../src/logos_core/testing/sanitizerenv
 import ../src/logos_core/runtime/[engine, routing]
 from ../src/logos_core/runtime/invoke import commitSync
 from ../src/logos_core/runtime/plumbing import CallTicket
-import logos_sdk/abi/types
-import logos_sdk/base/[wipe, wipeaudit]
-import logos_sdk/cbor
-import logos_sdk/commitment
-import logos_sdk/hash
-import logos_sdk/iface/[accept, cmap, outcome, provider, surface]
-import logos_sdk/codegen/common_types
+import logos_sdk_common/abi/types
+import logos_sdk_common/base/[wipe, wipeaudit]
+import logos_sdk_common/cbor
+import logos_sdk_common/commitment
+import logos_sdk_common/hash
+import logos_sdk_common/iface/[accept, cmap, outcome, provider, surface]
+import logos_sdk_common/codegen/common_types
 import ../src/logos_core/authority/scopes except
   LogosNSRuntimeModuleInstanceAddress, LogosNSRuntimeModuleInstanceId,
   LogosNSRuntimeModuleName, LogosNSRuntimeModuleProviderAddress,
@@ -43,7 +43,8 @@ import ../src/logos_core/transport/io/sock
 import
   ./support/fakeca,
   ../src/logos_core/testing/[kittree, shortdir],
-  logos_sdk/testing/[kitbuild, kitruntime]
+  logos_sdk_common/testing/kitruntime,
+  logos_sdk/testing/kitbuild
 import
   logos_sdk/testing/fixtures/meter_impl,
   ../src/logos_core/testing/kit/vault_impl,
@@ -1142,8 +1143,8 @@ suite "wipe: asynchronous calls (W-5)":
 
 when defined(posix):
   import std/posix except Time
-  from logos_sdk/pins import HashSuiteId
-  import logos_sdk/crypto/blake3
+  from logos_sdk_common/pins import HashSuiteId
+  import logos_sdk_common/crypto/blake3
   import ../src/logos_core/runtime/hostsup
   import ../src/logos_core/testing/[childbuild, modulehostbuild]
   from ./support/trnowner import fastConfig, Ms

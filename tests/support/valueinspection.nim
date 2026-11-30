@@ -8,7 +8,7 @@
 {.push raises: [].}
 
 import results
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import
   ../../src/logos_core/package/
     [errors, lgx, manifest, records, resolver, signing, trust]

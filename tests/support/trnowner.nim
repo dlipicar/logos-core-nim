@@ -11,12 +11,12 @@
 
 import std/[atomics, monotimes, os, tables, times]
 import results
-import logos_sdk/cbor
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[accept, surface]
+import logos_sdk_common/cbor
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[accept, surface]
 import ../../src/logos_core/transport/[hello, ticket]
 import ../../src/logos_core/transport/io
-import ../../src/logos_core/testing/slowdown, logos_sdk/testing/specdata
+import ../../src/logos_core/testing/slowdown, logos_sdk_common/testing/specdata
 
 export io, hello, ticket, slowdown
 

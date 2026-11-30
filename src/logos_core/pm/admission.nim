@@ -18,8 +18,8 @@
 
 import std/strutils
 import results
-import logos_sdk/cbor
-import logos_sdk/base/testhooks
+import logos_sdk_common/cbor
+import logos_sdk_common/base/testhooks
 import ../transport/[envelope, framing]
 import ./installed
 

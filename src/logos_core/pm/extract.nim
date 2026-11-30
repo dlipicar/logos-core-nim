@@ -27,7 +27,7 @@
 
 import std/[algorithm, atomics, sets, strutils]
 import results
-import logos_sdk/crypto/blake3
+import logos_sdk_common/crypto/blake3
 
 when defined(posix):
   import std/posix

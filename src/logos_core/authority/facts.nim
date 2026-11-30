@@ -23,8 +23,8 @@
 
 import std/[locks, tables]
 import results
-import logos_sdk/cbor
-from logos_sdk/kit/rc_types import
+import logos_sdk_common/cbor
+from logos_sdk_common/contracts/rc_types import
   LogosNSRuntimeControlExecutionSelection, encode, decode
 
 export results, LogosNSRuntimeControlExecutionSelection

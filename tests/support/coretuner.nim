@@ -3,7 +3,7 @@
 
 import results
 import ../../src/logos_core/runtime/configcheck
-import logos_sdk/testing/tunerconfig
+import logos_sdk_common/testing/tunerconfig
 
 export tunerconfig
 

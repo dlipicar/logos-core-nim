@@ -2,7 +2,7 @@
 ## module initialization check. Apart from sdk/tests/test_abi.nim because the delivered form is core's.
 
 import unittest2
-import logos_sdk/abi/checks
+import logos_sdk_common/abi/checks
 from ../src/logos_core/runtime/config import
   ValueRecord, SchemaRoots, Provenance, newBlob, drop, encodeInput
 

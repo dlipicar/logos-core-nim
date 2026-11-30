@@ -7,13 +7,13 @@
 
 import std/[algorithm, os, posix, sequtils, strutils]
 import unittest2
-import logos_sdk/[cbor, commitment, hash]
-import logos_sdk/iface/accept
+import logos_sdk_common/[cbor, commitment, hash]
+import logos_sdk_common/iface/accept
 import ../src/logos_core/crypto/[cose, slhdsa]
 import ../src/logos_core/authority/scopes
 import ../src/logos_core/runtime/evidence
 from ../src/logos_core/package/signing import nil
-import logos_sdk/testing/[kitbuild, specdata]
+import logos_sdk_common/testing/specdata, logos_sdk/testing/kitbuild
 
 let
   repo = currentSourcePath().parentDir.parentDir

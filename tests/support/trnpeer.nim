@@ -20,7 +20,7 @@
 
 import std/[os, posix, strutils]
 import results
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ../../src/logos_core/transport/io/sock
 import ./[ctl, trnowner]
 

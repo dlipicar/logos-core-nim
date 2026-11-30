@@ -6,7 +6,7 @@
 {.push raises: [], gcsafe.}
 
 import results
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ../../src/logos_core/permissions
 
 export permissions

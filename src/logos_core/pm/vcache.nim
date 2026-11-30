@@ -42,7 +42,7 @@
 
 import std/tables
 import results
-import logos_sdk/crypto/blake3
+import logos_sdk_common/crypto/blake3
 import ../crypto/slhdsa
 import ../package/[errors, lgx, manifest, records, resolver, signing, trust]
 import ./handoff

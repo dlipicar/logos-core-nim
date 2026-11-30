@@ -59,8 +59,8 @@
 
 import std/[algorithm, os, sets, strutils, sysrand, tables]
 import results
-import logos_sdk/base/[hex, testhooks]
-import logos_sdk/cbor
+import logos_sdk_common/base/[hex, testhooks]
+import logos_sdk_common/cbor
 import ../durable
 import ../package/[lgx, manifest, records, signing]
 import ./[admission, extract, handoff, installed]

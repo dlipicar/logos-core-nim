@@ -6,7 +6,7 @@ import std/[os, sets, strutils, tables]
 when defined(posix):
   import std/posix
 import unittest2
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ../src/logos_core/durable
 import ../src/logos_core/runtime/[plumbing, store, store_types]
 import logos_sdk/testing/kitbuild

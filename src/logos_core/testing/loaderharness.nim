@@ -13,11 +13,12 @@
 
 import std/[atomics, sets]
 import results
-import logos_sdk/abi/[checks, types]
-import logos_sdk/iface/outcome
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/iface/outcome
 import ../runtime/[callside, invoke, plumbing]
 import ../loader/[provider, logos_module_loader_types]
-from logos_sdk/testing/kitruntime import armed, rcBinding, publishOp, publishState
+from logos_sdk_common/testing/kitruntime import
+  armed, rcBinding, publishOp, publishState
 
 export results, checks, types, outcome, provider, logos_module_loader_types, atomics
 

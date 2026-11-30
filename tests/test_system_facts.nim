@@ -15,8 +15,8 @@
 import std/[os, strutils]
 import unittest2
 import results
-import logos_sdk/cbor
-from logos_sdk/pins import HashSuiteId
+import logos_sdk_common/cbor
+from logos_sdk_common/pins import HashSuiteId
 import ../src/logos_core/runtime/[records, store]
 from ../src/logos_core/runtime/artifact import ArtifactRecord
 from ../src/logos_core/runtime/configcheck import acceptConfiguration, digest

@@ -10,8 +10,8 @@
 ## artifacts to one variant, for the store's extraction cases (5-5-2).
 
 import std/[algorithm, sequtils, strutils]
-import logos_sdk/pins as sdk_pins
-import logos_sdk/testing/tunerconfig
+import logos_sdk_common/pins as sdk_pins
+import logos_sdk_common/testing/tunerconfig
 import ../../src/logos_core/testing/pmfixture
 
 export pmfixture, tunerconfig, sdk_pins

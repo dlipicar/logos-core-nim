@@ -17,7 +17,7 @@ import std/deques
 import chronos
 import results
 import ../framing
-import logos_sdk/base/[testhooks, wipe]
+import logos_sdk_common/base/[testhooks, wipe]
 import ./[engine, params, signing]
 
 export chronos, results, engine, params, signing

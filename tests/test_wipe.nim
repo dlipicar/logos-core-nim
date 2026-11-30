@@ -11,13 +11,13 @@
 import std/[algorithm, os, random, strutils, sysrand]
 import unittest2
 import results
-import logos_sdk/base/[wipe, wipeaudit]
-import logos_sdk/cbor
-import logos_sdk/crypto/blake3
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/accept
+import logos_sdk_common/base/[wipe, wipeaudit]
+import logos_sdk_common/cbor
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/accept
 import ../src/logos_core/transport/[boundary, envelope, hello, session]
-import logos_sdk/abi/cstatus
+import logos_sdk_common/abi/cstatus
 
 let canary = urandom(32)
 let scans = wipeAuditScans()

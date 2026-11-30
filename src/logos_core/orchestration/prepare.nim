@@ -37,11 +37,11 @@
 
 import std/[algorithm, sets, strutils, sysrand, tables]
 import results
-import logos_sdk/abi/[checks, types]
-import logos_sdk/cbor
-import logos_sdk/commitment
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[accept, provider, surface]
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/cbor
+import logos_sdk_common/commitment
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[accept, provider, surface]
 import logos_sdk/kit/rcclient
 import ../loader/contract
 

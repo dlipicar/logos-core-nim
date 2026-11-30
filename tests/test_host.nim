@@ -7,14 +7,14 @@
 import
   std/[atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads, unicode]
 import unittest2
-import logos_sdk/cbor
-import logos_sdk/abi/[host, types]
-import logos_sdk/crypto/blake3
-import logos_sdk/iface/outcome
-from logos_sdk/kit/rc_arms import accepted, refusal
+import logos_sdk_common/cbor
+import logos_sdk_common/abi/[host, types]
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/iface/outcome
+from logos_sdk_common/contracts/rc_arms import accepted, refusal
 import
   ../src/logos_core/runtime/[engine, host, host_config, host_config_types],
-  logos_sdk/kit/rc_types
+  logos_sdk_common/contracts/rc_types
 from ../src/logos_core/runtime/authscopes import AuthorityModule, caRoots
 from ../src/logos_core/loader/contract import LoaderInstanceId, LoaderModuleName
 from ../src/logos_core/runtime/plumbing import
@@ -26,7 +26,8 @@ from std/posix import Mode, chmod
 from ../src/logos_core/transport/io/sock import unixStream
 from ../src/logos_core/transport/framing import MinFrameLimit
 import
-  logos_sdk/testing/[kitbuild, tunerconfig],
+  logos_sdk_common/testing/tunerconfig,
+  logos_sdk/testing/kitbuild,
   ./support/[permfixture, withoutloader],
   ../src/logos_core/testing/[shortdir, slowdown]
 import logos_sdk/testing/fixtures/meter_impl

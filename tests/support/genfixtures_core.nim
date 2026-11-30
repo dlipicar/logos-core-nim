@@ -6,9 +6,9 @@
 
 import std/[os, sequtils]
 import results
-import logos_sdk/iface/accept
-import logos_sdk/codegen/[kitgen, nimgen, sdkroot]
-import logos_sdk/testing/[fixturegen, specdata]
+import logos_sdk_common/iface/accept
+import logos_sdk_common/codegen/sdkroot, logos_sdk/codegen/[kitgen, nimgen]
+import logos_sdk_common/testing/specdata, logos_sdk/testing/fixturegen
 import logos_core/testing/coredocs
 
 export fixturegen, coredocs
@@ -142,7 +142,7 @@ proc generatedHostConfigTypes*(): Result[string, string] =
     let set = ?acceptContractSet(hostConfigDocument(), [], [], AcceptOptions())
     nimModule(
       set,
-      NimOptions(importPrefix: SdkImportRoot, schemaAccessor: "hostConfigSchema"),
+      NimOptions(importPrefix: CommonImportRoot, schemaAccessor: "hostConfigSchema"),
       false,
     )
   except IOError as e:
@@ -158,7 +158,7 @@ proc generatedPmInputTypes*(): Result[string, string] =
     nimModule(
       set,
       NimOptions(
-        importPrefix: SdkImportRoot,
+        importPrefix: CommonImportRoot,
         schemaAccessor: "pmInputSchema",
         documentsAccessor: "pmInputDocuments",
       ),
@@ -179,7 +179,7 @@ proc generatedTrustdocTypes*(): Result[string, string] =
     nimModule(
       set,
       NimOptions(
-        importPrefix: SdkImportRoot,
+        importPrefix: CommonImportRoot,
         schemaAccessor: "trustdocSchema",
         documentsAccessor: "trustdocDocuments",
       ),
@@ -198,7 +198,9 @@ proc generatedStoreTypes*(): Result[string, string] =
   try:
     let set = ?acceptContractSet(readFile(storePrimary), [], [], AcceptOptions())
     nimModule(
-      set, NimOptions(importPrefix: SdkImportRoot, schemaAccessor: "storeSchema"), false
+      set,
+      NimOptions(importPrefix: CommonImportRoot, schemaAccessor: "storeSchema"),
+      false,
     )
   except IOError as e:
     err(e.msg)
@@ -215,7 +217,7 @@ proc generatedRemoteCarrierTypes*(): Result[string, string] =
       ?acceptContractSet(readFile(remoteCarrierPrimary), [], [], AcceptOptions())
     nimModule(
       set,
-      NimOptions(importPrefix: SdkImportRoot, schemaAccessor: "remoteCarrierSchema"),
+      NimOptions(importPrefix: CommonImportRoot, schemaAccessor: "remoteCarrierSchema"),
       false,
     )
   except IOError as e:
@@ -232,7 +234,7 @@ proc generatedCarrierTypes*(): Result[string, string] =
     let set = ?acceptContractSet(readFile(carrierPrimary), [], [], AcceptOptions())
     nimModule(
       set,
-      NimOptions(importPrefix: SdkImportRoot, schemaAccessor: "carrierSchema"),
+      NimOptions(importPrefix: CommonImportRoot, schemaAccessor: "carrierSchema"),
       false,
     )
   except IOError as e:
@@ -272,7 +274,7 @@ proc generatedCaTypes*(): Result[string, string] =
   nimModule(
     ?caSet(),
     NimOptions(
-      importPrefix: SdkImportRoot,
+      importPrefix: CommonImportRoot,
       schemaAccessor: "caSchema",
       documentsAccessor: "caDocuments",
     ),
@@ -319,7 +321,7 @@ proc generatedLdrTypes*(): Result[string, string] =
   nimModule(
     ?ldrSet(),
     NimOptions(
-      importPrefix: SdkImportRoot,
+      importPrefix: CommonImportRoot,
       schemaAccessor: "ldrSchema",
       documentsAccessor: "ldrDocuments",
     ),
@@ -342,7 +344,7 @@ proc generatedPolicyTypes*(): Result[string, string] =
     let set = ?acceptContractSet(readFile(policyPrimary), [], [], AcceptOptions())
     nimModule(
       set,
-      NimOptions(importPrefix: SdkImportRoot, schemaAccessor: "policySchema"),
+      NimOptions(importPrefix: CommonImportRoot, schemaAccessor: "policySchema"),
       false,
     )
   except IOError as e:
@@ -354,7 +356,9 @@ proc generatedStateTypes*(): Result[string, string] =
   try:
     let set = ?acceptContractSet(readFile(statePrimary), [], [], AcceptOptions())
     nimModule(
-      set, NimOptions(importPrefix: SdkImportRoot, schemaAccessor: "stateSchema"), false
+      set,
+      NimOptions(importPrefix: CommonImportRoot, schemaAccessor: "stateSchema"),
+      false,
     )
   except IOError as e:
     err(e.msg)
@@ -391,7 +395,7 @@ proc generatedOrchTypes*(): Result[string, string] =
   ## The reference orchestration module's types (DECISIONS I94), for
   ## `orchestration/`.
   let (set, _) = ?orchKitParts()
-  nimModule(set, NimOptions(importPrefix: SdkImportRoot), false)
+  nimModule(set, NimOptions(importPrefix: CommonImportRoot), false)
 
 proc generatedOrchConfigTypes*(): Result[string, string] =
   ## Its configuration types, `lcn_orchestrator.config` (DECISIONS I94).
@@ -410,7 +414,7 @@ proc generatedOrchStateTypes*(): Result[string, string] =
     let set = ?acceptContractSet(readFile(orchStatePrimary), [], [], AcceptOptions())
     nimModule(
       set,
-      NimOptions(importPrefix: SdkImportRoot, schemaAccessor: "orchStateSchema"),
+      NimOptions(importPrefix: CommonImportRoot, schemaAccessor: "orchStateSchema"),
       false,
     )
   except IOError as e:
@@ -461,7 +465,7 @@ proc generatedPmTypes*(): Result[string, string] =
   nimModule(
     set,
     NimOptions(
-      importPrefix: SdkImportRoot,
+      importPrefix: CommonImportRoot,
       schemaAccessor: "pmContractSchema",
       documentsAccessor: "pmContractDocuments",
     ),

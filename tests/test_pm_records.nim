@@ -5,9 +5,9 @@
 
 import std/[sequtils, strutils]
 import unittest2
-import logos_sdk/commitment
-import logos_sdk/iface/accept
-import logos_sdk/kit/rc_types
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/accept
+import logos_sdk_common/contracts/rc_types
 import ../src/logos_core/pins as core_pins
 import ../src/logos_core/runtime/configcheck
 import ../src/logos_core/transport/envelope

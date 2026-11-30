@@ -16,9 +16,9 @@ when defined(posix):
   import std/[os, posix, sequtils, strutils]
   import unittest2
   import results
-  import logos_sdk/abi/types
-  import logos_sdk/iface/outcome
-  import logos_sdk/base/parentwatch
+  import logos_sdk_common/abi/types
+  import logos_sdk_common/iface/outcome
+  import logos_sdk_common/base/parentwatch
   import ../src/logos_core/runtime/[carrier, hostio, hostsup]
   import ../src/logos_core/transport/io/endpoint
   from ../src/logos_core/transport/io/sock import fdClose, socketPair

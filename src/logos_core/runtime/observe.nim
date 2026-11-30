@@ -21,7 +21,7 @@
 {.push raises: [].}
 
 import results
-import logos_sdk/base/utf8clip
+import logos_sdk_common/base/utf8clip
 import ../authority/scopes
 import ./[authscopes, authz, plumbing]
 

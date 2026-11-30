@@ -17,8 +17,8 @@
 
 from std/strutils import repeat
 import results
-import logos_sdk/base/hex
-from logos_sdk/iface/names import checkModuleName
+import logos_sdk_common/base/hex
+from logos_sdk_common/iface/names import checkModuleName
 import ../ticket
 import ./sock
 

@@ -42,13 +42,13 @@
 
 import std/[os, strutils, sysrand, tables]
 import results
-import logos_sdk/abi/[checks, types]
-import logos_sdk/cbor
-import logos_sdk/cbor/utf8
-import logos_sdk/base/utf8clip
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[accept, names, outcome, surface]
-import logos_sdk/pins
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/cbor
+import logos_sdk_common/cbor/utf8
+import logos_sdk_common/base/utf8clip
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[accept, names, outcome, surface]
+import logos_sdk_common/pins
 import ./[artifact, config, native]
 
 export artifact, native

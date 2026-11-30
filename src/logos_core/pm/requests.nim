@@ -17,7 +17,7 @@
 {.push raises: [], gcsafe.}
 
 import results
-import logos_sdk/iface/outcome
+import logos_sdk_common/iface/outcome
 import ../package/[records, resolver]
 import ./[engine, logos_package_manager_types]
 

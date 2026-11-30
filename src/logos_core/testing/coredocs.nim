@@ -9,7 +9,7 @@
 ## the working directory's `spec/` and then the installed SDK's.
 
 import std/[os, strutils]
-import logos_sdk/testing/specdata
+import logos_sdk_common/testing/specdata
 import ../schemas
 
 const

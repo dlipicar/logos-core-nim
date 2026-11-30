@@ -11,9 +11,9 @@
 
 import std/tables
 import results
-import logos_sdk/commitment
-import logos_sdk/iface/[accept, names]
-import logos_sdk/base/perthread
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/[accept, names]
+import logos_sdk_common/base/perthread
 import ./logos_module_loader_types
 
 const

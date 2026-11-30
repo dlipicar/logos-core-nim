@@ -7,11 +7,11 @@
 
 import std/strutils
 import results
-import logos_sdk/base/perthread
-import logos_sdk/cbor
-import logos_sdk/cddl/syntax
-import logos_sdk/commitment
-import logos_sdk/iface/accept
+import logos_sdk_common/base/perthread
+import logos_sdk_common/cbor
+import logos_sdk_common/cddl/syntax
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/accept
 import ../crypto/slhdsa
 import ../pins
 import ./[errors, manifest, semver, signing]

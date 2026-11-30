@@ -19,7 +19,7 @@
 {.used.} # imported by the tests for the C symbols it exports
 import ../generated/pmtest_module_kit
 import ../../src/logos_core/pm/shell
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ../../src/logos_core/package/[errors, records, resolver]
 
 type PmTest* = ref object

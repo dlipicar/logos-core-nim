@@ -20,10 +20,10 @@
 
 import std/tables
 import results
-import logos_sdk/base/perthread
-import logos_sdk/cbor
-import logos_sdk/codegen/nimrt
-import logos_sdk/iface/accept
+import logos_sdk_common/base/perthread
+import logos_sdk_common/cbor
+import logos_sdk_common/codegen/nimrt
+import logos_sdk_common/iface/accept
 
 export results
 

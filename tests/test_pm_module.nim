@@ -13,17 +13,18 @@
 import std/[algorithm, atomics, monotimes, os, sequtils, strutils, times, typedthreads]
 import unittest2
 import ../src/logos_core/runtime/engine
-import logos_sdk/abi/[checks, types]
+import logos_sdk_common/abi/[checks, types]
 import ../src/logos_core/runtime/routes
-import logos_sdk/cbor
-import logos_sdk/commitment
-import logos_sdk/iface/[accept, outcome, provider, surface]
-import logos_sdk/codegen/common_types
-import logos_sdk/pins
-import logos_sdk/testing/[kitbuild, kitruntime, specdata, testdirs]
+import logos_sdk_common/cbor
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/[accept, outcome, provider, surface]
+import logos_sdk_common/codegen/common_types
+import logos_sdk_common/pins
+import
+  logos_sdk_common/testing/[kitruntime, specdata, testdirs], logos_sdk/testing/kitbuild
 import logos_sdk/testing/fixtures/[meter_impl, fetch_fake_impl]
 import logos_sdk/testing/generated/meter_module_calls
-import logos_sdk/contracts/generated/lcn_storage_fetch_root
+import logos_sdk_common/contracts/generated/lcn_storage_fetch_root
 import ../src/logos_core/pins as core_pins
 import ../src/logos_core/package/records
 from ../src/logos_core/pm/requests import sourceOf, identityOf, updateOp
@@ -93,7 +94,7 @@ suite "the Package Manager module's requests (G449, G494)":
 # transport, which fails closed on Windows until step 5-9 builds G329-G333. The requests
 # above run on Windows too (the `windows` job's `nimble test`).
 when defined(posix):
-  import logos_sdk/crypto/blake3
+  import logos_sdk_common/crypto/blake3
   import std/random
   import std/posix except Time
   import

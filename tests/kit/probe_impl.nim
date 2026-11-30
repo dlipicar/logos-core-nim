@@ -80,7 +80,7 @@
 {.push raises: [].}
 
 import std/[algorithm, atomics, os, strutils]
-import logos_sdk/abi/types
+import logos_sdk_common/abi/types
 import logos_sdk/codegen/kitrt
 
 when defined(asan) or defined(tsan) or defined(msan):

@@ -14,14 +14,14 @@
 
 import std/[atomics, locks, tables]
 import results
-import logos_sdk/abi/[checks, types]
-import logos_sdk/base/perthread
-import logos_sdk/cbor/[decode, utf8]
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[accept, outcome, payload, surface]
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/base/[perthread, ptrset]
+import logos_sdk_common/cbor/decode
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[accept, outcome, payload, surface]
 import ../transport/boundary
 import ./[callcheck, plumbing]
-import logos_sdk/abi/cstatus
+import logos_sdk_common/abi/cstatus
 import ./[entryframe, subend]
 
 export callcheck, cstatus, entryframe
@@ -84,6 +84,7 @@ type
     lock*: Lock
     cond*: Cond
     cb*: CallbackState
+    cbRunner*: int ## thread id currently running `observe_end` handler, or 0
     handler*: LogosRouteEndHandler
     userData*: pointer
     code*: CErrorCode
@@ -240,6 +241,52 @@ proc freeHandle*(h: ptr HandleState) =
 proc dropHandle*(h: ptr HandleState) =
   if h.refs.fetchSub(1) == 1:
     freeHandle(h)
+
+# Live direct-mode route handle registry (shared C heap, refc/fresh-thread safe).
+# Keyed on `route.state` (`ptr HandleState`), since `LogosRouteHandle` is copied by value.
+var
+  liveHandleLock: Lock
+  liveHandles: RawPtrSet
+
+initLock(liveHandleLock)
+
+proc registerLiveHandle*(h: ptr HandleState) =
+  withLock liveHandleLock:
+    discard liveHandles.insert(cast[pointer](h))
+
+proc evictLiveHandle*(h: ptr HandleState): bool =
+  ## Removes a leaked handle from the live registry during `endServices`.
+  ## Returns true if this call removed it (taking ownership of the consumer's ref).
+  if h != nil:
+    withLock liveHandleLock:
+      return liveHandles.remove(cast[pointer](h))
+  false
+
+proc borrowLiveHandle*(
+    route: ptr LogosRouteHandle, expectedVtable: pointer
+): ptr HandleState =
+  ## Validates `route` and atomically retains `h.refs` under the registry lock
+  ## so a concurrent `release` cannot free `h` before this operation completes.
+  if route == nil or route.vtable != expectedVtable or route.state == nil:
+    return nil
+  withLock liveHandleLock:
+    if liveHandles.contains(route.state):
+      let h = cast[ptr HandleState](route.state)
+      discard h.refs.fetchAdd(1)
+      return h
+  nil
+
+proc claimLiveHandle*(
+    route: ptr LogosRouteHandle, expectedVtable: pointer
+): ptr HandleState =
+  ## Validates `route` and atomically removes it from the live registry on the
+  ## first `release`; returns `nil` on null, invalid, or already-released handles.
+  if route == nil or route.vtable != expectedVtable or route.state == nil:
+    return nil
+  withLock liveHandleLock:
+    if liveHandles.remove(route.state):
+      return cast[ptr HandleState](route.state)
+  nil
 
 var generations: Atomic[uint64]
 

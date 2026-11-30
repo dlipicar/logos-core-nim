@@ -32,8 +32,8 @@
 
 import std/[algorithm, hashes, sequtils, sets, tables]
 import results
-import logos_sdk/cbor
-import logos_sdk/base/testhooks
+import logos_sdk_common/cbor
+import logos_sdk_common/base/testhooks
 import ./[errors, lgx, manifest, records, reffree, semver, signing, trust]
 
 testHooksMarker("resolver")

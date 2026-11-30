@@ -39,7 +39,7 @@
 {.push raises: [].}
 
 import results
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ./framing
 
 export results

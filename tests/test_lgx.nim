@@ -5,11 +5,11 @@
 
 import std/[algorithm, os, sequtils, sets, strutils, tables]
 import unittest2
-import logos_sdk/base/hex
-import logos_sdk/cbor
-import logos_sdk/crypto/blake3
-import logos_sdk/iface/accept
-from logos_sdk/iface/surface import schemaCommitment
+import logos_sdk_common/base/hex
+import logos_sdk_common/cbor
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/iface/accept
+from logos_sdk_common/iface/surface import schemaCommitment
 import ../src/logos_core/package/lgx
 import ./support/[lgxcorpus, lgxoracle]
 import zlib/zlib_api

@@ -55,8 +55,8 @@
 
 import std/tables
 import results
-import logos_sdk/cbor
-from logos_sdk/base/logtext import oneLine
+import logos_sdk_common/cbor
+from logos_sdk_common/base/logtext import oneLine
 import ../package/records
 import ./[linelimit, logos_package_manager_kit, requests, shell]
 

@@ -8,7 +8,7 @@
 {.push raises: [].}
 
 import results
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ./[envelope, framing, limits, ticket]
 
 export results, envelope, limits, ticket

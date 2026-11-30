@@ -57,15 +57,16 @@
 import std/[atomics, locks, monotimes, times]
 from std/os import sleep
 import results
-import logos_sdk/abi/[checks, cstatus, types]
-import logos_sdk/base/[perthread, wipe]
-import logos_sdk/cbor/utf8
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[accept, outcome, surface]
+import logos_sdk_common/abi/[checks, cstatus, types]
+import logos_sdk_common/base/[perthread, ptrset, wipe]
+import logos_sdk_common/cbor/utf8
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[accept, outcome, surface]
 import ../transport/io/api except decodeMessage
 import ../transport/io/loop
 import
-  ../runtime/[callcheck, entryframe, firstfresh, hostio, subend], logos_sdk/kit/rc_types
+  ../runtime/[callcheck, entryframe, firstfresh, hostio, subend],
+  logos_sdk_common/contracts/rc_types
 import ./state
 
 const
@@ -356,6 +357,8 @@ var
   cl: Lock ## every link, subscription and prepared call
   cc: Cond ## with `cl`: something a waiter waits for changed
   links: ptr HLink
+  liveLinks: RawPtrSet
+    ## under `cl`: live held `ptr HLink` handles (core hardening A/B/E)
   cloop: Loop ## the consumer's own transport loop, started on first use
   transportWords: ptr UncheckedArray[uint64]
   transportLen: int
@@ -1367,15 +1370,35 @@ var asyncVtable = LogosAsyncCallVtable(
 
 # The route handle's vtable ------------------------------------------------------------------
 
-proc linkOf(route: ptr LogosRouteHandle): ptr HLink =
-  if route == nil:
-    nil
-  else:
-    cast[ptr HLink](route.state)
+var routeVtable: LogosRouteVtable
 
-proc nullRoute(): LogosResult =
-  ## [IMPL] Direct code reads a null handle's state; here it is refused.
-  status(ecInvalidParams, "a null route handle")
+proc borrowLiveLink(route: ptr LogosRouteHandle): ptr HLink =
+  ## [core hardening A/E] Validates `route` and retains `l.refs` under `cl` so a
+  ## concurrent `release` cannot free `l` while an operation is starting.
+  if route == nil or route.vtable != (addr routeVtable) or route.state == nil:
+    return nil
+  withLock cl:
+    if liveLinks.contains(route.state):
+      let l = cast[ptr HLink](route.state)
+      retainLocked(l)
+      return l
+  nil
+
+proc claimLiveLink(route: ptr LogosRouteHandle): ptr HLink =
+  ## [core hardening A/E] Validates `route` and atomically removes `l` from
+  ## `liveLinks` on the first `release`.
+  if route == nil or route.vtable != (addr routeVtable) or route.state == nil:
+    return nil
+  withLock cl:
+    if liveLinks.remove(route.state):
+      return cast[ptr HLink](route.state)
+  nil
+
+proc deadLink(op: string): LogosResult =
+  writeDiagnostic(
+    "[logos-core] route-handle misuse: " & op & " on released or invalid handle"
+  )
+  status(ecInvalidParams, "route handle is released or invalid")
 
 proc routeCallOp(
     route: ptr LogosRouteHandle,
@@ -1395,9 +1418,11 @@ proc routeCallOp(
   outLen[] = 0
   if `method` == nil or params == nil or paramsLen == 0:
     return status(ecInvalidParams, "null method or empty request")
-  let l = linkOf(route)
+  let l = borrowLiveLink(route)
   if l == nil:
-    return nullRoute()
+    return deadLink("call")
+  defer:
+    dropLink(l)
   let bare = $`method`
   # [DECISIONS G276] The request copies, the response copy and a failure's
   # text are zeroed once handed on, on every exit.
@@ -1470,9 +1495,11 @@ proc routeSubscribeOp(
     return status(ecInvalidParams, "a null handler or subscription output")
   let name = checkEventName(eventName).valueOr:
     return status(error)
-  let l = linkOf(route)
+  let l = borrowLiveLink(route)
   if l == nil:
-    return nullRoute()
+    return deadLink("subscribe")
+  defer:
+    dropLink(l)
   let a = l.admit(1, name)
   if a.failed:
     return status(failureOf(a))
@@ -1513,9 +1540,11 @@ proc routeUnsubscribeOp(
   ## LOGOS_OK once the provider confirmed it, the subscription is inactive and
   ## no handler of it runs on another thread.
   bindingEnter()
-  let l = linkOf(route)
+  let l = borrowLiveLink(route)
   if l == nil:
-    return nullRoute()
+    return deadLink("unsubscribe")
+  defer:
+    dropLink(l)
   let a = l.admit(2, "")
   if a.failed:
     return status(failureOf(a))
@@ -1597,9 +1626,13 @@ proc routePrepareCallOp(
     return status(error)
   checkAsyncCallbacks(callbacks).isOkOr:
     return status(error)
-  let l = linkOf(route)
+  let l = borrowLiveLink(route)
   if l == nil:
-    return nullRoute()
+    outCall.vtable = nil
+    outCall.state = nil
+    return deadLink("prepare_call")
+  defer:
+    dropLink(l)
   let c = createShared(HAsync)
   c.link = l
   c.methodName = sharedText($`method`)
@@ -1626,9 +1659,11 @@ proc routeObserveEndOp(
   bindingEnter()
   if handler.isNil:
     return status(ecInvalidParams, "a null handler")
-  let l = linkOf(route)
+  let l = borrowLiveLink(route)
   if l == nil:
-    return nullRoute()
+    return deadLink("observe_end")
+  defer:
+    dropLink(l)
   # The Runtime refuses a terminal handle with its first cause before a
   # second observer (INVALID_PARAMS), as for a direct handle.
   let a = l.admit(3, "")
@@ -1650,24 +1685,32 @@ proc routeReleaseOp(route: ptr LogosRouteHandle) {.cdecl.} =
   ## thread is waited for; the logical route and the calls prepared through
   ## the handle stay.
   bindingEnter()
-  let l = linkOf(route)
+  let l = claimLiveLink(route)
   if l == nil:
+    writeDiagnostic(
+      "[logos-core] route-handle misuse: release of already-released or invalid handle"
+    )
     return
   let me = getThreadId()
   var abandon: seq[uint64]
   var gone: seq[ptr LSub]
+  var selfEnd, selfSubEnd, selfEvent = false
   withLock cl:
     if not l.held:
       return
     l.held = false
     if l.obs == obScheduled or l.obs == obInstalled:
       l.obs = obSuppressed
+    if l.obs == obRunning and l.obsRunner == me and me != 0:
+      selfEnd = true
     while l.obs == obRunning and l.obsRunner != me:
       wait(cc, cl)
     # [SPEC INTERFACE l.1484; G225] No subscription-end report begins after
-    # this, and a running one is waited for.
+    # this, and a running one on another thread is waited for.
     l.subEnd.suppress()
-    while l.subEnd.busy:
+    if l.subEnd.runningOn(me):
+      selfSubEnd = true
+    while l.subEnd.busyOther(me):
       wait(cc, cl)
     while l.subs != nil:
       let s = l.subs
@@ -1691,18 +1734,32 @@ proc routeReleaseOp(route: ptr LogosRouteHandle) {.cdecl.} =
         s.unsubscribing = nil
       gone.add(s)
     broadcast(cc)
+  if selfEnd:
+    writeDiagnostic(
+      "[logos-core] route-handle misuse: route handle released from its own observe_end callback"
+    )
+  if selfSubEnd:
+    writeDiagnostic(
+      "[logos-core] route-handle misuse: route handle released from its own observe_subscription_end callback"
+    )
   for id in abandon:
     var cmd =
       IoCommand(conn: l.num, kind: IoCommandKind.cmdAbandonSubscription, subId: id)
     discard submitCmd(cmd)
   withLock cl:
     for s in gone:
+      if s.runner == me and me != 0:
+        selfEvent = true
       while s.runner != 0 and s.runner != me:
         wait(cc, cl)
       if s.draining:
         s.gone = true
       else:
         freeShared(s)
+  if selfEvent:
+    writeDiagnostic(
+      "[logos-core] route-handle misuse: route handle released from its own event handler"
+    )
   let id = nextId()
   discard request(toMessage(LcnCarrierRcLinkReleased(id: id, link: l.num)), id)
   var last = false
@@ -1723,15 +1780,17 @@ proc routeObserveSubscriptionEndOp(
   bindingEnter()
   if handler.isNil:
     return status(ecInvalidParams, "a null subscription-end handler")
-  let l = linkOf(route)
+  let l = borrowLiveLink(route)
   if l == nil:
-    return nullRoute()
+    return deadLink("observe_subscription_end")
+  defer:
+    dropLink(l)
   let a = l.admit(4, "")
   if a.failed:
     return status(failureOf(a))
   l.subEnd.register(handler, userData)
 
-var routeVtable = LogosRouteVtable(
+routeVtable = LogosRouteVtable(
   abiVersion: RouteVtableAbiVersion,
   structSize: csize_t(sizeof(LogosRouteVtable)),
   call: routeCallOp,
@@ -1866,6 +1925,7 @@ proc materialize*(
     return status(failureOf(b))
   withLock cl:
     l.held = true
+    discard liveLinks.insert(cast[pointer](l))
     # The connection may have ended before the handle was returned.
     if l.closedKnown:
       retainLocked(l)
@@ -1921,6 +1981,24 @@ proc stopConsumerTimer*() =
     timerMade = false
   if made:
     joinThread(timer)
+
+proc reportLeakedHandles*() =
+  ## [core hardening C] Lifecycle thread, right after clean `_MODULE_destroy`
+  ## return: emit one diagnostic per route handle still held by the module.
+  var leaked: seq[string]
+  withLock cl:
+    var l = links
+    while l != nil:
+      if l.held:
+        l.held = false
+        discard liveLinks.remove(cast[pointer](l))
+        leaked.add(
+          "[logos-core] leaked route handle at destroy: route=" & $l.route & " link=" &
+            $l.num
+        )
+      l = l.next
+  for msg in leaked:
+    writeDiagnostic(msg)
 
 proc wipeConsumer*() =
   ## Lifecycle thread, at the release, after `_MODULE_destroy` and before the

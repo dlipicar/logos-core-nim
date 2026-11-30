@@ -6,7 +6,7 @@
 
 import std/[sequtils, strutils]
 import unittest2
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ../src/logos_core/crypto/slhdsa
 import ../src/logos_core/package/[records, signing, trustdoc]
 

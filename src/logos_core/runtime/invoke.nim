@@ -37,10 +37,10 @@
 
 import std/[atomics, locks]
 import results
-import logos_sdk/cbor
-import logos_sdk/abi/[checks, types]
-import logos_sdk/iface/[accept, outcome, payload, surface]
-import logos_sdk/kit/rc_arms
+import logos_sdk_common/cbor
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/iface/[accept, outcome, payload, surface]
+import logos_sdk_common/contracts/rc_arms
 import ../transport/boundary
 import ./[callside, events, forwarded, plumbing, rcaddress]
 from ./remoterecords import NoRemoteTransport

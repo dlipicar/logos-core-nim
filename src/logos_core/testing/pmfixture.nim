@@ -8,8 +8,8 @@
 
 import std/[algorithm, os, sequtils, times]
 import results
-import logos_sdk/cbor
-import logos_sdk/crypto/blake3
+import logos_sdk_common/cbor
+import logos_sdk_common/crypto/blake3
 import ../crypto/slhdsa
 import ../package/[lgx, manifest, records, signing, trust, trustdoc]
 from ../package/resolver import MaxResolverLimits, names, depth, candidates, attempts

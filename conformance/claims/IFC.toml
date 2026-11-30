@@ -6,7 +6,7 @@
 # each unit claimed here. `spectrace owners` checks that the two files agree and that each claimed
 # unit's evidence is in core's tree; tools/restructure/claim_split.tsv records the split.
 
-default = "out-of-scope:sdk"
+default = "out-of-scope:common"
 
 [units]
 # The units core implements (R9).

@@ -3,7 +3,7 @@
 ## invariance script (direct and hosted).
 
 import results
-import logos_sdk/kit/rc_types
+import logos_sdk_common/contracts/rc_types
 import ../../src/logos_core/runtime/rcaddress
 
 export rcaddress

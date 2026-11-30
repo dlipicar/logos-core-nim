@@ -26,8 +26,8 @@ var
   clientAccessState, clientCurrent: Atomic[pointer]
     ## the invocation access of the latest initialization
 
-import logos_sdk/kit/rc_arms
-import logos_sdk/testing/specdata
+import logos_sdk_common/contracts/rc_arms
+import logos_sdk_common/testing/specdata
 
 type RcResult = object
   code: ErrorCode

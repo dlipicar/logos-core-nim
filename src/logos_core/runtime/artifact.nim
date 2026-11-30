@@ -24,8 +24,8 @@ when defined(posix):
   else:
     proc cMkdtemp(tmpl: cstring): cstring {.importc: "mkdtemp", header: "<stdlib.h>".}
 import results
-import logos_sdk/crypto/blake3
-import logos_sdk/pins
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/pins
 
 export results
 
@@ -180,7 +180,7 @@ proc stage*(a: ArtifactRecord, dir, name: string): Result[string, StageError] =
 when defined(posix):
   let MapFlags* = RTLD_NOW or RTLD_LOCAL
     ## [IMPL] What `mapLibrary` passes to `dlopen`: every symbol bound at load,
-    ## none made global. `logos_sdk/testing/bypath` loads with the same, and
+    ## none made global. `logos_sdk_common/testing/bypath` loads with the same, and
     ## `tests/test_bypath_flags.nim` compares the two (N-5d T1).
 
 proc mapLibrary*(path: string): LibHandle =

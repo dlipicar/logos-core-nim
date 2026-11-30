@@ -15,13 +15,14 @@ import std/[atomics, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
 import ../src/logos_core/runtime/engine
 import ../src/logos_core/loader/contract
-import logos_sdk/abi/types
-import logos_sdk/iface/[accept, names, outcome]
-import logos_sdk/crypto/blake3
+import logos_sdk_common/abi/types
+import logos_sdk_common/iface/[accept, names, outcome]
+import logos_sdk_common/crypto/blake3
 import ../src/logos_core/package/manifest
-import logos_sdk/pins
+import logos_sdk_common/pins
 import
-  logos_sdk/testing/[kitbuild, kitruntime],
+  logos_sdk_common/testing/kitruntime,
+  logos_sdk/testing/kitbuild,
   ../src/logos_core/testing/slowdown,
   ./support/withoutloader
 import ./support/relayfixture

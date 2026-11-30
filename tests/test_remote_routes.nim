@@ -34,13 +34,13 @@ when defined(posix):
   import std/[atomics, os, posix, sequtils, strutils]
   from std/times import initDuration
   import unittest2
-  import logos_sdk/cbor
-  import logos_sdk/crypto/blake3
-  import logos_sdk/base/hex
-  import logos_sdk/iface/[accept, outcome]
-  import logos_sdk/kit/rc_types
-  import logos_sdk/pins
-  import logos_sdk/testing/[kitbuild, specdata]
+  import logos_sdk_common/cbor
+  import logos_sdk_common/crypto/blake3
+  import logos_sdk_common/base/hex
+  import logos_sdk_common/iface/[accept, outcome]
+  import logos_sdk_common/contracts/rc_types
+  import logos_sdk_common/pins
+  import logos_sdk_common/testing/specdata, logos_sdk/testing/kitbuild
   import logos_sdk/testing/fixtures/meter_impl
   import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
   import ../src/logos_core/runtime/[engine, plumbing, remoterc, remotesup]
@@ -51,7 +51,7 @@ when defined(posix):
   from ../src/logos_core/runtime/rcaddress import RemoteTlsTcp, RemoteQuic
   from ../src/logos_core/runtime/host_config import
     decodeHostConfig, HostConfig, ConfigError
-  from logos_sdk/abi/host import AppConfigFormat
+  from logos_sdk_common/abi/host import AppConfigFormat
   import ../src/logos_core/runtime/host_config_types
   from ../src/logos_core/runtime/routes import selectContract, methodRoot
   from ../src/logos_core/runtime/hostsup import nil # compiles hostspawn.c

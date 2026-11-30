@@ -15,13 +15,13 @@ import unittest2
 import ../src/logos_core/runtime/engine
 import ../src/logos_core/runtime/[bindings, callside, events, native, realizer]
 from ../src/logos_core/runtime/rcevents import setReportDelayForTests
-import logos_sdk/hash/hashinput
-import logos_sdk/abi/types
-import logos_sdk/cbor
-import logos_sdk/commitment
-import logos_sdk/iface/[accept, outcome, surface]
-import logos_sdk/codegen/common_types
-import logos_sdk/testing/[kitbuild, kitruntime]
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/abi/types
+import logos_sdk_common/cbor
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/[accept, outcome, surface]
+import logos_sdk_common/codegen/common_types
+import logos_sdk_common/testing/kitruntime, logos_sdk/testing/kitbuild
 import ./kit/deferred_adapter, logos_sdk/testing/fixtures/meter_impl
 import logos_sdk/testing/generated/meter_module_calls
 
@@ -1539,5 +1539,70 @@ when declared(caParity):
       check ends[1].count.load == 0
       check not ends[1].running.load
       setReportDelayForTests(0)
+      setScript()
+      e.finish()
+
+    test "releasing a route handle from its own observe_subscription_end or event handler does not deadlock [IMPL]":
+      type SelfRelCtx = object
+        h: ptr LogosRouteHandle
+        done: Atomic[int]
+
+      proc onSubEndSelfRel(
+          id: LogosSubscriptionId, reason: CErrorCode, userData: pointer
+      ) {.cdecl, gcsafe, raises: [].} =
+        let ctx = cast[ptr SelfRelCtx](userData)
+        ctx.h.vtable.release(ctx.h)
+        ctx.done.atomicInc
+
+      proc onEventSelfRel(
+          eventName: cstring,
+          data: ptr UncheckedArray[uint8],
+          len: csize_t,
+          userData: pointer,
+      ) {.cdecl, gcsafe, raises: [].} =
+        let ctx = cast[ptr SelfRelCtx](userData)
+        ctx.h.vtable.release(ctx.h)
+        ctx.done.atomicInc
+
+      let e = fixtureEngine(config(extra = @[dmeterStatic]))
+      resetDeferred()
+      discard e.started(dmeter())
+      let (_, rc) = e.startClient()
+      let payload = encodeCbor(parseDiag("{\"value\": 7}").get)
+
+      # 1. Self-release from observe_subscription_end callback
+      var h1 = rc.handle(rc.routeId("k"))
+      var ctx1 = SelfRelCtx(h: addr h1)
+      check toResult(
+        h1.vtable.observeSubscriptionEnd(addr h1, onSubEndSelfRel, addr ctx1)
+      ).code == ecOk
+      var id1: LogosSubscriptionId
+      check h1.subscribe(addr seen[0], id1) == ecOk
+      setScript(rule(vDeny, "subscribe-event"))
+      check publish(PolicyChangedName, policyChanged(0, 1))
+      publishRaw(cstring(Changed), payload)
+      check waitUntil(
+        proc(): bool =
+          ctx1.done.load == 1
+      )
+      h1.release()
+
+      # 2. Self-release from event handler
+      setScript()
+      check publish(PolicyChangedName, policyChanged(1, 2))
+      var h2 = rc.handle(rc.routeId("k"))
+      var ctx2 = SelfRelCtx(h: addr h2)
+      var id2: LogosSubscriptionId
+      check toResult(
+        h2.vtable.subscribe(
+          addr h2, cstring(Changed), onEventSelfRel, addr ctx2, addr id2
+        )
+      ).code == ecOk
+      publishRaw(cstring(Changed), payload)
+      check waitUntil(
+        proc(): bool =
+          ctx2.done.load == 1
+      )
+      h2.release()
       setScript()
       e.finish()

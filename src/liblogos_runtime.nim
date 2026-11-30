@@ -26,9 +26,9 @@ when not defined(noSignalHandler):
 
 {.push raises: [].}
 
-import logos_sdk/base/libvisibility
-import logos_sdk/base/hostsignals # before anything that imports chronos
-import logos_sdk/abi/[cstatus, host, types]
+import logos_sdk_common/base/libvisibility
+import logos_sdk_common/base/hostsignals # before anything that imports chronos
+import logos_sdk_common/abi/[cstatus, host, types]
 import ./logos_core/runtime/host as hostApi
 
 proc logosRuntimeCreate(

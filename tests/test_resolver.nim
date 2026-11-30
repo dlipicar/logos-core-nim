@@ -6,10 +6,10 @@
 
 import std/[algorithm, hashes, random, sequtils, sets, strutils, tables]
 import unittest2
-import logos_sdk/[cbor, pins]
-import logos_sdk/base/hex
-import logos_sdk/testing/specdata
-import logos_sdk/crypto/blake3, ../src/logos_core/crypto/slhdsa
+import logos_sdk_common/[cbor, pins]
+import logos_sdk_common/base/hex
+import logos_sdk_common/testing/specdata
+import logos_sdk_common/crypto/blake3, ../src/logos_core/crypto/slhdsa
 import ../src/logos_core/pins as core_pins
 import ../src/logos_core/package/[lgx, resolver, signing, trust]
 import ./support/[oracle_resolver, pmshapes, valueinspection]

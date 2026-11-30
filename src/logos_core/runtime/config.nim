@@ -28,12 +28,12 @@
 
 import std/atomics
 import results
-import logos_sdk/cbor
-import logos_sdk/crypto/blake3
-import logos_sdk/hash/hashinput
+import logos_sdk_common/cbor
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/hash/hashinput
 import ../transport/envelope
 import ../transport/framing
-import logos_sdk/kit/rc_types
+import logos_sdk_common/contracts/rc_types
 
 export results, hashinput.Digest
 

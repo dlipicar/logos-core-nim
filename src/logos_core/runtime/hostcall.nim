@@ -34,9 +34,9 @@
 import std/atomics
 from std/os import sleep
 import results
-import logos_sdk/abi/[checks, types]
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/outcome
+import logos_sdk_common/abi/checks
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/outcome
 import ./[callside, events, hostsup, invoke, plumbing]
 from ./forwarded import isForwarded
 from ./tport import hostedContext

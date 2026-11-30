@@ -41,14 +41,14 @@
 
 import std/[locks, strutils, tables]
 import results
-import logos_sdk/abi/checks
+import logos_sdk_common/abi/checks
 import ../runtime/[config, native]
 from ../runtime/callside import barrier, push, pop, Frame
-import logos_sdk/hash/hashinput
-import logos_sdk/crypto/blake3
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/crypto/blake3
 import ../runtime/protinput
 import ./[contract, core, hosted, logos_module_loader_kit]
-import logos_sdk/base/testhooks
+import logos_sdk_common/base/testhooks
 
 export core, native, contract
 

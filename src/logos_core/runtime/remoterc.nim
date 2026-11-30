@@ -43,10 +43,10 @@
 
 import std/[tables, typedthreads]
 import results
-import logos_sdk/base/[perthread, wipe]
-import logos_sdk/cbor
-import logos_sdk/iface/[accept, outcome, surface]
-import logos_sdk/kit/rc_types
+import logos_sdk_common/base/[perthread, wipe]
+import logos_sdk_common/cbor
+import logos_sdk_common/iface/[accept, outcome, surface]
+import logos_sdk_common/contracts/rc_types
 import ../remote/carrier
 import ../transport/[boundary, envelope, hello, limits, session]
 import ../transport/tls/trust

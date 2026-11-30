@@ -38,10 +38,10 @@
 
 import std/[monotimes, strutils, tables, times]
 import results
-import logos_sdk/pins
-import logos_sdk/base/hex
-import logos_sdk/cbor
-import logos_sdk/crypto/blake3
+import logos_sdk_common/pins
+import logos_sdk_common/base/hex
+import logos_sdk_common/cbor
+import logos_sdk_common/crypto/blake3
 import ../../src/logos_core/pins as core_pins
 import ../../src/logos_core/package/[errors, manifest, records, resolver, trust]
 import ../../src/logos_core/pm/driver

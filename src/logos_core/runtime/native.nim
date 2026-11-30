@@ -19,9 +19,9 @@
 
 import std/[dynlib, sets, strutils, tables]
 import results
-import logos_sdk/abi/[checks, types]
-import logos_sdk/cbor/utf8
-import logos_sdk/iface/[accept, cmap, names, provider]
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/cbor/utf8
+import logos_sdk_common/iface/[accept, cmap, names, provider]
 
 export results
 

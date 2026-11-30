@@ -52,9 +52,10 @@
 
 import std/[atomics, locks, tables]
 import results
-import logos_sdk/abi/types
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[outcome, payload]
+import logos_sdk_common/abi/types
+import logos_sdk_common/base/ptrset
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[outcome, payload]
 import ../transport/boundary
 from ../transport/io/api import IoCommand, IoCommandKind, SubmitResult, TooLargeAction
 import ./[callside, plumbing]
@@ -398,19 +399,26 @@ proc deliverOrQueue(
       waitAtQueueBoundHold()
     discard s.engine.call(Request(kind: rqQueueBound, handle: s))
 
-proc quiesce*(s: ptr SubState) =
+proc quiesce*(s: ptr SubState, warnSelf = false) =
   ## [SPEC INTERFACE l.1416-1419, l.1434] Waits until no other thread is inside
   ## (or admitting) the subscription's handler. Once it is inactive, none can
   ## begin.
   let me = getThreadId()
+  var selfRelease = false
   withLock s.lock:
+    if warnSelf and s.owner == me and me != 0:
+      selfRelease = true
     while s.owner != 0 and s.owner != me:
       wait(s.cond, s.lock)
+  if selfRelease:
+    writeDiagnostic(
+      "[logos-core] route-handle misuse: route handle released from its own event handler"
+    )
 
 proc quiesce*(subs: seq[pointer]) =
   ## Each subscription, then the reference the Runtime thread gave with it.
   for p in subs:
-    quiesce(subOf(p))
+    quiesce(subOf(p), warnSelf = true)
     drop(subOf(p))
 
 # Subscribing ---------------------------------------------------------------------------

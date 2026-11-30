@@ -21,8 +21,8 @@
 {.push raises: [], gcsafe.}
 
 import results
-import logos_sdk/base/perthread
-import logos_sdk/iface/outcome
+import logos_sdk_common/base/perthread
+import logos_sdk_common/iface/outcome
 import ../authority/logos_capability_authority_types
 from ../permissions import build
 import ./[authscopes, callside, invoke, plumbing]

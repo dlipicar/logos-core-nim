@@ -11,10 +11,10 @@
 
 import std/[atomics, locks, sysrand, tables, times, typedthreads]
 import results
-import logos_sdk/abi/types
-import logos_sdk/base/[clock, testhooks]
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/outcome
+import logos_sdk_common/abi/types
+import logos_sdk_common/base/[clock, testhooks]
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/outcome
 import ../authority/facts
 import ./[authz, bell, callaudit, configcheck, loaderbinding, records, realizer, routes]
 import ./routing

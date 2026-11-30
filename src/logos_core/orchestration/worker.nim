@@ -53,9 +53,9 @@
 import std/[algorithm, atomics, locks, monotimes, os, sets, strutils, tables, times]
 import results
 import ../durable
-import logos_sdk/base/perthread
+import logos_sdk_common/base/perthread
 import ../runtime/bell
-import logos_sdk/kit/[rc_arms, rcclient]
+import logos_sdk_common/contracts/rc_arms, logos_sdk/kit/rcclient
 import ../loader/contract
 import ./[accounting, policy, prepare, settings]
 

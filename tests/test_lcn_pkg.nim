@@ -3,9 +3,9 @@
 
 import std/[json, os, strutils]
 import unittest2
-import logos_sdk/base/hex
-import logos_sdk/crypto/blake3
-import logos_sdk/pins
+import logos_sdk_common/base/hex
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/pins
 import ../src/logos_core/package/lgx
 import ../src/logos_core/pm/catalog
 import ../src/lcn_pkg

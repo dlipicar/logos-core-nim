@@ -15,9 +15,9 @@ import std/[os, sets, strutils, tables, times]
 when defined(posix):
   import std/posix
 import results
-import logos_sdk/cbor
-import logos_sdk/iface/outcome
-import logos_sdk/abi/host
+import logos_sdk_common/cbor
+import logos_sdk_common/iface/outcome
+import logos_sdk_common/abi/host
 import ./[artifact, configcheck, plumbing]
 import ./host_config_types
 import ../transport/io/api
@@ -29,7 +29,7 @@ import ../permissions
 from ../remote/carrier import snapshotOf
 import ../remote/carrier_types
 import ../transport/tls/trust
-import logos_sdk/kit/rc_types
+import logos_sdk_common/contracts/rc_types
 from ./rcaddress import mismatching
 from ./remoterecords import addressKey, isQuic
 

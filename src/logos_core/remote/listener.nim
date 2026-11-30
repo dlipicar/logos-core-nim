@@ -48,7 +48,7 @@ from std/cmdline import commandLineParams
 from std/posix import nil
 import chronos
 import results
-import logos_sdk/base/[parentwatch, testhooks]
+import logos_sdk_common/base/[parentwatch, testhooks]
 import ../transport/tls/[engine, params, signing, stream, trust, verify]
 import ./[carrier, failfold, leg]
 

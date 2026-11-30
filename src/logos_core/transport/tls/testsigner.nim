@@ -9,7 +9,7 @@
 when not defined(lcnTestHooks):
   {.error: "testsigner.nim holds the TLS key in the process: test builds only (D27)".}
 
-import logos_sdk/base/testhooks
+import logos_sdk_common/base/testhooks
 import ./[p256, signing]
 
 export signing

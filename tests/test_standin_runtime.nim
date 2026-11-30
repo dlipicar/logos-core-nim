@@ -1,7 +1,7 @@
 ## The consumer stand-in against this Runtime (SDK-2a, I181;
 ## `tier5-plans/stepSDK-2a-plan.md` §8.2; Fable's conditions in
 ## `tier5-plans/fable-checks/stepSDK-2a-plan.md` §10-§11) [IMPL]. The stand-in
-## (`logos_sdk/testing/standin`) copies the Runtime's choices (its plan §3).
+## (`logos_sdk_common/testing/standin`) copies the Runtime's choices (its plan §3).
 ## If one is wrong, a module's suite passes there and fails here (SDK plan §13
 ## R9), so these cases hold it to them in core's own CI, the side that can
 ## drift.
@@ -40,14 +40,14 @@ when defined(posix):
   import results
   import ../src/logos_core/runtime/engine
   import ../src/logos_core/runtime/plumbing
-  import logos_sdk/abi/types
-  import logos_sdk/cbor
-  import logos_sdk/commitment
-  import logos_sdk/crypto/blake3
-  import logos_sdk/pins
-  import logos_sdk/iface/[accept, outcome, provider, surface]
-  import logos_sdk/codegen/common_types
-  import logos_sdk/testing/[kitbuild, kitruntime, standin]
+  import logos_sdk_common/abi/types
+  import logos_sdk_common/cbor
+  import logos_sdk_common/commitment
+  import logos_sdk_common/crypto/blake3
+  import logos_sdk_common/pins
+  import logos_sdk_common/iface/[accept, outcome, provider, surface]
+  import logos_sdk_common/codegen/common_types
+  import logos_sdk_common/testing/[kitruntime, standin], logos_sdk/testing/kitbuild
   import logos_sdk/testing/fixtures/meter_impl
   import
     logos_sdk/testing/generated/

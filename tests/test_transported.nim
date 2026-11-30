@@ -18,16 +18,17 @@ import unittest2
 import ../src/logos_core/runtime/[engine, routing]
 from ../src/logos_core/runtime/transported import connectOutcome, closedCode
 import ../src/logos_core/transport/io/sock
-import logos_sdk/abi/types
-import logos_sdk/base/clock
-import logos_sdk/cbor
-import logos_sdk/commitment
-import logos_sdk/iface/[accept, outcome, surface]
-import logos_sdk/codegen/common_types
+import logos_sdk_common/abi/types
+import logos_sdk_common/base/clock
+import logos_sdk_common/cbor
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/[accept, outcome, surface]
+import logos_sdk_common/codegen/common_types
 import
   ./support/fakeca,
   ../src/logos_core/testing/[kittree, shortdir],
-  logos_sdk/testing/[kitbuild, kitruntime]
+  logos_sdk_common/testing/kitruntime,
+  logos_sdk/testing/kitbuild
 import
   ../src/logos_core/testing/kit/bulk_impl,
   ./kit/deferred_adapter,

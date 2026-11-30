@@ -13,10 +13,10 @@
 import std/[sequtils, strutils]
 import unittest2
 import results
-import logos_sdk/abi/checks
-import logos_sdk/cbor
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/outcome
+import logos_sdk_common/abi/checks
+import logos_sdk_common/cbor
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/outcome
 import ../src/logos_core/runtime/[carrier, hostio]
 import ../src/logos_core/transport/io/api except decodeMessage
 

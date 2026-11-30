@@ -32,8 +32,8 @@
 
 import std/locks
 import results
-import logos_sdk/abi/types
-import logos_sdk/base/testhooks
+import logos_sdk_common/abi/types
+import logos_sdk_common/base/testhooks
 
 export results
 

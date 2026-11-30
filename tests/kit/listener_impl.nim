@@ -26,7 +26,7 @@ import std/[os, strutils, typedthreads]
 import logos_sdk/testing/generated/beacon_module_kit
 import logos_sdk/testing/generated/meter_module_calls
 import logos_sdk/kit/routes
-from logos_sdk/base/entry import threadEntered
+from logos_sdk_common/base/entry import threadEntered
 
 type
   Shared = object ## Plain data in shared memory: handlers run on any thread (refc).

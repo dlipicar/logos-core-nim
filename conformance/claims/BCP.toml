@@ -102,4 +102,4 @@ default = "claimed"
 
 # stepW2-X-plan §4.2, X0.4 (G461): one claimant, the SDK, in sdk/conformance/claims/BCP.toml. Core's own
 # case (tests/test_logos_names_core.nim) is checked by core's gate.
-"BCP-0104" = "out-of-scope:sdk"
+"BCP-0104" = "out-of-scope:common"

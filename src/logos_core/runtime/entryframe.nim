@@ -10,8 +10,8 @@
 {.push raises: [], gcsafe.}
 
 import results
-import logos_sdk/abi/[cstatus, types]
-import logos_sdk/iface/[names, outcome]
+import logos_sdk_common/abi/[cstatus, types]
+import logos_sdk_common/iface/[names, outcome]
 
 const
   TextCapacity* = 160 ## instance ids are at most 128 bytes; tokens are shorter

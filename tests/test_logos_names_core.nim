@@ -7,7 +7,7 @@
 
 import std/[os, sequtils, strutils]
 import unittest2
-import logos_sdk/testing/[namescan, sdk_mirrored_names, specdata]
+import logos_sdk_common/testing/[namescan, sdk_mirrored_names, specdata]
 import ../src/logos_core/testing/core_mirrored_names as core_names
 import ../src/logos_core/testing/childbuild
 import ./support/coretree

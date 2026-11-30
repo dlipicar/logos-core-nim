@@ -49,8 +49,9 @@ requires "stew == 0.5.2"
 requires "httputils == 0.5.1"
 requires "bearssl == 0.2.13"
 requires "chronos == 4.4.1"
-# The SDK, by its address and one minor version (stepW2-X-plan §6; DECISIONS G434, G457).
-requires "https://github.com/dlipicar/logos-sdk-nim >= 0.1.0 & < 0.2.0"
+# The SDK packages, by address and minor version (stepW2-X-plan §6; DECISIONS G434, G457).
+requires "https://github.com/dlipicar/logos-sdk-common >= 0.1.0 & < 0.2.0"
+requires "https://github.com/dlipicar/logos-sdk-nim >= 0.2.0 & < 0.3.0"
 
 # Tasks
 

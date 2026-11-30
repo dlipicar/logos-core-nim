@@ -5,8 +5,8 @@
 
 import std/strutils
 import unittest2
-import logos_sdk/commitment
-import logos_sdk/iface/accept
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/accept
 import ../src/logos_core/pins
 import ../src/logos_core/testing/pmfixture
 

@@ -12,7 +12,7 @@
 {.push raises: [].}
 
 import results
-import logos_sdk/base/[entrymarks, testhooks, wipe]
+import logos_sdk_common/base/[entrymarks, testhooks, wipe]
 import ./[boring, params, signing]
 
 export results, signing

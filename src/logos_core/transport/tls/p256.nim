@@ -17,7 +17,7 @@
 
 import boringssl
 import results
-import logos_sdk/base/wipe
+import logos_sdk_common/base/wipe
 
 export boringssl, results
 

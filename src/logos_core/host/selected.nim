@@ -15,11 +15,11 @@
 
 import std/[locks, tables]
 import results
-import logos_sdk/abi/cstatus
-import logos_sdk/cbor
-import logos_sdk/base/perthread
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[accept, outcome, payload, provider, surface]
+import logos_sdk_common/abi/cstatus
+import logos_sdk_common/cbor
+import logos_sdk_common/base/perthread
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[accept, outcome, payload, provider, surface]
 import ../runtime/[callcheck, servedroots]
 import ../transport/io/api
 

@@ -4,7 +4,7 @@
 
 import std/strutils
 import unittest2
-import logos_sdk/[cbor, hash, pins]
+import logos_sdk_common/[cbor, hash, pins]
 from logos_sdk/codegen/kitgen import ExportListKind
 import ../src/logos_core/authority/[policy_types, logos_capability_authority_types]
 import ./support/genfixtures_core

@@ -15,14 +15,14 @@
 
 import std/[algorithm, atomics, locks, monotimes, os, sequtils, strutils, tables, times]
 import unittest2
-import logos_sdk/testing/testdirs
+import logos_sdk_common/testing/testdirs
 import ../src/logos_core/runtime/[configcheck, engine]
 from ../src/logos_core/runtime/rcevents import setRcDrainDelayForTests
 import ../src/logos_core/orchestration
 import ../src/logos_core/orchestration/[accounting, prepare, testhooks]
-import logos_sdk/kit/[rc_arms, rcclient]
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/accept
+import logos_sdk_common/contracts/rc_arms, logos_sdk/kit/rcclient
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/accept
 import ../src/logos_core/loader/contract
 import
   ./support/[coretree, coretuner, fakeca, permfixture],

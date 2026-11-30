@@ -16,11 +16,11 @@
 {.push raises: [].}
 
 import results
-import logos_sdk/base/perthread
-import logos_sdk/cbor
-import logos_sdk/commitment
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[outcome, surface]
+import logos_sdk_common/base/perthread
+import logos_sdk_common/cbor
+import logos_sdk_common/commitment
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[outcome, surface]
 import ../pins
 import ./[framing, protocddl]
 

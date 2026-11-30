@@ -12,7 +12,7 @@
 {.push raises: [], gcsafe.}
 
 import std/[os, strutils]
-import logos_sdk/crypto/blake3
+import logos_sdk_common/crypto/blake3
 
 when defined(posix):
   import std/posix

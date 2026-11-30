@@ -10,9 +10,9 @@
 
 import std/strutils
 import results
-import logos_sdk/cbor
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[accept, surface]
+import logos_sdk_common/cbor
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[accept, surface]
 import ../transport/io/api
 
 type ServedContracts* = object

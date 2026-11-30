@@ -11,15 +11,16 @@
 
 import std/[algorithm, locks, os, sequtils, strutils, times]
 import unittest2
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 from ../src/logos_core/runtime/callside import nil
 from ../src/logos_core/runtime/config import liveConfigBlobs
 from ../src/logos_core/runtime/plumbing import CallTicket
-import logos_sdk/iface/names
+import logos_sdk_common/iface/names
 import
-  ../src/logos_core/testing/[loaderharness, slowdown], logos_sdk/testing/tunerconfig
+  ../src/logos_core/testing/[loaderharness, slowdown],
+  logos_sdk_common/testing/tunerconfig
 from logos_sdk/testing/kitbuild import kitVariant
-from logos_sdk/testing/kitruntime import rcBinding, publishOp, publishState
+from logos_sdk_common/testing/kitruntime import rcBinding, publishOp, publishState
 import logos_sdk/testing/fixtures/[meter_impl, sensor_impl]
 
 let work = currentSourcePath().parentDir.parentDir / "build" / "loader" / kitVariant

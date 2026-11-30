@@ -6,14 +6,14 @@
 
 import std/[atomics, monotimes, os, sets, strutils, tables, times]
 import unittest2
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import
   ../src/logos_core/authority/
     [audit, core, cursor, ids, persist, policy, policy_types, state_types]
-import logos_sdk/iface/accept
-import logos_sdk/commitment
-import logos_sdk/iface/names
-from logos_sdk/kit/rc_types import rcDocuments
+import logos_sdk_common/iface/accept
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/names
+from logos_sdk_common/contracts/rc_types import rcDocuments
 import
   ../src/logos_core/testing/authfixture,
   ./support/[cafake, permfixture],

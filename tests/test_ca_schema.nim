@@ -8,8 +8,8 @@
 import std/[os, strutils]
 import unittest2
 import ../src/logos_core/authority/logos_capability_authority_types
-import logos_sdk/iface/accept
-import logos_sdk/testing/schemasuite
+import logos_sdk_common/iface/accept
+import logos_sdk_common/testing/schemasuite
 
 const Rules = [
   "logos.capability_authority.decision_id", "logos.capability_authority.route_access",

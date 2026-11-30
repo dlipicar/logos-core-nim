@@ -28,12 +28,12 @@
 
 import std/[algorithm, strutils, tables]
 import results
-import logos_sdk/cbor
-import logos_sdk/commitment
-import logos_sdk/iface/[accept, names]
+import logos_sdk_common/cbor
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/[accept, names]
 import ./logos_capability_authority_types
-from logos_sdk/kit/rc_types import rcDocuments
-import logos_sdk/base/perthread
+from logos_sdk_common/contracts/rc_types import rcDocuments
+import logos_sdk_common/base/perthread
 import ../permissions
 
 export results, logos_capability_authority_types, permissions

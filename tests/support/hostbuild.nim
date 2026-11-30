@@ -6,7 +6,7 @@
 ## only `logos_runtime.h`.
 
 import std/[os, osproc, strutils]
-import logos_sdk/testing/[kitbuild, testdirs]
+import logos_sdk_common/testing/testdirs, logos_sdk/testing/kitbuild
 
 const
   root = currentSourcePath().parentDir.parentDir.parentDir

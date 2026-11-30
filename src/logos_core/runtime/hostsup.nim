@@ -54,10 +54,10 @@
 
 import std/[atomics, locks]
 import results
-import logos_sdk/abi/[checks, cstatus, types]
-import logos_sdk/base/[parentwatch, perthread, testhooks]
-import logos_sdk/base/utf8clip
-import logos_sdk/iface/[accept, surface]
+import logos_sdk_common/abi/[checks, cstatus, types]
+import logos_sdk_common/base/[parentwatch, perthread, testhooks]
+import logos_sdk_common/base/utf8clip
+import logos_sdk_common/iface/[accept, surface]
 import ../transport/io/api except decodeMessage
 import ./[carrier, callside, events, hostio, subend]
 import ./plumbing except Request

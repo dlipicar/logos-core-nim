@@ -20,9 +20,9 @@
 {.push raises: [].}
 
 import results
-import logos_sdk/cbor
-import logos_sdk/base/utf8clip
-import logos_sdk/iface/outcome
+import logos_sdk_common/cbor
+import logos_sdk_common/base/utf8clip
+import logos_sdk_common/iface/outcome
 import ../package/[errors, records]
 import ./installed
 

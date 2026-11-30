@@ -11,7 +11,7 @@
 import std/[sequtils, strutils, sysrand]
 import unittest2
 import results
-import logos_sdk/base/[wipe, wipeaudit]
+import logos_sdk_common/base/[wipe, wipeaudit]
 import ../src/logos_core/transport/tls/boring
 import ../src/logos_core/testing/[slowdown, tlsecho]
 

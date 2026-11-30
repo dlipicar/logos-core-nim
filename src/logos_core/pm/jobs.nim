@@ -55,9 +55,9 @@
 
 import std/[atomics, macros, tables]
 import results
-import logos_sdk/cbor
-import logos_sdk/base/testhooks
-import logos_sdk/crypto/blake3
+import logos_sdk_common/cbor
+import logos_sdk_common/base/testhooks
+import logos_sdk_common/crypto/blake3
 import ../crypto/slhdsa
 import ../package/[errors, lgx, manifest, records, reffree, resolver, trustdoc]
 import ./[installed, responses, spool, vcache]

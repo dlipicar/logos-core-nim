@@ -19,7 +19,7 @@
 
 import std/deques
 import results
-import logos_sdk/hash/hashinput
+import logos_sdk_common/hash/hashinput
 import ../transport/io/api
 
 export results, deques

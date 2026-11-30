@@ -30,8 +30,8 @@ import std/[locks, os, sequtils, sets]
 when defined(posix):
   import std/posix
 import results
-import logos_sdk/abi/[host, types]
-import logos_sdk/iface/outcome
+import logos_sdk_common/abi/[host, types]
+import logos_sdk_common/iface/outcome
 import
   ./[callside, engine, evidence, host_config, native, plumbing, remoterc, remotesup]
 from ./remoterecords import addressKey, addressText, isQuic, tlsTcp
@@ -40,7 +40,7 @@ from ../authority/facts import SharedFacts, newSharedFacts, freeSharedFacts
 from ../authority/provider import
   AuthorityWiring, caStaticRegistration, unwireAuthority, wireAuthority
 from ./authscopes import AuthorityModule
-import logos_sdk/base/testhooks
+import logos_sdk_common/base/testhooks
 
 export host, outcome.ErrorCode, plumbing.TerminationHook, CallRecordSink, Diagnostic
 export

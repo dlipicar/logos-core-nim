@@ -42,7 +42,7 @@
 
 import std/locks
 import results
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ../authority/scopes
 from ../transport/envelope import PayloadCommitment, wipe
 import ./forwarded

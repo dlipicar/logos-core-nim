@@ -19,14 +19,15 @@ import ../src/logos_core/runtime/[settings, store]
 from ../src/logos_core/runtime/authscopes import AuthorityModule, evaluateRequest
 from ../src/logos_core/authority/logos_capability_authority_types import toCbor
 from ../src/logos_core/authority/scopes import GrantStatusKind
-import logos_sdk/abi/types
-import logos_sdk/cbor
-import logos_sdk/codegen/nimrt
-import logos_sdk/commitment
-import logos_sdk/iface/[accept, outcome, provider, surface]
-import logos_sdk/codegen/common_types
+import logos_sdk_common/abi/types
+import logos_sdk_common/cbor
+import logos_sdk_common/codegen/nimrt
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/[accept, outcome, provider, surface]
+import logos_sdk_common/codegen/common_types
 import ../src/logos_core/package/manifest
-import logos_sdk/testing/[kitbuild, kitruntime], ./support/permfixture
+import
+  logos_sdk_common/testing/kitruntime, logos_sdk/testing/kitbuild, ./support/permfixture
 import logos_sdk/testing/fixtures/meter_impl
 import logos_sdk/testing/generated/meter_module_calls
 

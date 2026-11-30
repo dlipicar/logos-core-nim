@@ -24,7 +24,7 @@
 
 {.push raises: [], gcsafe.}
 
-import logos_sdk/base/testhooks
+import logos_sdk_common/base/testhooks
 
 testHooksMarker("orchestration")
 

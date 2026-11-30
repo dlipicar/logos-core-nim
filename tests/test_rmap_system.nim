@@ -5,9 +5,9 @@
 
 import std/sequtils
 import unittest2
-import logos_sdk/iface/[accept, cinput, cmap, rmap]
-import logos_sdk/hash/hashinput
-import logos_sdk/testing/specdata
+import logos_sdk_common/iface/[accept, cinput, cmap, rmap]
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/testing/specdata
 from ./support/genfixtures_core import
   caPrimary, caSupporting, carrierPrimary, coreNimFixtures, hostConfigDocument,
   ldrPrimary, ldrSupporting, orchPrimary, orchStatePrimary, policyPrimary, statePrimary,

@@ -23,12 +23,12 @@
 
 import std/[os, sets, strutils, tables]
 import results
-import logos_sdk/cbor
-import logos_sdk/cbor/utf8
-import logos_sdk/base/utf8clip
-import logos_sdk/crypto/blake3
+import logos_sdk_common/cbor
+import logos_sdk_common/cbor/utf8
+import logos_sdk_common/base/utf8clip
+import logos_sdk_common/crypto/blake3
 import ../durable
-import logos_sdk/codegen/common_types
+import logos_sdk_common/codegen/common_types
 import ./[forwarded, plumbing, store_types]
 
 export results

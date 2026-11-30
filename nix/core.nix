@@ -6,12 +6,13 @@
 {
   # The SDK's nixpkgs (at the lift, `nixpkgs.follows` the SDK input's).
   nixpkgs,
-  # The SDK's outputs (nix/sdk.nix, or the logos-sdk-nim input).
+  # The common SDK's outputs (`logos-sdk-common` input).
+  common,
+  # The Nim SDK's outputs (`logos-sdk-nim` input).
   sdk,
-  # This package's tree, as nix/sdk.nix describes it.
+  # This package's tree, as nix/common.nix describes it.
   tree,
-  # Packages a flake input provides instead of a fetch (nix/nimble-deps.nix): at the lift
-  # { logos_sdk = <the SDK input>; }. Inside the monorepo the lock holds none of ours (G434).
+  # Packages a flake input provides instead of a fetch (nix/nimble-deps.nix).
   overrides ? { },
 }:
 let
@@ -43,7 +44,7 @@ let
   specSrcDir = sdk.lib.srcDirOf tree;
   coreSpec =
     cmd:
-    "spectrace --package core --root . --src-dir ${specSrcDir} --sdk-root ${sdk.specTree} --sdk-src-dir ${sdk.specSrcDir} --spec-dir ${specData} ${cmd}";
+    "spectrace --package core --root . --src-dir ${specSrcDir} --common-root ${common.specTree} --common-src-dir ${common.specSrcDir} --sdk-root ${sdk.specTree} --sdk-src-dir ${sdk.specSrcDir} --spec-dir ${specData} ${cmd}";
 
   perSystem =
     system:
@@ -118,14 +119,14 @@ let
         lcn-pkg = lcnPkg;
         logos-module-host = logosModuleHost;
         logos-remote = logosRemote;
-        inherit (sdk.packages.${system}) lcn-gen;
+        inherit (sdk.packages.${system}) lcn-common lcn-gen;
       };
       apps = {
         lcn-pkg = {
           type = "app";
           program = lib.getExe lcnPkg;
         };
-        inherit (sdk.apps.${system}) lcn-gen bump overrides;
+        inherit (sdk.apps.${system}) lcn-common lcn-gen bump overrides;
       };
 
       # No storage library among the dependencies or in the Package Manager's link inputs
@@ -150,6 +151,26 @@ let
               ++ lib.optional (builtins.pathExists (tree.root + "/flake.lock")) (tree.root + "/flake.lock")
             );
           };
+          commonSrcRoot =
+            if common.tree.src == "." then common.tree.root else common.tree.root + "/${common.tree.src}";
+          commonSrc = lib.fileset.toSource {
+            root = commonSrcRoot;
+            fileset = lib.fileset.unions (
+              if common.tree ? srcPaths then
+                map (p: commonSrcRoot + "/${p}") common.tree.srcPaths
+              else
+                [ commonSrcRoot ]
+            );
+          };
+          commonMeta = lib.fileset.toSource {
+            root = common.tree.root;
+            fileset = lib.fileset.unions (
+              map lib.fileset.maybeMissing [
+                (common.tree.root + "/${common.tree.nimble}")
+                (common.tree.root + "/config.nims")
+              ]
+            );
+          };
           sdkSrcRoot =
             if sdk.tree.src == "." then sdk.tree.root else sdk.tree.root + "/${sdk.tree.src}";
           sdkSrc = lib.fileset.toSource {
@@ -170,12 +191,10 @@ let
               ]
             );
           };
-          # In the lifted core repo, layers.py lives in the SDK input; in the monorepo it is
-          # in core's tools/lint/ already.
           nostorageTools = lib.fileset.toSource {
-            root = sdk.tree.root + "/tools/lint";
+            root = common.tree.root + "/tools/lint";
             fileset = lib.fileset.unions [
-              (sdk.tree.root + "/tools/lint/layers.py")
+              (common.tree.root + "/tools/lint/layers.py")
             ];
           };
         in
@@ -188,6 +207,7 @@ let
           cd "$work"
           python3 -I tools/lint/nostorage.py --self-test
           python3 -I tools/lint/nostorage.py --config tools/lint/nostorage.toml \
+            --extra-src ${commonSrc} --extra-meta ${commonMeta} \
             --extra-src ${sdkSrc} --extra-meta ${sdkMeta}
           touch $out
         '';
@@ -227,8 +247,8 @@ let
           lint-nostorage = lintNostorage;
           # [DECISIONS G670, G671] Core's spec checks over its own tree, the SDK's through
           # --sdk-root: its sets against the SDK's, its gate with the SDK's extract.
-          spec-mirrors = t.specCheck specTree "spec-mirrors" (coreSpec "mirror --base-spec ${sdk.specData}");
-          spec-pins = t.specCheck specTree "spec-pins" (coreSpec "pins --base-spec ${sdk.specData}");
+          spec-mirrors = t.specCheck specTree "spec-mirrors" (coreSpec "mirror --base-spec ${common.specData}");
+          spec-pins = t.specCheck specTree "spec-pins" (coreSpec "pins --base-spec ${common.specData}");
           spec-ledger = t.specCheck specTree "spec-ledger" (coreSpec "check");
           spec-owners = t.specCheck specTree "spec-owners" (coreSpec "owners");
           spec-gate = t.specCheck specTree "spec-gate" (coreSpec "gate ${sdk.lib.specClosedTiers}");

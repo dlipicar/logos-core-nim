@@ -14,14 +14,17 @@ import
     [algorithm, atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads]
 import unittest2
 import ../src/logos_core/runtime/engine
-import logos_sdk/abi/[checks, types]
+import logos_sdk_common/abi/[checks, types]
 import ../src/logos_core/runtime/[invoke, remotemarked, routes]
 import ./support/rcaddresses
-import logos_sdk/cbor
-import logos_sdk/commitment
-import logos_sdk/iface/[accept, outcome, provider, surface]
-import logos_sdk/codegen/common_types
-import logos_sdk/testing/[kitbuild, kitruntime], ../src/logos_core/testing/kittree
+import logos_sdk_common/cbor
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/[accept, outcome, provider, surface]
+import logos_sdk_common/codegen/common_types
+import
+  logos_sdk_common/testing/kitruntime,
+  logos_sdk/testing/kitbuild,
+  ../src/logos_core/testing/kittree
 import logos_sdk/testing/fixtures/[meter_impl, sensor_impl]
 import logos_sdk/testing/generated/meter_module_calls
 
@@ -2113,3 +2116,123 @@ suite "run.routes: marked methods on the remote profiles (RUNTIME l.1808, l.2939
       check not withoutMarked(profile)
       check not refusesMarked(profile, LogosNSRuntimeControlRouteAccess(), vault)
       check not refusesMarked(profile, vault.scope("store", "exchange"), vault)
+
+var
+  selfReleaseEndDone: Atomic[int]
+  selfReleaseHandle: ptr LogosRouteHandle
+
+proc onEndSelfRelease(
+    code: CErrorCode, userData: pointer
+) {.cdecl, gcsafe, raises: [].} =
+  let h = cast[ptr LogosRouteHandle](userData)
+  h.vtable.release(h)
+  selfReleaseEndDone.atomicInc
+
+proc dummyEventCb(
+    eventName: cstring, data: ptr UncheckedArray[uint8], len: csize_t, userData: pointer
+) {.cdecl, gcsafe, raises: [].} =
+  discard
+
+proc dummyAsyncComplete(
+    userData: pointer,
+    res: LogosResult,
+    data: ptr UncheckedArray[uint8],
+    len: csize_t,
+    owner: LogosResponseOwner,
+) {.cdecl, gcsafe, raises: [].} =
+  discard
+
+suite "run.routes: core route-handle misuse hardening [IMPL]":
+  test "double release and post-release vtable operations fail safely without UAF":
+    let e = fixtureEngine(config())
+    discard e.started(meter())
+    let (_, rc) = e.startClient()
+    let rid = rc.routeId("hardening-uaf")
+    var h = rc.handle(rid)
+    check h.read(1).isOk
+    h.release()
+    # Second release on an already-released handle is a safe no-op with diagnostic.
+    h.release()
+    # Post-release operations return INVALID_PARAMS without dereferencing freed state.
+    var req = [0xA0'u8]
+    let reqPtr = cast[ptr UncheckedArray[uint8]](addr req[0])
+    var outBuf: ptr UncheckedArray[uint8] = cast[ptr UncheckedArray[uint8]](0x1234'u)
+    var outLen: csize_t = 99
+    check toResult(
+      h.vtable.call(addr h, "read", reqPtr, csize_t(req.len), addr outBuf, addr outLen)
+    ).code == ecInvalidParams
+    check outBuf == nil
+    check outLen == 0
+    var subId = LogosSubscriptionId(77)
+    check toResult(
+      h.vtable.subscribe(addr h, "meter.changed_event", dummyEventCb, nil, addr subId)
+    ).code == ecInvalidParams
+    check subId == LogosSubscriptionId(77) # [IFC-0176] untouched on failure
+    check toResult(h.vtable.unsubscribe(addr h, LogosSubscriptionId(1))).code ==
+      ecInvalidParams
+    var opts = LogosAsyncOptions()
+    var cbs = LogosAsyncCallbacks(complete: dummyAsyncComplete)
+    var asyncCall = LogosAsyncCall(
+      vtable: cast[ptr LogosAsyncCallVtable](0x1234'u), state: cast[pointer](0x5678'u)
+    )
+    check toResult(
+      h.vtable.prepareCall(
+        addr h, "read", reqPtr, csize_t(req.len), addr opts, addr cbs, addr asyncCall
+      )
+    ).code == ecInvalidParams
+    check asyncCall.vtable == nil
+    check asyncCall.state == nil
+    check toResult(h.vtable.observeEnd(addr h, onEndSelfRelease, nil)).code ==
+      ecInvalidParams
+    check toResult(h.vtable.observeSubscriptionEnd(addr h, onSubEnd, nil)).code ==
+      ecInvalidParams
+    e.finish()
+
+  test "releasing a handle from its own observe_end callback does not deadlock":
+    selfReleaseEndDone.store(0)
+    let e = fixtureEngine(config())
+    discard e.started(meter())
+    let (_, rc) = e.startClient()
+    let rid = rc.routeId("hardening-self-end")
+    var h = rc.handle(rid)
+    selfReleaseHandle = addr h
+    check toResult(h.vtable.observeEnd(addr h, onEndSelfRelease, addr h)).code == ecOk
+    check rc.close(rid).code == ecOk
+    check waitUntil(
+      proc(): bool =
+        selfReleaseEndDone.load == 1
+    )
+    # Handle was released inside its own callback; subsequent release is harmless.
+    h.release()
+    e.finish()
+
+  test "clean _MODULE_destroy emits one diagnostic per leaked route handle":
+    let e = fixtureEngine(config())
+    discard e.started(meter())
+    let (c, rc) = e.startClient()
+    let r1 = rc.routeId("hardening-leak-1")
+    let r2 = rc.routeId("hardening-leak-2")
+    var h1 = rc.handle(r1)
+    var h2 = rc.handle(r2)
+    check h1.read(1).isOk
+    check h2.read(2).isOk
+    # Stop consumer cleanly without releasing h1 or h2.
+    check e.stop(c.instance).isOk
+    check waitUntil(
+      proc(): bool =
+        e.view(c.instance).tryGet.state == msUnloaded
+    )
+    let diags = e.diagnostics()
+    var seen1, seen2 = 0
+    for d in diags:
+      if "leaked route handle at destroy" in d:
+        if r1 in d:
+          inc seen1
+        if r2 in d:
+          inc seen2
+    check seen1 == 1
+    check seen2 == 1
+    # Evicted from liveHandles on destroy: post-destroy release is a safe no-op.
+    h1.release()
+    h2.release()
+    e.finish()

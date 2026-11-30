@@ -25,7 +25,7 @@
 
 import std/[base64, monotimes, strutils, sysrand, tables, times]
 import results
-import ./[observe, plumbing], logos_sdk/kit/rc_types
+import ./[observe, plumbing], logos_sdk_common/contracts/rc_types
 
 type
   ListKind* = enum

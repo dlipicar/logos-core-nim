@@ -15,13 +15,13 @@ when defined(posix):
   import std/posix
 import unittest2
 import ../src/logos_core/runtime/realizer
-import logos_sdk/crypto/blake3
-import logos_sdk/abi/types
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[accept, names]
-import logos_sdk/pins
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/abi/types
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[accept, names]
+import logos_sdk_common/pins
 import ../src/logos_core/runtime/config
-import logos_sdk/testing/[kitbuild, kitruntime, tunerconfig]
+import logos_sdk_common/testing/[kitruntime, tunerconfig], logos_sdk/testing/kitbuild
 import logos_sdk/testing/fixtures/[meter_impl, sensor_impl, shapes_impl]
 
 let work = currentSourcePath().parentDir.parentDir / "build" / "realizer" / kitVariant

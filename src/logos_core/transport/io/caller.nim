@@ -14,8 +14,8 @@
 
 import chronos/asyncloop
 import results
-import logos_sdk/cbor
-import logos_sdk/iface/[outcome, surface]
+import logos_sdk_common/cbor
+import logos_sdk_common/iface/[outcome, surface]
 import ../[boundary, envelope, hello, session]
 import ./[api, conn, peercred, sock]
 

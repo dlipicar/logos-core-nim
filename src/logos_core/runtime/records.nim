@@ -18,12 +18,12 @@
 
 import std/sets
 import results
-import logos_sdk/cbor
-import logos_sdk/cbor/utf8
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/names
+import logos_sdk_common/cbor
+import logos_sdk_common/cbor/utf8
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/names
 import ../package/manifest
-import logos_sdk/pins
+import logos_sdk_common/pins
 import ./realizer
 
 export hashinput.Digest, manifest.RequestedPermission, realizer.Strategy

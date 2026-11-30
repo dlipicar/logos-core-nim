@@ -24,9 +24,9 @@
 {.push raises: [], gcsafe.}
 
 import results
-import logos_sdk/base/utf8clip
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/outcome
+import logos_sdk_common/base/utf8clip
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/outcome
 import ../transport/io/api
 from ../transport/envelope import PayloadCommitment
 import ./[carrier, hostnum]

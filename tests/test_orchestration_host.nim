@@ -22,9 +22,9 @@ import unittest2
 import ../src/logos_core/runtime/[engine, host, store]
 import ../src/logos_core/runtime/host_config_types except
   LcnAuthorityPolicy, LcnAuthorityPolicyAuditMap
-import logos_sdk/abi/types
-import logos_sdk/cbor
-import logos_sdk/iface/outcome
+import logos_sdk_common/abi/types
+import logos_sdk_common/cbor
+import logos_sdk_common/iface/outcome
 import ../src/logos_core/orchestration
 import ../src/logos_core/orchestration/[accounting, testhooks]
 import ../src/logos_core/testing/authfixture except
@@ -36,9 +36,9 @@ import ./kit/flaky_impl
 import ../src/logos_core/testing/kit/stopper_impl
 import ../src/logos_core/testing/generated/stopper_module_types
 import ../src/logos_core/testing/kittree
-import logos_sdk/crypto/blake3
-import logos_sdk/iface/accept
-import logos_sdk/testing/[kitbuild, specdata]
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/iface/accept
+import logos_sdk_common/testing/specdata, logos_sdk/testing/kitbuild
 import logos_sdk/testing/generated/meter_module_types
 import ../src/logos_core/testing/[modulehostbuild, sanitizerenv, shortdir]
 

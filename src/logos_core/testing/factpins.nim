@@ -19,9 +19,9 @@
 
 import std/[os, sets, strutils]
 import results
-import logos_sdk/cbor
-import logos_sdk/base/hex
-import logos_sdk/crypto/blake3
+import logos_sdk_common/cbor
+import logos_sdk_common/base/hex
+import logos_sdk_common/crypto/blake3
 
 type
   FactKind* = enum

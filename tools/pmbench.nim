@@ -116,7 +116,7 @@
 ##   pmbench reply
 
 import std/[algorithm, monotimes, os, strutils, times]
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ../src/logos_core/package/[manifest, records, resolver, signing, trust]
 import ../src/logos_core/pm/[engine, installed, vcache]
 when defined(posix):
@@ -125,11 +125,11 @@ import
   ../tests/support/[lgxbuild, oracle_resolver, pmshapes],
   ../src/logos_core/testing/pmfixture
 import chronos
-import logos_sdk/base/wipe
+import logos_sdk_common/base/wipe
 import logos_sdk/codegen/kitrt
-import logos_sdk/iface/[accept, outcome]
+import logos_sdk_common/iface/[accept, outcome]
 import ../src/logos_core/pm/[admission, contractset, jobs, responses]
-from logos_sdk/pins import CommitmentModelId, HashProfileId, HashSuiteId
+from logos_sdk_common/pins import CommitmentModelId, HashProfileId, HashSuiteId
 import ../src/logos_core/runtime/callcheck
 import ../src/logos_core/transport/envelope
 import ../src/logos_core/transport/io/api

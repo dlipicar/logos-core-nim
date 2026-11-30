@@ -30,9 +30,9 @@
 
 import std/[atomics, locks, tables]
 import results
-import logos_sdk/abi/[checks, cstatus, types]
-import logos_sdk/base/perthread
-import logos_sdk/hash/hashinput
+import logos_sdk_common/abi/[checks, cstatus, types]
+import logos_sdk_common/base/perthread
+import logos_sdk_common/hash/hashinput
 import ../runtime/[entryframe, firstfresh, hostio, subend]
 import ../transport/io/api except decodeMessage
 import ./[consumer, endpoint, selected, state]

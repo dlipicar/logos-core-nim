@@ -10,8 +10,8 @@
 
 {.used.}
 import std/[atomics, os]
-import logos_sdk/abi/types
-from logos_sdk/base/entry import lcnCallback, lcnNoNimHeap
+import logos_sdk_common/abi/types
+from logos_sdk_common/base/entry import lcnCallback, lcnNoNimHeap
 from logos_sdk/codegen/kitrt import kitEnter
 import ../../src/logos_core/testing/kit/vault_impl
 

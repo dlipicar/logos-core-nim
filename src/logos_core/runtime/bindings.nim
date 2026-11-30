@@ -22,12 +22,12 @@
 
 import std/[atomics, locks]
 import results
-import logos_sdk/abi/[checks, types]
-import logos_sdk/base/entrymarks
-import logos_sdk/cbor/utf8
-import logos_sdk/hash/hashinput
-import logos_sdk/iface/[accept, outcome, payload, surface]
-import logos_sdk/kit/rc_types
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/base/[entrymarks, ptrset]
+import logos_sdk_common/cbor/utf8
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/iface/[accept, outcome, payload, surface]
+import logos_sdk_common/contracts/rc_types
 import
   ./[
     asynccall, callside, events, hostsup, invoke, plumbing, rcaddress, rcevents, subend
@@ -180,8 +180,13 @@ proc rcPrepareCallOp(
 
 # Route handles ------------------------------------------------------------------------
 
-proc handleOf(r: ptr LogosRouteHandle): ptr HandleState =
-  cast[ptr HandleState](r.state)
+var routeVtable: LogosRouteVtable
+
+proc deadHandle(op: string): LogosResult =
+  writeDiagnostic(
+    "[logos-core] route-handle misuse: " & op & " on released or invalid handle"
+  )
+  status(ecInvalidParams, "route handle is released or invalid")
 
 proc routeCallOp(
     route: ptr LogosRouteHandle,
@@ -199,7 +204,11 @@ proc routeCallOp(
   outLen[] = 0
   if `method` == nil or params == nil or paramsLen == 0:
     return status(ecInvalidParams, "null method or empty request")
-  let h = handleOf(route)
+  let h = borrowLiveHandle(route, addr routeVtable)
+  if h == nil:
+    return deadHandle("call")
+  defer:
+    dropHandle(h)
   # [DECISIONS G276] The request copy, the response and a failure's
   # diagnostics are zeroed once handed on, on every exit.
   var request = view(params, paramsLen)
@@ -234,7 +243,11 @@ proc routeSubscribeOp(
   ## [SPEC INTERFACE §2.5; RUNTIME §4.4] (`events.nim`); [I90] through the
   ## handle's link when it is transported.
   bindingEnter()
-  let h = handleOf(route)
+  let h = borrowLiveHandle(route, addr routeVtable)
+  if h == nil:
+    return deadHandle("subscribe")
+  defer:
+    dropHandle(h)
   if h.conn != 0:
     return linkSubscribe(h, eventName, handler, userData, outId)
   subscribe(h, eventName, handler, userData, outId)
@@ -243,7 +256,11 @@ proc routeUnsubscribeOp(
     route: ptr LogosRouteHandle, id: LogosSubscriptionId
 ): LogosResult {.cdecl.} =
   bindingEnter()
-  let h = handleOf(route)
+  let h = borrowLiveHandle(route, addr routeVtable)
+  if h == nil:
+    return deadHandle("unsubscribe")
+  defer:
+    dropHandle(h)
   if h.conn != 0:
     return linkUnsubscribe(h, id)
   unsubscribe(h, id)
@@ -260,7 +277,14 @@ proc routePrepareCallOp(
   ## [SPEC INTERFACE §2.9.1; RUNTIME §4.1 l.827-831] The call keeps the
   ## handle's consumer, route, path generation and contract (`asynccall.nim`).
   bindingEnter()
-  let h = handleOf(route)
+  let h = borrowLiveHandle(route, addr routeVtable)
+  if h == nil:
+    if outCall != nil:
+      outCall.vtable = nil
+      outCall.state = nil
+    return deadHandle("prepare_call")
+  defer:
+    dropHandle(h)
   prepare(
     h.engine,
     rc = false,
@@ -287,7 +311,11 @@ proc routeObserveEndOp(
   bindingEnter()
   if handler.isNil:
     return status(ecInvalidParams, "a null handler")
-  let h = handleOf(route)
+  let h = borrowLiveHandle(route, addr routeVtable)
+  if h == nil:
+    return deadHandle("observe_end")
+  defer:
+    dropHandle(h)
   let reply = h.engine.call(
     Request(
       kind: rqObserveEnd,
@@ -310,7 +338,13 @@ proc routeReleaseOp(route: ptr LogosRouteHandle) {.cdecl.} =
   ## logical route and the calls prepared through the handle stay as they
   ## are.
   bindingEnter()
-  let h = handleOf(route)
+  let h = claimLiveHandle(route, addr routeVtable)
+  if h == nil:
+    writeDiagnostic(
+      "[logos-core] route-handle misuse: release of already-released or invalid handle"
+    )
+    return
+  let me = getThreadId()
   h.subEnd.suppress()
   let reply = h.engine.call(
     Request(
@@ -322,11 +356,24 @@ proc routeReleaseOp(route: ptr LogosRouteHandle) {.cdecl.} =
     )
   )
   quiesce(reply.subs)
+  var selfEnd, selfSubEnd = false
   withLock h.lock:
     if h.cb == cbScheduled:
       h.cb = cbSuppressed
-    while h.cb == cbRunning or h.subEnd.busy:
+    if h.cb == cbRunning and h.cbRunner == me and me != 0:
+      selfEnd = true
+    if h.subEnd.runningOn(me):
+      selfSubEnd = true
+    while (h.cb == cbRunning and h.cbRunner != me) or h.subEnd.busyOther(me):
       wait(h.cond, h.lock)
+  if selfEnd:
+    writeDiagnostic(
+      "[logos-core] route-handle misuse: route handle released from its own observe_end callback"
+    )
+  if selfSubEnd:
+    writeDiagnostic(
+      "[logos-core] route-handle misuse: route handle released from its own observe_subscription_end callback"
+    )
   dropHandle(h)
 
 proc routeObserveSubscriptionEndOp(
@@ -339,7 +386,11 @@ proc routeObserveSubscriptionEndOp(
   bindingEnter()
   if handler.isNil:
     return status(ecInvalidParams, "a null subscription-end handler")
-  let h = handleOf(route)
+  let h = borrowLiveHandle(route, addr routeVtable)
+  if h == nil:
+    return deadHandle("observe_subscription_end")
+  defer:
+    dropHandle(h)
   let reply = h.engine.call(
     Request(
       kind: rqSubEndAdmit, origin: moduleOrigin($h.consumer), route: $h.route, handle: h
@@ -349,7 +400,7 @@ proc routeObserveSubscriptionEndOp(
     return status(reply.error.get)
   h.subEnd.register(handler, userData)
 
-var routeVtable = LogosRouteVtable(
+routeVtable = LogosRouteVtable(
   abiVersion: RouteVtableAbiVersion,
   structSize: csize_t(sizeof(LogosRouteVtable)),
   call: routeCallOp,
@@ -420,6 +471,7 @@ proc rcMaterializeOp(
   h.conn = reply.conn
   if set.primary.root == root:
     cacheSelected(root, set, s.engine.payloadDepth)
+  registerLiveHandle(h)
   outRoute.vtable = addr routeVtable
   outRoute.state = h
   LogosResult()
@@ -542,10 +594,12 @@ proc runEnd*(handle: pointer) =
   withLock h.lock:
     if h.cb == cbScheduled:
       h.cb = cbRunning
+      h.cbRunner = getThreadId()
       run = true
   if run:
     h.handler(h.code, h.userData)
     withLock h.lock:
+      h.cbRunner = 0
       h.cb = cbDone
       broadcast(h.cond)
   dropHandle(h)

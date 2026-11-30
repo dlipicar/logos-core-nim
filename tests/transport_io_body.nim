@@ -9,16 +9,16 @@
 import std/[atomics, base64, monotimes, os, posix, sequtils, strutils, times]
 import unittest2
 import results
-import logos_sdk/cbor
-import logos_sdk/base/hex
-import logos_sdk/commitment
-import logos_sdk/iface/[accept, surface]
+import logos_sdk_common/cbor
+import logos_sdk_common/base/hex
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/[accept, surface]
 import ../src/logos_core/transport/[access, boundary, envelope, framing, session]
 import ../src/logos_core/transport/io/sock
 import
   ./support/[ctl, peerbuild, peerproc, trnowner],
   ../src/logos_core/testing/shortdir,
-  logos_sdk/testing/specdata
+  logos_sdk_common/testing/specdata
 
 # Sockets go under a short private base (plan §5.1; `logos_core/testing/shortdir.nim`).
 let base = makeShortBase("lcnio")

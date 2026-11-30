@@ -5,7 +5,7 @@
 import std/[atomics, os]
 import results
 import ../authority/[core, policy_types]
-from logos_sdk/kit/rc_types import
+from logos_sdk_common/contracts/rc_types import
   LogosNSRuntimeControlExecutionSelectionImplementationChoice,
   LogosNSRuntimeControlExecutionSelectionImplementationChoiceKind,
   LogosNSRuntimeControlExecutionSelectionImplementationARDirectStaticMap,

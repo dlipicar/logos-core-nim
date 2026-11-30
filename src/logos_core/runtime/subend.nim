@@ -21,8 +21,8 @@
 {.push raises: [], gcsafe.}
 
 import std/atomics
-import logos_sdk/abi/[cstatus, types]
-import logos_sdk/iface/outcome
+import logos_sdk_common/abi/[cstatus, types]
+import logos_sdk_common/iface/outcome
 
 const
   StateBits = 3 ## the word's low bits: the registration's state
@@ -30,6 +30,7 @@ const
   Installed = 2
   Suppressed = 3
   Running = 4 ## one report begun and not returned, above the state bits
+  MaxRunners = 64 ## [core hardening D] concurrent report runner slots (pure atomic)
 
 type SubscriptionEndSlot* = object
   ## Zero-initialized: no registration. A slot lives as long as its binding or
@@ -37,6 +38,9 @@ type SubscriptionEndSlot* = object
   word: Atomic[int]
     ## the state (0 none, `Installing`, `Installed`, `Suppressed`) plus
     ## `Running` per report begun and not returned
+  runners: array[MaxRunners, Atomic[int]]
+    ## thread ids currently inside `handler`; zero-initialized and pure-atomic
+    ## (no `Lock`, safe on Windows zero-init)
   handler: LogosSubscriptionEndHandler
   userData: pointer
 
@@ -82,7 +86,17 @@ proc report*(
       return false
     if s.word.compareExchange(v, v + Running):
       break
+  let me = getThreadId()
+  var slot = -1
+  if me != 0:
+    for i in 0 ..< MaxRunners:
+      var zero = 0
+      if s.runners[i].compareExchange(zero, me):
+        slot = i
+        break
   s.handler(id, CErrorCode(ord(reason)), s.userData)
+  if slot >= 0:
+    s.runners[slot].store(0)
   discard s.word.fetchSub(Running)
   true
 
@@ -103,3 +117,25 @@ proc suppress*(s: var SubscriptionEndSlot) =
 proc busy*(s: var SubscriptionEndSlot): bool =
   ## A report is running.
   s.word.load >= Running
+
+proc runningOn*(s: var SubscriptionEndSlot, tid: int): bool =
+  ## Whether a report is currently running on thread `tid`.
+  if tid == 0 or s.word.load < Running:
+    return false
+  for i in 0 ..< MaxRunners:
+    if s.runners[i].load == tid:
+      return true
+  false
+
+proc busyOther*(s: var SubscriptionEndSlot, tid: int): bool =
+  ## Whether a report is currently running on a thread other than `tid`.
+  let total = s.word.load shr 2
+  if total <= 0:
+    return false
+  if tid == 0:
+    return true
+  var mine = 0
+  for i in 0 ..< MaxRunners:
+    if s.runners[i].load == tid:
+      inc mine
+  total > mine

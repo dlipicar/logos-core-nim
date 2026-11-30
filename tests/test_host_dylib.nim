@@ -13,13 +13,14 @@
 
 import std/[monotimes, os, osproc, sequtils, strutils, times]
 import unittest2
-import logos_sdk/abi/host
-import logos_sdk/crypto/blake3
-import logos_sdk/iface/outcome
+import logos_sdk_common/abi/host
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/iface/outcome
 import ../src/logos_core/runtime/[host_config_types, store_types]
 import
   ./support/[hostbuild, withoutloader],
-  logos_sdk/testing/[kitbuild, testdirs, tunerconfig]
+  logos_sdk_common/testing/[testdirs, tunerconfig],
+  logos_sdk/testing/kitbuild
 when defined(posix):
   from std/posix import Sigaction, SIGINT, SIGPIPE, SIGSEGV, sigemptyset
 

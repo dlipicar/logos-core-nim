@@ -117,16 +117,16 @@ from std/os import
   sleep, `/`, createDir, dirExists, fileExists, setFilePermissions, FilePermission,
   walkDir, PathComponent
 import results
-import logos_sdk/abi/types
-import logos_sdk/base/[entrymarks, perthread, testhooks, wipe]
-from logos_sdk/base/logtext import oneLine, supplied
-import logos_sdk/cbor/[decode, utf8]
-import logos_sdk/commitment
+import logos_sdk_common/abi/types
+import logos_sdk_common/base/[entrymarks, perthread, ptrset, testhooks, wipe]
+from logos_sdk_common/base/logtext import oneLine, supplied
+import logos_sdk_common/cbor/[decode, utf8]
+import logos_sdk_common/commitment
 from ../durable import syncDir
 from ./protinput import removeProtectedInput, MaxProtectedInputBytes
-import logos_sdk/iface/[accept, outcome, surface]
-from logos_sdk/iface/provider import matchesContracts
-import logos_sdk/kit/rc_arms
+import logos_sdk_common/iface/[accept, outcome, surface]
+from logos_sdk_common/iface/provider import matchesContracts
+import logos_sdk_common/contracts/rc_arms
 import ../loader/contract
 from ../loader/provider import
   LoaderWiring, wireLoader, unwireLoader, loaderStaticRegistration
@@ -1685,7 +1685,9 @@ proc linkSubscribeRefusal(
 
 proc schemaBlob(st: State, r: Route): ptr SchemaBlob {.gcsafe.}
 
-proc endServices(st: State, s: ptr AttemptServices, instance: string) =
+proc endServices(
+    st: State, s: ptr AttemptServices, instance: string, reportLeaked = false
+) =
   ## The realization an attempt made is gone, or the attempt made none: its
   ## bindings are invalid. Its calls are cancelled and their completions not
   ## yet begun suppressed; calls admitted into it as a provider and still
@@ -1694,6 +1696,7 @@ proc endServices(st: State, s: ptr AttemptServices, instance: string) =
   if s == nil:
     return
   let token = attemptOf(s)
+  let direct = s.host == nil
   st.liveAttempts.excl(token)
   st.linksOfAttemptEnded(token)
   # [SPEC RUNTIME l.594; I86] Its list snapshots go with its binding, and so
@@ -1707,6 +1710,23 @@ proc endServices(st: State, s: ptr AttemptServices, instance: string) =
       for p in r.pins:
         if p.attempt != token:
           kept.add(p)
+        elif direct and p.handle != nil:
+          # [core hardening C] Evict leaked direct handles from the live registry
+          # and drop the consumer's leaked ref (never cast a hosted pin's handle,
+          # which is a `Link` ref).
+          let h = cast[ptr HandleState](p.handle)
+          if evictLiveHandle(h):
+            h.subEnd.suppress()
+            withLock h.lock:
+              if h.cb == cbScheduled:
+                h.cb = cbSuppressed
+            if reportLeaked:
+              let msg =
+                "[logos-core] leaked route handle at destroy: instance=" & instance &
+                " route=" & r.id & " generation=" & $h.generation
+              writeDiagnostic(msg)
+              st.diagnose(msg, warn = true)
+            dropHandle(h)
       r.pins = kept
       st.settle(r)
   for a in st.records:
@@ -2538,7 +2558,7 @@ proc unwire(st: State) =
     unwireLoader(st.ldr.wired)
     st.ldr.wired = nil
 
-proc finishAttempt(st: State, a: Attempt) =
+proc finishAttempt(st: State, a: Attempt, reportLeaked = false) =
   ## The attempt has nothing left to clean: its outcome is final.
   let x = a.inst
   a.phase = apDone
@@ -2553,7 +2573,7 @@ proc finishAttempt(st: State, a: Attempt) =
     # [I87] `_MODULE_init` has returned, or was never called.
     drop(a.request.configuration.get.input)
     a.request.configuration = Opt.none(ConfigurationHandoff)
-  st.endServices(a.services, x.id)
+  st.endServices(a.services, x.id, reportLeaked = reportLeaked)
   freeAttemptServices(a.services)
   a.services = nil
   for w in a.waiters:
@@ -11680,7 +11700,7 @@ proc teardownDone(st: State, x: Inst) =
   x.realization = nil
   if st.isLoader(x):
     st.unwire() # after the Loader's `_MODULE_destroy` returned
-  st.endServices(x.services, x.id)
+  st.endServices(x.services, x.id, reportLeaked = true)
   freeAttemptServices(x.services)
   x.services = nil
   let a = x.attempt
@@ -11704,7 +11724,7 @@ proc destroyed(st: State, job: int) =
   elif job in st.attempts:
     var a: Attempt
     discard st.attempts.pop(job, a)
-    st.finishAttempt(a)
+    st.finishAttempt(a, reportLeaked = true)
 
 proc cleanupFailed(st: State, x: Inst, reason: string) =
   ## [SPEC RUNTIME l.573-578, §10.2 step 6] Absence could not be established:

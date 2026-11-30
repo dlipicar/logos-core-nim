@@ -10,7 +10,7 @@
 {.push raises: [].}
 
 import results
-import logos_sdk/kit/rc_types
+import logos_sdk_common/contracts/rc_types
 
 const
   RemoteTlsTcp* = "logos.remote.tls-tcp" ## the profile `tls-tcp` selects

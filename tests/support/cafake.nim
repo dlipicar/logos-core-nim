@@ -5,11 +5,11 @@
 
 import std/[atomics, locks]
 import results
-import logos_sdk/cbor
-import logos_sdk/abi/[checks, types]
-import logos_sdk/iface/outcome
+import logos_sdk_common/cbor
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/iface/outcome
 import ../../src/logos_core/authority/provider
-from logos_sdk/testing/kitruntime import rcBinding
+from logos_sdk_common/testing/kitruntime import rcBinding
 
 export atomics, locks, results, checks, types, outcome, provider
 

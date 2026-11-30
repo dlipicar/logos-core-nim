@@ -32,7 +32,7 @@ import std/atomics
 import results
 import chronos
 import logos_sdk/confined
-import logos_sdk/base/entry
+import logos_sdk_common/base/entry
 import ./jobs
 
 export jobs

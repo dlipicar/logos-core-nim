@@ -2,28 +2,29 @@
   description = "logos-core-nim: the Logos Core module specs in Nim";
 
   inputs = {
-    # [stepW2-X-plan §6] The SDK by its address, never fetched before its push: every local command
-    # overrides it. Its nixpkgs is the one core builds with.
-    logos-sdk-nim.url = "github:dlipicar/logos-sdk-nim";
-    nixpkgs.follows = "logos-sdk-nim/nixpkgs";
+    # [stepW2-X-plan §6] The SDK packages by address, never fetched before their push: every local
+    # command overrides them. Their nixpkgs is the one core builds with.
+    logos-sdk-common.url = "github:dlipicar/logos-sdk-common";
+    logos-sdk-nim = {
+      url = "github:dlipicar/logos-sdk-nim";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+    };
+    nixpkgs.follows = "logos-sdk-common/nixpkgs";
   };
 
-  # [stepW2-X-plan §3.2, §5, §7; DECISIONS G462] Written at the lift by tools/extract/lift.py:
-  # nix/core.nix is core's flake body, unchanged from the monorepo, called with this repository's
-  # tree and the SDK input. The input's outputs are the SDK body's, and it stands in for the SDK's
-  # Nimble fetch (`overrides`; the reader asserts its `rev` against the lock). This file adds what
-  # the monorepo's root flake did for core: the mobile runners over core's suites, through the
-  # SDK's, CI's groups and shards, and the SDK's shells and formatter.
   outputs =
     {
       self,
       nixpkgs,
+      logos-sdk-common,
       logos-sdk-nim,
     }:
     let
       inherit (nixpkgs) lib;
+      common = logos-sdk-common;
       sdk = logos-sdk-nim;
       overrides = {
+        logos_sdk_common = logos-sdk-common;
         logos_sdk = logos-sdk-nim;
       };
       nimSources = lib.fileset.toSource {
@@ -39,7 +40,7 @@
         );
       };
       core = import ./nix/core.nix {
-        inherit nixpkgs sdk overrides;
+        inherit nixpkgs common sdk overrides;
         tree = {
           root = ./.;
           inherit nimSources;
@@ -121,7 +122,14 @@
           inherit system;
           package = "core";
           inherit (core) tree;
-          baseNimbles = [ (sdk.tree.root + "/${sdk.tree.nimble}") ];
+          baseNimbles = [
+            (common.tree.root + "/${common.tree.nimble}")
+            (sdk.tree.root + "/${sdk.tree.nimble}")
+          ];
+          baseLocks = [
+            (common.tree.root + "/nimble.lock")
+            (sdk.tree.root + "/nimble.lock")
+          ];
         }
       );
 

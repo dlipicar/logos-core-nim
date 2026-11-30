@@ -19,7 +19,7 @@
 
 import std/[algorithm, sequtils, sets, tables]
 import results
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import
   ../../src/logos_core/package/
     [errors, manifest, records, resolver, semver, signing, trust]

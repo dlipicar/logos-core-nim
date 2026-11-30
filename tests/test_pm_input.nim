@@ -4,7 +4,7 @@
 
 import std/strutils
 import unittest2
-import logos_sdk/cbor
+import logos_sdk_common/cbor
 import ../src/logos_core/package/[lgx, resolver]
 import ../src/logos_core/testing/pmfixture
 

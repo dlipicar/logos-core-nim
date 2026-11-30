@@ -61,8 +61,8 @@
 import std/[atomics, locks, monotimes, times]
 from std/os import sleep
 import results
-import logos_sdk/abi/[checks, types]
-import logos_sdk/iface/[outcome, payload]
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/iface/[outcome, payload]
 import ./[callside, forwarded, hostcall, hostsup, invoke, plumbing]
 from ../transport/io/api import
   IoCommand, IoCommandKind, CallOutcome, SubmitResult, wipe

@@ -23,8 +23,8 @@
 import std/[os, strutils]
 import results
 import ../durable
-import logos_sdk/base/wipe
-import logos_sdk/crypto/blake3
+import logos_sdk_common/base/wipe
+import logos_sdk_common/crypto/blake3
 from ./protinput import isProtectedInputName
 
 when defined(posix):

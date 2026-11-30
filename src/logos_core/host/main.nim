@@ -34,12 +34,12 @@
 
 import std/[atomics, posix, strutils]
 import results
-import logos_sdk/abi/[checks, types]
-import logos_sdk/base/[perthread, wipe]
-import logos_sdk/iface/accept
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/base/[perthread, wipe]
+import logos_sdk_common/iface/accept
 import ../runtime/realizer
 when defined(lcnWipeAudit):
-  import logos_sdk/base/wipeaudit
+  import logos_sdk_common/base/wipeaudit
 import ../transport/io/sock
 import ./[consumer, endpoint, rcbinding, selected, state]
 
@@ -253,6 +253,7 @@ proc release(life: var Lifecycle, m: LcnCarrierRelease) =
     awaitCallbacks()
     life.binding.destroy(life.context)
     life.context = nil
+    reportLeakedHandles()
     stopConsumerTimer()
     wipeConsumer() # [DECISIONS G276] what the module never released
   else:
@@ -428,7 +429,7 @@ proc keepPrivate(fd: cint) =
     discard fcntl(fd, F_SETFD, FD_CLOEXEC)
 
 from std/cmdline import commandLineParams
-from logos_sdk/base/parentwatch import bindToParent, parentArg
+from logos_sdk_common/base/parentwatch import bindToParent, parentArg
 
 proc runHost*() {.noreturn.} =
   ## The whole program.

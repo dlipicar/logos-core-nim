@@ -12,8 +12,8 @@
 
 import std/strutils
 import results
-import logos_sdk/cbor
-import logos_sdk/kit/rc_types
+import logos_sdk_common/cbor
+import logos_sdk_common/contracts/rc_types
 import logos_sdk/testing/generated/[meter_module_types, shapes_module_types]
 import ./rcaddresses, ../../src/logos_core/testing/slowdown
 

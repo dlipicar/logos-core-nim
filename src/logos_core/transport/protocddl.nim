@@ -16,8 +16,8 @@
 
 import std/[strutils, tables]
 import results
-import logos_sdk/cbor
-import logos_sdk/commitment
+import logos_sdk_common/cbor
+import logos_sdk_common/commitment
 
 export results
 

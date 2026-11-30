@@ -18,8 +18,8 @@
 
 import std/strutils
 import results
-import logos_sdk/base/hex
-import logos_sdk/cbor
+import logos_sdk_common/base/hex
+import logos_sdk_common/cbor
 import ./[trust, trustdoc_types]
 
 export results, trust, trustdoc_types

@@ -30,17 +30,17 @@ when defined(posix):
   import unittest2
   import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/[engine, hostsup]
-  import logos_sdk/abi/types
-  import logos_sdk/base/clock
-  from logos_sdk/base/entry import lcnCallback
-  from logos_sdk/base/wipe import ChannelsMove, MarkedUnsupported
-  import logos_sdk/cbor
-  import logos_sdk/commitment
-  import logos_sdk/crypto/blake3
-  import logos_sdk/iface/[accept, cmap, outcome, provider, surface]
-  import logos_sdk/codegen/common_types
+  import logos_sdk_common/abi/types
+  import logos_sdk_common/base/clock
+  from logos_sdk_common/base/entry import lcnCallback
+  from logos_sdk_common/base/wipe import ChannelsMove, MarkedUnsupported
+  import logos_sdk_common/cbor
+  import logos_sdk_common/commitment
+  import logos_sdk_common/crypto/blake3
+  import logos_sdk_common/iface/[accept, cmap, outcome, provider, surface]
+  import logos_sdk_common/codegen/common_types
   import ../src/logos_core/loader/contract
-  import logos_sdk/pins
+  import logos_sdk_common/pins
   import ../src/logos_core/authority/scopes except
     LogosNSRuntimeModuleInstanceAddress, LogosNSRuntimeModuleInstanceId,
     LogosNSRuntimeModuleName, LogosNSRuntimeModuleProviderAddress,
@@ -49,7 +49,8 @@ when defined(posix):
   import
     ./support/fakeca,
     ../src/logos_core/testing/[kittree, modulehostbuild, shortdir, signals],
-    logos_sdk/testing/[freshthread, kitbuild, kitruntime, testdirs]
+    logos_sdk_common/testing/[freshthread, kitruntime, testdirs],
+    logos_sdk/testing/kitbuild
   import ../src/logos_core/testing/kit/bulk_impl, logos_sdk/testing/fixtures/meter_impl
   import
     ../src/logos_core/testing/generated/[bulk_module_calls, bulk_module_types],

@@ -51,10 +51,10 @@
 
 import std/[atomics, locks, monotimes, strutils, tables, times, typedthreads]
 import results
-import logos_sdk/base/parentwatch
-import logos_sdk/base/utf8clip
-import logos_sdk/crypto/blake3
-import logos_sdk/iface/outcome
+import logos_sdk_common/base/parentwatch
+import logos_sdk_common/base/utf8clip
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/iface/outcome
 import ../remote/carrier
 import ../transport/tls/params
 import ./plumbing except Request

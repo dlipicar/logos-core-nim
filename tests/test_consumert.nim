@@ -18,13 +18,13 @@ import std/[atomics, monotimes, os, times, typedthreads]
 import unittest2
 import ../src/logos_core/runtime/engine
 import ../src/logos_core/runtime/[callside, native, realizer]
-import logos_sdk/hash/hashinput
-import logos_sdk/abi/types
-import logos_sdk/cbor
-import logos_sdk/commitment
-import logos_sdk/iface/[accept, outcome, surface]
-import logos_sdk/codegen/common_types
-import logos_sdk/testing/[kitbuild, kitruntime]
+import logos_sdk_common/hash/hashinput
+import logos_sdk_common/abi/types
+import logos_sdk_common/cbor
+import logos_sdk_common/commitment
+import logos_sdk_common/iface/[accept, outcome, surface]
+import logos_sdk_common/codegen/common_types
+import logos_sdk_common/testing/kitruntime, logos_sdk/testing/kitbuild
 import ./kit/deferred_adapter, logos_sdk/testing/fixtures/meter_impl
 import logos_sdk/testing/generated/meter_module_calls
 import logos_sdk/kit/routes
