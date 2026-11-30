@@ -466,6 +466,7 @@ proc connect*(
     signer: Signer,
     config: TlsConfig,
     registry: StreamRegistry = nil,
+    onFailure: FailureHook = nil,
 ): Future[Result[TlsStream, string]] {.async: (raises: [CancelledError]).} =
   ## [SPEC TRANSPORT §8.4.1] A client stream to `address`, authenticated by
   ## `peerCheck` (which names the Runtime it must be, l.1226-1227). Any TLS failure
@@ -474,11 +475,16 @@ proc connect*(
   ?address.check()
   if ctx == nil or ctx.role != tlsClient:
     return err("a client stream needs a client context")
-  let e = ?newEngine(ctx, peerCheck, address.serverName)
+  let e = newEngine(ctx, peerCheck, address.serverName).valueOr:
+    if onFailure != nil:
+      onFailure(HandshakeFailure(cause: fcLocal))
+    return err(error)
   var trr = Result[StreamTransport, string].err("not connected")
+  var timedOut = false
   try:
     trr = await connectTcp(address).wait(milliseconds(config.handshakeTimeoutMs))
   except AsyncTimeoutError:
+    timedOut = true
     trr = Result[StreamTransport, string].err(
       "cannot connect within " & $config.handshakeTimeoutMs & " ms"
     )
@@ -487,9 +493,15 @@ proc connect*(
     raise x
   if trr.isErr:
     e.free()
+    if onFailure != nil:
+      onFailure(HandshakeFailure(cause: if timedOut: fcTimeout else: fcTls))
     return err(trr.error)
   let s = newStream(e, trr.get, config, signer)
-  ?(await s.establish())
+  let est = await s.establish()
+  if est.isErr:
+    if onFailure != nil:
+      onFailure(s.failedAs)
+    return err(est.error)
   s.registry = registry
   registry.add(s)
   ok(s)
@@ -764,7 +776,7 @@ proc closePeer*(
     await s.close()
   victims.len
 
-proc closeAll(r: StreamRegistry) {.async: (raises: []).} =
+proc closeAll*(r: StreamRegistry) {.async: (raises: []).} =
   if r == nil:
     return
   let all = r.streams

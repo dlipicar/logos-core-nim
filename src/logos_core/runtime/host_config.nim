@@ -23,7 +23,8 @@ import ./host_config_types
 import ../transport/io/api
 from ../transport/io/sock import unixStream
 from ../transport/framing import MinFrameLimit
-from ../authority/policy import loadPolicy, runtimeRefs, unenrolledReport
+from ../authority/policy import
+  loadPolicy, narrowedRemoteControlReport, runtimeRefs, unenrolledReport
 from ./authscopes import AuthorityModule, caRoots
 import ../permissions
 from ../remote/carrier import snapshotOf
@@ -107,6 +108,8 @@ type
     remote*: Opt[RemoteConfig] ## [G412] `remote`
     policyRuntimes: seq[tuple[what, id: string]]
       ## [G415] the Runtimes the authority policy names, with where
+    policyNarrowed: seq[string]
+      ## [G574] remote runtime-control rules with methods/events/targets
     policyReport*: seq[string]
       ## [G415] the policy's load report: each Runtime it names that is not
       ## actively enrolled
@@ -411,6 +414,7 @@ proc checkAuthority(
   let loaded = loadPolicy(bytes, profile, c.runtimeInstanceId).valueOr:
     return err(configError(error))
   c.policyRuntimes = loaded.runtimeRefs
+  c.policyNarrowed = loaded.narrowedRemoteControlReport
   c.authority = Opt.some(
     AuthorityPolicy(
       instance: p.authority,
@@ -1175,6 +1179,7 @@ proc decodeHostConfig*(
     else:
       @[],
   )
+  c.policyReport.add(c.policyNarrowed)
   ok(c)
 
 proc parseHostConfig*(

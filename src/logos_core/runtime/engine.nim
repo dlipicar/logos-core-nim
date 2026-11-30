@@ -601,6 +601,9 @@ type
     ctx: SchemaContext ## the pinned context, for the well-known methods
     routes: OrderedTable[string, Route]
       ## every route not yet compacted away, in creation order [IMPL]
+    srcRoutes: Table[(string, string), Route]
+      ## [G416] source-side remote routes keyed by (consumer, routeId); kept
+      ## out of `routes` so `list_routes` and local compaction never see them
     ended: Table[string, Deque[string]]
       ## per consumer: its droppable route records, oldest first
     dropped: int ## dropped records still in `routes`
@@ -1477,6 +1480,16 @@ proc compactRoutes(st: State) =
     st.routes = move kept
     st.dropped = 0
 
+proc linkRoute(st: State, l: Link): Route {.inline.} =
+  ## [G416] Resolves a link's route: local `st.routes` or source-side remote
+  ## `st.srcRoutes`.
+  if l.isNil:
+    nil
+  elif l.remoteSrc:
+    st.srcRoutes.getOrDefault((l.consumer, l.route))
+  else:
+    st.route(l.route)
+
 proc maybeForget(st: State, a: AsyncRec) =
   ## The record goes, with its reference to the call, once nothing of the
   ## call runs any more.
@@ -1491,6 +1504,10 @@ proc maybeForget(st: State, a: AsyncRec) =
       if r != nil:
         dec r.pending
         st.settle(r)
+      else:
+        let sr = st.srcRoutes.getOrDefault((a.consumer, a.route))
+        if sr != nil and sr.pending > 0:
+          dec sr.pending
 
 proc asyncTerminal(st: State, a: AsyncRec, cancel = true) =
   ## The call's terminal outcome is decided: its invocation-scoped destination
@@ -1676,7 +1693,7 @@ proc records(st: State): seq[AsyncRec] =
   for a in st.asyncCalls.values:
     result.add(a)
 
-proc linksEnded(st: State, r: Route) {.gcsafe.}
+proc linksEnded(st: State, r: Route, remoteSrc = false) {.gcsafe.}
 proc keepMaterial(st: State, r: Route, path: string, t: RouteTicket) {.gcsafe.}
 proc linksOfAttemptEnded(st: State, token: string) {.gcsafe.}
 proc linkSubscribeRefusal(
@@ -1699,11 +1716,34 @@ proc endServices(
   let direct = s.host == nil
   st.liveAttempts.excl(token)
   st.linksOfAttemptEnded(token)
+  if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.onEndAttempt != nil:
+    st.shared.remoteSrcHooks.onEndAttempt(st.shared.remoteSrc, instance, token)
   # [SPEC RUNTIME l.594; I86] Its list snapshots go with its binding, and so
   # do the Runtime Control subscriptions its module never unsubscribed.
   st.snapshots.endAttempt(token)
   st.freeRcAttempt(st.instances.getOrDefault(instance), token)
   # [SPEC INTERFACE l.1960-1962] None of the attempt's handles remains valid.
+  for r in st.srcRoutes.values:
+    if r.consumer == instance and r.pins.len > 0:
+      var kept: seq[Pin]
+      for p in r.pins:
+        if p.attempt != token:
+          kept.add(p)
+        elif direct and p.handle != nil:
+          let h = cast[ptr HandleState](p.handle)
+          if evictLiveHandle(h):
+            h.subEnd.suppress()
+            withLock h.lock:
+              if h.cb == cbScheduled:
+                h.cb = cbSuppressed
+            if reportLeaked:
+              let msg =
+                "[logos-core] leaked route handle at destroy: instance=" & instance &
+                " route=" & r.id & " generation=" & $h.generation
+              writeDiagnostic(msg)
+              st.diagnose(msg, warn = true)
+            dropHandle(h)
+      r.pins = kept
   for r in st.routes.values:
     if r.consumer == instance and r.pins.len > 0:
       var kept: seq[Pin]
@@ -1978,6 +2018,21 @@ proc endRoute(st: State, r: Route, state: RouteState, failure: Opt[RouteFailureC
   r.handles.setLen(0)
   st.settle(r)
 
+proc endSrcRoute(
+    st: State, r: Route, state: RouteState, failure: Opt[RouteFailureCode]
+) =
+  ## [G416] Terminates a source-side remote route in `st.srcRoutes` without
+  ## touching local `st.routes` / `list_routes` / `st.ended`.
+  if r.isNil or r.isTerminal:
+    return
+  r.terminate(state, failure)
+  st.linksEnded(r, remoteSrc = true)
+  for h in r.handles:
+    scheduleEnd(h, r.endCode)
+    st.dispatch(Job(id: st.nextJobId(), kind: jkObserveEnd, handle: h))
+  st.endRegsGone(r.consumer, r.handles.len)
+  r.handles.setLen(0)
+
 proc routesFollow(st: State, x: Inst) =
   ## [SPEC RUNTIME §3.4 l.589-591, §9.3 l.3121] A provider that is no longer
   ## `ready` fails its routes; a consumer that is no longer live closes its
@@ -1986,6 +2041,13 @@ proc routesFollow(st: State, x: Inst) =
   if x.state != msReady:
     # [plan §2.5] Its endpoints take no new connection (L3).
     st.sv.stopServingRealization(x.id)
+  if x.state notin {msLoaded, msReady}:
+    for r in st.srcRoutes.values:
+      if not r.isTerminal and r.consumer == x.id:
+        if x.state == msError:
+          st.endSrcRoute(r, rtFailed, Opt.some(rfConsumerUnavailable))
+        else:
+          st.endSrcRoute(r, rtClosed, Opt.none(RouteFailureCode))
   for r in st.routes.values:
     if r.isTerminal:
       continue
@@ -5043,6 +5105,23 @@ proc stopInstance(
     # when the instance enters `stopping`; shutdown has its own grace. Its
     # figure is the instance's own (IMPL-DECISION G561).
     x.stopDeadline = Opt.some(st.newStopDeadline(x))
+  if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.onBeginStop != nil:
+    # [DECISIONS G575] Close admission on this consumer's remote Runtime
+    # Control bindings at once, cancel in-flight calls, and bound them by
+    # the stop deadline.
+    let dl =
+      if x.stopDeadline.isSome:
+        x.stopDeadline.get
+      elif st.shuttingDown:
+        st.shutdownDeadline
+      else:
+        st.newStopDeadline(x)
+    if x.current.len > 0:
+      st.shared.remoteSrcHooks.onBeginStop(st.shared.remoteSrc, x.id, x.current, dl)
+    if x.attempt != nil and x.attempt.token.len > 0 and x.attempt.token != x.current:
+      st.shared.remoteSrcHooks.onBeginStop(
+        st.shared.remoteSrc, x.id, x.attempt.token, dl
+      )
   if reply != nil:
     x.stopWaiters.add(StopWaiter(reply: reply, origin: origin))
 
@@ -6970,8 +7049,8 @@ proc listModules(st: State, q: Request, x: Inst) =
       continue
     if x.id.isForwarded and y.providerId.len > 0 and
         not st.remote.exportedThroughEnabled(y.providerId):
-      # [SPEC RUNTIME l.2765-2767; G413] Forwarded discovery: only providers
-      # with an enabled export through an enabled listener.
+      # [IMPL; G413] by analogy with RUNTIME l.2765-2767: forwarded listing
+      # keeps only providers with an enabled export through an enabled listener.
       continue
     let (r, subject) = st.moduleRecord(y)
     if not st.admits(a, $rmListModules, subject):
@@ -9360,7 +9439,7 @@ proc hostedFired(st: State, l: Link) =
 proc linkObserved(st: State, l: Link) =
   ## [Rev R4; INTERFACE l.1454-1458] The handle's path ended before its route:
   ## its observer, if one is installed, gets the first cause once.
-  let r = st.route(l.route)
+  let r = st.linkRoute(l)
   if r.isNil:
     return
   let i = r.handles.find(l.handle)
@@ -9387,13 +9466,16 @@ proc linkConnectFailed(st: State, ev: IoEvent) =
   l.state = lkClosed
   let cause = l.routeCause
   let (code, failed) = connectOutcome(ev.failCause, ev.failCode)
-  let r = st.route(l.route)
+  let r = st.linkRoute(l)
   if failed and r != nil and not r.isTerminal:
     st.diagnose(
       "route " & r.id &
         ": peer identity mismatch: the peer at its endpoint is not the expected identity; the route fails with transport-error"
     )
-    st.endRoute(r, rtFailed, Opt.some(rfTransportError))
+    if l.remoteSrc:
+      st.endSrcRoute(r, rtFailed, Opt.some(rfTransportError))
+    else:
+      st.endRoute(r, rtFailed, Opt.some(rfTransportError))
   if l.connecting != nil:
     let reply = l.connecting
     l.connecting = nil
@@ -9486,7 +9568,7 @@ proc linkConnected(st: State, conn: ConnId) =
   l.state = lkOpen
   let reply = l.connecting
   l.connecting = nil
-  let r = st.route(l.route)
+  let r = st.linkRoute(l)
   if l.routeCause.isSome or r.isNil or r.isTerminal:
     let code = l.routeCause.get(if r.isNil: ecNotAuthorised else: r.endCode)
     reply.answerError(code, "the route ended while its handle connected")
@@ -9535,8 +9617,7 @@ proc linkCall(st: State, q: var Request) =
   defer:
     wipe(q.payload)
   let l = st.links.getOrDefault(q.conn)
-  let refused =
-    st.linkAdmits(l, st.route(q.route), q.origin.instance, q.attempt, q.bare)
+  let refused = st.linkAdmits(l, st.linkRoute(l), q.origin.instance, q.attempt, q.bare)
   if refused.isSome:
     q.reply.answerError(refused.get.code, refused.get.message)
     return
@@ -9562,7 +9643,7 @@ proc linkSubmit(st: State, a: AsyncRec, c: ptr AsyncCall) =
   ## it holds its link (IF l.1487, l.2001-2004).
   let bare = c.methodOf
   let l = st.links.getOrDefault(c.link)
-  let refused = st.linkAdmits(l, st.route(a.route), a.consumer, a.attempt, bare)
+  let refused = st.linkAdmits(l, st.linkRoute(l), a.consumer, a.attempt, bare)
   if refused.isSome:
     var params = c.paramsOf
     st.endCall(a, notReadyAfter(c.blobOf, bare, params, refused.get), okResult)
@@ -9694,15 +9775,16 @@ proc linkClosed(st: State, ev: IoEvent) =
     st.linkObserved(l)
   st.settleLink(l)
 
-proc linksEnded(st: State, r: Route) {.gcsafe.} =
+proc linksEnded(st: State, r: Route, remoteSrc = false) {.gcsafe.} =
   ## [plan §2.8 steps 1-2; K13] The caller half first: each of the route's
   ## links learns the route's cause, which new operations report from now on,
   ## and takes it as its first cause unless the connection ended before; the
   ## route's unused material goes with its tickets.
-  st.dropMaterial(r.id)
+  if not remoteSrc:
+    st.dropMaterial(r.id)
   var firsts: seq[LcnCarrierLinkFirst]
   for l in st.links.values:
-    if l.route == r.id:
+    if l.route == r.id and l.consumer == r.consumer and l.remoteSrc == remoteSrc:
       l.routeCause = Opt.some(r.endCode)
       discard l.observe(r.endCode)
       st.endLinkSubs(l, r.endCode)
@@ -9889,7 +9971,7 @@ proc hostedAdmit(st: State, q: Request) =
   ## handle's before anything goes on its connection: a call (`linkAdmits`),
   ## a subscribe, an unsubscribe, an observer's installation (`observeEnd`).
   let l = st.hostedLink(q)
-  let r = (if l.isNil: nil else: st.route(l.route))
+  let r = st.linkRoute(l)
   if l.isNil or r.isNil:
     q.reply.answerError(ecNotAuthorised, "not authorised")
     return
@@ -9964,7 +10046,7 @@ proc hostedReleased(st: State, q: Request) =
   if l.isNil:
     q.reply.answer(Reply())
     return
-  let r = st.route(l.route)
+  let r = st.linkRoute(l)
   if l.observing:
     l.observing = false
     st.endRegsGone(l.consumer, 1)
@@ -9975,10 +10057,142 @@ proc hostedReleased(st: State, q: Request) =
       if p.handle == l.handle:
         r.pins.delete(j)
         break
-    st.settle(r)
+    if not l.remoteSrc:
+      st.settle(r)
   q.reply.answer(Reply())
 
 # Route handles ------------------------------------------------------------------
+
+proc connectRemoteAuth(st: State, q: Request) =
+  ## [G574] Checks the consumer's attempt and evaluates one unconstrained
+  ## remote `runtime-control` scope for `q.instance` (target Runtime) and
+  ## `q.root` (expected Runtime Control contract root).
+  let x = st.caller(q).valueOr:
+    q.reply.answerError(error.code, error.message)
+    return
+  st.require(
+    q,
+    AuthzRequest(
+      action: aaRuntimeControl,
+      operation: "connect_remote",
+      consumer: x.id,
+      target: q.instance,
+      targetRuntime: q.instance,
+      contract: @(q.root),
+    ),
+  )
+  st.requireReady(q)
+  q.reply.answer(Reply())
+
+proc materializeRemote(st: State, q: Request) =
+  ## [G416, G573] Records a source-side remote route in `st.srcRoutes` and
+  ## either connects a direct local-leg `Link` to the target process's unix
+  ## socket or creates a hosted `Link` returning `(conn, uid, module)` so the
+  ## Module Host connects directly to the target process.
+  let x = st.caller(q).valueOr:
+    q.reply.answerError(error.code, error.message)
+    return
+  st.requireReady(q)
+  let set = acceptSchemaResponse(q.payload, AcceptOptions(system: true)).valueOr:
+    q.reply.answerError(ecInvalidParams, "invalid construction input: " & error)
+    return
+  if set.primary.root != q.root or not q.rebuilt:
+    q.reply.answerError(
+      ecVersionMismatch, "the expected contract root is not the route's contract"
+    )
+    return
+  let access = LogosNSRuntimeControlRouteAccess.decode(q.accessBytes).valueOr:
+    q.reply.answerError(ecModule, "cannot decode remote route access")
+    return
+  let sel = selectContractFromSet(set, q.root, q.module, st.ctx)
+  let k = (x.id, q.route)
+  var r = st.srcRoutes.getOrDefault(k)
+  if r.isNil:
+    r = Route(
+      id: q.route,
+      consumer: x.id,
+      provider: q.module,
+      selected: sel,
+      access: access,
+      state: rtReady,
+      expiresAt: q.expiresAt,
+      mode: rmLocalTransport,
+      consumerAttempt: q.attempt,
+    )
+    st.srcRoutes[k] = r
+  else:
+    r.provider = q.module
+    r.selected = sel
+    r.access = access
+    r.state = rtReady
+    r.failure = Opt.none(RouteFailureCode)
+    r.endCode = ecOk
+    r.expiresAt = q.expiresAt
+    r.consumerAttempt = q.attempt
+  if q.hosted:
+    let h = x.hostOf
+    if h.isNil:
+      q.reply.answerError(ecNotReady, "the consumer's Module Host is gone")
+      return
+    retain(h)
+    let l = Link(
+      conn: st.shared.tport.newConnId(),
+      route: r.id,
+      consumer: r.consumer,
+      attempt: q.attempt,
+      generation: nextGeneration(),
+      state: lkConnecting,
+      hosted: true,
+      host: h,
+      remoteSrc: true,
+    )
+    l.handle = cast[pointer](l)
+    st.links[l.conn] = l
+    q.reply.answer(Reply(conn: l.conn, uid: st.shared.tport.euid, module: q.module))
+    return
+  let h = cast[ptr HandleState](q.handle)
+  let conn = st.shared.tport.newConnId()
+  let l = Link(
+    conn: conn,
+    route: r.id,
+    consumer: r.consumer,
+    attempt: q.attempt,
+    handle: q.handle,
+    generation: h.generation,
+    state: lkConnecting,
+    connecting: q.reply,
+    remoteSrc: true,
+  )
+  st.links[conn] = l
+  if q.localTicket.len != sizeof(RouteTicket):
+    st.links.del(conn)
+    q.reply.answerError(ecModule, "invalid local ticket length")
+    return
+  var rt: RouteTicket
+  copyMem(addr rt[0], unsafeAddr q.localTicket[0], sizeof(RouteTicket))
+  var cmd = IoCommand(
+    conn: conn,
+    kind: IoCommandKind.cmdConnect,
+    path: q.legPath,
+    expected: PeerIdentity(uid: st.shared.tport.euid),
+    module: q.module,
+    ticket: rt,
+    selected: ContractInput(root: h.root, schema: q.payload, system: true),
+    firstId: 0,
+  )
+  zeroMem(addr rt[0], sizeof(rt))
+  let sent = st.shared.tport.submitOwner(cmd)
+  zeroMem(addr cmd.ticket[0], sizeof(cmd.ticket))
+  if sent != SubmitResult.sbOk:
+    st.links.del(conn)
+    q.reply.answerError(ecNotReady, "the transport is stopping")
+
+proc closeRemoteRoute(st: State, q: Request) =
+  ## [G416] Marks a source-side remote route closed and ends its links.
+  let r = st.srcRoutes.getOrDefault((q.origin.instance, q.route))
+  if r != nil and not r.isTerminal:
+    st.endSrcRoute(r, rtClosed, Opt.none(RouteFailureCode))
+  q.reply.answer(Reply())
 
 proc materialize(st: State, q: Request) =
   ## [SPEC INTERFACE §5.2 l.3911-3921] Ownership and non-disclosure first,
@@ -10184,11 +10398,11 @@ proc admit(st: State, q: Request) =
 
 proc observeEnd(st: State, q: Request) =
   ## [SPEC INTERFACE §2.5 l.1445-1459] Installed in order with termination.
-  let r = st.route(q.route)
+  let l = st.links.getOrDefault(linkOf(q.handle))
+  let r = (if l != nil: st.linkRoute(l) else: st.route(q.route))
   if r.isNil:
     q.reply.answerError(ecNotAuthorised, "not authorised")
     return
-  let l = st.links.getOrDefault(linkOf(q.handle))
   if l != nil and l.observed.isSome:
     # [Rev R4] The first terminal cause, the connection's or the route's.
     q.reply.answerError(l.observed.get, "the handle's path has ended")
@@ -10216,11 +10430,11 @@ proc subEndAdmit(st: State, q: Request) =
   ## registration on a terminal route handle returns the code `observe_end`
   ## would, and nothing is installed. The registration itself is the handle's
   ## (`subend`); the Runtime keeps nothing of it.
-  let r = st.route(q.route)
+  let l = st.links.getOrDefault(linkOf(q.handle))
+  let r = (if l != nil: st.linkRoute(l) else: st.route(q.route))
   if r.isNil:
     q.reply.answerError(ecNotAuthorised, "not authorised")
     return
-  let l = st.links.getOrDefault(linkOf(q.handle))
   if l != nil and l.observed.isSome:
     q.reply.answerError(l.observed.get, "the handle's path has ended")
     return
@@ -10233,7 +10447,8 @@ proc releaseHandle(st: State, q: Request) =
   ## No terminal callback is scheduled for the handle after this, and its
   ## subscriptions are inactive; they go back to the releasing thread, which
   ## waits for their handlers (INTERFACE l.1434, l.3926-3928).
-  let r = st.route(q.route)
+  let l = st.links.getOrDefault(linkOf(q.handle))
+  let r = (if l != nil: st.linkRoute(l) else: st.route(q.route))
   var gone: seq[pointer]
   if not r.isNil:
     let i = r.handles.find(q.handle)
@@ -10252,8 +10467,8 @@ proc releaseHandle(st: State, q: Request) =
       else:
         kept.add(p)
     r.subs = kept
-    st.settle(r)
-  let l = st.links.getOrDefault(linkOf(q.handle))
+    if l.isNil or not l.remoteSrc:
+      st.settle(r)
   if l != nil:
     # [SPEC TRANSPORT l.582-585; TRN-0290] Its subscriptions are abandoned:
     # their Events are no longer delivered, and they go back to the releasing
@@ -10417,9 +10632,9 @@ proc candidates(st: State, q: Request) =
         if s.eventName == q.bare and s.isActive:
           retain(s)
           r.subs.add(p)
-      if route.mode == rmLocalTransport:
-        # [SPEC RUNTIME l.1159; plan §2.7] Each session with an active
-        # subscription to the event gets its own Event (E1).
+      if route.mode in {rmLocalTransport, rmRemoteTransport}:
+        # [SPEC RUNTIME l.1159; plan §2.7; G414] Each transported session (local
+        # or remote) with an active subscription to the event gets its own Event.
         for conn in route.sessions:
           let s = st.sv.session(conn)
           if s != nil and not s.ended and not s.draining and s.subscribed(q.bare):
@@ -10640,7 +10855,7 @@ proc linkSubscribe(st: State, q: Request) =
   ## (`linkSubscribeRefusal`): the provider decides the activation (G175).
   ## The reply waits for the SubscriptionResult [Rev R6] (RUN-0192).
   let l = st.links.getOrDefault(q.conn)
-  let r = st.route(q.route)
+  let r = st.linkRoute(l)
   let refused = st.linkSubscribeRefusal(l, r, q)
   if refused.isSome:
     q.reply.answerError(refused.get.code, refused.get.message)
@@ -10672,7 +10887,7 @@ proc linkUnsubscribe(st: State, q: Request) =
   ## thread (not its own, for a handler that unsubscribes itself); on failure
   ## it resumes, unchanged.
   let l = st.links.getOrDefault(q.conn)
-  let r = st.route(q.route)
+  let r = st.linkRoute(l)
   if l.isNil or r.isNil or r.consumer != q.origin.instance or l.route != r.id:
     q.reply.answerError(ecNotAuthorised, "not authorised")
     return
@@ -11617,6 +11832,12 @@ proc handle(st: State, q: Request) {.gcsafe.} =
     st.remoteClosed(q)
   of rqRemoteRouteHello:
     st.remoteRouteHello(q)
+  of rqConnectRemoteAuth:
+    st.connectRemoteAuth(q)
+  of rqMaterializeRemote:
+    st.materializeRemote(q)
+  of rqCloseRemoteRoute:
+    st.closeRemoteRoute(q)
   of rqMaterialize:
     st.materialize(q)
   of rqLinkCall:

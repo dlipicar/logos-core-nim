@@ -368,8 +368,10 @@ proc checkShape*(s: Scope): Result[void, CaError] =
         if x.kind != ExecModeKind.Local_transport:
           return err(invalid("placements with direct execution"))
   of skControl:
-    if s.rc.contract != rcContract():
-      return err(invalid("not the Runtime Control contract"))
+    # [G574] Local Runtime Control must name this Runtime's pinned RC contract;
+    # remote Runtime Control (`checkLocality`) carries the caller's expected root.
+    if s.rc.contract.schema_root.len != 32:
+      return err(invalid("not a 32-byte contract root"))
   else:
     discard
   ok()
@@ -377,20 +379,29 @@ proc checkShape*(s: Scope): Result[void, CaError] =
 func isForeign(p: ProviderAddress, local: string): bool =
   p.runtime_instance_id.isSome and p.runtime_instance_id.get != local
 
-proc checkLocality*(s: Scope, localRuntime: string): Result[void, CaError] =
-  ## [SPEC CA l.231-234; G205] Remote enrollment and other Runtimes are not
-  ## supported here: `unsupported-scope`.
+proc checkLocality*(
+    s: Scope, localRuntime: string, enrolled: openArray[string] = @[]
+): Result[void, CaError] =
+  ## [SPEC CA l.231-234; G205, G574] Remote enrollment and other Runtimes are
+  ## `unsupported-scope`, except a `runtime-control` scope naming an actively
+  ## enrolled remote Runtime (for outbound `connect_remote`, G574).
   let unsupported = caError(CaCode.Unsupported_scope)
   case s.kind
   of skEnrollment:
     return err(unsupported)
   of skControl:
     if s.rc.runtime != localRuntime:
-      return err(unsupported)
-    if s.rc.providers.isSome:
-      for p in s.rc.providers.get:
-        if p.isForeign(localRuntime):
-          return err(unsupported)
+      if s.rc.runtime notin enrolled:
+        return err(unsupported)
+      if s.rc.providers.isSome:
+        return err(unsupported)
+    else:
+      if s.rc.contract != rcContract():
+        return err(invalid("not the Runtime Control contract"))
+      if s.rc.providers.isSome:
+        for p in s.rc.providers.get:
+          if p.isForeign(localRuntime):
+            return err(unsupported)
   of skExecution:
     if s.me.runtime != localRuntime:
       return err(unsupported)
@@ -476,6 +487,7 @@ proc validateScopes*(
     maxScopes: int,
     evaluating: bool,
     profile = NoProfile,
+    enrolled: openArray[string] = @[],
 ): Result[void, CaError] =
   ## The payload checks of `evaluate` and `issue_grant`, phase by phase across
   ## all scopes, the first failure in array order within a phase (G205,
@@ -493,7 +505,7 @@ proc validateScopes*(
   if evaluating:
     ?checkEvaluateShape(scopes, maxScopes)
   for s in scopes:
-    ?checkLocality(s, localRuntime)
+    ?checkLocality(s, localRuntime, enrolled)
   for s in scopes:
     if s.kind == skPermission and not profile.defines(s.pm.permission):
       return err(caError(CaCode.Unknown_permission))

@@ -100,9 +100,9 @@ default = "claimed"
 "TRN-0219" = "claimed"
 "TRN-0220" = "claimed"
 "TRN-0221" = "claimed"
-# TRN-0222: the carrier authenticates the Runtime it is told to expect; that this is the Runtime the
-# remote invocation names is the facade process's wiring, so the unit is claimed with step 5-7b.
-"TRN-0222" = "deferred:tier-5"
+# Step 5-7a-4 (DECISIONS G416): the source side passes the remote endpoint's Runtime id as the
+# expected peer to the tls-tcp dialer (tests/test_remote_source.nim).
+"TRN-0222" = "claimed"
 "TRN-0223" = "claimed"
 "TRN-0224" = "claimed"
 "TRN-0225" = "claimed"
@@ -121,10 +121,11 @@ default = "claimed"
 # for the route's contract, and bound to its connection's tls-exporter value; the connection closes
 # with the session (TRN-0207, TRN-0208, TRN-0210 to TRN-0214, TRN-0230, TRN-0232). The descriptor's
 # endpoint carries its profile (TRN-0397), and no route that permits a marked method is made, so no
-# session for one is (TRN-0398). TRN-0215, TRN-0229 and TRN-0368 are inspection items. The caller's
-# checks (TRN-0209, TRN-0231) come with the source side, 5-7a-4.
+# session for one is (TRN-0398). TRN-0215, TRN-0229 and TRN-0368 are inspection items. Step 5-7a-4
+# (DECISIONS G416) claims the caller's side (TRN-0209, TRN-0231) in tests/test_remote_source.nim.
 "TRN-0207" = "claimed"
 "TRN-0208" = "claimed"
+"TRN-0209" = "claimed"
 "TRN-0210" = "claimed"
 "TRN-0211" = "claimed"
 "TRN-0212" = "claimed"
@@ -133,6 +134,7 @@ default = "claimed"
 "TRN-0215" = "claimed"
 "TRN-0229" = "claimed"
 "TRN-0230" = "claimed"
+"TRN-0231" = "claimed"
 "TRN-0232" = "claimed"
 "TRN-0368" = "claimed"
 "TRN-0397" = "claimed"

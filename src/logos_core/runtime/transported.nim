@@ -119,6 +119,9 @@ type
     observing*: bool
       ## a hosted link's `observe_end` is installed and has not fired: one of
       ## the consumer's registrations (I86)
+    remoteSrc*: bool
+      ## [G416] a source-side remote route handle: its Route lives in
+      ## `State.srcRoutes`, never `State.routes`
 
 proc burn*(m: var Material) =
   ## [SPEC TRANSPORT l.1019] The raw ticket exists only transiently.

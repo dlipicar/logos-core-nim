@@ -33,7 +33,10 @@ import results
 import logos_sdk_common/abi/[host, types]
 import logos_sdk_common/iface/outcome
 import
-  ./[callside, engine, evidence, host_config, native, plumbing, remoterc, remotesup]
+  ./[
+    bindings, callside, engine, evidence, host_config, native, plumbing, remoterc,
+    remotesrc, remotesup,
+  ]
 from ./remoterecords import addressKey, addressText, isQuic, tlsTcp
 from ../crypto/cose import MaxCoseKidBytes
 from ../authority/facts import SharedFacts, newSharedFacts, freeSharedFacts
@@ -115,6 +118,9 @@ type
     remoteRc: RemoteRc
       ## [G413] the inbound Runtime Control of `remote`'s listeners, made once
       ## the engine exists; closed after `remote`, before the engine
+    remoteSrc: RemoteSrc
+      ## [G416, G572, G575] the source-side remote routes & target supervision
+      ## state, made once the engine exists; closed after `remote`, before engine
 
 # Per-thread results ---------------------------------------------------------------
 
@@ -334,16 +340,31 @@ proc runtimeSetRemoteHooks*(
 
 proc closeRemote(h: ptr HostRuntime) =
   ## [plan §3.1 item 5] Every remote process ended and reaped, then the
-  ## inbound Runtime Control's workers joined (G413).
+  ## inbound Runtime Control's workers joined (G413) and source-side state
+  ## closed (G416).
   var sup: RemoteSupervisor
   var rrc: RemoteRc
+  var rsrc: RemoteSrc
   withLock h.lock:
     sup = h.remote
     h.remote = nil
     rrc = h.remoteRc
     h.remoteRc = nil
+    rsrc = h.remoteSrc
+    h.remoteSrc = nil
   closeRemoteSupervisor(sup)
   closeRemoteRc(rrc)
+  closeRemoteSrc(rsrc)
+
+when defined(lcnTestHooks):
+  proc remoteSupervisorOf*(rt: ptr LogosRuntimeHandle): RemoteSupervisor =
+    ## Test hook: the host's RemoteSupervisor, for killing a target process
+    ## (RUN-0045).
+    if rt == nil:
+      return nil
+    let h = hostOf(rt)
+    withLock h.lock:
+      result = h.remote
 
 proc engineOf*(rt: ptr LogosRuntimeHandle): Engine =
   ## In-process hosts and tests: the engine, for observation; nil before
@@ -537,8 +558,13 @@ proc launch(h: ptr HostRuntime): LogosResult =
     # one in the configuration fails the start.
     let rc = c.remote.get
     if c.remoteProgram.isSome and h.remoteHooked:
-      sup =
-        newRemoteSupervisor(c.remoteProgram.get, c.workDir, rc.snapshot, h.remoteHooks)
+      sup = newRemoteSupervisor(
+        c.remoteProgram.get,
+        c.workDir,
+        rc.snapshot,
+        h.remoteHooks,
+        endpointDir = c.endpointDir,
+      )
       if sup == nil:
         return answer(ecModule, "the remote supervision cannot start")
     else:
@@ -594,8 +620,12 @@ proc launch(h: ptr HostRuntime): LogosResult =
     let rrc = newRemoteRc(e, sup, c.remote.get.snapshot)
     if rrc == nil:
       return answer(ecModule, "the remote Runtime Control cannot start")
+    let rsrc = newRemoteSrc(e, sup, runtimeId, c.remote.get.enrolled)
+    e.remoteSrc = rsrc
+    e.remoteSrcHooks = makeRemoteSrcHooks()
     withLock h.lock:
       h.remoteRc = rrc
+      h.remoteSrc = rsrc
     # [SPEC RUNTIME l.3291-3292, l.3319-3321] The configuration's enabled
     # listeners activated before anything runs, as Runtime Control would;
     # one that cannot listen fails the start (TRANSPORT_ERROR).

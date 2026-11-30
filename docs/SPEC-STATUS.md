@@ -134,7 +134,7 @@ The plan's §6, with the owner's decisions so far. *Open* names the decision tha
 | 5-6a | where the Package Manager runs | hosted in its own process, the engine's binding over TRANSPORT §8.1.2 | decided (C1; the owner's Q2, 2026-11-23: logosd composes it); hosted built in 5-6a-1 (G490, G491): the reserved instance `package_manager`, marked in the host configuration; the binding built in 5-6a-2 (G492, G493, I141): the system-service endpoint on fd 6, its own ticket store, the engine's queue and the binding's own worker |
 | 5-6b | package record observation | deny by default; the grant is protected deployment input | decided (C4); built in 5-6b-1 (G498, I143): `package_manager.readers`, else `lcn_call`, carried in `lcn.pm_input` with the Runtime id; a non-reader is `MODULE_ERROR` with a log line; watch and progress for readers are 5-6b-2's |
 | 5-7a | the remote trust input: its own input and revision, apart from the package trust file | — | decided (C2); built 2026-11-22 by 5-7a-1 (G408): `remote/trust.cbor` and its mark, `logosctl remote trust` |
-| 5-7a | NF-06 (G81), the authority part | G81 (a) narrowed | decided (B5); compared with CA l.77-78 at 6cac8335 (re-pin P6a): the enrolled half of TXT-0359 (claimed for the half with no Runtime enrolled) and TXT-0360 (riding RUN-1125) are 5-7a's; built 2026-11-22 by 5-7a-2 (G415), TXT-0359's enrolled half tested, TXT-0360 with 5-7a-4 |
+| 5-7a | NF-06 (G81), the authority part | G81 (a) narrowed | decided (B5); compared with CA l.77-78 at 6cac8335 (re-pin P6a): the enrolled half of TXT-0359 (claimed for the half with no Runtime enrolled) and TXT-0360 (riding RUN-1125) are 5-7a's; built 2026-11-22 by 5-7a-2 (G415), TXT-0359's enrolled half tested, TXT-0360 cleared by 5-7a-4 (G574) |
 | 5-7a | NA-04 (G255); TF-30 point 1 (G194) | kept | decided (B9) |
 | 5-7a | enrollment and trust-anchor changes (G87) | offline, under the session lock, at the next start | decided (B3) |
 | 5-7a | G298 | its answers stay for a profile the build lacks; *no record is kept* is re-decided with listener records | decided (B8); re-decided 2026-11-22 by 5-7a-2 (G412): records kept, only enabling fails |
@@ -1031,6 +1031,28 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   also in `test_authority`; RUN-0344 also by inspection, since core originates no Runtime-to-Runtime
   coordination), which empties the list (at most 0). `test_remote_rc` drops their tags and keeps
   its cases as logosd's integration tests; the claimed count is unchanged, and none is pending.
+
+- 2026-11-30, Tier 5 step 5-7a-4 (G416, G572-G575; `logos-sdk-common` v0.1.2/v0.1.3, `logos-sdk-nim` v0.2.2,
+  `logos-core-nim` v0.2.1): the source side of remote routes over `logos.remote.tls-tcp`, both direct and
+  hosted consumers:
+  - SDK (`logos-sdk-nim` v0.2.2): `logos_sdk/kit/remote.nim` + `remotereg.nim` typed `RemoteBinding` wrapper,
+    lifecycle-integrated cleanup in `kitrt.nim` and `confinedrt.nim`, `tests/test_kit_remote.nim` (incl. G575
+    failed-binding release). Claims `IFC-0501`, `IFC-0503` to `IFC-0507`.
+  - Core (`logos-core-nim` v0.2.1): `logos_remote target` role (`remote/target.nim`, shared `remote/leg.nim`),
+    on-demand target supervision with 2 s idle grace and once-only renew/close connections (`runtime/remotesup.nim`,
+    G572), source-side outbound RC and route materialization (`runtime/remotesrc.nim`, `bindings.nim`, `invoke.nim`,
+    `engine.nim`), G574 `runtime-control` `runtimes` policy grammar and narrowed-allow refusal (`authority/policy.*`,
+    `runtime/authscopes.nim`), G575 stop-deadline abort before `cleanup-timeout`, and hosted consumer remote
+    bindings with direct local legs to the target process (`runtime/hostsup.nim`, `host/rcbinding.nim`,
+    `host/consumer.nim`, G573). Rewrote `RUN-0344` inspection item and relabeled G413 owed comment.
+  - Tests: `tests/test_remote_source.nim` (honest two-Runtime pair + scripted TLS target), `tests/test_hosted_routes.nim`
+    (hosted consumer remote routes + `IFC-0508`), `tests/test_boundary_invariance.nim` (`IFC-0010`),
+    `tests/test_runtime_authority.nim` (`TXT-0360`, G574), `tests/test_host.nim` (C Host API keeps `connect_remote`
+    refused, G416).
+  - Claims: un-deferred `RUN-0045`, `RUN-0337`, `RUN-0339`, `RUN-0341`, `RUN-0532`, `RUN-0535`, `RUN-0538`,
+    `RUN-0577`, `RUN-0578`, `RUN-1125`; claimed `TRN-0209`, `TRN-0222`, `TRN-0231`; claimed `IFC-0010`,
+    `IFC-0493` to `IFC-0500`, `IFC-0502`, `IFC-0508`, `IFC-0941`; cleared `RUN-1125`, `TXT-0163`, `TXT-0360`
+    from `spec/repin-pending.toml`.
 
 - 2026-11-27, Tier 5 restructure step X0.6 (G462, I123; stepW2-X-plan §4), from X0.5's branch, rebased onto master
   9546b9b (5-7a-3): the flake as three package bodies, `nix/sdk.nix`, `nix/core.nix` and `nix/daemon.nix`, which

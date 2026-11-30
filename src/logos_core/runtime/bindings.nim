@@ -20,7 +20,7 @@
 
 {.push raises: [], gcsafe.}
 
-import std/[atomics, locks]
+import std/[atomics, locks, monotimes]
 import results
 import logos_sdk_common/abi/[checks, types]
 import logos_sdk_common/base/[entrymarks, ptrset]
@@ -30,7 +30,8 @@ import logos_sdk_common/iface/[accept, outcome, payload, surface]
 import logos_sdk_common/contracts/rc_types
 import
   ./[
-    asynccall, callside, events, hostsup, invoke, plumbing, rcaddress, rcevents, subend
+    asynccall, callside, events, hostsup, invoke, plumbing, rcaddress, rcevents,
+    remotesrc, subend,
   ]
 import ./transported
 
@@ -131,6 +132,8 @@ proc rcConnectRemoteOp(
     return status(ecInvalidParams, "the endpoint names no Runtime")
   if remote.isNone:
     return status(ecInvalidParams, "the endpoint's address is not remote")
+  if outBinding == nil:
+    return status(ecInvalidParams, "null binding output")
   let s = servicesOf(binding)
   if ep.runtime_instance_id.get == s.engine.call(Request(kind: rqIdentity)).id:
     return status(ecInvalidParams, "the endpoint names this Runtime")
@@ -138,10 +141,35 @@ proc rcConnectRemoteOp(
     return status(
       ecInvalidParams, "the address does not match the profile its transport selects"
     )
-  # [SPEC RUNTIME l.1682-1683] A valid endpoint names no enrolled Runtime:
-  # this Runtime has no enrollments yet. [IFC-0941 deferred] Authentication
-  # and transport failures keep their codes once a connect path exists.
-  status(ecNotAuthorised, "not authorised")
+  if s.engine.remoteSrc == nil or s.engine.remoteSrcHooks.connectRemote == nil:
+    # [SPEC RUNTIME l.1682-1683] No remote source capability configured: no enrolled Runtimes.
+    return status(ecNotAuthorised, "not authorised")
+  var
+    host: string
+    port: uint16
+    isQuic: bool
+  case remote.get.kind
+  of LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address:
+    let a = remote.get.arm_logos_NS_runtime_control_Tls_tcp_runtime_address
+    host = a.host
+    port = uint16(a.port)
+    isQuic = false
+  of LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Quic_runtime_address:
+    let a = remote.get.arm_logos_NS_runtime_control_Quic_runtime_address
+    host = a.host
+    port = uint16(a.port)
+    isQuic = true
+  s.engine.remoteSrcHooks.connectRemote(
+    s.engine.remoteSrc,
+    $s.instance,
+    $s.attempt,
+    ep.runtime_instance_id.get,
+    host,
+    port,
+    isQuic,
+    Digest(expectedRoot[]),
+    outBinding,
+  )
 
 proc rcReleaseOp(
     binding: ptr LogosRuntimeControlBinding
@@ -443,6 +471,13 @@ proc rcMaterializeOp(
   ).valueOr:
     return status(ecInvalidParams, "invalid construction input: " & error)
   let s = binding.servicesOf
+  if s.engine.remoteSrc != nil and s.engine.remoteSrcHooks.materializeLocal != nil:
+    let schemaCopy = view(schema, schemaLen)
+    let rem = s.engine.remoteSrcHooks.materializeLocal(
+      s.engine.remoteSrc, $s.instance, $s.attempt, id, root, schemaCopy, outRoute
+    )
+    if rem.isSome:
+      return rem.get
   let h = createShared(HandleState)
   h.engine = s.engine
   h.consumer = s.instance
@@ -498,6 +533,469 @@ var rcVtable = LogosRuntimeControlVtable(
   prepareCall: rcPrepareCallOp,
   observeSubscriptionEnd: rcObserveSubscriptionEndOp,
 )
+
+# Remote Runtime Control bindings (C4, C5; IFC-0493..0500, 0502, 0941; G416, G572, G575) ----
+
+type
+  RemoteBindingState = object
+    src: RemoteSrc
+    engine: Engine
+    bid: uint64
+    consumer: FixedText
+    attempt: FixedText
+    targetRuntime: FixedText
+
+  RemoteAsyncState = object
+    src: RemoteSrc
+    aid: uint64
+
+var
+  remoteRcVtable: LogosRuntimeControlVtable
+  remoteAsyncVtable: LogosAsyncCallVtable
+
+proc remoteStateOf(b: ptr LogosRuntimeControlBinding): ptr RemoteBindingState =
+  if b == nil or b.vtable != addr remoteRcVtable:
+    return nil
+  cast[ptr RemoteBindingState](b.state)
+
+proc materializeRemoteHandle(
+    engine: Engine,
+    consumer, attempt, routeId: string,
+    root: Digest,
+    schema: openArray[byte],
+    opened: OpenedSession,
+    outRoute: ptr LogosRouteHandle,
+): LogosResult =
+  let set = acceptSchemaResponse(schema, AcceptOptions(system: true)).valueOr:
+    return status(ecInvalidParams, "invalid construction input: " & error)
+  let schemaPtr =
+    if schema.len == 0:
+      nil
+    else:
+      cast[ptr UncheckedArray[uint8]](unsafeAddr schema[0])
+  let h = createShared(HandleState)
+  h.engine = engine
+  h.consumer = fixed(consumer)
+  h.attempt = fixed(attempt)
+  h.route = fixed(routeId)
+  h.root = root
+  h.blob = newBlob(root, schemaPtr, schema.len, engine.payloadDepth)
+  h.generation = nextGeneration()
+  h.refs.store(1)
+  initLock(h.lock)
+  initCond(h.cond)
+  let reply = engine.call(
+    Request(
+      kind: rqMaterializeRemote,
+      origin: moduleOrigin(consumer),
+      attempt: attempt,
+      route: routeId,
+      root: root,
+      rebuilt: set.primary.root == root,
+      handle: h,
+      module: opened.provider,
+      legPath: opened.legPath,
+      localTicket: opened.localTicket,
+      accessBytes: opened.accessBytes,
+      expiresAt: opened.expiresAt,
+      payload: @schema,
+    )
+  )
+  if reply.error.isSome:
+    freeHandle(h)
+    return status(reply.error.get)
+  h.conn = reply.conn
+  if set.primary.root == root:
+    cacheSelected(root, set, engine.payloadDepth)
+  registerLiveHandle(h)
+  outRoute.vtable = addr routeVtable
+  outRoute.state = h
+  LogosResult()
+
+proc remoteAsyncSubmitOp(call: ptr LogosAsyncCall) {.cdecl.} =
+  bindingEnter()
+  if call == nil or call.state == nil:
+    return
+  let st = cast[ptr RemoteAsyncState](call.state)
+  st.src.submitAsync(st.aid)
+
+proc remoteAsyncCancelOp(call: ptr LogosAsyncCall) {.cdecl.} =
+  bindingEnter()
+  if call == nil or call.state == nil:
+    return
+  let st = cast[ptr RemoteAsyncState](call.state)
+  st.src.cancelAsync(st.aid)
+
+proc remoteAsyncReleaseOp(call: ptr LogosAsyncCall) {.cdecl.} =
+  bindingEnter()
+  if call == nil or call.state == nil:
+    return
+  let st = cast[ptr RemoteAsyncState](call.state)
+  st.src.releaseAsync(st.aid)
+  call.state = nil
+  freeShared(st)
+
+remoteAsyncVtable = LogosAsyncCallVtable(
+  abiVersion: AsyncCallAbiVersion,
+  structSize: csize_t(sizeof(LogosAsyncCallVtable)),
+  submit: remoteAsyncSubmitOp,
+  cancel: remoteAsyncCancelOp,
+  release: remoteAsyncReleaseOp,
+)
+
+proc remoteCallOp(
+    binding: ptr LogosRuntimeControlBinding,
+    `method`: cstring,
+    params: ptr UncheckedArray[uint8],
+    paramsLen: csize_t,
+    outBuf: ptr ptr UncheckedArray[uint8],
+    outLen: ptr csize_t,
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  if outBuf == nil or outLen == nil:
+    return status(ecInvalidParams, "null response outputs")
+  outBuf[] = nil
+  outLen[] = 0
+  if `method` == nil or (params == nil and paramsLen != 0):
+    return status(ecInvalidParams, "null method or request")
+  let st = remoteStateOf(binding)
+  if st == nil:
+    return status(ecNotReady, "the remote binding is released")
+  let bytes =
+    if params == nil:
+      newSeq[byte]()
+    else:
+      view(params, paramsLen)
+  let r = st.src.callSync(st.bid, $`method`, bytes)
+  if r.isErr:
+    return status(r.error)
+  give(r.get, outBuf, outLen)
+
+proc remoteReleaseResponseOp(
+    binding: ptr LogosRuntimeControlBinding,
+    response: ptr UncheckedArray[uint8],
+    responseLen: csize_t,
+) {.cdecl, lcnNoNimHeap: "releaseGiven: zeroes and frees a C allocation".} =
+  releaseGiven(response)
+
+proc remoteSubscribeOp(
+    binding: ptr LogosRuntimeControlBinding,
+    eventName: cstring,
+    handler: LogosEventHandler,
+    userData: pointer,
+    outId: ptr LogosSubscriptionId,
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  if outId == nil or eventName == nil or handler.isNil:
+    return status(ecInvalidParams, "null subscription argument")
+  outId[] = 0
+  let st = remoteStateOf(binding)
+  if st == nil:
+    return status(ecNotReady, "the remote binding is released")
+  let r = st.src.subscribe(st.bid, $eventName, handler, userData)
+  if r.isErr:
+    return status(r.error)
+  outId[] = r.get
+  LogosResult()
+
+proc remoteUnsubscribeOp(
+    binding: ptr LogosRuntimeControlBinding, id: LogosSubscriptionId
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  let st = remoteStateOf(binding)
+  if st == nil:
+    return status(ecNotReady, "the remote binding is released")
+  let r = st.src.unsubscribe(st.bid, id)
+  if r.isErr:
+    return status(r.error)
+  LogosResult()
+
+proc remoteMaterializeOp(
+    binding: ptr LogosRuntimeControlBinding,
+    routeId: cstring,
+    expectedRoot: ptr ContractRoot,
+    schema: ptr UncheckedArray[uint8],
+    schemaLen: csize_t,
+    outRoute: ptr LogosRouteHandle,
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  if outRoute == nil:
+    return status(ecInvalidParams, "null route output")
+  outRoute.vtable = nil
+  outRoute.state = nil
+  checkMaterializeInput(routeId, expectedRoot, schema, schemaLen).isOkOr:
+    return status(error)
+  let id = $routeId
+  if id.len == 0 or id.len > 128 or not isValidUtf8(id):
+    return status(ecInvalidParams, "a route id has 1 to 128 UTF-8 bytes")
+  let st = remoteStateOf(binding)
+  if st == nil:
+    return status(ecNotReady, "the remote binding is released")
+  let root = Digest(expectedRoot[])
+  let schemaBytes = view(schema, schemaLen)
+  let opened = st.src.openRouteSession(
+    $st.consumer,
+    $st.attempt,
+    id,
+    root,
+    schemaBytes,
+    $st.targetRuntime,
+    fromLocal = false,
+  ).valueOr:
+    return status(error)
+  materializeRemoteHandle(
+    st.engine, $st.consumer, $st.attempt, id, root, schemaBytes, opened, outRoute
+  )
+
+proc remoteConnectRemoteOp(
+    binding: ptr LogosRuntimeControlBinding,
+    endpoint: ptr UncheckedArray[uint8],
+    endpointLen: csize_t,
+    expectedRoot: ptr ContractRoot,
+    outBinding: ptr LogosRuntimeControlBinding,
+): LogosResult {.cdecl.} =
+  ## [SPEC INTERFACE l.3879-3881; IFC-0494] `connect_remote` is permitted only
+  ## on the local Runtime Control binding; on an acquired remote binding it
+  ## always fails INVALID_PARAMS.
+  bindingEnter()
+  if outBinding != nil:
+    outBinding.vtable = nil
+    outBinding.state = nil
+  status(
+    ecInvalidParams,
+    "connect_remote is only permitted on the local Runtime Control binding",
+  )
+
+proc remoteReleaseOp(binding: ptr LogosRuntimeControlBinding) {.cdecl.} =
+  bindingEnter()
+  let st = remoteStateOf(binding)
+  if st == nil:
+    return
+  st.src.releaseBinding(st.bid)
+  binding.state = nil
+  freeShared(st)
+
+proc remotePrepareCallOp(
+    binding: ptr LogosRuntimeControlBinding,
+    `method`: cstring,
+    params: ptr UncheckedArray[uint8],
+    paramsLen: csize_t,
+    options: ptr LogosAsyncOptions,
+    callbacks: ptr LogosAsyncCallbacks,
+    outCall: ptr LogosAsyncCall,
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  if outCall == nil:
+    return status(ecInvalidParams, "a null call output")
+  outCall.vtable = nil
+  outCall.state = nil
+  if `method` == nil or (params == nil and paramsLen != 0):
+    return status(ecInvalidParams, "null method or request")
+  checkAsyncOptions(options).isOkOr:
+    return status(error)
+  checkAsyncCallbacks(callbacks).isOkOr:
+    return status(error)
+  let st = remoteStateOf(binding)
+  if st == nil:
+    return status(ecNotReady, "the remote binding is released")
+  let bytes =
+    if params == nil:
+      newSeq[byte]()
+    else:
+      view(params, paramsLen)
+  let timeoutMs =
+    if options != nil and options.hasTimeout: options.timeoutMs else: 0'u64
+  let aid = st.src.prepareAsync(
+    st.bid, $`method`, bytes, timeoutMs, callbacks.complete, callbacks.userData
+  ).valueOr:
+    return status(error)
+  let ast = createShared(RemoteAsyncState)
+  ast.src = st.src
+  ast.aid = aid
+  outCall.vtable = addr remoteAsyncVtable
+  outCall.state = ast
+  LogosResult()
+
+proc remoteObserveSubscriptionEndOp(
+    binding: ptr LogosRuntimeControlBinding,
+    handler: LogosSubscriptionEndHandler,
+    userData: pointer,
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  if handler.isNil:
+    return status(ecInvalidParams, "a null subscription-end handler")
+  let st = remoteStateOf(binding)
+  if st == nil:
+    return status(ecNotReady, "the remote binding is released")
+  let r = st.src.observeSubEnd(st.bid, handler, userData)
+  if r.isErr:
+    return status(r.error)
+  LogosResult()
+
+remoteRcVtable = LogosRuntimeControlVtable(
+  abiVersion: RuntimeControlVtableAbiVersion,
+  structSize: csize_t(sizeof(LogosRuntimeControlVtable)),
+  call: remoteCallOp,
+  releaseResponse: remoteReleaseResponseOp,
+  subscribe: remoteSubscribeOp,
+  unsubscribe: remoteUnsubscribeOp,
+  materializeRoute: remoteMaterializeOp,
+  connectRemote: remoteConnectRemoteOp,
+  release: remoteReleaseOp,
+  prepareCall: remotePrepareCallOp,
+  observeSubscriptionEnd: remoteObserveSubscriptionEndOp,
+)
+
+# RemoteSrcHooks wiring for host.nim ---------------------------------------------------------
+
+proc hookBeginStop(
+    src: pointer, consumer, attempt: string, deadline: MonoTime
+) {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteSrc](src).beginStop(consumer, attempt, deadline)
+
+proc hookEndAttempt(
+    src: pointer, consumer, attempt: string
+) {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteSrc](src).endAttempt(consumer, attempt)
+
+proc hookHasRoute(
+    src: pointer, consumer, routeId: string
+): bool {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteSrc](src).hasRoute(consumer, routeId)
+
+proc hookForwardRouteOp(
+    src: pointer, consumer, attempt, op: string, params: seq[byte], routeId: string
+): Result[seq[byte], InvocationFailure] {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteSrc](src).forwardRouteOp(consumer, attempt, op, params, routeId)
+
+proc hookConnectRemote(
+    src: pointer,
+    consumer, attempt, targetRuntime, host: string,
+    port: uint16,
+    isQuic: bool,
+    expectedRoot: Digest,
+    outBinding: ptr LogosRuntimeControlBinding,
+): LogosResult {.nimcall, gcsafe, raises: [].} =
+  let r = cast[RemoteSrc](src)
+  let bid = r.acquireBinding(
+    consumer, attempt, targetRuntime, host, port, isQuic, expectedRoot
+  ).valueOr:
+    return status(error)
+  let st = createShared(RemoteBindingState)
+  st.src = r
+  st.engine = r.engineOf
+  st.bid = bid
+  st.consumer = fixed(consumer)
+  st.attempt = fixed(attempt)
+  st.targetRuntime = fixed(targetRuntime)
+  outBinding.vtable = addr remoteRcVtable
+  outBinding.state = st
+  LogosResult()
+
+proc hookMaterializeLocal(
+    src: pointer,
+    consumer, attempt, routeId: string,
+    expectedRoot: Digest,
+    schema: seq[byte],
+    outRoute: ptr LogosRouteHandle,
+): Opt[LogosResult] {.nimcall, gcsafe, raises: [].} =
+  let r = cast[RemoteSrc](src)
+  if not r.hasLocalRenewableRoute(consumer, routeId):
+    return Opt.none(LogosResult)
+  let opened = r.openRouteSession(
+    consumer, attempt, routeId, expectedRoot, schema, "", fromLocal = true
+  ).valueOr:
+    return Opt.some(status(error))
+  Opt.some(
+    materializeRemoteHandle(
+      r.engineOf, consumer, attempt, routeId, expectedRoot, schema, opened, outRoute
+    )
+  )
+
+proc hookMaterializeHosted(
+    src: pointer,
+    consumer, attempt, routeId: string,
+    expectedRoot: Digest,
+    schema: seq[byte],
+    targetRuntime: string,
+): Opt[Result[HostedRemoteMaterialize, EngineError]] {.nimcall, gcsafe, raises: [].} =
+  let r = cast[RemoteSrc](src)
+  let fromLocal = targetRuntime.len == 0
+  if fromLocal and not r.hasLocalRenewableRoute(consumer, routeId):
+    return Opt.none(Result[HostedRemoteMaterialize, EngineError])
+  let opened = r.openRouteSession(
+    consumer,
+    attempt,
+    routeId,
+    expectedRoot,
+    schema,
+    targetRuntime,
+    fromLocal = fromLocal,
+  ).valueOr:
+    return Opt.some(
+      Result[HostedRemoteMaterialize, EngineError].err(
+        engineError(
+          error.code, error.message.get("remote route materialization failed")
+        )
+      )
+    )
+  let set = acceptSchemaResponse(schema, AcceptOptions(system: true)).valueOr:
+    return Opt.some(
+      Result[HostedRemoteMaterialize, EngineError].err(
+        engineError(ecInvalidParams, "invalid construction input: " & error)
+      )
+    )
+  let reply = r.engineOf.call(
+    Request(
+      kind: rqMaterializeRemote,
+      origin: moduleOrigin(consumer),
+      attempt: attempt,
+      route: routeId,
+      root: expectedRoot,
+      rebuilt: set.primary.root == expectedRoot,
+      hosted: true,
+      module: opened.provider,
+      legPath: opened.legPath,
+      localTicket: opened.localTicket,
+      accessBytes: opened.accessBytes,
+      expiresAt: opened.expiresAt,
+      payload: schema,
+    )
+  )
+  if reply.error.isSome:
+    return Opt.some(Result[HostedRemoteMaterialize, EngineError].err(reply.error.get))
+  Opt.some(
+    Result[HostedRemoteMaterialize, EngineError].ok(
+      HostedRemoteMaterialize(
+        conn: reply.conn,
+        uid: reply.uid,
+        module: reply.module,
+        path: opened.legPath,
+        ticket: opened.localTicket,
+      )
+    )
+  )
+
+proc hookBindingTarget(
+    binding: ptr LogosRuntimeControlBinding
+): string {.nimcall, gcsafe, raises: [].} =
+  let st = remoteStateOf(binding)
+  if st == nil:
+    ""
+  else:
+    $st.targetRuntime
+
+proc makeRemoteSrcHooks*(): RemoteSrcHooks =
+  RemoteSrcHooks(
+    onBeginStop: hookBeginStop,
+    onEndAttempt: hookEndAttempt,
+    hasRoute: hookHasRoute,
+    forwardRouteOp: hookForwardRouteOp,
+    connectRemote: hookConnectRemote,
+    materializeLocal: hookMaterializeLocal,
+    materializeHosted: hookMaterializeHosted,
+    bindingTarget: hookBindingTarget,
+  )
 
 # What the engine uses ----------------------------------------------------------------
 

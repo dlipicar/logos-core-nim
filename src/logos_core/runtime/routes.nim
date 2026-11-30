@@ -202,6 +202,16 @@ func selectContract*(
       return Opt.some(s)
   Opt.none(SelectedContract)
 
+func selectContractFromSet*(
+    set: ContractSet, root: Digest, module: string, ctx: SchemaContext
+): SelectedContract =
+  ## [G416] Builds a `SelectedContract` from the validated `logos.schema_response`
+  ## of a remote route's materialization input.
+  result = SelectedContract(root: root, module: module, wellKnown: wellKnownRoots(ctx))
+  result.addContract(set.primary)
+  for i in set.interfaces:
+    result.addContract(i)
+
 func methodRoot*(s: SelectedContract, bare: string): Opt[Digest] =
   ## The declaration root of a method the contract exposes, or of a
   ## well-known method.

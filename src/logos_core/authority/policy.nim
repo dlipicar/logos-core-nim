@@ -75,6 +75,8 @@ type
     of pkControl:
       methods*, events*: Opt[seq[Root]]
       targets*: Opt[Subject]
+      runtimes*: Opt[seq[string]]
+        ## [G574] none: this Runtime only; some: outbound connect_remote to those Runtimes
     of pkExecution:
       execTargets*: Subject
       meActions*: set[MeActionKind]
@@ -260,6 +262,21 @@ proc compileSelector(s: LcnApSelector, what: string): Result[Subject, string] =
     )
   )
 
+proc checkRuntimesList(
+    runtimes: Opt[seq[string]], what, runtimeId: string
+): Result[void, string] =
+  if runtimes.isSome:
+    ?setOf(runtimes, true, what & ".runtimes")
+    for id in runtimes.get:
+      if not isRuntimeIdV4(id):
+        return err(what & ".runtimes: not a lowercase UUIDv4 Runtime id: " & id)
+      if runtimeId.len > 0 and id == runtimeId:
+        return err(
+          what & ".runtimes names this Runtime: a rule names local instances " &
+            "or local Runtime Control by naming no Runtime"
+        )
+  ok()
+
 proc compileSubject(s: LcnApSubject, what, runtimeId: string): Result[Subject, string] =
   ## [G415] `runtimes`: a set of lowercase UUIDv4 Runtime ids, never this
   ## Runtime's own (a subject names local instances by naming no Runtime),
@@ -277,15 +294,7 @@ proc compileSubject(s: LcnApSubject, what, runtimeId: string): Result[Subject, s
     what,
   )
   if s.runtimes.isSome:
-    ?setOf(s.runtimes, true, what & ".runtimes")
-    for id in s.runtimes.get:
-      if not isRuntimeIdV4(id):
-        return err(what & ".runtimes: not a lowercase UUIDv4 Runtime id: " & id)
-      if runtimeId.len > 0 and id == runtimeId:
-        return err(
-          what & ".runtimes names this Runtime: a subject names local instances " &
-            "by naming no Runtime"
-        )
+    ?checkRuntimesList(s.runtimes, what, runtimeId)
     if s.modules.isSome or s.signers.isSome or s.packages.isSome:
       return err(
         what & ": runtimes cannot stand beside modules, signers or packages, " &
@@ -343,7 +352,7 @@ proc restrictedRoots(): seq[Root] =
   @[caEventRoot("grant_changed"), caEventRoot("policy_changed")]
 
 proc compilePattern(
-    s: LcnApScope, what: string, profile: PermissionProfile
+    s: LcnApScope, what: string, profile: PermissionProfile, runtimeId: string
 ): Result[Pattern, string] =
   case s.kind
   of LcnApScopeKind.lcn_Ap_provider_access:
@@ -397,6 +406,8 @@ proc compilePattern(
     let p = s.arm_lcn_Ap_runtime_control
     let info = rcContractInfo()
     var r = Pattern(kind: pkControl)
+    ?checkRuntimesList(p.runtimes, what, runtimeId)
+    r.runtimes = p.runtimes
     r.methods = ?resolveDecls(p.methods, info.methods, true, false, what & ".methods")
     r.events = ?resolveDecls(p.events, info.events, true, true, what & ".events")
     for l in [r.methods, r.events]:
@@ -442,12 +453,12 @@ proc compilePattern(
     )
 
 proc compilePatterns(
-    xs: seq[LcnApScope], what: string, profile: PermissionProfile
+    xs: seq[LcnApScope], what: string, profile: PermissionProfile, runtimeId: string
 ): Result[seq[Pattern], string] =
   ?setOf(xs, true, what & ".scopes")
   var r: seq[Pattern]
   for i, s in xs:
-    r.add ?compilePattern(s, what & ".scopes[" & $i & "]", profile)
+    r.add ?compilePattern(s, what & ".scopes[" & $i & "]", profile, runtimeId)
   ok(r)
 
 func commitmentOf(c: LcnApCommitment): CommitmentRequirements =
@@ -469,14 +480,14 @@ proc compileRule(
   of LcnApRuleKind.lcn_Ap_allow:
     let a = x.arm_lcn_Ap_allow
     var r = Rule(kind: rkAllow, subject: subject)
-    r.allow = ?compilePatterns(a.scopes, what, profile)
+    r.allow = ?compilePatterns(a.scopes, what, profile, runtimeId)
     if a.commitment.isSome:
       r.commitment = Opt.some(commitmentOf(a.commitment.get))
     ok(r)
   of LcnApRuleKind.lcn_Ap_deny:
     let a = x.arm_lcn_Ap_deny
     var r = Rule(kind: rkDeny, subject: subject)
-    r.deny = ?compilePatterns(a.scopes, what, profile)
+    r.deny = ?compilePatterns(a.scopes, what, profile, runtimeId)
     # [G377; CA l.783-784] A rule states one explicit denial: `consumer-denied`
     # unless it says `target-denied`, which only a rule whose every pattern
     # names a target may say.
@@ -497,7 +508,7 @@ proc compileRule(
     let a = x.arm_lcn_Ap_issue
     var r = Rule(kind: rkIssue, subject: subject)
     r.issueTargets = ?compileTarget(a.targets, false, what & ".targets", runtimeId)
-    r.issue = ?compilePatterns(a.scopes, what, profile)
+    r.issue = ?compilePatterns(a.scopes, what, profile, runtimeId)
     if a.max_validity_ms.isSome and a.max_validity_ms.get < MinValidityMs:
       return err(what & ".max_validity_ms is below 1000")
     r.maxValidityMs = a.max_validity_ms
@@ -566,7 +577,7 @@ func providerEntryMatches(s: Subject, p: ProviderAddress, view: FactsView): bool
   b.kind == flFound and s.matches(snapshot(b.instance, b.facts))
 
 proc patternContains*(
-    p: Pattern, r: Scope, view: FactsView, profile = NoProfile
+    p: Pattern, r: Scope, view: FactsView, profile = NoProfile, localRuntime = ""
 ): bool =
   ## Whether the rule pattern `p` contains the requested scope `r` (§2.7).
   ## Every address in `r` is local and resolved before this runs. A
@@ -605,6 +616,14 @@ proc patternContains*(
     if r.kind != skControl:
       return false
     let x = r.rc
+    # [G574] A runtime-control rule naming no `runtimes` covers this Runtime
+    # only; one naming `runtimes` covers only those remote Runtimes.
+    if p.runtimes.isNone:
+      if localRuntime.len > 0 and x.runtime != localRuntime:
+        return false
+    else:
+      if x.runtime notin p.runtimes.get:
+        return false
     if not listCovers(p.methods, x.methods) or not listCovers(p.events, x.events):
       return false
     if p.targets.isSome:
@@ -662,11 +681,10 @@ proc patternContains*(
     else:
       profile.contained(r.pm.permission, r.pm.constraints, p.constraints.get)
 
-func patternCoversAction*(p: Pattern, r: Scope): bool =
+func patternCoversAction*(p: Pattern, r: Scope, localRuntime = ""): bool =
   ## [SPEC CA l.792-793] Whether the pattern `p` covers the action of the
   ## requested scope `r`, as `scopes.coversAction` does for a grant's scope. A
-  ## runtime-control pattern always means this Runtime and the Runtime Control
-  ## contract, which a valid request names too (`checkShape`, `checkLocality`).
+  ## runtime-control pattern with no `runtimes` means this Runtime only (G574).
   case p.kind
   of pkProvider:
     if r.kind == skProvider:
@@ -675,7 +693,12 @@ func patternCoversAction*(p: Pattern, r: Scope): bool =
           return true
     false
   of pkControl:
-    r.kind == skControl
+    if r.kind != skControl:
+      return false
+    if p.runtimes.isNone:
+      localRuntime.len == 0 or r.rc.runtime == localRuntime
+    else:
+      r.rc.runtime in p.runtimes.get
   of pkExecution:
     if r.kind == skExecution:
       for a in r.me.actions:
@@ -685,29 +708,39 @@ func patternCoversAction*(p: Pattern, r: Scope): bool =
   of pkPermission:
     r.kind == skPermission and r.pm.permission == p.permission
 
-func coversAnAction*(ps: openArray[Pattern], rs: openArray[Scope]): bool =
+func coversAnAction*(
+    ps: openArray[Pattern], rs: openArray[Scope], localRuntime = ""
+): bool =
   ## Whether some pattern of `ps` covers the action of some scope of `rs`.
   for r in rs:
     for p in ps:
-      if p.patternCoversAction(r):
+      if p.patternCoversAction(r, localRuntime):
         return true
   false
 
 proc containsAny*(
-    ps: openArray[Pattern], r: Scope, view: FactsView, profile = NoProfile
+    ps: openArray[Pattern],
+    r: Scope,
+    view: FactsView,
+    profile = NoProfile,
+    localRuntime = "",
 ): bool =
   for p in ps:
-    if p.patternContains(r, view, profile):
+    if p.patternContains(r, view, profile, localRuntime):
       return true
   false
 
 proc containsEach*(
-    ps: openArray[Pattern], rs: openArray[Scope], view: FactsView, profile = NoProfile
+    ps: openArray[Pattern],
+    rs: openArray[Scope],
+    view: FactsView,
+    profile = NoProfile,
+    localRuntime = "",
 ): bool =
   ## [G207 amended] Every scope of `rs` is contained in some pattern of `ps`:
   ## one rule covering a whole request.
   for r in rs:
-    if not ps.containsAny(r, view, profile):
+    if not ps.containsAny(r, view, profile, localRuntime):
       return false
   true
 
@@ -818,33 +851,44 @@ func hasIssuer*(p: Policy, callerFacts: FactsSnapshot): bool =
   false
 
 func issueCoversAction*(
-    p: Policy, callerFacts: FactsSnapshot, scopes: openArray[Scope]
+    p: Policy, callerFacts: FactsSnapshot, scopes: openArray[Scope], localRuntime = ""
 ): bool =
   ## [G377, under UF-53] Whether an `issue` rule for the caller covers the
   ## action of a requested scope (CA l.788-789, l.792), whatever its targets.
   for r in p.rules:
     if r.kind == rkIssue and r.subject.matches(callerFacts) and
-        r.issue.coversAnAction(scopes):
+        r.issue.coversAnAction(scopes, localRuntime):
       return true
   false
 
-# The load report (G415) ---------------------------------------------------------------
+# The load report (G415, G574) ---------------------------------------------------------
 
 func runtimeRefs*(p: Policy): seq[tuple[what, id: string]] =
-  ## [G415] Every Runtime a rule subject or an `issue`, `revoke` or `inspect`
-  ## target names, with where.
+  ## [G415, G574] Every Runtime a rule subject, `issue`/`revoke`/`inspect`
+  ## target, or remote `runtime-control` scope names, with where.
   template check(where: string, s: Subject) =
     if s.runtimes.isSome:
       for id in s.runtimes.get:
         result.add((where, id))
 
+  template checkScopes(where: string, ps: seq[Pattern]) =
+    for j, pat in ps:
+      if pat.kind == pkControl and pat.runtimes.isSome:
+        for id in pat.runtimes.get:
+          result.add((where & ".scopes[" & $j & "]", id))
+
   for i, r in p.rules:
     let what = "rules[" & $i & "]"
     check(what & ".subject", r.subject)
     case r.kind
+    of rkAllow:
+      checkScopes(what, r.allow)
+    of rkDeny:
+      checkScopes(what, r.deny)
     of rkIssue:
       if r.issueTargets.kind == tkSubject:
         check(what & ".targets", r.issueTargets.subject)
+      checkScopes(what, r.issue)
     of rkRevoke:
       if r.revokeTargets.kind == tkSubject:
         check(what & ".targets", r.revokeTargets.subject)
@@ -853,6 +897,31 @@ func runtimeRefs*(p: Policy): seq[tuple[what, id: string]] =
         check(what & ".grants", r.grants.get.subject)
       if r.audit.isSome and r.audit.get.kind == tkSubject:
         check(what & ".audit", r.audit.get.subject)
+
+func narrowedRemoteControlReport*(p: Policy): seq[string] =
+  ## [G574] One line per remote `runtime-control` scope that lists `methods`,
+  ## `events`, or `targets`: the source asks its authority once at
+  ## `connect_remote` with unconstrained lists and refuses any narrowed allow,
+  ## so such a rule never grants `connect_remote`.
+  template checkScopes(where: string, ps: seq[Pattern]) =
+    for j, pat in ps:
+      if pat.kind == pkControl and pat.runtimes.isSome and
+          (pat.methods.isSome or pat.events.isSome or pat.targets.isSome):
+        result.add(
+          where & ".scopes[" & $j &
+            "] is a remote runtime-control rule with methods, events, or targets: " &
+            "connect_remote requests unconstrained access and treats narrowed allows as refused (G574)"
+        )
+
+  for i, r in p.rules:
+    let what = "rules[" & $i & "]"
+    case r.kind
+    of rkAllow:
+      checkScopes(what, r.allow)
+    of rkDeny:
+      checkScopes(what, r.deny)
+    of rkIssue:
+      checkScopes(what, r.issue)
     else:
       discard
 

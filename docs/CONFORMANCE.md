@@ -555,6 +555,23 @@ own (RUN-0585 to RUN-0591, RUN-0594, RUN-0597; `docs/REMOTE.md` "What the Runtim
 G571 each failed handshake at the listener is recorded there too, by its cause and the TLS verifier's
 step and never by its peer (RUN-0587, for a listener; the dial's side is 5-7a-4's).
 
+Part 5-7a-4 completes the source side of `logos.remote.tls-tcp` (G416, G572 to G575;
+`tests/test_remote_source.nim`, `tests/test_hosted_routes.nim`, `tests/test_boundary_invariance.nim`,
+`tests/test_runtime_authority.nim`, `tests/test_host.nim`, and the SDK's `test_kit_remote.nim`):
+`connect_remote` checks endpoint shape, enrollment, and an unconstrained remote `runtime-control`
+authority decision (G574; narrowed allows refused), then opens one TLS 1.3 connection per binding
+through a supervised `logos_remote target` process (G572), presenting the caller's own module-instance
+address token and verifying the peer's expected Runtime id and Hello (TRN-0222, RUN-0337, RUN-0339,
+RUN-0341, RUN-0508, IFC-0493 to IFC-0500, IFC-0502, IFC-0941). Materialized remote routes open one
+single-use ticket session bound to `tls-exporter` over a local leg directly to the target process —
+including from hosted consumers without passing payloads through `logosd` (G573; IFC-0508, IFC-0010,
+TRN-0209, TRN-0231, RUN-0532, RUN-0535, RUN-0538) — and forwarded `renew_route`/`close_route` select
+only the caller's own remote routes without authorizing the forwarding method itself (RUN-1125,
+TXT-0163, TXT-0360), using a G572 once-only connection after the binding is released. Target crashes
+and unresponsive targets at stop deadlines fail in-flight calls with `TRANSPORT_ERROR` without replay
+(RUN-0045, G575), and dial-side TLS failures fold into diagnostics without peer identity (RUN-0587).
+RUN-0577 and RUN-0578 are claimed by the target authority deciding remote provider access.
+
 Part 5-2d pinned nim-boringssl 0.0.16 and turned on its `BORINGSSL_ZERO_RECORD_BUFFERS` (G327). The re-pin
 to 6cac8335 took the option off again (P4d): the new text forbids marked payloads on `tls-tcp` and `quic`
 whatever the library does (TRANSPORT l.1188-1189; RUNTIME l.1808, l.2939), so the build is upstream's

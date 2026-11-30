@@ -556,6 +556,268 @@ proc rcMaterializeOp(
   bindingEnter()
   consumer.materialize(routeId, expectedRoot, schema, schemaLen, outRoute)
 
+type RemoteHostBinding = object
+  handle: uint64
+  subEnd: SubscriptionEndSlot
+  next: ptr RemoteHostBinding
+
+var
+  remoteRcVtable: LogosRuntimeControlVtable
+  remoteBindings: ptr RemoteHostBinding ## under `subLock`
+
+proc remoteOf(b: ptr LogosRuntimeControlBinding): ptr RemoteHostBinding =
+  if b == nil or b.vtable != addr remoteRcVtable:
+    return nil
+  cast[ptr RemoteHostBinding](b.state)
+
+proc remoteCallOp(
+    binding: ptr LogosRuntimeControlBinding,
+    `method`: cstring,
+    params: ptr UncheckedArray[uint8],
+    paramsLen: csize_t,
+    outBuf: ptr ptr UncheckedArray[uint8],
+    outLen: ptr csize_t,
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  if outBuf == nil or outLen == nil:
+    return status(ecInvalidParams, "null response outputs")
+  outBuf[] = nil
+  outLen[] = 0
+  if `method` == nil or (params == nil and paramsLen != 0):
+    return status(ecInvalidParams, "null method or request")
+  let rb = remoteOf(binding)
+  if rb == nil:
+    return status(ecNotReady, "the remote binding is released")
+  let id = nextId()
+  let a = request(
+    toMessage(
+      LcnCarrierRcCall(
+        id: id,
+        `method`: bytesOf(`method`),
+        params: bytesOf(params, paramsLen),
+        runtime_thread: onHostThread(),
+        remote: Opt.some(rb.handle),
+      )
+    ),
+    id,
+  )
+  if a.failed:
+    return statusOf(a)
+  give(a.value, outBuf, outLen)
+
+proc remoteSubscribeOp(
+    binding: ptr LogosRuntimeControlBinding,
+    eventName: cstring,
+    handler: LogosEventHandler,
+    userData: pointer,
+    outId: ptr LogosSubscriptionId,
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  if eventName == nil or handler.isNil or outId == nil:
+    return status(ecInvalidParams, "a null event name, handler or subscription output")
+  discard checkEventName(eventName).valueOr:
+    return status(error)
+  let rb = remoteOf(binding)
+  if rb == nil:
+    return status(ecNotReady, "the remote binding is released")
+  let s = createShared(LocalSub)
+  s.local = nextLocal.fetchAdd(1) + 1
+  s.handler = handler
+  s.userData = userData
+  s.outId = outId
+  withLock subLock:
+    s.next = subs
+    subs = s
+  let id = nextId()
+  let a = request(
+    toMessage(
+      LcnCarrierRcSubscribe(
+        id: id, event: bytesOf(eventName), local: s.local, remote: Opt.some(rb.handle)
+      )
+    ),
+    id,
+  )
+  withLock subLock:
+    if a.failed:
+      s.failed = true
+      unlink(s)
+    else:
+      s.id = a.sub
+      outId[] = LogosSubscriptionId(a.sub)
+      s.ready = true
+    broadcast(subCond)
+  if a.failed:
+    freeShared(s)
+    return statusOf(a)
+  LogosResult()
+
+proc remoteUnsubscribeOp(
+    binding: ptr LogosRuntimeControlBinding, id: LogosSubscriptionId
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  let rb = remoteOf(binding)
+  if rb == nil:
+    return status(ecNotReady, "the remote binding is released")
+  let rid = nextId()
+  var u = LcnCarrierRcUnsubscribe(id: rid, sub: uint64(id), remote: Opt.some(rb.handle))
+  if currentDelivery != 0:
+    u.in_handler = Opt.some(currentDelivery)
+  let a = request(toMessage(u), rid)
+  if a.failed:
+    return statusOf(a)
+  var gone: ptr LocalSub
+  withLock subLock:
+    var p = subs
+    while p != nil:
+      if p.ready and p.id == uint64(id):
+        gone = p
+        unlink(p)
+        break
+      p = p.next
+  if gone != nil and gone.local != currentDelivery:
+    freeShared(gone)
+  LogosResult()
+
+proc remoteMaterializeOp(
+    binding: ptr LogosRuntimeControlBinding,
+    routeId: cstring,
+    expectedRoot: ptr ContractRoot,
+    schema: ptr UncheckedArray[uint8],
+    schemaLen: csize_t,
+    outRoute: ptr LogosRouteHandle,
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  let rb = remoteOf(binding)
+  if rb == nil:
+    if outRoute != nil:
+      outRoute.vtable = nil
+      outRoute.state = nil
+    return status(ecNotReady, "the remote binding is released")
+  consumer.materialize(
+    routeId,
+    expectedRoot,
+    schema,
+    schemaLen,
+    outRoute,
+    remoteHandle = Opt.some(rb.handle),
+  )
+
+proc remoteConnectRemoteOp(
+    binding: ptr LogosRuntimeControlBinding,
+    endpoint: ptr UncheckedArray[uint8],
+    endpointLen: csize_t,
+    expectedRoot: ptr ContractRoot,
+    outBinding: ptr LogosRuntimeControlBinding,
+): LogosResult {.cdecl.} =
+  ## [SPEC INTERFACE l.3879-3881; IFC-0494] Only permitted on the local binding.
+  bindingEnter()
+  if outBinding != nil:
+    outBinding.vtable = nil
+    outBinding.state = nil
+  status(
+    ecInvalidParams,
+    "connect_remote is only permitted on the local Runtime Control binding",
+  )
+
+proc remoteReleaseOp(binding: ptr LogosRuntimeControlBinding) {.cdecl.} =
+  bindingEnter()
+  let rb = remoteOf(binding)
+  if rb == nil:
+    return
+  rb.subEnd.suppress()
+  let rid = nextId()
+  discard request(toMessage(LcnCarrierRcReleaseRemote(id: rid, remote: rb.handle)), rid)
+  withLock subLock:
+    var p = addr remoteBindings
+    while p[] != nil:
+      if p[] == rb:
+        p[] = rb.next
+        break
+      p = addr p[].next
+  binding.state = nil
+  freeShared(rb)
+
+proc remotePrepareCallOp(
+    binding: ptr LogosRuntimeControlBinding,
+    `method`: cstring,
+    params: ptr UncheckedArray[uint8],
+    paramsLen: csize_t,
+    options: ptr LogosAsyncOptions,
+    callbacks: ptr LogosAsyncCallbacks,
+    outCall: ptr LogosAsyncCall,
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  if outCall == nil:
+    return status(ecInvalidParams, "a null call output")
+  if `method` == nil:
+    return status(ecInvalidParams, "a null method")
+  if params == nil and paramsLen != 0:
+    return status(ecInvalidParams, "a null request")
+  checkAsyncOptions(options).isOkOr:
+    return status(error)
+  checkAsyncCallbacks(callbacks).isOkOr:
+    return status(error)
+  let rb = remoteOf(binding)
+  if rb == nil:
+    return status(ecNotReady, "the remote binding is released")
+  let c = createShared(HostCall)
+  c.local = nextCall.fetchAdd(1) + 1
+  c.complete = callbacks.complete
+  c.userData = callbacks.userData
+  c.retains = rtNone
+  withLock callLock:
+    c.next = calls
+    calls = c
+  let id = nextId()
+  var p = LcnCarrierRcPrepare(
+    id: id,
+    call: c.local,
+    `method`: bytesOf(`method`),
+    params: bytesOf(params, paramsLen),
+    remote: Opt.some(rb.handle),
+  )
+  if options.hasTimeout:
+    p.timeout_ms = Opt.some(options.timeoutMs)
+  let a = request(toMessage(p), id)
+  if a.failed:
+    withLock callLock:
+      var q = addr calls
+      while q[] != nil:
+        if q[] == c:
+          q[] = c.next
+          break
+        q = addr q[].next
+    freeShared(c)
+    return statusOf(a)
+  outCall.vtable = addr asyncVtable
+  outCall.state = c
+  LogosResult()
+
+proc remoteObserveSubscriptionEndOp(
+    binding: ptr LogosRuntimeControlBinding,
+    handler: LogosSubscriptionEndHandler,
+    userData: pointer,
+): LogosResult {.cdecl.} =
+  bindingEnter()
+  let rb = remoteOf(binding)
+  if rb == nil:
+    return status(ecNotReady, "the remote binding is released")
+  rb.subEnd.register(handler, userData)
+
+remoteRcVtable = LogosRuntimeControlVtable(
+  abiVersion: RuntimeControlVtableAbiVersion,
+  structSize: csize_t(sizeof(LogosRuntimeControlVtable)),
+  call: remoteCallOp,
+  releaseResponse: rcReleaseResponseOp,
+  subscribe: remoteSubscribeOp,
+  unsubscribe: remoteUnsubscribeOp,
+  materializeRoute: remoteMaterializeOp,
+  connectRemote: remoteConnectRemoteOp,
+  release: remoteReleaseOp,
+  prepareCall: remotePrepareCallOp,
+  observeSubscriptionEnd: remoteObserveSubscriptionEndOp,
+)
+
 proc rcConnectRemoteOp(
     binding: ptr LogosRuntimeControlBinding,
     endpoint: ptr UncheckedArray[uint8],
@@ -571,6 +833,8 @@ proc rcConnectRemoteOp(
     outBinding.state = nil
   checkConnectRemoteInput(endpoint, endpointLen, expectedRoot).isOkOr:
     return status(error)
+  if outBinding == nil:
+    return status(ecInvalidParams, "null binding output")
   var root = newSeq[byte](32)
   for i in 0 ..< 32:
     root[i] = expectedRoot[][i]
@@ -583,7 +847,18 @@ proc rcConnectRemoteOp(
     ),
     id,
   )
-  statusOf(a)
+  if a.failed:
+    return statusOf(a)
+  if not a.hasRemote:
+    return status(ecModule, "connect_remote succeeded without a binding handle")
+  let rb = createShared(RemoteHostBinding)
+  rb.handle = a.remote
+  withLock subLock:
+    rb.next = remoteBindings
+    remoteBindings = rb
+  outBinding.vtable = addr remoteRcVtable
+  outBinding.state = rb
+  LogosResult()
 
 proc rcReleaseOp(
     binding: ptr LogosRuntimeControlBinding

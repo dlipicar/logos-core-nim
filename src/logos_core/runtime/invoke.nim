@@ -929,6 +929,22 @@ proc rcInvoke*(
         return err(failureOf(pre.error.get))
     return err(error)
   let m = rc.m
+  if not forwarded and e.remoteSrc != nil and e.remoteSrcHooks.hasRoute != nil and
+      e.remoteSrcHooks.forwardRouteOp != nil:
+    # [SPEC RUNTIME l.1836-1837; RUN-1125, TXT-0163; G572] `renew_route` and
+    # `close_route` on the local binding for one of this consumer's own remote
+    # routes forward to the route's target Runtime without asking local method
+    # authority; another consumer's route id is never matched here.
+    if m == rmRenewRoute and
+        e.remoteSrcHooks.hasRoute(e.remoteSrc, instance, rc.renew.route):
+      return e.remoteSrcHooks.forwardRouteOp(
+        e.remoteSrc, instance, attempt, "renew_route", params, rc.renew.route
+      )
+    if m == rmCloseRoute and
+        e.remoteSrcHooks.hasRoute(e.remoteSrc, instance, rc.close.route):
+      return e.remoteSrcHooks.forwardRouteOp(
+        e.remoteSrc, instance, attempt, "close_route", params, rc.close.route
+      )
   # [G412] A remote record change holds the engine's remote lock from its
   # phase 1 to its end, so its work on this thread never interleaves with
   # another's.

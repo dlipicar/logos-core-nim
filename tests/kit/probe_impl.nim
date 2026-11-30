@@ -102,6 +102,7 @@ type
     served: bool
     server: Thread[ptr Probe]
     routes: array[16, LogosRouteHandle]
+    remotes: array[8, LogosRuntimeControlBinding]
     calls: array[16, LogosAsyncCall]
     tags: array[64, Tag]
     tagCount: int ## only the command thread makes tags
@@ -255,6 +256,76 @@ proc command(p: ptr Probe, line: string): string =
         p.rc, ptrOf(endpoint), csize_t(endpoint.len), addr root, addr acquired
       )
       return fullLine(r) & (if acquired.vtable == nil: "" else: " acquired")
+    of "connect-remote-keep":
+      let slot = parseInt(w[1])
+      let endpoint = unhex(w[2])
+      let rootBytes = unhex(w[3])
+      var root: ContractRoot
+      for i in 0 ..< min(root.len, rootBytes.len):
+        root[i] = rootBytes[i]
+      let r = p.rc.vtable.connectRemote(
+        p.rc, ptrOf(endpoint), csize_t(endpoint.len), addr root, addr p.remotes[slot]
+      )
+      return fullLine(r)
+    of "rrc":
+      let rb = addr p.remotes[parseInt(w[1])]
+      if rb.vtable == nil:
+        return "no remote"
+      var params = unhex(
+        if w.len > 3:
+          w[3]
+        else:
+          ""
+      )
+      var outBuf: ptr UncheckedArray[uint8]
+      var outLen: csize_t
+      let r = rb.vtable.call(
+        rb, cstring(w[2]), ptrOf(params), csize_t(params.len), addr outBuf, addr outLen
+      )
+      wipe(params)
+      if int64(r.code) == 0:
+        result = "0 " & hex(outBuf, outLen)
+        rb.vtable.releaseResponse(rb, outBuf, outLen)
+      else:
+        result = fullLine(r)
+      return
+    of "rmaterialize":
+      let rb = addr p.remotes[parseInt(w[1])]
+      if rb.vtable == nil:
+        return "no remote"
+      let root = unhex(w[4])
+      let schema = unhex(w[5])
+      var r: ContractRoot
+      for i in 0 ..< min(r.len, root.len):
+        r[i] = root[i]
+      return resultLine(
+        rb.vtable.materializeRoute(
+          rb,
+          cstring(w[3]),
+          addr r,
+          ptrOf(schema),
+          csize_t(schema.len),
+          addr p.routes[parseInt(w[2])],
+        )
+      )
+    of "rrelease":
+      let rb = addr p.remotes[parseInt(w[1])]
+      if rb.vtable == nil:
+        return "no remote"
+      rb.vtable.release(rb)
+      rb[] = LogosRuntimeControlBinding()
+      return "0 "
+    of "rconnect-remote":
+      let rb = addr p.remotes[parseInt(w[1])]
+      if rb.vtable == nil:
+        return "no remote"
+      let endpoint = unhex(w[2])
+      var root: ContractRoot
+      var acquired = LogosRuntimeControlBinding()
+      let r = rb.vtable.connectRemote(
+        rb, ptrOf(endpoint), csize_t(endpoint.len), addr root, addr acquired
+      )
+      return fullLine(r)
     of "materialize":
       let root = unhex(w[3])
       let schema = unhex(w[4])

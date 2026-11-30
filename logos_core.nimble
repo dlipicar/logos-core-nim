@@ -1,6 +1,6 @@
 # Package
 
-version = "0.2.0"
+version = "0.2.1"
 author = "Dario Gabriel Lipicar"
 description = "The Logos Core module specs in Nim"
 license = "MIT OR Apache-2.0"
@@ -50,8 +50,8 @@ requires "httputils == 0.5.1"
 requires "bearssl == 0.2.13"
 requires "chronos == 4.4.1"
 # The SDK packages, by address and minor version (stepW2-X-plan §6; DECISIONS G434, G457).
-requires "https://github.com/dlipicar/logos-sdk-common >= 0.1.0 & < 0.2.0"
-requires "https://github.com/dlipicar/logos-sdk-nim >= 0.2.0 & < 0.3.0"
+requires "https://github.com/dlipicar/logos-sdk-common >= 0.1.3 & < 0.2.0"
+requires "https://github.com/dlipicar/logos-sdk-nim >= 0.2.3 & < 0.3.0"
 
 # Tasks
 

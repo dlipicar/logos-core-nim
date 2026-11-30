@@ -102,7 +102,7 @@ proc openLeg*(
   else:
     return err("the unix-stream profile is not built on this platform")
 
-proc writeLeg(
+proc writeLeg*(
     leg: StreamTransport, body: seq[byte]
 ): Future[bool] {.async: (raises: [CancelledError]).} =
   ## One frame on the leg; false once it cannot be written.
@@ -114,7 +114,7 @@ proc writeLeg(
   except TransportError:
     return false
 
-proc readLeg(
+proc readLeg*(
     leg: StreamTransport, limit: uint32
 ): Future[Opt[seq[byte]]] {.async: (raises: [CancelledError]).} =
   ## The leg's next frame body; none at its end, a failure, or a length over
@@ -175,6 +175,16 @@ proc down(s: TlsStream, leg: StreamTransport, limit: uint32) {.async: (raises: [
   await s.close()
   await leg.closeWait()
 
+proc relayStreams*(
+    s: TlsStream, leg: StreamTransport, limit: uint32
+) {.async: (raises: []).} =
+  ## [G414, G416] Relays frames both ways between `s` and `leg` until either
+  ## side ends; both are closed when this returns.
+  let u = up(s, leg)
+  let d = down(s, leg, limit)
+  await u
+  await d
+
 proc relay*(
     s: TlsStream, leg: StreamTransport, hello: seq[byte], limit: uint32
 ) {.async: (raises: []).} =
@@ -190,9 +200,6 @@ proc relay*(
   if not sent:
     await leg.closeWait()
     return
-  let u = up(s, leg)
-  let d = down(s, leg, limit)
-  await u
-  await d
+  await relayStreams(s, leg, limit)
 
 {.pop.}

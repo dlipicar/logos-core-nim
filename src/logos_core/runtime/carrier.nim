@@ -83,6 +83,10 @@ arm(
   LcnCarrierRcConnectRemote, lcn_Carrier_rc_connect_remote,
   arm_lcn_Carrier_rc_connect_remote,
 )
+arm(
+  LcnCarrierRcReleaseRemote, lcn_Carrier_rc_release_remote,
+  arm_lcn_Carrier_rc_release_remote,
+)
 arm(LcnCarrierRcPublish, lcn_Carrier_rc_publish, arm_lcn_Carrier_rc_publish)
 arm(LcnCarrierRcDeliver, lcn_Carrier_rc_deliver, arm_lcn_Carrier_rc_deliver)
 arm(LcnCarrierRcPrepare, lcn_Carrier_rc_prepare, arm_lcn_Carrier_rc_prepare)

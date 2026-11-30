@@ -56,6 +56,8 @@ when defined(posix):
     ../src/logos_core/testing/generated/[bulk_module_calls, bulk_module_types],
     logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
   import ./support/trnowner except Provider, now, binding, issue, live, release, gate
+  import ./support/[remotepair, scriptedtarget]
+  from ../src/logos_core/testing/tls_fixtures import IdA, IdB, IdC, newParty, free
   from ../src/logos_core/host/selected import
     earlierInputOf, keepProvider, publishedBy, schemaAnswer, selectedFor
   from ../src/logos_core/transport/limits import MaxPayloadDepth
@@ -2339,3 +2341,133 @@ when defined(posix):
       check codeIn(c.run("unsubscribe 0 " & valueIn(sub))) == Opt.some(ecOk)
       check codeIn(c.run("release 0")) == Opt.some(ecOk)
       e.finish()
+
+  suite "run.hosted: remote routes from a hosted consumer (G573; IFC-0508)":
+    test "[IMPL-DECISION G573] [IFC-0494] a hosted consumer connects remotely, establishes and materializes over the target local leg, calls, subscribes, and releases":
+      let pA = newParty(IdA)
+      let pB = newParty(IdB)
+      let pC = newParty(IdC)
+      defer:
+        pA.free()
+        pB.free()
+        pC.free()
+      let rw = work / "remote-hosted-1"
+      let rs = shortBase / "rh1"
+      createDir(rw)
+      createDir(rs)
+      let p = newRemotePair(
+        rw, rs, pA, pB, pC, PairOpts(dstAllowVault: true, withModuleHost: true)
+      )
+      defer:
+        p.finish()
+      let stateDir = rw / "src" / "state" / "hp"
+      createDir(stateDir)
+      writeFile(stateDir / "probe.cmd", "serve\n")
+      let probeRec = ModuleRecord(
+        module: "probe_module",
+        strategy: stHostedDynamic,
+        placement: "process",
+        artifact: ArtifactRecord(
+          id: "probe", localPath: probeLib, hash: probeDigest, hashSuite: HashSuiteId
+        ),
+        stateAssignment: Opt.some("hp"),
+      )
+      discard p.src.create(probeRec, "hp").tryGet
+      check p.src.start("hp").tryGet.state == msReady
+      var c = Consumer(dir: stateDir)
+
+      let epHex = hexOf(endpointBytes(pB.id, p.dstPort))
+      let rcRootHex = hexOf(p.rcRoot)
+      check codeIn(c.run("connect-remote-keep 0 " & epHex & " " & rcRootHex)) ==
+        Opt.some(ecOk)
+      # [IFC-0494] connect_remote on hosted remote binding -> INVALID_PARAMS
+      check codeIn(c.run("rconnect-remote 0 " & epHex)) == Opt.some(ecInvalidParams)
+
+      let estReq = encode(
+        LogosNSRuntimeControlEstablishRouteRequest(
+          request_key: "hk1",
+          contract: SchemaCommitment(schema_root: @(p.meterRoot)),
+          cardinality: LogosNSRuntimeControlProviderRequirementCardinality(
+            kind: LogosNSRuntimeControlProviderRequirementCardinalityKind.Single
+          ),
+          provider:
+            Opt.some(rc_types.LogosNSRuntimeModuleProviderAddress(provider: p.meterP)),
+          access: LogosNSRuntimeControlRouteAccess(),
+        )
+      ).tryGet
+      let estOut = c.run("rrc 0 establish_route " & hexOf(estReq))
+      require codeIn(estOut) == Opt.some(ecOk)
+      let estResp = LogosNSRuntimeControlEstablishRouteResponse.decode(
+        unhexOf(valueIn(estOut))
+      ).tryGet
+      let routeId = estResp.routes[0].route
+      let matOut = c.run(
+        "rmaterialize 0 0 " & routeId & " " & hexOf(p.meterRoot) & " " &
+          hexOf(p.meterSchema)
+      )
+      require codeIn(matOut) == Opt.some(ecOk)
+
+      # Call remote meter directly over target process's unix-stream local leg (G573)
+      let r4 = readingOf(c.readVia(0, 4))
+      check r4.isSome and r4.get.reading.value == 40
+      let sub = c.run("subscribe 0 meter.changed_event s1")
+      check codeIn(sub) == Opt.some(ecOk)
+      check readingOf(c.readVia(0, 15)).isSome
+      check c.noted("deliveries", "s1 meter.changed_event ")
+      check codeIn(c.run("unsubscribe 0 " & valueIn(sub))) == Opt.some(ecOk)
+      check codeIn(c.run("release 0")) == Opt.some(ecOk)
+      check codeIn(c.run("rrelease 0")) == Opt.some(ecOk)
+      check p.src.stop("hp").tryGet.state == msUnloaded
+
+    test "[IFC-0508] killing a hosted consumer's Module Host while it holds an open remote binding closes the source Runtime Control connection":
+      let pA = newParty(IdA)
+      let pB = newParty(IdB)
+      let pC = newParty(IdC)
+      defer:
+        pA.free()
+        pB.free()
+        pC.free()
+      let rw = work / "remote-hosted-2"
+      let rs = shortBase / "rh2"
+      createDir(rw)
+      createDir(rs)
+      let p = newRemotePair(
+        rw, rs, pA, pB, pC, PairOpts(dstAllowVault: true, withModuleHost: true)
+      )
+      defer:
+        p.finish()
+      let st = startScriptedTarget(ScriptConfig(server: pB, client: pA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      let stateDir = rw / "src" / "state" / "hp2"
+      createDir(stateDir)
+      writeFile(stateDir / "probe.cmd", "serve\n")
+      let probeRec = ModuleRecord(
+        module: "probe_module",
+        strategy: stHostedDynamic,
+        placement: "process",
+        artifact: ArtifactRecord(
+          id: "probe", localPath: probeLib, hash: probeDigest, hashSuite: HashSuiteId
+        ),
+        stateAssignment: Opt.some("hp2"),
+      )
+      discard p.src.create(probeRec, "hp2").tryGet
+      check p.src.start("hp2").tryGet.state == msReady
+      var c = Consumer(dir: stateDir)
+
+      let epHex = hexOf(endpointBytes(pB.id, st.port))
+      let rcRootHex = hexOf(p.rcRoot)
+      require codeIn(c.run("connect-remote-keep 0 " & epHex & " " & rcRootHex)) ==
+        Opt.some(ecOk)
+      check waitUntil(
+        proc(): bool =
+          st.activeConns.load == 1
+      )
+
+      # Kill the Module Host externally without releasing the remote binding
+      require killHost(p.src, "hp2")
+      # [IFC-0508] Source Runtime closes the remote RC connection promptly!
+      check waitUntil(
+        proc(): bool =
+          st.activeConns.load == 0
+      )

@@ -1052,11 +1052,10 @@ id = "RUN-1125"
 decision = "I108"
 compared = "RUNTIME l.1835 at 6cac8335: the source Runtime of a forwarded request. Nothing forwards one before 5-7a."
 
-[[deferred]]
+[[text]]
 id = "TXT-0163"
-rides = "RUN-1125"
-decision = "I108"
-reason = "A forwarded `renew_route` or `close_route` (l.1836) needs a source and a target Runtime, which 5-7a builds. Step 5-7a-2 claimed the target's order (RUN-1124, DECISIONS G413) with no remote route to renew or close; the entry rides on the source's forwarding, RUN-1125, which 5-7a-4 builds after 5-7a-3's routes."
+step = "5-7a-4"
+test = "tests/test_remote_source.nim"
 
 [[moved]]
 id = "TXT-0161"
@@ -3063,11 +3062,10 @@ compared = "CA l.1222 at 6cac8335 adds that the enforced call scope is the reque
 id = "CAP-0422"
 compared = "CA l.1386 at 6cac8335 names the code, authority-unavailable. The evaluate half is unreachable: no shipped permission definition marks a constraint value sensitive. The issue_grant half is unchanged, and the claim stays on TA's issue_grant test."
 
-[[deferred]]
+[[text]]
 id = "TXT-0360"
-rides = "RUN-1125"
-decision = "G81"
-reason = "A grant to a target on another Runtime supports authority only for a consumer accepted under RUNTIME §9's forwarding rules (CA l.78, which names that section): forwarding is RUN-1125's, which 5-7a builds with remote enrollment."
+step = "5-7a-4"
+test = "tests/test_runtime_authority.nim"
 
 [[text]]
 id = "TXT-0358"

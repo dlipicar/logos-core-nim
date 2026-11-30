@@ -1793,3 +1793,73 @@ suite "run.authority: remote listener and export records without remote transpor
       check r.code == ecInvalidParams
       check r.detail.len > 0
     e.finish()
+
+suite "run.authority: outbound connect_remote (TXT-0360; IMPL-DECISION G574)":
+  test "[TXT-0360] [IMPL-DECISION G574] connectRemoteAuth asks one unconstrained remote runtime-control scope, refuses narrowed allows, and separates cache keys per target Runtime":
+    const
+      RemoteA = "5d2e8c71-3a4b-4e6f-9a1b-2c3d4e5f6a02"
+      RemoteB = "9e8d7c6b-5a49-4382-b170-6f5e4d3c2b03"
+      RemoteC = "11223344-5566-4777-8888-99aabbccddee"
+    let (e, _) = ready()
+    let att = e.view(Orch).tryGet.attempt
+    let root = rcContract().schema_root
+    var rootDigest: Digest
+    copyMem(addr rootDigest[0], unsafeAddr root[0], 32)
+    proc ask(target: string): Opt[EngineError] =
+      e.call(
+        Request(
+          kind: rqConnectRemoteAuth,
+          origin: moduleOrigin(Orch),
+          attempt: att,
+          instance: target,
+          root: rootDigest,
+        )
+      ).error
+
+    # Unconstrained allow succeeds and asks one unconstrained skControl scope
+    # naming the target Runtime and expected contract root.
+    setScript()
+    forget()
+    let allowed = ask(RemoteA)
+    check allowed.isNone
+    let got = received()
+    check got.len == 1
+    let req = LogosNSCapabilityAuthorityEvaluateRequest.decode(got[0].request).tryGet
+    check req.consumer.runtime_instance_id == e.runtimeInstanceId
+    check req.consumer.module_instance_id == Orch
+    check req.scopes.len == 1
+    check req.scopes[0].kind == skControl
+    check req.scopes[0].rc.runtime == RemoteA
+    check req.scopes[0].rc.contract.schema_root == root
+    check req.scopes[0].rc.methods.isNone
+    check req.scopes[0].rc.events.isNone
+    check req.scopes[0].rc.instances.isNone
+    check req.scopes[0].rc.providers.isNone
+    check req.scopes[0].rc.modules.isNone
+    check req.scopes[0].rc.routes.isNone
+
+    # A different target Runtime gets its own cache key and evaluates separately:
+    # denying RemoteB does not reuse RemoteA's cached allow.
+    setScript(
+      rule(
+        vDeny, "rc:?", code = ord(LogosNSCapabilityAuthorityDenialCodeKind.Not_granted)
+      )
+    )
+    forget()
+    let denied = ask(RemoteB)
+    check denied.isSome and denied.get.code == ecNotAuthorised
+    check received().len == 1
+    let reqB =
+      LogosNSCapabilityAuthorityEvaluateRequest.decode(received()[0].request).tryGet
+    check reqB.scopes[0].rc.runtime == RemoteB
+
+    # [G574] A narrowed allow on a remote runtime-control scope has no local
+    # per-call enforcement point and is treated as a refusal (NOT_AUTHORISED).
+    var narrowRule = allow("rc:?")
+    narrowRule.narrowControl = @[RcNarrow(modules: Opt.some(@["meter_module"]))]
+    setScript(narrowRule)
+    forget()
+    let narrowed = ask(RemoteC)
+    check narrowed.isSome and narrowed.get.code == ecNotAuthorised
+    check received().len == 1
+    e.finish()

@@ -58,6 +58,12 @@ type
     module*: string
     hasCode*: bool ## an `rc_link_closed`'s first terminal cause
     code8*: uint8
+    hasRemote*: bool ## an `rc_connect_remote`'s remote binding handle
+    remote*: uint64
+    hasPath*: bool ## a remote `rc_materialize`'s target local-leg path
+    path*: string
+    hasTicket*: bool ## a remote `rc_materialize`'s one-time local ticket
+    ticket*: seq[byte]
 
   SlotObj = object
     id: uint64
@@ -182,6 +188,15 @@ func answerOf*(r: LcnCarrierRcReply): Answer =
     if r.code.isSome:
       result.hasCode = true
       result.code8 = r.code.get
+    if r.remote.isSome:
+      result.hasRemote = true
+      result.remote = r.remote.get
+    if r.path.isSome:
+      result.hasPath = true
+      result.path = r.path.get
+    if r.ticket.isSome:
+      result.hasTicket = true
+      result.ticket = r.ticket.get
 
 func answerOf*(f: LcnCarrierFailure): Answer =
   answerOf(LcnCarrierRcReply(failure: Opt.some(f)))

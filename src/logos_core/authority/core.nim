@@ -699,14 +699,18 @@ proc resolveScopes(ca: Ca, scopes: openArray[Scope]): Result[void, CaError] =
           if ca.view.backing(p.provider).kind != flFound:
             return err(bad)
     of skControl:
-      if s.rc.instances.isSome:
-        for i in s.rc.instances.get:
-          if ca.view.lookup(i).kind != flFound:
-            return err(bad)
-      if s.rc.providers.isSome:
-        for p in s.rc.providers.get:
-          if ca.view.backing(p.provider).kind != flFound:
-            return err(bad)
+      if s.rc.runtime != ca.runtimeId:
+        if s.rc.instances.isSome or s.rc.providers.isSome:
+          return err(bad)
+      else:
+        if s.rc.instances.isSome:
+          for i in s.rc.instances.get:
+            if ca.view.lookup(i).kind != flFound:
+              return err(bad)
+        if s.rc.providers.isSome:
+          for p in s.rc.providers.get:
+            if ca.view.backing(p.provider).kind != flFound:
+              return err(bad)
     of skExecution:
       if s.me.instance.isSome:
         let f = ca.view.lookup(s.me.instance.get)
@@ -740,7 +744,7 @@ proc coversAnAction(
   ## same kind and action, whatever its targets, constraints, methods or events.
   for r in ca.policy.rules:
     if r.kind == rkAllow and r.subject.matches(consumerFacts) and
-        r.allow.coversAnAction(scopes):
+        r.allow.coversAnAction(scopes, ca.runtimeId):
       return true
   for gid in ca.grants.ids:
     let e = ca.grants.byId.getOrDefault(gid)
@@ -758,7 +762,11 @@ proc patternNamesEvaluate(p: Pattern): bool =
   p.kind == pkProvider and p.contract == caContract() and p.access.listsEvaluate
 
 proc allowContains(
-    ps: openArray[Pattern], r: Scope, view: FactsView, profile: PermissionProfile
+    ps: openArray[Pattern],
+    r: Scope,
+    view: FactsView,
+    profile: PermissionProfile,
+    localRuntime: string,
 ): bool =
   ## [G378; SPEC CA l.1419-1420; CAP-0248] Containment for an allow or an
   ## issue rule: a scope naming `evaluate` only by a pattern naming it too, so
@@ -766,7 +774,7 @@ proc allowContains(
   ## authority: `patternContains`, which the deny path shares, is unchanged,
   ## so a broad deny still matches a call of `evaluate`.
   for p in ps:
-    if p.patternContains(r, view, profile) and
+    if p.patternContains(r, view, profile, localRuntime) and
         (not r.namesEvaluate or p.patternNamesEvaluate):
       return true
   false
@@ -776,11 +784,12 @@ proc allowContainsEach(
     rs: openArray[Scope],
     view: FactsView,
     profile: PermissionProfile,
+    localRuntime: string,
 ): bool =
   ## `allowContains` for every scope of `rs`: one rule covering a whole
   ## request (G207 amended).
   for r in rs:
-    if not ps.allowContains(r, view, profile):
+    if not ps.allowContains(r, view, profile, localRuntime):
       return false
   true
 
@@ -918,7 +927,12 @@ proc doEvaluate(
     return evaluateError(failed)
 
   let form = validateScopes(
-    req.scopes, ca.runtimeId, ca.limits.maxScopes, evaluating = true, ca.profile
+    req.scopes,
+    ca.runtimeId,
+    ca.limits.maxScopes,
+    evaluating = true,
+    ca.profile,
+    ca.cfg.enrolled,
   )
   if form.isErr:
     fail(form.error.code)
@@ -1021,7 +1035,7 @@ proc doEvaluate(
     if r.kind != rkDeny or not r.subject.matches(consumerFacts):
       continue
     for s in req.scopes:
-      if r.deny.containsAny(s, ca.view, ca.profile):
+      if r.deny.containsAny(s, ca.view, ca.profile, ca.runtimeId):
         if r.code == DenialKind.Consumer_denied:
           deny(DenialKind.Consumer_denied)
         explicit = Opt.some(r.code)
@@ -1038,7 +1052,7 @@ proc doEvaluate(
   var commitment = req.commitment
   for r in ca.policy.rules:
     if not restricted and r.kind == rkAllow and r.subject.matches(consumerFacts) and
-        r.allow.allowContainsEach(req.scopes, ca.view, ca.profile):
+        r.allow.allowContainsEach(req.scopes, ca.view, ca.profile, ca.runtimeId):
       byRule = true
       commitment = union(commitment, r.commitment)
   if byRule:
@@ -1204,7 +1218,12 @@ proc doIssue(
     return issueDenial(denied)
 
   let form = validateScopes(
-    req.scopes, ca.runtimeId, ca.limits.maxScopes, evaluating = false, ca.profile
+    req.scopes,
+    ca.runtimeId,
+    ca.limits.maxScopes,
+    evaluating = false,
+    ca.profile,
+    ca.cfg.enrolled,
   )
   if form.isErr and form.error.code == CaCode.Invalid_request:
     fail(CaCode.Invalid_request)
@@ -1256,7 +1275,8 @@ proc doIssue(
       continue
     var all = true
     for s in req.scopes:
-      if s.namesRestricted or not r.issue.allowContains(s, ca.view, ca.profile):
+      if s.namesRestricted or
+          not r.issue.allowContains(s, ca.view, ca.profile, ca.runtimeId):
         all = false
         break
     if not all:
@@ -1271,7 +1291,7 @@ proc doIssue(
     # caller covers a requested action, whatever its targets: scope-denied
     # (another target, a method, a constraint or `max_validity_ms` exceeds it).
     deny(
-      if ca.policy.issueCoversAction(callerFacts, req.scopes):
+      if ca.policy.issueCoversAction(callerFacts, req.scopes, ca.runtimeId):
         DenialKind.Scope_denied
       else:
         DenialKind.Not_granted
@@ -1308,7 +1328,12 @@ proc doIssueProtected(
   if not validSource(source):
     return err(caError(CaCode.Invalid_request, "source"))
   ?validateScopes(
-    scopes, ca.runtimeId, ca.limits.maxScopes, evaluating = false, ca.profile
+    scopes,
+    ca.runtimeId,
+    ca.limits.maxScopes,
+    evaluating = false,
+    ca.profile,
+    ca.cfg.enrolled,
   )
   if expiresAt.isSome and expiresAt.get <= now:
     return err(caError(CaCode.Invalid_request, "expires_at"))

@@ -6,14 +6,18 @@
 ;
 ; A frame is a 4-byte big-endian length, then one Logos deterministic-CBOR
 ; lcn.rch_message (remote/carrier.nim). Its kind fixes its lane:
-;   lane 0, control:   snapshot, test_key, listen, hello_admit, hello_refuse,
-;                      rc_out, close_conn, stop (to the remote process) /
-;                      listening, hello_judge, rc_in, conn_closed,
+;   lane 0, control:   snapshot, test_key, listen, target_init, hello_admit,
+;                      hello_refuse, open_rc, open_session, rc_out, close_conn,
+;                      stop (to the remote process) /
+;                      listening, target_ready, hello_judge, rc_opened,
+;                      session_ready, open_failed, rc_in, conn_closed,
 ;                      handshake_failed
 ;   lane 1, signing:   sign (from the remote process) / signed, sign_refused
 ;   the key holder's:  holder_sign (from logosd) / signed, sign_refused
 ; A provider session (step 5-7a-3; G414) uses the same messages: its
-; hello_admit names the local leg. Step 5-7a-4 adds the target-side messages.
+; hello_admit names the local leg. Step 5-7a-4 adds the target-side messages
+; (target_init, target_ready, open_rc, rc_opened, open_session, session_ready,
+; open_failed; G416, G572).
 ; A frame that does not decode to one message, or one a side does not expect,
 ; ends the channel, and the process with it.
 ;
@@ -31,6 +35,13 @@ lcn.rch_message =
   lcn.rch_sign_refused /
   lcn.rch_listen /
   lcn.rch_listening /
+  lcn.rch_target_init /
+  lcn.rch_target_ready /
+  lcn.rch_open_rc /
+  lcn.rch_rc_opened /
+  lcn.rch_open_session /
+  lcn.rch_session_ready /
+  lcn.rch_open_failed /
   lcn.rch_hello_judge /
   lcn.rch_hello_admit /
   lcn.rch_hello_refuse /
@@ -135,6 +146,78 @@ lcn.rch_tls_limits = {
 
 lcn.rch_listening = {
   kind: "listening",
+}
+
+; [5-7a-4; G416, G572] logosd to a target process, once, after the snapshot
+; (and the test key): the remote Runtime this process authenticates every
+; outbound TLS connection as (`runtime`), this Runtime's TLS certificate
+; (DER), and the TLS limits. Its local-leg unix-stream listener is fd 4,
+; which logosd created and validated (`createEndpoint`, `validateEndpoint`).
+; It answers `target_ready` once fd 4 is adopted and serving.
+lcn.rch_target_init = {
+  kind: "target_init",
+  runtime: tstr .size 36,
+  certificate: bstr .size (1..16384),
+  limits: lcn.rch_tls_limits,
+}
+
+lcn.rch_target_ready = {
+  kind: "target_ready",
+}
+
+; [5-7a-4; G416, G572; RUN-0339, RUN-0341, RUN-0508, IFC-0497] logosd to a
+; target process: open one outbound TLS connection to host:port, authenticate
+; the peer as this process's target Runtime, send `hello` (carrying the
+; consumer's module_instance_address token), and validate the Hello answer
+; (module logos_runtime_control, empty token, schema == expected_root).
+; `once` marks G572's once-only connection for a post-release forwarded
+; renew_route or close_route. Answers `rc_opened` or `open_failed`.
+lcn.rch_open_rc = {
+  kind: "open_rc",
+  id: uint64,
+  host: tstr .size (1..256),
+  port: uint16,
+  expected_root: bstr .size 32,
+  hello: bstr .size (1..65536),
+  once: bool,
+}
+
+lcn.rch_rc_opened = {
+  kind: "rc_opened",
+  id: uint64,
+}
+
+; [5-7a-4; G416; RUN-0532, RUN-0535, TRN-0209, TRN-0222, TRN-0231] logosd to a
+; target process: open one outbound TLS connection to host:port, authenticate
+; the peer as this process's target Runtime, obtain RFC 9266 `tls-exporter`,
+; send `hello` (carrying the one-time remote route ticket), validate the Hello
+; answer (module == provider, empty token, schema == expected_root), and bind
+; `local_ticket` (one-time) on fd 4 to this TLS connection and its channel
+; binding. Answers `session_ready` or `open_failed`.
+lcn.rch_open_session = {
+  kind: "open_session",
+  id: uint64,
+  host: tstr .size (1..256),
+  port: uint16,
+  provider: tstr .size (1..64),
+  expected_root: bstr .size 32,
+  hello: bstr .size (1..65536),
+  local_ticket: bstr .size 32,
+}
+
+lcn.rch_session_ready = {
+  kind: "session_ready",
+  id: uint64,
+}
+
+; [5-7a-4; IFC-0941, RUN-0508] The target process's refusal of `open_rc` or
+; `open_session`: `code` is the ErrorCode ordinal (preserving authentication,
+; version-mismatch, protocol or transport failure class).
+lcn.rch_open_failed = {
+  kind: "open_failed",
+  id: uint64,
+  code: uint8,
+  message: tstr .size (0..512),
 }
 
 ; [G413, G414] A listener process to logosd: the first frame of connection id

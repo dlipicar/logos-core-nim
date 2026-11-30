@@ -261,6 +261,7 @@ proc samples(): seq[LcnCarrierMessage] =
       )
     ),
     toMessage(LcnCarrierCallCancel(call: 1)),
+    toMessage(LcnCarrierRcReleaseRemote(remote: 9)),
     toMessage(LcnCarrierScopedResult(id: 23)),
     toMessage(
       LcnCarrierScopedResult(

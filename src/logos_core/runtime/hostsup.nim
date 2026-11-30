@@ -61,7 +61,6 @@ import logos_sdk_common/iface/[accept, surface]
 import ../transport/io/api except decodeMessage
 import ./[carrier, callside, events, hostio, subend]
 import ./plumbing except Request
-from ./plumbing import nil
 
 when defined(posix):
   import std/[os, posix, tables]
@@ -221,6 +220,13 @@ type
     hostCall: uint64
     next: ptr ProxyAsyncObj
 
+  ProxyRemoteObj = object ## [G573; IFC-0508] One remote RC binding held by a host.
+    id: uint64
+    binding: LogosRuntimeControlBinding
+    refs: int ## 1 while in `h.remotes`, +1 per active proxy worker using it
+    released: bool
+    next: ptr ProxyRemoteObj
+
   HostObj = object
     sup: HostSupervisor
     refs: Atomic[int]
@@ -251,6 +257,8 @@ type
     lane0: Channel[seq[byte]] ## lane-0 frames for the Loader; empty: the host ended
     subs: ptr ProxySubObj
     asyncs: ptr ProxyAsyncObj
+    remotes: ptr ProxyRemoteObj
+    nextRemote: uint64
     nextId: Atomic[uint64]
     services: ptr AttemptServices ## freed with the host (`freeWith`)
     index: uint64 ## [G273] its number in hosted connection and endpoint ids
@@ -473,6 +481,15 @@ when defined(posix):
       let n = a.next
       freeShared(a)
       a = n
+    var rem = h.remotes
+    h.remotes = nil
+    while rem != nil:
+      let n = rem.next
+      if rem.binding.vtable != nil:
+        rem.binding.vtable.release(addr rem.binding)
+        rem.binding.vtable = nil
+      freeShared(rem)
+      rem = n
     h.lane0.drainClose()
     h.writer.deinitWriter()
     deinitCond(h.cond)
@@ -1215,10 +1232,70 @@ when defined(posix):
       inc h.ops
     true
 
+  proc releaseAllRemotes(h: Host) =
+    ## [IFC-0508] Releases every remote RC binding still held by a dead/ending
+    ## Module Host once no proxy worker is mid-op on it.
+    var victims: seq[ptr ProxyRemoteObj]
+    withLock h.lock:
+      var prev: ptr ptr ProxyRemoteObj = addr h.remotes
+      while prev[] != nil:
+        let cur = prev[]
+        if not cur.released:
+          cur.released = true
+          dec cur.refs
+        if cur.refs == 0:
+          prev[] = cur.next
+          cur.next = nil
+          victims.add(cur)
+        else:
+          prev = addr cur.next
+    for p in victims:
+      if p.binding.vtable != nil:
+        p.binding.vtable.release(addr p.binding)
+        p.binding.vtable = nil
+      freeShared(p)
+
+  proc borrowRemote(h: Host, remoteId: uint64): ptr ProxyRemoteObj =
+    withLock h.lock:
+      var p = h.remotes
+      while p != nil:
+        if p.id == remoteId:
+          if p.released:
+            return nil
+          inc p.refs
+          return p
+        p = p.next
+    nil
+
+  proc dropRemote(h: Host, p: ptr ProxyRemoteObj) =
+    if p == nil:
+      return
+    var last = false
+    withLock h.lock:
+      dec p.refs
+      if p.refs == 0:
+        var prev: ptr ptr ProxyRemoteObj = addr h.remotes
+        while prev[] != nil:
+          if prev[] == p:
+            prev[] = p.next
+            p.next = nil
+            break
+          prev = addr prev[].next
+        last = true
+    if last:
+      if p.binding.vtable != nil:
+        p.binding.vtable.release(addr p.binding)
+        p.binding.vtable = nil
+      freeShared(p)
+
   proc leaveOp(h: Host) =
+    var cleanup = false
     withLock h.lock:
       dec h.ops
+      cleanup = h.confirmed and h.ops == 0
       broadcast(h.cond)
+    if cleanup:
+      h.releaseAllRemotes()
 
   proc reply(h: Host, r: sink LcnCarrierRcReply) =
     discard h.sendMsg(toMessage(r))
@@ -1290,6 +1367,27 @@ when defined(posix):
       discard
 
   proc unsubscribe(h: Host, u: LcnCarrierRcUnsubscribe) =
+    if u.remote.isSome:
+      let pr = h.borrowRemote(u.remote.get)
+      if pr == nil:
+        h.reply(
+          LcnCarrierRcReply(
+            id: u.id,
+            failure: Opt.some(
+              LcnCarrierFailure(
+                code: uint8(ord(ecNotReady)),
+                message: Opt.some("the remote binding is released"),
+              )
+            ),
+          )
+        )
+        return
+      defer:
+        h.dropRemote(pr)
+      let res =
+        pr.binding.vtable.unsubscribe(addr pr.binding, LogosSubscriptionId(u.sub))
+      h.reply(LcnCarrierRcReply(id: u.id, failure: failed(res)))
+      return
     let res = h.rc.vtable.unsubscribe(h.rc, LogosSubscriptionId(u.sub))
     h.reply(LcnCarrierRcReply(id: u.id, failure: failed(res)))
 
@@ -1399,7 +1497,27 @@ when defined(posix):
     type K = LcnCarrierMessageKind
     case m.kind
     of K.lcn_Carrier_rc_call:
-      h.reply(rcCallReply(h.rc, m.arm_lcn_Carrier_rc_call))
+      let c = m.arm_lcn_Carrier_rc_call
+      if c.remote.isSome:
+        let pr = h.borrowRemote(c.remote.get)
+        if pr == nil:
+          h.reply(
+            LcnCarrierRcReply(
+              id: c.id,
+              failure: Opt.some(
+                LcnCarrierFailure(
+                  code: uint8(ord(ecNotReady)),
+                  message: Opt.some("the remote binding is released"),
+                )
+              ),
+            )
+          )
+          return
+        defer:
+          h.dropRemote(pr)
+        h.reply(rcCallReply(addr pr.binding, c))
+      else:
+        h.reply(rcCallReply(h.rc, c))
     of K.lcn_Carrier_rc_subscribe:
       let c = m.arm_lcn_Carrier_rc_subscribe
       # [SPEC INTERFACE §1.5; I106] Every byte of the host's name, before the
@@ -1408,6 +1526,27 @@ when defined(posix):
       if name.isErr:
         h.reply(LcnCarrierRcReply(id: c.id, failure: Opt.some(toCarrier(name.error))))
         return
+      var pr: ptr ProxyRemoteObj = nil
+      var targetRc = h.rc
+      if c.remote.isSome:
+        pr = h.borrowRemote(c.remote.get)
+        if pr == nil:
+          h.reply(
+            LcnCarrierRcReply(
+              id: c.id,
+              failure: Opt.some(
+                LcnCarrierFailure(
+                  code: uint8(ord(ecNotReady)),
+                  message: Opt.some("the remote binding is released"),
+                )
+              ),
+            )
+          )
+          return
+        targetRc = addr pr.binding
+      defer:
+        if pr != nil:
+          h.dropRemote(pr)
       let p = createShared(ProxySubObj)
       p.host = h
       p.local = c.local
@@ -1416,7 +1555,8 @@ when defined(posix):
         p.next = h.subs
         h.subs = p
       var id: LogosSubscriptionId
-      let res = h.rc.vtable.subscribe(h.rc, cstring(name.get), forwardEvent, p, addr id)
+      let res =
+        targetRc.vtable.subscribe(targetRc, cstring(name.get), forwardEvent, p, addr id)
       var r = LcnCarrierRcReply(id: c.id, failure: failed(res))
       if r.failure.isNone:
         r.sub = Opt.some(uint64(id))
@@ -1434,16 +1574,31 @@ when defined(posix):
       )
       var r = LcnCarrierRcReply(id: c.id, failure: failed(res))
       if r.failure.isNone:
-        # [IMPL] A remote binding cannot cross the carrier; this Runtime makes
-        # none (it has no enrollments), so this is never reached.
-        if b.vtable != nil:
-          b.vtable.release(addr b)
-        r.failure = Opt.some(
-          LcnCarrierFailure(
-            code: uint8(ord(ecNotAuthorised)), message: Opt.some("not authorised")
-          )
-        )
+        let pr = createShared(ProxyRemoteObj)
+        pr.binding = b
+        pr.refs = 1
+        withLock h.lock:
+          inc h.nextRemote
+          pr.id = h.nextRemote
+          pr.next = h.remotes
+          h.remotes = pr
+        r.remote = Opt.some(pr.id)
       h.reply(r)
+    of K.lcn_Carrier_rc_release_remote:
+      let c = m.arm_lcn_Carrier_rc_release_remote
+      var pr: ptr ProxyRemoteObj = nil
+      withLock h.lock:
+        var cur = h.remotes
+        while cur != nil:
+          if cur.id == c.remote:
+            if not cur.released:
+              cur.released = true
+              pr = cur
+            break
+          cur = cur.next
+      if pr != nil:
+        h.dropRemote(pr)
+      h.reply(LcnCarrierRcReply(id: c.id))
     of K.lcn_Carrier_rc_publish:
       # [SPEC RUNTIME §7.3; plan §2.7] The subscriber sessions of an ordinary
       # publication, in the host's numbers; its payload stays in the host.
@@ -1489,6 +1644,27 @@ when defined(posix):
       h.reply(LcnCarrierRcReply(id: c.id, admitted: Opt.some(admitted)))
     of K.lcn_Carrier_rc_prepare:
       let c = m.arm_lcn_Carrier_rc_prepare
+      var pr: ptr ProxyRemoteObj = nil
+      var targetRc = h.rc
+      if c.remote.isSome:
+        pr = h.borrowRemote(c.remote.get)
+        if pr == nil:
+          h.reply(
+            LcnCarrierRcReply(
+              id: c.id,
+              failure: Opt.some(
+                LcnCarrierFailure(
+                  code: uint8(ord(ecNotReady)),
+                  message: Opt.some("the remote binding is released"),
+                )
+              ),
+            )
+          )
+          return
+        targetRc = addr pr.binding
+      defer:
+        if pr != nil:
+          h.dropRemote(pr)
       let p = createShared(ProxyAsyncObj)
       p.host = h
       p.hostCall = c.call
@@ -1505,8 +1681,8 @@ when defined(posix):
         userData: p,
       )
       let name = textOf(c.`method`)
-      let res = h.rc.vtable.prepareCall(
-        h.rc,
+      let res = targetRc.vtable.prepareCall(
+        targetRc,
         cstring(name),
         bytesPtr(c.params),
         csize_t(c.params.len),
@@ -1550,10 +1726,84 @@ when defined(posix):
           )
         )
         return
+      var root: Digest
+      for i in 0 ..< min(root.len, c.expected_root.len):
+        root[i] = c.expected_root[i]
+      let svc = cast[ptr AttemptServices](h.rc.state)
+      if svc.engine.remoteSrc != nil and
+          svc.engine.remoteSrcHooks.materializeHosted != nil:
+        var targetRuntime = ""
+        if c.remote.isSome:
+          let pr = h.borrowRemote(c.remote.get)
+          if pr == nil:
+            h.reply(
+              LcnCarrierRcReply(
+                id: c.id,
+                failure: Opt.some(
+                  LcnCarrierFailure(
+                    code: uint8(ord(ecNotReady)),
+                    message: Opt.some("the remote binding is released"),
+                  )
+                ),
+              )
+            )
+            return
+          targetRuntime =
+            if svc.engine.remoteSrcHooks.bindingTarget != nil:
+              svc.engine.remoteSrcHooks.bindingTarget(addr pr.binding)
+            else:
+              ""
+          h.dropRemote(pr)
+        let rem = svc.engine.remoteSrcHooks.materializeHosted(
+          svc.engine.remoteSrc,
+          $svc.instance,
+          $svc.attempt,
+          c.route,
+          root,
+          c.schema,
+          targetRuntime,
+        )
+        if rem.isSome:
+          if rem.get.isErr:
+            h.reply(
+              LcnCarrierRcReply(
+                id: c.id,
+                failure: Opt.some(
+                  LcnCarrierFailure(
+                    code: uint8(ord(rem.get.error.code)),
+                    message: Opt.some(clip(rem.get.error.message)),
+                  )
+                ),
+              )
+            )
+          else:
+            let rm = rem.get.get
+            h.reply(
+              LcnCarrierRcReply(
+                id: c.id,
+                link: Opt.some(rm.conn),
+                uid: Opt.some(rm.uid),
+                module: Opt.some(rm.module),
+                path: Opt.some(rm.path),
+                ticket: Opt.some(rm.ticket),
+              )
+            )
+          return
+        elif c.remote.isSome:
+          h.reply(
+            LcnCarrierRcReply(
+              id: c.id,
+              failure: Opt.some(
+                LcnCarrierFailure(
+                  code: uint8(ord(ecNotAuthorised)), message: Opt.some("not authorised")
+                )
+              ),
+            )
+          )
+          return
       var q = h.hostedRequest(rqMaterialize)
       q.route = c.route
-      for i in 0 ..< min(q.root.len, c.expected_root.len):
-        q.root[i] = c.expected_root[i]
+      q.root = root
       q.rebuilt = c.expected_root.len == q.root.len and set.primary.root == q.root
       q.material = c.material
       var r = h.hostedReply(c.id, q)
@@ -1715,8 +1965,8 @@ when defined(posix):
       except Exception:
         discard
     of K.lcn_Carrier_rc_call, K.lcn_Carrier_rc_subscribe,
-        K.lcn_Carrier_rc_connect_remote, K.lcn_Carrier_rc_publish,
-        K.lcn_Carrier_rc_deliver, K.lcn_Carrier_rc_prepare,
+        K.lcn_Carrier_rc_connect_remote, K.lcn_Carrier_rc_release_remote,
+        K.lcn_Carrier_rc_publish, K.lcn_Carrier_rc_deliver, K.lcn_Carrier_rc_prepare,
         K.lcn_Carrier_rc_async_release, K.lcn_Carrier_rc_materialize,
         K.lcn_Carrier_rc_link_result, K.lcn_Carrier_rc_link_admit,
         K.lcn_Carrier_rc_link_closed, K.lcn_Carrier_rc_link_released:
@@ -1833,6 +2083,7 @@ when defined(posix):
     withLock h.lock:
       h.confirmed = true
       broadcast(h.cond)
+    h.releaseAllRemotes()
     h.endDispatches()
     discard posix.shutdown(SocketHandle(h.daemonFd), SHUT_RDWR)
     try:

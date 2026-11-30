@@ -1824,6 +1824,7 @@ proc materialize*(
     schema: ptr UncheckedArray[uint8],
     schemaLen: csize_t,
     outRoute: ptr LogosRouteHandle,
+    remoteHandle = Opt.none(uint64),
 ): LogosResult =
   ## [SPEC INTERFACE §5.2 l.3901-3924; RUNTIME §4.1] The direct binding's
   ## local checks (`bindings.rcMaterializeOp`), the Runtime's §4.1 checks,
@@ -1849,12 +1850,21 @@ proc materialize*(
     # as the Runtime's own refusal would (`engine.erases`).
     if set.marksPayloads:
       return status(ecModule, MarkedUnsupported)
-  let m = takeMaterial(id)
+  let m =
+    if remoteHandle.isSome:
+      nil
+    else:
+      takeMaterial(id)
   let rid = nextId()
   let a = request(
     toMessage(
       LcnCarrierRcMaterialize(
-        id: rid, route: id, expected_root: @root, schema: @input, material: m != nil
+        id: rid,
+        route: id,
+        expected_root: @root,
+        schema: @input,
+        material: m != nil,
+        remote: remoteHandle,
       )
     ),
     rid,
@@ -1863,8 +1873,24 @@ proc materialize*(
     if m != nil:
       putBack(m)
     return status(failureOf(a))
-  if m == nil or not a.hasLink:
+  let remoteLeg = a.hasPath and a.hasTicket
+  if (not remoteLeg and m == nil) or not a.hasLink:
+    if m != nil:
+      burn(m)
     carrierLost("a materialization the Runtime admitted without material")
+  var legPath: string
+  var legTicket: RouteTicket
+  if remoteLeg:
+    if m != nil:
+      burn(m)
+    if a.ticket.len != sizeof(RouteTicket):
+      carrierLost("a remote materialization ticket has invalid length")
+    legPath = a.path
+    copyMem(addr legTicket[0], unsafeAddr a.ticket[0], sizeof(RouteTicket))
+  else:
+    legPath = $m.path
+    legTicket = m.ticket
+    burn(m)
   let l = createShared(HLink)
   l.num = a.link
   l.route = sharedText(id)
@@ -1884,14 +1910,14 @@ proc materialize*(
       cmd = IoCommand(
         conn: l.num,
         kind: IoCommandKind.cmdConnect,
-        path: $m.path,
+        path: legPath,
         expected: PeerIdentity(uid: a.uid),
         module: a.module,
-        ticket: m.ticket,
+        ticket: legTicket,
         selected: ContractInput(root: root, schema: input, system: true),
         firstId: 0,
       )
-  burn(m)
+  zeroMem(addr legTicket[0], sizeof(legTicket))
   var sent = sbStopped
   if started.isOk:
     sent = cloop.trySubmit(cmd)

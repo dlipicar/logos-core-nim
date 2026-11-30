@@ -9,7 +9,8 @@
 ;   lane 1, Runtime Control:  rc_reply, rc_event, async_done, route_ended,
 ;                             rc_subscription_ended /
 ;                             rc_call, rc_subscribe, rc_unsubscribe,
-;                             rc_delivered, rc_connect_remote, rc_publish,
+;                             rc_delivered, rc_connect_remote,
+;                             rc_release_remote, rc_publish,
 ;                             rc_deliver, rc_prepare, rc_async_submit,
 ;                             rc_async_cancel, rc_async_release,
 ;                             rc_materialize, rc_link_result, rc_link_admit,
@@ -42,6 +43,7 @@ lcn.carrier_message =
   lcn.carrier_rc_unsubscribe /
   lcn.carrier_rc_delivered /
   lcn.carrier_rc_connect_remote /
+  lcn.carrier_rc_release_remote /
   lcn.carrier_rc_publish /
   lcn.carrier_rc_deliver /
   lcn.carrier_rc_prepare /
@@ -187,12 +189,14 @@ lcn.carrier_fatal = {
 
 ; [SPEC INTERFACE §5.2; RUNTIME §9] One Runtime Control call. `runtime_thread`:
 ; the calling thread is one the host runs module code on (RUNTIME l.3950).
+; [G573] `remote`: when present, names an acquired remote binding handle.
 lcn.carrier_rc_call = {
   kind: "rc_call",
   id: uint64,
   method: bstr, ; the module's bytes, checked by the Runtime as given
   params: bstr,
   runtime_thread: bool,
+  ? remote: uint64,
 }
 
 ; `local`: the host's own token for the handler, named by each rc_event.
@@ -201,6 +205,7 @@ lcn.carrier_rc_subscribe = {
   id: uint64,
   event: bstr, ; the module's bytes, checked by the Runtime as given
   local: uint64,
+  ? remote: uint64,
 }
 
 ; `in_handler`: made by the handler of `local`'s delivery in progress, which
@@ -210,6 +215,7 @@ lcn.carrier_rc_unsubscribe = {
   id: uint64,
   sub: uint64,
   ? in_handler: uint64,
+  ? remote: uint64,
 }
 
 lcn.carrier_rc_delivered = {
@@ -223,6 +229,14 @@ lcn.carrier_rc_connect_remote = {
   id: uint64,
   endpoint: bstr,
   expected_root: bstr .size 32,
+}
+
+; [G573; IFC-0508] Release one acquired remote binding handle held by the
+; host; the Runtime also releases every open handle if the host exits or dies.
+lcn.carrier_rc_release_remote = {
+  kind: "rc_release_remote",
+  id: uint64,
+  remote: uint64,
 }
 
 ; [SPEC RUNTIME §7.3; part 4b-3.2, plan §2.7] An ordinary publication's
@@ -268,6 +282,7 @@ lcn.carrier_rc_prepare = {
   method: bstr,
   params: bstr,
   ? timeout_ms: uint64, ; the options the host checked as the Runtime does
+  ? remote: uint64,
 }
 
 lcn.carrier_rc_async_submit = {
@@ -302,6 +317,7 @@ lcn.carrier_rc_materialize = {
   expected_root: bstr .size 32,
   schema: bstr,
   material: bool,
+  ? remote: uint64,
 }
 
 ; The outcome of the host's connection for `link`: none, the Hello completed;
@@ -353,7 +369,9 @@ lcn.carrier_rc_link_released = {
 ; The outcome of the request `id` names: `failure`, or a success with the
 ; response bytes (`value`), a subscription id (`sub`), an `rc_publish`'s
 ; `targets`, an `rc_deliver`'s `admitted` sessions, an `rc_materialize`'s
-; `link`, `uid` and `module`, or an `rc_link_closed`'s `code`.
+; `link`, `uid` and `module` (plus `path` and `ticket` for a remote route's
+; local leg, G573), an `rc_connect_remote`'s `remote` handle, or an
+; `rc_link_closed`'s `code`.
 lcn.carrier_rc_reply = {
   kind: "rc_reply",
   id: uint64,
@@ -364,6 +382,9 @@ lcn.carrier_rc_reply = {
   ? link: uint64,
   ? uid: uint32,
   ? module: tstr .size (1..64),
+  ? path: tstr .size (1..1024),
+  ? ticket: bstr .size 32,
+  ? remote: uint64,
   ? code: uint8,
   ? failure: lcn.carrier_failure,
 }
@@ -411,6 +432,7 @@ lcn.carrier_rc_subscription_ended = {
   kind: "rc_subscription_ended",
   sub: uint64,
   code: uint8,
+  ? remote: uint64,
 }
 
 ; Lane 2, the boundary (part 4b-3.2; G267, plan §2.7) ------------------------------

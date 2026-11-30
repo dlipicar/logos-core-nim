@@ -58,7 +58,8 @@ import logos_sdk_common/iface/outcome
 import ../remote/carrier
 import ../transport/tls/params
 import ./plumbing except Request
-from ./hostsup import nil # compiles hostspawn.c, whose spawn this module calls
+when not defined(posix):
+  from ./hostsup import nil # compiles hostspawn.c, whose spawn this module calls
 from ./sanitizervars import SanitizerVars # [G442, G560] the one list
 
 when defined(posix):
@@ -66,22 +67,32 @@ when defined(posix):
   from std/os import `/`, createDir, setFilePermissions, FilePermission, getEnv
   # [DECISIONS I147] hostsup's declaration, the only one, and its guarded group signal.
   from ./hostsup import lcnHostSpawn, spawnErrorText, signalGroup, GroupSignal
+  import ../transport/io/endpoint
 
   proc flock(fd: cint, op: cint): cint {.importc, header: "<sys/file.h>".}
 
 const
   RemoteProgramName* = "logos_remote"
+  TargetModuleName* = "logos_remote"
+    ## [DECISIONS G416; plan §3.1] reserved system name for the target
+    ## process's unix-stream local-leg endpoint (`createEndpoint`)
   TickMs = 50 ## [IMPL] the supervision loop's longest wait
   ListenDeadline = times.initDuration(seconds = 10)
-    ## [IMPL] from the spawn to `listening`
+    ## [IMPL] from the spawn to `listening` or `target_ready`
   StopGrace = times.initDuration(seconds = 2)
     ## [IMPL; plan §3.1 item 5] from `stop` or the channel's close to SIGKILL
+  TargetIdleGrace* = times.initDuration(seconds = 2)
+    ## [IMPL; DECISIONS G572] idle grace after the last binding, session, and
+    ## once-only connection to a remote Runtime ends before stopping its target
+    ## process
   FirstBackoffMs = 1000
   MaxBackoffMs = 30_000
   TestVarPrefix = "LCN_REMOTE_TEST_"
     ## [lcnTestHooks builds] the variables a test passes to the program
 
-const ReplyMessageMax* = 512 ## [IMPL] a start's message is cut there (`cutMessage`)
+const
+  ReplyMessageMax* = 512 ## [IMPL] a start's message is cut there (`cutMessage`)
+  ReplyPathMax* = 256 ## [IMPL] fits sun_path on every POSIX platform
 
 type
   RemoteSign* = proc(
@@ -116,6 +127,17 @@ type
       ## the engine ended these admitted connections (`RemoteDriver.close`);
       ## on the calling thread, at once
 
+  RemoteOutbound* = object
+    ## [G416, G572] Who takes what a target process relays (`remotesrc.nim`).
+    ## `frame` and `ended` run on the supervision thread and must not block;
+    ## answers go back through `post`.
+    data*: pointer
+    frame*: proc(data: pointer, runtime: string, run: uint64, body: seq[byte]) {.
+      nimcall, gcsafe, raises: []
+    .}
+    ended*:
+      proc(data: pointer, runtime: string, run: uint64) {.nimcall, gcsafe, raises: [].}
+
   Post = object
     run: uint64
     frames: seq[seq[byte]]
@@ -137,6 +159,9 @@ type
   JobKind = enum
     jkStart
     jkStop
+    jkTargetAcquire
+    jkTargetRelease
+    jkTargetKill
 
   StartReply = object
     ## A start's answer, which the supervision thread writes and the caller
@@ -145,12 +170,17 @@ type
     ## reply's own bytes (`answer`), cut on a code point (`cutMessage`).
     done: Atomic[bool] ## set last, with release; read with acquire
     code: ErrorCode
+    run: uint64
+    pathLen: int
+    path: array[ReplyPathMax, char]
     messageLen: int
     message: array[ReplyMessageMax, char]
 
   Job = object
     kind: JobKind
     key: seq[byte]
+    runtime: string
+    run: uint64
     host: string
     port: uint16
     reply: ptr StartReply
@@ -158,6 +188,7 @@ type
   SignJob = object
     stop: bool
     procId: uint64
+    role: TlsRole
     id: uint64
     alg: uint16
     input: seq[byte]
@@ -167,7 +198,7 @@ type
     frame: seq[byte]
 
   ProcState = enum
-    psStarting ## spawned, `listening` not yet answered
+    psStarting ## spawned, `listening` / `target_ready` not yet answered
     psListening
     psStopping ## asked to end: no restart
     psWaiting ## ended while wanted: a restart is due at `restartAt`
@@ -191,6 +222,25 @@ type
     backoffMs: int
     restartAt: MonoTime
 
+  TargetProc = ref object
+    ## [G416, G572] One target process per remote Runtime; the supervision
+    ## thread's only. Never auto-restarted on crash (`RUN-0045`).
+    id: uint64
+    runtime: string
+    when defined(posix):
+      ep: Endpoint
+    hasEp: bool
+    ctl: cint
+    pid: cint
+    state: ProcState
+    reader: FrameReader
+    outq: seq[byte]
+    waiters: seq[ptr StartReply]
+    uses: int
+    idleAt: MonoTime
+    deadline: MonoTime
+    killAt: MonoTime
+
   RemoteSupervisorObj = object
     lock: Lock
     cond: Cond
@@ -203,10 +253,12 @@ type
     signed: Channel[SignDone]
     program: string
     workDir: string
+    endpointDir: string
     snapshot: seq[byte] ## one encoded `lcn.rch_snapshot`
     tls: TlsConfig
     hooks: RemoteHooks
     inbound: RemoteInbound
+    outbound: RemoteOutbound
     posts: Channel[Post]
     engine: Engine ## [G571] where failed handshakes are recorded; nil: nowhere
 
@@ -233,6 +285,15 @@ func lockFileName*(key: openArray[byte]): string =
     result.add(toHex(int(d[i]), 2).toLowerAscii)
   result.add(".lock")
 
+func targetLockFileName*(runtime: string): string =
+  ## [G275's mechanism; G572; plan §3.1 item 3] A fixed-length name for the
+  ## target process serving `runtime`.
+  let d = blake3(runtime.toOpenArrayByte(0, runtime.high))
+  result = "target-"
+  for i in 0 ..< 16:
+    result.add(toHex(int(d[i]), 2).toLowerAscii)
+  result.add(".lock")
+
 func remoteLockDir*(workDir: string): string =
   when defined(posix):
     workDir / "remote"
@@ -254,6 +315,17 @@ func failedText*(listener: string, f: HandshakeFailure, count: uint64): string =
     if f.step.isSome:
       result.add(", step " & $f.step.get)
     result.add(")")
+
+func failedTargetText*(f: HandshakeFailure, count: uint64): string =
+  ## [RUN-0587; G571] Dial-side `handshake_failed` diagnostic: names no peer
+  ## and no address.
+  result = "remote target: " & $count
+  result.add(
+    (if count == 1: " TLS handshake" else: " TLS handshakes") & " failed (" & $f.cause
+  )
+  if f.step.isSome:
+    result.add(", step " & $f.step.get)
+  result.add(")")
 
 proc note(s: RemoteSupervisor, text: string) =
   if s.hooks.note != nil:
@@ -280,7 +352,7 @@ proc signMain(s: RemoteSupervisor) {.thread.} =
       if s.hooks.sign == nil:
         unavailable()
       else:
-        s.hooks.sign(s.hooks.signData, j.procId, tlsServer, j.alg, j.input)
+        s.hooks.sign(s.hooks.signData, j.procId, j.role, j.alg, j.input)
     let f = frameOf(signAnswer(j.id, r)).get(newSeq[byte]())
     s.signed.send(SignDone(procId: j.procId, frame: f))
     s.wake()
@@ -476,7 +548,9 @@ when defined(posix):
       p.reply(ecOk, "")
     of K.lcn_Rch_sign:
       let x = m.arm_lcn_Rch_sign
-      s.signJobs.send(SignJob(procId: p.id, id: x.id, alg: x.alg, input: x.input))
+      s.signJobs.send(
+        SignJob(procId: p.id, role: tlsServer, id: x.id, alg: x.alg, input: x.input)
+      )
     of K.lcn_Rch_handshake_failed:
       # [RUN-0587; G571] Recorded, and nothing else: a stopping process
       # sends what its fold held.
@@ -553,11 +627,276 @@ when defined(posix):
     of psStopping, psWaiting:
       discard
 
+  # Target processes (G416, G572) --------------------------------------------------------
+
+  proc killTargetGroup(s: RemoteSupervisor, p: TargetProc, why: string) =
+    if p.pid > 0 and signalGroup(p.pid, SIGKILL) == GroupSignal.gsRefused:
+      s.note("refused to signal the process group of pid " & $p.pid & " (" & why & ")")
+
+  proc takeTargetLock(s: RemoteSupervisor, runtime: string): Result[cint, string] =
+    let dir = remoteLockDir(s.workDir)
+    try:
+      createDir(dir)
+      setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
+    except OSError, IOError:
+      return err("cannot make " & dir)
+    let path = dir / targetLockFileName(runtime)
+    let fd = posix.open(cstring(path), O_RDWR or O_CREAT or O_CLOEXEC, 0o600)
+    if fd < 0:
+      return err("cannot open " & path & ": " & $strerror(errno))
+    if flock(fd, 2 or 4) != 0: # LOCK_EX | LOCK_NB
+      discard posix.close(fd)
+      return err(
+        "the restart lock " & path & " is held: a process of an earlier run is alive"
+      )
+    ok(fd)
+
+  proc queueTarget(p: TargetProc, m: LcnRchMessage) =
+    let f = frameOf(m)
+    if f.isOk:
+      p.outq.add(f.get)
+
+  proc answerTarget(
+      r: ptr StartReply, code: ErrorCode, run: uint64, path, message: string
+  ) =
+    r.code = code
+    r.run = run
+    let plen = min(path.len, r.path.len)
+    if plen > 0:
+      copyMem(addr r.path[0], unsafeAddr path[0], plen)
+    r.pathLen = plen
+    let m = cutMessage(message, r.message.len)
+    if m.len > 0:
+      copyMem(addr r.message[0], unsafeAddr m[0], m.len)
+    r.messageLen = m.len
+    r.done.store(true, moRelease)
+
+  proc replyTargets(p: TargetProc, code: ErrorCode, message: string) =
+    let path = if p.hasEp: p.ep.path else: ""
+    for w in p.waiters:
+      w.answerTarget(code, p.id, path, message)
+    p.waiters.setLen(0)
+
+  proc closeTargetCtl(p: TargetProc) =
+    if p.ctl >= 0:
+      discard posix.close(p.ctl)
+      p.ctl = -1
+
+  proc cleanupTargetEp(p: TargetProc) =
+    if p.hasEp:
+      discard removeEndpoint(p.ep)
+      p.hasEp = false
+
+  proc spawnTargetProc(
+      s: RemoteSupervisor, p: TargetProc, nextId: var uint64
+  ): Result[void, string] =
+    ## [G416, G572] One run of a target process for `p.runtime` with its own
+    ## local-leg unix-stream endpoint on fd 4 and restart lock on fd 5.
+    try:
+      createDir(s.endpointDir)
+      setFilePermissions(s.endpointDir, {fpUserRead, fpUserWrite, fpUserExec})
+    except OSError, IOError:
+      return err("cannot create target local-leg endpoint dir: " & s.endpointDir)
+    let epRes = createEndpoint(s.endpointDir, TargetModuleName)
+    if epRes.isErr:
+      return err("cannot create target local-leg endpoint: " & epRes.error.msg)
+    let ep = epRes.get
+    let val = validateEndpoint(ep)
+    if val.isErr:
+      discard removeEndpoint(ep)
+      return err("target local-leg endpoint failed validation: " & val.error.msg)
+    let lockFd = s.takeTargetLock(p.runtime).valueOr:
+      discard removeEndpoint(ep)
+      return err(error)
+    var pair: array[2, cint]
+    if socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0:
+      discard posix.close(lockFd)
+      discard removeEndpoint(ep)
+      return err("no socket pair: " & $strerror(errno))
+    cloexec(pair[0])
+    cloexec(pair[1])
+    let parent = ParentFlag & $getpid()
+    var argv = [cstring(RemoteProgramName), cstring("target"), cstring(parent), nil]
+    let env = childEnv()
+    var envp = newSeq[cstring](env.len + 1)
+    for i, v in env:
+      envp[i] = cstring(v)
+    var pid: cint = -1
+    let r = lcnHostSpawn(
+      cstring(s.program),
+      cast[cstringArray](addr argv[0]),
+      cast[cstringArray](addr envp[0]),
+      pair[1],
+      ep.listener,
+      lockFd,
+      -1,
+      addr pid,
+    )
+    discard posix.close(pair[1])
+    discard posix.close(lockFd)
+    if r != 0:
+      discard posix.close(pair[0])
+      discard removeEndpoint(ep)
+      return err("cannot start " & s.program & ": " & spawnErrorText(r))
+    nonblocking(pair[0])
+    inc nextId
+    p.id = nextId
+    p.ep = ep
+    p.hasEp = true
+    p.ctl = pair[0]
+    p.pid = pid
+    p.reader = newRchReader()
+    p.outq.setLen(0)
+    p.state = psStarting
+    p.deadline = getMonoTime() + ListenDeadline
+    let snap = LcnRchMessage.decode(s.snapshot)
+    if snap.isOk:
+      p.outq.add(frameOf(snap.get).get(newSeq[byte]()))
+    if s.hooks.testKey.len > 0:
+      p.queueTarget(toMessage(LcnRchTestKey(pkcs8: s.hooks.testKey)))
+    p.queueTarget(
+      toMessage(
+        LcnRchTargetInit(
+          runtime: p.runtime, certificate: s.hooks.certificate, limits: limitsOf(s.tls)
+        )
+      )
+    )
+    ok()
+
+  proc beginTargetStop(p: TargetProc, closeNow: bool) =
+    if p.pid > 0:
+      if closeNow:
+        p.closeTargetCtl()
+      else:
+        p.queueTarget(toMessage(LcnRchStop()))
+      p.killAt = getMonoTime() + StopGrace
+    p.state = psStopping
+    p.replyTargets(ecTransport, "the target process stopped before it was ready")
+
+  proc flushTarget(p: TargetProc): bool =
+    while p.outq.len > 0 and p.ctl >= 0:
+      let n = posix.write(p.ctl, addr p.outq[0], p.outq.len)
+      if n < 0:
+        if errno == EAGAIN or errno == EWOULDBLOCK or errno == EINTR:
+          return true
+        return false
+      p.outq.delete(0 ..< n)
+    true
+
+  proc handleTargetFrame(s: RemoteSupervisor, p: TargetProc, body: seq[byte]): bool =
+    let m = decodeMessage(body).valueOr:
+      return false
+    type K = LcnRchMessageKind
+    case m.kind
+    of K.lcn_Rch_target_ready:
+      if p.state != psStarting:
+        return false
+      p.state = psListening
+      p.replyTargets(ecOk, "")
+    of K.lcn_Rch_sign:
+      let x = m.arm_lcn_Rch_sign
+      s.signJobs.send(
+        SignJob(procId: p.id, role: tlsClient, id: x.id, alg: x.alg, input: x.input)
+      )
+    of K.lcn_Rch_handshake_failed:
+      if p.state notin {psListening, psStopping}:
+        return false
+      let r = failureOf(m.arm_lcn_Rch_handshake_failed).valueOr:
+        return false
+      if s.engine != nil:
+        s.engine.diagnose(failedTargetText(r.failure, r.count))
+    of K.lcn_Rch_rc_opened, K.lcn_Rch_session_ready, K.lcn_Rch_open_failed,
+        K.lcn_Rch_rc_in, K.lcn_Rch_conn_closed:
+      if p.state != psListening:
+        return true
+      if s.outbound.frame != nil:
+        s.outbound.frame(s.outbound.data, p.runtime, p.id, body)
+    else:
+      return false
+    true
+
+  proc readFromTarget(s: RemoteSupervisor, p: TargetProc): bool =
+    var buf: array[16 * 1024, byte]
+    while p.ctl >= 0:
+      let n = posix.read(p.ctl, addr buf[0], buf.len)
+      if n < 0:
+        if errno == EAGAIN or errno == EWOULDBLOCK or errno == EINTR:
+          return true
+        return false
+      if n == 0:
+        return false
+      let frames = p.reader.feed(buf.toOpenArray(0, n - 1)).valueOr:
+        return false
+      for body in frames:
+        if not s.handleTargetFrame(p, body):
+          return false
+    true
+
+  proc endedTarget(s: RemoteSupervisor, p: TargetProc, status: cint) =
+    p.closeTargetCtl()
+    p.pid = -1
+    p.cleanupTargetEp()
+    if s.outbound.ended != nil:
+      s.outbound.ended(s.outbound.data, p.runtime, p.id)
+    let how =
+      if WIFEXITED(status):
+        "exited with status " & $WEXITSTATUS(status)
+      elif WIFSIGNALED(status):
+        "ended by signal " & $WTERMSIG(status)
+      else:
+        "ended"
+    if p.state == psStarting:
+      s.note("the target process for " & p.runtime & " " & how & " before it was ready")
+      p.replyTargets(ecTransport, "the target process " & how & " before it was ready")
+    elif p.state == psListening:
+      s.note("the target process for " & p.runtime & " " & how)
+    p.state = psStopping
+
   proc superviseMain(s: RemoteSupervisor) {.thread.} =
     var procs: Table[seq[byte], RemoteProc]
+    var targets: Table[string, TargetProc]
+    var deferredTargets: seq[Job]
     var nextId = 0'u64
     var shutting = false
+
+    proc handleTargetAcquire(j: Job) =
+      if shutting:
+        j.reply.answerTarget(ecNotReady, 0, "", "the Runtime is closing")
+        return
+      var p = targets.getOrDefault(j.runtime)
+      if p != nil:
+        if p.state == psListening:
+          inc p.uses
+          j.reply.answerTarget(ecOk, p.id, p.ep.path, "")
+          return
+        if p.state == psStarting:
+          inc p.uses
+          p.waiters.add(j.reply)
+          return
+        # Still stopping from idle grace or crash: retry right after reap.
+        deferredTargets.add(j)
+        return
+      p = TargetProc(runtime: j.runtime, ctl: -1, pid: -1, uses: 1)
+      let spawned = s.spawnTargetProc(p, nextId)
+      if spawned.isErr:
+        j.reply.answerTarget(ecTransport, 0, "", spawned.error)
+        return
+      p.waiters.add(j.reply)
+      targets[j.runtime] = p
+
     while true:
+      # Retry deferred target acquires once the previous run has exited.
+      if deferredTargets.len > 0:
+        var keep: seq[Job]
+        for dj in deferredTargets:
+          if shutting:
+            dj.reply.answerTarget(ecNotReady, 0, "", "the Runtime is closing")
+          elif dj.runtime in targets and
+              targets.getOrDefault(dj.runtime).state == psStopping:
+            keep.add(dj)
+          else:
+            handleTargetAcquire(dj)
+        deferredTargets = keep
       # Jobs.
       while true:
         let (got, j) = s.jobs.tryRecv()
@@ -611,6 +950,18 @@ when defined(posix):
           let p = procs.getOrDefault(j.key)
           if p != nil and p.state != psStopping:
             p.beginStop(closeNow = false)
+        of jkTargetAcquire:
+          handleTargetAcquire(j)
+        of jkTargetRelease:
+          let p = targets.getOrDefault(j.runtime)
+          if p != nil and p.id == j.run and p.uses > 0:
+            dec p.uses
+            if p.uses == 0:
+              p.idleAt = getMonoTime() + TargetIdleGrace
+        of jkTargetKill:
+          let p = targets.getOrDefault(j.runtime)
+          if p != nil and p.pid > 0:
+            s.killTargetGroup(p, "killed for crash test")
       if s.closing.load and not shutting:
         shutting = true
         for p in procs.values:
@@ -618,6 +969,11 @@ when defined(posix):
             p.beginStop(closeNow = true)
           else:
             p.closeCtl()
+        for t in targets.values:
+          if t.state != psStopping:
+            t.beginTargetStop(closeNow = true)
+          else:
+            t.closeTargetCtl()
       # Answers from the sign thread.
       while true:
         let (got, d) = s.signed.tryRecv()
@@ -626,7 +982,10 @@ when defined(posix):
         for p in procs.values:
           if p.id == d.procId and p.ctl >= 0:
             p.outq.add(d.frame)
-      # [G413] Answers from the inbound side, to the process run they are for.
+        for t in targets.values:
+          if t.id == d.procId and t.ctl >= 0:
+            t.outq.add(d.frame)
+      # [G413, G416] Answers from inbound or outbound sides, to the process run they are for.
       while true:
         let (got, d) = s.posts.tryRecv()
         if not got:
@@ -635,9 +994,14 @@ when defined(posix):
           if p.id == d.run and p.ctl >= 0 and p.state == psListening:
             for f in d.frames:
               p.outq.add(f)
+        for t in targets.values:
+          if t.id == d.run and t.ctl >= 0 and t.state == psListening:
+            for f in d.frames:
+              t.outq.add(f)
       # Wait.
       var fds = @[TPollfd(fd: s.wakeR, events: POLLIN)]
       var order: seq[RemoteProc]
+      var torder: seq[TargetProc]
       for p in procs.values:
         if p.ctl >= 0:
           var ev = POLLIN
@@ -645,6 +1009,13 @@ when defined(posix):
             ev = ev or POLLOUT
           fds.add(TPollfd(fd: p.ctl, events: ev))
           order.add(p)
+      for t in targets.values:
+        if t.ctl >= 0:
+          var ev = POLLIN
+          if t.outq.len > 0:
+            ev = ev or POLLOUT
+          fds.add(TPollfd(fd: t.ctl, events: ev))
+          torder.add(t)
       discard poll(addr fds[0], Tnfds(fds.len), TickMs)
       if (fds[0].revents and POLLIN) != 0:
         var drain: array[64, byte]
@@ -663,11 +1034,29 @@ when defined(posix):
           # A fault or the channel's end: the process is ended.
           p.closeCtl()
           s.killGroup(p, "its channel failed")
+      let tbase = 1 + order.len
+      for i, t in torder:
+        let ev = fds[tbase + i].revents
+        if ev == 0:
+          continue
+        var ok = true
+        if (ev and (POLLIN or POLLHUP or POLLERR)) != 0:
+          ok = s.readFromTarget(t)
+        if ok and (ev and POLLOUT) != 0:
+          ok = t.flushTarget()
+        if not ok:
+          t.closeTargetCtl()
+          s.killTargetGroup(t, "its channel failed")
       for p in procs.values:
         if p.outq.len > 0 and p.ctl >= 0:
           if not p.flush():
             p.closeCtl()
             s.killGroup(p, "its channel failed")
+      for t in targets.values:
+        if t.outq.len > 0 and t.ctl >= 0:
+          if not t.flushTarget():
+            t.closeTargetCtl()
+            s.killTargetGroup(t, "its channel failed")
       # Reaping, deadlines and restarts.
       let now = getMonoTime()
       var gone: seq[seq[byte]]
@@ -707,15 +1096,42 @@ when defined(posix):
         if p != nil and p.listenFd >= 0:
           discard posix.close(p.listenFd)
         procs.del(key)
+      var goneTargets: seq[string]
+      for rt, t in targets.mpairs:
+        if t.pid > 0:
+          var status: cint
+          let r = waitpid(Pid(t.pid), status, WNOHANG)
+          if r == Pid(t.pid):
+            s.killTargetGroup(t, "what it left in its group")
+            s.endedTarget(t, status)
+          elif t.state == psStarting and now >= t.deadline:
+            s.note("the target process for " & rt & " did not become ready within 10 s")
+            t.replyTargets(
+              ecTransport, "the target process did not become ready in time"
+            )
+            s.killTargetGroup(t, "it did not become ready in time")
+            t.closeTargetCtl()
+            t.state = psStopping
+            t.killAt = now
+          elif t.state == psListening and t.uses == 0 and now >= t.idleAt:
+            # [G572] 2 s idle grace elapsed after last binding/session/once-only.
+            t.beginTargetStop(closeNow = false)
+          elif t.state == psStopping and now >= t.killAt:
+            s.killTargetGroup(t, "it is stopping")
+        if t.pid <= 0 and t.state == psStopping:
+          t.cleanupTargetEp()
+          goneTargets.add(rt)
+      for rt in goneTargets:
+        targets.del(rt)
       withLock s.lock:
         broadcast(s.cond)
-      if shutting and procs.len == 0:
+      if shutting and procs.len == 0 and targets.len == 0:
         return
 
 # The handle ------------------------------------------------------------------------------
 
 proc newRemoteSupervisor*(
-    program, workDir: string, snapshot: seq[byte], hooks: RemoteHooks
+    program, workDir: string, snapshot: seq[byte], hooks: RemoteHooks, endpointDir = ""
 ): RemoteSupervisor =
   ## Starts the supervision thread, which spawns every remote process. Nil on
   ## Windows, or when the threads cannot start.
@@ -737,6 +1153,11 @@ proc newRemoteSupervisor*(
     s.posts.open()
     s.program = program
     s.workDir = workDir
+    s.endpointDir =
+      if endpointDir.len > 0:
+        endpointDir
+      else:
+        workDir / "ep"
     s.snapshot = snapshot
     s.tls = defaultTlsConfig()
     s.hooks = hooks
@@ -753,6 +1174,11 @@ proc setInbound*(s: RemoteSupervisor, inbound: RemoteInbound) =
   ## [G413] Before the first start.
   if s != nil:
     s.inbound = inbound
+
+proc setOutbound*(s: RemoteSupervisor, outbound: RemoteOutbound) =
+  ## [G416, G572] Before the first outbound use.
+  if s != nil:
+    s.outbound = outbound
 
 proc setEngine*(s: RemoteSupervisor, e: Engine) =
   ## [RUN-0587; G571] The engine whose diagnostics record the listener
@@ -803,6 +1229,47 @@ proc stopListener*(s: RemoteSupervisor, key: seq[byte]) =
   ## supervision thread.
   if s != nil:
     s.jobs.send(Job(kind: jkStop, key: key))
+    s.wake()
+
+proc acquireTarget*(
+    s: RemoteSupervisor, runtime: string
+): Result[tuple[run: uint64, legPath: string], EngineError] =
+  ## [G416, G572] Ensures a target process for `runtime` is running and holds
+  ## one use against its idle grace; returns its run id and local-leg path.
+  if s == nil:
+    return
+      err(engineError(ecModule, "remote transport is not supported by this Runtime"))
+  let r = createShared(StartReply)
+  s.jobs.send(Job(kind: jkTargetAcquire, runtime: runtime, reply: r))
+  s.wake()
+  acquire(s.lock)
+  while not r.done.load(moAcquire):
+    wait(s.cond, s.lock)
+  release(s.lock)
+  let code = r.code
+  let run = r.run
+  var legPath = newString(r.pathLen)
+  if r.pathLen > 0:
+    copyMem(addr legPath[0], addr r.path[0], r.pathLen)
+  var message = newString(r.messageLen)
+  if r.messageLen > 0:
+    copyMem(addr message[0], addr r.message[0], r.messageLen)
+  freeShared(r)
+  if code != ecOk:
+    return err(engineError(code, message))
+  ok((run, legPath))
+
+proc releaseTarget*(s: RemoteSupervisor, runtime: string, run: uint64) =
+  ## [G572] Releases one use of `runtime`'s target process; when uses reach 0,
+  ## the 2 s idle grace starts.
+  if s != nil:
+    s.jobs.send(Job(kind: jkTargetRelease, runtime: runtime, run: run))
+    s.wake()
+
+proc killTargetForTest*(s: RemoteSupervisor, runtime: string) =
+  ## [RUN-0045] Kills the target process for `runtime` with SIGKILL (tests).
+  if s != nil:
+    s.jobs.send(Job(kind: jkTargetKill, runtime: runtime))
     s.wake()
 
 proc driverStart(

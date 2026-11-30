@@ -15,6 +15,7 @@ import logos_sdk_common/abi/types
 import logos_sdk_common/base/[clock, testhooks]
 import logos_sdk_common/hash/hashinput
 import logos_sdk_common/iface/outcome
+import std/monotimes
 import ../authority/facts
 import ./[authz, bell, callaudit, configcheck, loaderbinding, records, realizer, routes]
 import ./routing
@@ -462,6 +463,54 @@ type
     persist*: RemotePersist ## nil: nothing is recorded across a restart
     close*: RemoteClose ## nil: no remote Runtime Control connection exists
 
+  HostedRemoteMaterialize* = object
+    ## [G573] Outcome of materializing a remote route for a hosted consumer:
+    ## the host connects directly to `path` with `ticket`.
+    conn*: uint64
+    uid*: uint32
+    module*: string
+    path*: string
+    ticket*: seq[byte]
+
+  RemoteSrcHooks* = object
+    ## [G416, G572, G573, G575] Engine/binding/hostsup hooks into `remotesrc`.
+    onBeginStop*: proc(src: pointer, consumer, attempt: string, deadline: MonoTime) {.
+      nimcall, gcsafe, raises: []
+    .}
+    onEndAttempt*:
+      proc(src: pointer, consumer, attempt: string) {.nimcall, gcsafe, raises: [].}
+    hasRoute*: proc(src: pointer, consumer, routeId: string): bool {.
+      nimcall, gcsafe, raises: []
+    .}
+    forwardRouteOp*: proc(
+      src: pointer, consumer, attempt, op: string, params: seq[byte], routeId: string
+    ): Result[seq[byte], InvocationFailure] {.nimcall, gcsafe, raises: [].}
+    connectRemote*: proc(
+      src: pointer,
+      consumer, attempt, targetRuntime, host: string,
+      port: uint16,
+      isQuic: bool,
+      expectedRoot: Digest,
+      outBinding: ptr LogosRuntimeControlBinding,
+    ): LogosResult {.nimcall, gcsafe, raises: [].}
+    materializeLocal*: proc(
+      src: pointer,
+      consumer, attempt, routeId: string,
+      expectedRoot: Digest,
+      schema: seq[byte],
+      outRoute: ptr LogosRouteHandle,
+    ): Opt[LogosResult] {.nimcall, gcsafe, raises: [].}
+    materializeHosted*: proc(
+      src: pointer,
+      consumer, attempt, routeId: string,
+      expectedRoot: Digest,
+      schema: seq[byte],
+      targetRuntime: string,
+    ): Opt[Result[HostedRemoteMaterialize, EngineError]] {.nimcall, gcsafe, raises: [].}
+    bindingTarget*: proc(binding: ptr LogosRuntimeControlBinding): string {.
+      nimcall, gcsafe, raises: []
+    .}
+
   RemoteSetup* = object
     ## [G412] The deployment configuration's listener and export records,
     ## checked as Runtime Control checks them (`host_config.checkRemote`), with
@@ -726,6 +775,15 @@ type
       ## authenticated (`instance`), on a connection whose `tls-exporter`
       ## value is `channel`: admitted with its leg (`Reply.id`, `bytes`,
       ## `legPath`), or refused with the Hello's code
+    rqConnectRemoteAuth
+      ## [G574] source-side `connect_remote` (or G572 once-only forward):
+      ## checks consumer liveness and evaluates one unconstrained remote
+      ## runtime-control scope for `instance` (target Runtime) and `root`
+    rqMaterializeRemote
+      ## [G416, G573] source-side `materialize_route` for a remote route:
+      ## records the source-side route & connects a local leg (direct) or
+      ## returns `(conn, uid, module)` (hosted)
+    rqCloseRemoteRoute ## [G416] ends source-side links for a closed remote route
     rqSysAdmit
       ## [G492; TRN-0344, RUN-0853] the binding's own worker asks for the
       ## admission of a call on a system-service session (`call`, `bare`)
@@ -1032,6 +1090,10 @@ type
     connectFailed*: bool ## [plan §2.8] rqHostedResult: the connection failed
     failCause*: uint8 ## [plan §2.8] rqHostedResult: its `ConnectFailure`
     code*: ErrorCode ## [plan §2.8] rqHostedResult, rqHostedClosed: its code
+    legPath*: string ## [G416] rqMaterializeRemote: target process local-leg path
+    localTicket*: seq[byte] ## [G416] rqMaterializeRemote: 32-byte one-time local ticket
+    accessBytes*: seq[byte] ## [G416] rqMaterializeRemote: encoded route_access
+    expiresAt*: Opt[uint64] ## [G416] rqMaterializeRemote: remote route expiry
     reply*: ReplyChannel
 
   JobKind* = enum
@@ -1316,6 +1378,10 @@ type
       ## from its phase 1 to its end, so their work never interleaves
     remote*: RemoteDriver
       ## [G411] `EngineConfig.remote`'s, written before any thread starts
+    remoteSrc*: pointer
+      ## [G416, G572] `remotesrc.RemoteSrc`, set by `host.nim` before bootstrap
+    remoteSrcHooks*: RemoteSrcHooks
+      ## [G416, G572, G573, G575] callbacks into `remotesrc`
     when defined(lcnTestHooks):
       faults*: LoaderFaultBox ## [D27 revised; plan §2.12] the injected faults
       ownFaults*: bool ## `faults` is the engine's own, freed with it

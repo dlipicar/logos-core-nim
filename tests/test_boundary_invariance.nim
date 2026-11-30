@@ -35,6 +35,8 @@ when defined(posix):
   import logos_sdk_common/testing/testdirs
   import logos_sdk/testing/fixtures/meter_impl
   import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
+  import ./support/remotepair
+  import ../src/logos_core/testing/tls_fixtures except ENGINE
 
   let
     repo = currentSourcePath().parentDir.parentDir
@@ -287,3 +289,105 @@ when defined(posix):
             check answer.startsWith("4 ") and "acquired" notin answer
           of roOk:
             check answer.startsWith("0 ")
+
+    test "[IFC-0010] the meter kit over remote-transport: direct and hosted consumers match the direct local placement":
+      let s = meterScript()
+      let direct = observe(s, Placements[0])
+      check direct.len > 0
+      let pSrc = newParty(RuntimeId)
+      let pDst = newParty(IdB)
+      let pExtra = newParty(IdC)
+      defer:
+        pSrc.free()
+        pDst.free()
+        pExtra.free()
+      for hostedConsumer in [false, true]:
+        checkpoint "remote consumerHosted=" & $hostedConsumer
+        let rw = work / ("rem-" & $hostedConsumer)
+        let rs = shortBase / ("rem" & (if hostedConsumer: "h" else: "d"))
+        createDir(rw)
+        createDir(rs)
+        let p = newRemotePair(
+          rw,
+          rs,
+          pSrc,
+          pDst,
+          pExtra,
+          PairOpts(dstAllowVault: true, withModuleHost: hostedConsumer),
+        )
+        defer:
+          p.finish()
+        let stateDir = rw / "src" / "state" / "c"
+        createDir(stateDir)
+        writeFile(stateDir / "probe.cmd", "serve\n")
+        let probeRec = ModuleRecord(
+          module: "probe_module",
+          strategy: (if hostedConsumer: stHostedDynamic else: stDirectDynamic),
+          placement: (if hostedConsumer: "process" else: ""),
+          artifact: ArtifactRecord(
+            id: "probe", localPath: probeLib, hash: probeDigest, hashSuite: HashSuiteId
+          ),
+          stateAssignment: Opt.some("c"),
+        )
+        discard p.src.create(probeRec, "c").tryGet
+        check p.src.start("c").tryGet.state == msReady
+        var c = Consumer(dir: stateDir)
+        let epHex = hexOf(endpointBytes(pDst.id, p.dstPort))
+        let rcRootHex = hexOf(p.rcRoot)
+        require c.run("connect-remote-keep 0 " & epHex & " " & rcRootHex) == "0 "
+        let estReq = encode(
+          LogosNSRuntimeControlEstablishRouteRequest(
+            request_key: "k",
+            contract: SchemaCommitment(schema_root: @(p.meterRoot)),
+            cardinality: LogosNSRuntimeControlProviderRequirementCardinality(
+              kind: LogosNSRuntimeControlProviderRequirementCardinalityKind.Single
+            ),
+            provider:
+              Opt.some(rc_types.LogosNSRuntimeModuleProviderAddress(provider: p.meterP)),
+            access: LogosNSRuntimeControlRouteAccess(),
+          )
+        ).tryGet
+        let est = c.run("rrc 0 establish_route " & hexOf(estReq))
+        require est.startsWith("0 ")
+        let resp = LogosNSRuntimeControlEstablishRouteResponse.decode(
+          unhexOf(est.split(' ', 1)[1])
+        ).tryGet
+        let rec = resp.routes[0]
+        var got: seq[string]
+        got.add("selected " & hexOf(encode(rec.expected_contract.get).tryGet))
+        got.add(
+          c.run(
+            "rmaterialize 0 0 " & rec.route & " " & hexOf(p.meterRoot) & " " &
+              hexOf(p.meterSchema)
+          )
+        )
+        var sub = ""
+        for line in s.lines:
+          let w = line.splitWhitespace
+          case w[0]
+          of "wait-deliveries":
+            check noted(c.dir, "deliveries", parseInt(w[1]))
+          of "wait-done":
+            check noted(c.dir, "done", parseInt(w[1]))
+          else:
+            var answer = c.run(line.replace("{sub}", sub))
+            if w[0] == "subscribe" and answer.startsWith("0 "):
+              sub = answer[2 .. ^1]
+              answer = "0 sub"
+            got.add(line & " => " & answer)
+        check noted(c.dir, "deliveries", s.deliveries)
+        check noted(c.dir, "done", s.completions)
+        sleep(50 * Slow)
+        for d in linesOf(c.dir, "deliveries"):
+          got.add("delivered " & d)
+        for d in linesOf(c.dir, "done"):
+          got.add("completed " & d)
+        check c.run("release 0") == "0 "
+        check c.run("rrelease 0") == "0 "
+        check linesOf(c.dir, "ends").len == 0
+        check got.len == direct.len
+        for i in 0 ..< min(got.len, direct.len):
+          if got[i] != direct[i]:
+            checkpoint "direct: " & direct[i]
+            checkpoint "remote: " & got[i]
+          check got[i] == direct[i]

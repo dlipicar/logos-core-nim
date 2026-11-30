@@ -13,6 +13,11 @@ when defined(windows):
     discard
   quit(2)
 else:
-  import logos_core/remote/listener
+  from std/cmdline import commandLineParams
+  import logos_core/remote/[listener, target]
 
-  runRemote()
+  let args = commandLineParams()
+  if args.len > 0 and args[0] == RoleTarget:
+    runTarget()
+  else:
+    runRemote()

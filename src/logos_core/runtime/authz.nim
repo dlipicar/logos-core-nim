@@ -84,6 +84,9 @@ type
       ## the target module instance, when the target is one (lifecycle,
       ## observation, execution)
     provider*: string ## the provider record, when the request concerns one
+    targetRuntime*: string
+      ## [G574] outbound `connect_remote` (and G572 once-only forward): the
+      ## remote Runtime id being connected to; empty for local Runtime Control
     contract*: seq[byte] ## the selected or requested contract root, when any
     declaration*: seq[byte] ## the method or event declaration root, when any
     access*: seq[byte]
@@ -238,9 +241,10 @@ func key*(q: AuthzRequest): string =
   ## [IMPL] One operation's decisions are matched again by this key when its
   ## handler runs another pass (`engine.decide`).
   $q.action & "\x1F" & q.operation & "\x1F" & q.consumer & "\x1F" & q.target & "\x1F" &
-    q.module & "\x1F" & q.route & "\x1F" & q.instance & "\x1F" & q.provider & "\x1F" &
-    hexOf(q.contract) & "\x1F" & hexOf(q.declaration) & "\x1F" & hexOf(q.access) & "\x1F" &
-    $q.providerSelector & "\x1F" & $q.renewal & "\x1F" & $q.filters
+    q.targetRuntime & "\x1F" & q.module & "\x1F" & q.route & "\x1F" & q.instance & "\x1F" &
+    q.provider & "\x1F" & hexOf(q.contract) & "\x1F" & hexOf(q.declaration) & "\x1F" &
+    hexOf(q.access) & "\x1F" & $q.providerSelector & "\x1F" & $q.renewal & "\x1F" &
+    $q.filters
 
 proc retain*(a: var Authorizer, answer: AuthzAnswer) =
   ## Keeps one answer for observation, the oldest dropped first.

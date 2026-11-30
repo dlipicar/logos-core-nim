@@ -2546,3 +2546,46 @@ suite "run.host-api: the termination hook (RUNTIME l.3685-3688) [IMPL-DECISION G
       sleep(1)
     check destroyed
     check hookCalls.load == 1
+
+  test "[IMPL-DECISION G416] C Host Embedding API does not wire remote hooks: connect_remote validates endpoint shape then returns NOT_AUTHORISED":
+    let rt = registered(deployment())
+    check runtimeStart(rt).ec == ecOk
+    defer:
+      rt.finish()
+    let rc = cast[ptr LogosRuntimeControlBinding](orchRc.load)
+    require rc != nil and rc.vtable != nil and rc.vtable.connectRemote != nil
+    # Malformed CBOR endpoint -> INVALID_PARAMS with validation detail.
+    let bad = @[0xFF'u8]
+    var root: ContractRoot
+    var outBinding: LogosRuntimeControlBinding
+    let rBad = rc.vtable.connectRemote(
+      rc,
+      cast[ptr UncheckedArray[uint8]](unsafeAddr bad[0]),
+      csize_t(bad.len),
+      addr root,
+      addr outBinding,
+    )
+    check ErrorCode(rBad.code) == ecInvalidParams
+    check rBad.detail != nil and rBad.detailLen > 0
+    check outBinding.vtable == nil
+    # Well-formed remote tls-tcp endpoint -> NOT_AUTHORISED (no remote hooks).
+    let ep = encode(
+      LogosNSRuntimeControlRuntimeEndpoint(
+        runtime_instance_id: Opt.some("5d2e8c71-3a4b-4e6f-9a1b-2c3d4e5f6a02"),
+        address: LogosNSRuntimeControlRuntimeAddress(
+          kind:
+            LogosNSRuntimeControlRuntimeAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
+          arm_logos_NS_runtime_control_Tls_tcp_runtime_address:
+            LogosNSRuntimeControlTlsTcpRuntimeAddress(host: "127.0.0.1", port: 4443),
+        ),
+      )
+    ).tryGet
+    let rDenied = rc.vtable.connectRemote(
+      rc,
+      cast[ptr UncheckedArray[uint8]](unsafeAddr ep[0]),
+      csize_t(ep.len),
+      addr root,
+      addr outBinding,
+    )
+    check ErrorCode(rDenied.code) == ecNotAuthorised
+    check outBinding.vtable == nil

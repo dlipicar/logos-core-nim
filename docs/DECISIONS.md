@@ -9614,8 +9614,7 @@ their history.
     whose provider is not exported is not, so a forwarded consumer that policy lets stop an instance
     may not find it in the list.
 
-  The comment at `engine.nim` l.6945-6946 still gives l.2765-2767 as the filter's ground; its relabel
-  to [IMPL; G413], by analogy, rides with 5-7a-4's first engine change.
+  The comment at `engine.nim` l.6973-6974 was relabeled to `[IMPL; G413] by analogy with RUNTIME l.2765-2767` in 5-7a-4.
 - **Interims** [IMPL], each until its sub-part: `establish_route` from a forwarded consumer was
   authorized as a Runtime Control method and then answered MODULE_ERROR, since a route for a consumer
   of another Runtime needs remote-transport routes (lifted by 5-7a-3, G414); a Runtime Control event Subscribe is
@@ -10030,6 +10029,94 @@ their history.
 - **Status:** read and built 2026-11-26 (planning's go, after Fable's check
   `tier5-plans/fable-checks/step5-7a-3-run0587.md`), in 5-7a-3's core part. RUN-0587 claimed for a
   listener. `DAEMON.md` §10's line comes with the daemon commit after X0.5.
+
+### G416 — Source side of remote routes: `logos_remote target`, outbound Runtime Control, and C Host API boundary
+- **Kind:** FREE / IMPL · **Specs:** RUNTIME §4.4, §9.3; INTERFACE §5.2; TRANSPORT §8.1.1, §8.4.1.
+- **Decision (5-7a plan §3.1, §3.10; built in 5-7a-4, 2026-11-30):**
+  - Outbound TLS 1.3 connections to an enrolled remote Runtime run in a supervised `logos_remote`
+    subprocess in the `target` role (`remote/target.nim`, `runtime/remotesup.nim`), one process per
+    target Runtime. The Runtime creates and validates the target process's local-leg unix-stream
+    endpoint (`createEndpoint(endpointDir, "logos_remote")`), passes its listener on fd 4 and restart
+    lock `<work_dir>/remote/target-<hash>.lock` on fd 5, and supplies TLS signatures via the same
+    control-channel signing seam (`tlsClient` role).
+  - Each `connect_remote` opens one TLS connection for the calling module consumer, sending its exact
+    deterministic-CBOR `logos.runtime.module_instance_address` as the Hello token and validating the
+    target's Hello (`module`, empty `token`, `expected_root`) before returning a remote binding.
+    Releasing the binding closes the RC connection while leaving materialized provider sessions open
+    (RUN-0341).
+  - Each materialized remote route opens one dedicated TLS connection presenting its single-use route
+    ticket, binds its local leg to the connection's `tls-exporter` value (TRN-0231), and relays frames
+    between the local leg and the TLS stream without passing module payloads through `logosd`.
+  - The C Host Embedding API (`liblogos_runtime`) never wires `remoteHooks`; `connect_remote` through
+    the C host API validates endpoint shape (`INVALID_PARAMS` with detail) and returns `NOT_AUTHORISED`
+    (`tests/test_host.nim`).
+  - Dial-side TLS handshake failures are folded by `(cause, step)` and recorded via `diagnose` naming
+    no peer (RUN-0587; G571).
+- **Status:** built 2026-11-30 in step 5-7a-4 (`logos-core-nim` v0.2.1).
+
+### G572 — Target process lifecycle: on-demand spawn, 2 s idle grace, no crash restart, once-only renew/close
+- **Kind:** IMPL · **Specs:** RUNTIME l.225-232, l.1836, §9.3; INTERFACE §5.2.
+- **Decision (5-7a-4 plan §3.1, §3.10; Fable §11.3):**
+  - A `logos_remote target` process for a target Runtime starts on demand on the first of:
+    (1) `connect_remote` toward that Runtime, (2) `materialize_route` of a remote route toward it, or
+    (3) forwarded `renew_route`/`close_route` on the local binding when no remote binding to that
+    target is open (a once-only RC connection).
+  - When the last binding, last materialized session, and last once-only connection for that target
+    end, the supervisor holds the process for a 2 s `[IMPL]` idle grace, then stops and reaps it.
+  - A crashed target process is **not** restarted automatically: all bindings and sessions for that
+    target fail immediately with `TRANSPORT_ERROR` and no in-flight call is replayed (RUN-0045).
+  - Every retained remote route records its target RC endpoint address and expected contract root so
+    post-release `renew_route`/`close_route` can open a once-only connection (after re-checking G574
+    authority, with no retry on failure).
+- **Status:** built 2026-11-30 in step 5-7a-4 (`runtime/remotesup.nim`, `runtime/remotesrc.nim`,
+  `runtime/invoke.nim`).
+
+### G573 — Hosted consumers over remote routes: per-host RC proxy and direct local leg to target process
+- **Kind:** IMPL · **Specs:** INTERFACE §5.2 (IFC-0508); LOADER §5.3, §5.4; RUNTIME §4.2.1.
+- **Decision (5-7a-4 plan §3.11):**
+  - `hostsup.nim` holds each hosted consumer's acquired remote Runtime Control bindings under per-host
+    carrier handles (`lcn.carrier_rc_reply.remote`, `lcn.carrier_rc_release_remote`), forwarding RC
+    control calls over the host carrier and releasing all handles when the host exits or dies
+    (IFC-0508).
+  - When a hosted consumer materializes a remote route, the Runtime sends the target process's local-leg
+    socket path and one-time local ticket back on the materialize reply, and `logos_module_host`
+    (`host/consumer.nim`) connects directly to the target process's unix-stream listener. No module
+    payload ever crosses `logosd`.
+- **Status:** built 2026-11-30 in step 5-7a-4 (`runtime/carrier.cddl`, `runtime/hostsup.nim`,
+  `host/rcbinding.nim`, `host/consumer.nim`, `tests/test_hosted_routes.nim`,
+  `tests/test_boundary_invariance.nim`).
+
+### G574 — Source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal
+- **Kind:** IMPL · **Specs:** RUNTIME l.1824-1833, §9.3; CA §3.4 (TXT-0360); AUTHORITY-POLICY.md.
+- **Decision (5-7a-4 plan §3.10; Fable §11.1):**
+  - `lcn.ap_runtime_control` adds `? runtimes: [* tstr .size (1..128)]` (lowercase UUIDv4, strictly
+    ordered non-empty set, never the local Runtime's own id). A `runtime-control` rule without
+    `runtimes` keeps meaning this Runtime only so existing admin rules never grant outbound
+    `connect_remote`.
+  - At `connect_remote` (and G572 once-only renew/close), after input checks and enrollment check, the
+    source Runtime evaluates one unconstrained `runtime-control` scope naming `runtime = target` and
+    `contract = expected_root` (no methods, events, instances, providers, modules, or routes).
+  - Because the source Runtime does not re-evaluate individual calls on an open remote binding, any
+    narrowed allow on a remote `runtime-control` scope is treated as a refusal (`NOT_AUTHORISED`;
+    `runtime/authscopes.nim` `readDecision`), and policy loading emits a warning if a remote
+    `runtime-control` rule specifies `methods`, `events`, or `targets`.
+  - **Cost:** the source operator controls which remote Runtimes a module may connect to; provider-level
+    access is decided exclusively by the target Runtime's Capability Authority (RUN-0577, RUN-0578).
+- **Status:** built 2026-11-30 in step 5-7a-4 (`authority/policy.cddl`, `authority/policy.nim`,
+  `authority/core.nim`, `runtime/authscopes.nim`, `runtime/authz.nim`, `tests/test_authority.nim`,
+  `tests/test_runtime_authority.nim`, `tests/test_remote_source.nim`).
+
+### G575 — Stop-deadline abort of in-flight calls on remote bindings
+- **Kind:** IMPL · **Amends:** G260 · **Specs:** RUNTIME §10.1, l.225-232 (RUN-0045).
+- **Decision (5-7a-4 plan §3.10; Fable §11.2):**
+  - When a module instance enters stop (`engine.stopInstance`), admission closes on all its remote
+    bindings and in-flight calls are signalled to cancel.
+  - Slightly inside the instance's stop deadline (`min(100 ms, remaining / 4)` before
+    `cleanup-timeout`), any remaining in-flight synchronous remote RC calls are aborted with
+    `TRANSPORT_ERROR` and their target connections closed (no replay), unblocking module quiescence
+    so `_MODULE_destroy` completes before `cleanup-timeout` and releases the failed binding once.
+- **Status:** built 2026-11-30 in step 5-7a-4 (`runtime/remotesrc.nim`, `runtime/engine.nim`,
+  `tests/test_remote_source.nim`, and SDK `tests/test_kit_remote.nim`).
 
 ### G97 — Today's lifecycle and configuration methods
 - **Kind:** FREE · **Specs:** INTERFACE §1.4 (contract content is the author's); CONFIG; RUNTIME §3.4.
@@ -13820,6 +13907,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G413 | inbound remote Runtime Control | FREE | 10 |
 | G414 | remote routes on the target side, and the LOADER §5.4 local leg | FREE | 10 |
 | G415 | who may forward, and the subject of a forwarded consumer | FREE (B5, O1) | 10 |
+| G416 | source side of remote routes: `logos_remote target`, outbound RC, and C Host API boundary | FREE / IMPL | 10 |
 | G417 | remote audit and observation | FREE | 10 |
 | G419 | the blockchain module's artifact: the C binding as a static archive inside the kit library | IMPL | 11 |
 | G420 | the blockchain module's threads: a confined kit over C workers | IMPL | 11 |
@@ -13909,6 +13997,10 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G569 | a static system instance's declaration cannot change under a retained store | IMPL | 6 |
 | G570 | RUN-0590 read as one kind of ticket failure; each refusal's cause kept | Reading, with an [IMPL] record | 10 |
 | G571 | RUN-0587 read as one kind of failure; a listener's failed handshakes reported by cause and step, folded, naming no peer | Reading, with an [IMPL] record | 10 |
+| G572 | target process lifecycle: on-demand spawn, 2 s idle grace, no crash restart, once-only renew/close | IMPL | 10 |
+| G573 | hosted consumers over remote routes: per-host RC proxy and direct local leg to target process | IMPL | 10 |
+| G574 | source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal | IMPL | 10 |
+| G575 | stop-deadline abort of in-flight calls on remote bindings (amends G260) | IMPL | 10 |
 | G651 | a dependency pinned by revision gets a directory name without `#` | IMPL | 12 |
 | G660 | the release gate looks for every build path and reads each install name | IMPL | 10 |
 | G661 | a signed release: companions signed before logosd is compiled; the archive's install test | IMPL | 10 |

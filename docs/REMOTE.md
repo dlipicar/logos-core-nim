@@ -1,13 +1,13 @@
 # Remote Runtimes: identity, trust, listeners and Runtime Control
 
 This page is for an operator who connects two logosd Runtimes with `logos.remote.tls-tcp` (RUNTIME
-§9.3.7; TRANSPORT §8.4.1). It covers what Tier 5 steps 5-7a-1 to 5-7a-3 built: the Runtime's identity,
-the remote trust input, the TLS credential and who signs with it; the listener processes and how they
-end with logosd; listener and export records; Runtime Control served to another Runtime's consumers;
-and remote routes to this Runtime's providers, with their provider sessions. This Runtime as a source
-(routes to another Runtime's providers) comes with step 5-7a-4, and so does its section here.
+§9.3.7; TRANSPORT §8.4.1). It covers what Tier 5 steps 5-7a-1 to 5-7a-4 built: the Runtime's identity,
+the remote trust input, the TLS credential and who signs with it; the listener and target processes and
+how they end with logosd; listener and export records; Runtime Control served to another Runtime's
+consumers; remote routes to this Runtime's providers with their provider sessions; and this Runtime as
+a source connecting to another Runtime's Runtime Control and providers.
 
-The decisions are DECISIONS G407 to G415 and G417. The files and commands are in
+The decisions are DECISIONS G407 to G417 and G570 to G575. The files and commands are in
 [DAEMON.md](../daemon/docs/DAEMON.md) §3 (the `remote` section), §6a (the remote trust input), §6b (the TLS
 credential), §6c (durable disables) and §10 (remote surfaces).
 
@@ -341,3 +341,48 @@ counted and sent when the key's window ends. The window is 1 s; it doubles while
 failing, up to 60 s, and is 1 s again after a window with none. There are 15 keys, so one listener
 records at most 15 lines a second, and 15 a minute under a steady flood. Nothing is dropped: a burst
 becomes a count. At a stop the process sends what it holds.
+
+## Source side: connecting to another Runtime (G416, G572 to G575)
+
+A local module (direct or hosted) connects to another Runtime's Runtime Control through
+`connect_remote` on its own Runtime Control binding (INTERFACE §5.2; RUNTIME §4.4, §9.3; DECISIONS
+G416). Each target Runtime that a source Runtime dials is served by one supervised `logos_remote`
+process in the `target` role (`runtime/remotesup.nim`; `remote/target.nim`):
+
+- **Process lifecycle and costs (G572):** A target process is started on demand by the first
+  `connect_remote`, the first remote route materialization, or a forwarded `renew_route`/`close_route`
+  when no remote binding is open (a once-only connection). It holds its own restart lock
+  `<work_dir>/remote/target-<hash>.lock` on fd 5, adopts its local-leg unix-stream listener on fd 4,
+  and ends 2 s `[IMPL]` after its last binding, session, and once-only connection close. It is never
+  restarted automatically on crash: a crash fails every open binding and session for that target with
+  `TRANSPORT_ERROR` and never replays a call (RUN-0045). Every `logos_remote target` process shares
+  the same signing seam (`tlsClient` role) and parent-death rules as a listener process.
+- **One connection per binding and per session:** Each `connect_remote` opens one TLS 1.3 connection
+  carrying the caller's deterministic-CBOR `logos.runtime.module_instance_address` as the Hello token
+  (RUN-0337, RUN-0339, RUN-0341), and validates the target's Hello (`module`, empty `token`, and
+  `expected_root`) before returning the binding. Releasing the binding closes that RC connection while
+  leaving materialized provider sessions open (RUN-0341). Each materialized route opens its own TLS
+  connection with its single-use route ticket (never reused, RUN-0535) and binds its local leg to the
+  connection's `tls-exporter` value (TRN-0231).
+- **Hosted consumers (G573):** For a `process_hosted_dynamic` consumer, the Runtime holds the remote
+  RC binding under a per-host carrier handle and releases all handles if the host exits or dies
+  (IFC-0508). When the hosted consumer materializes a remote route, the host connects directly to the
+  target process's local-leg unix socket using the returned path and one-time local ticket; no module
+  payload passes through `logosd`.
+- **Source-side authority and its cost (G574):** Before dialing, the source Runtime checks that the
+  target Runtime is enrolled and asks its own Capability Authority for one unconstrained
+  `runtime-control` scope naming the target Runtime (`runtimes` in `AUTHORITY-POLICY.md`). Any
+  narrowed allow is refused, and a policy load reports a warning if a remote `runtime-control` rule
+  specifies `methods`, `events`, or `targets`. A `runtime-control` rule without `runtimes` still
+  applies only to this Runtime. **Cost:** the source operator can limit which remote Runtimes a local
+  module may connect to, not which providers on those Runtimes it may reach; provider-level
+  enforcement belongs to the target Runtime's Capability Authority (RUN-0577, RUN-0578).
+- **Stop deadline enforcement (G575):** When a module instance begins stopping, admission closes on
+  its remote bindings and in-flight calls are signalled to cancel. Before the instance's stop
+  deadline (`cleanup-timeout`), any remaining in-flight synchronous remote calls are aborted with
+  `TRANSPORT_ERROR` and their connections closed (with no replay) so `_MODULE_destroy` completes on
+  time.
+- **Marked methods and dial failures:** Source-side materialization refuses any remote route whose
+  permitted scope includes a marked method before opening a session (defence in depth beside target
+  enforcement). Dial-side TLS handshake failures are folded and recorded by cause and verifier step,
+  naming no peer (RUN-0587).

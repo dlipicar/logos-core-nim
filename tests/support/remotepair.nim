@@ -1,0 +1,650 @@
+## Honest source + honest target Runtime pair for `test_remote_source.nim` and
+## `test_hosted_routes.nim` (Step 5-7a-4; C8, H3).
+##
+## Spins up two embedded Runtimes in one process:
+## - `src` (`IdA`): enrolls `dst` (`IdB`) (and optionally `c` = `IdC`); has a
+##   `client_module` consumer (`c1`, and optional `c2`), optional real
+##   Capability Authority (`srcCaPolicy`) or internal `AuthzPolicy` (`srcPolicy`),
+##   and `RemoteSrc` + `RemoteSupervisor` for dialing `dst`.
+## - `dst` (`IdB`): enrolls `src` (`IdA`); runs a `tls-tcp` listener with
+##   Runtime Control enabled, exports `meter_module` (direct or hosted) and
+##   `vault_module`, and binds the real built-in Capability Authority (G415).
+
+when defined(posix):
+  import std/[atomics, os, times]
+  import results
+  import logos_sdk_common/abi/types
+  import logos_sdk_common/cbor
+  import logos_sdk_common/contracts/rc_types
+  import logos_sdk_common/crypto/blake3
+  import logos_sdk_common/hash/hashinput
+  import logos_sdk_common/iface/[accept, outcome, surface]
+  import logos_sdk_common/testing/specdata
+  import logos_sdk/testing/fixtures/meter_impl
+  import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
+  import ../../src/logos_core/remote/carrier
+  import ../../src/logos_core/authority/[facts, policy_types, provider]
+  import
+    ../../src/logos_core/runtime/
+      [authscopes, authz, bindings, engine, plumbing, remoterc, remotesrc, remotesup]
+  from ../../src/logos_core/runtime/remoterecords import addressKey
+  from ../../src/logos_core/transport/io/api import defaultTransportConfig
+  from ../../src/logos_core/runtime/hostsup import nil
+  import
+    ../../src/logos_core/testing/
+      [kittree, modulehostbuild, remotebuild, sanitizerenv, slowdown, tls_fixtures]
+  import
+    ../../src/logos_core/testing/kit/vault_impl,
+    ../../src/logos_core/testing/generated/vault_module_calls
+  import ./scriptedtarget
+
+  const
+    MeterModule* = "meter_module"
+    VaultModule* = "vault_module"
+    ClientModule* = "client_module"
+    CaInstance* = "ca"
+    MeterId* = "meter-1"
+    VaultId* = "vault-1"
+
+  # Direct static client module (gives tests its RC binding!) ----------------------------------
+
+  type ClientState = object
+    rc*: ptr LogosRuntimeControlBinding
+    inited*: Atomic[bool]
+
+  var
+    clientSlots: array[16, ClientState]
+    clientCount: Atomic[int]
+    clientDestroyWait*: ptr Atomic[bool]
+      ## optional G575 test gate: wait until true in destroy
+
+  proc clientName(): cstring {.cdecl, gcsafe, raises: [].} =
+    ClientModule
+
+  proc clientInit(
+      input: ptr LogosModuleInitInput, outCtx: ptr ptr LogosModuleContext
+  ): LogosResult {.cdecl, gcsafe, raises: [].} =
+    let idx = clientCount.fetchAdd(1)
+    doAssert idx < clientSlots.len
+    clientSlots[idx].rc = input.runtimeControl
+    clientSlots[idx].inited.store(true)
+    outCtx[] = cast[ptr LogosModuleContext](addr clientSlots[idx])
+    LogosResult()
+
+  proc clientDestroy(ctx: ptr LogosModuleContext) {.cdecl, gcsafe, raises: [].} =
+    let gate = clientDestroyWait
+    if gate != nil:
+      while not gate[].load:
+        sleep(10)
+
+  proc clientStaticReg*(): StaticRegistration =
+    let syms = @[
+      ("logos_client_module_MODULE_name", cast[pointer](clientName)),
+      ("logos_client_module_MODULE_init", cast[pointer](clientInit)),
+      ("logos_client_module_MODULE_destroy", cast[pointer](clientDestroy)),
+    ]
+    checkStaticRegistration("client", syms).tryGet
+
+  proc resetClientSlots*() =
+    clientCount.store(0)
+    for i in 0 ..< clientSlots.len:
+      clientSlots[i].rc = nil
+      clientSlots[i].inited.store(false)
+
+  # Signer hook (supports both tlsServer and tlsClient!) ---------------------------------------
+
+  proc pairSignHook(
+      data: pointer, process: uint64, role: TlsRole, alg: uint16, input: seq[byte]
+  ): SignResult {.nimcall, gcsafe, raises: [].} =
+    if role notin {tlsServer, tlsClient} or checkSignInput(role, alg, input).isErr:
+      return refused()
+    let key {.cursor.} = cast[P256Key](data)
+    let sig = signP256(key, input)
+    if sig.isErr:
+      unavailable()
+    else:
+      signed(sig.get)
+
+  proc pairNoteHook(data: pointer, text: string) {.nimcall, gcsafe, raises: [].} =
+    discard
+
+  # Policy builders (deterministic CBOR `lcn.authority_policy`) --------------------------------
+
+  proc allProviderActions(): seq[LcnApAction] =
+    # Ascending by deterministic CBOR (length first, then bytes):
+    # call(4), discover(8), renew-route(11), publish-event(13), establish-route(15), subscribe-event(15)
+    @[
+      LcnApAction(kind: LcnApActionKind.Call),
+      LcnApAction(kind: LcnApActionKind.Discover),
+      LcnApAction(kind: LcnApActionKind.Renew_route),
+      LcnApAction(kind: LcnApActionKind.Publish_event),
+      LcnApAction(kind: LcnApActionKind.Establish_route),
+      LcnApAction(kind: LcnApActionKind.Subscribe_event),
+    ]
+
+  proc contractComm(root: Digest): LcnApProviderAccessContractChoice =
+    LcnApProviderAccessContractChoice(
+      kind: LcnApProviderAccessContractChoiceKind.logos_Schema_commitment,
+      arm_logos_Schema_commitment: SchemaCommitment(schema_root: @root),
+    )
+
+  func bytesLess(a, b: seq[byte]): bool =
+    # Lexicographic byte comparison (matches authority/policy.nim set order)
+    for i in 0 ..< min(a.len, b.len):
+      if a[i] != b[i]:
+        return a[i] < b[i]
+    a.len < b.len
+
+  proc sortRules(rules: var seq[LcnApRule]) =
+    # Sort ascending by deterministic-CBOR bytes (required by authority/policy.nim)
+    var order: seq[(seq[byte], int)]
+    for i, r in rules:
+      order.add((encode(r).tryGet, i))
+    for i in 0 ..< order.len:
+      for j in i + 1 ..< order.len:
+        if bytesLess(order[j][0], order[i][0]):
+          swap(order[i], order[j])
+    var sorted = newSeqOfCap[LcnApRule](rules.len)
+    for (_, idx) in order:
+      sorted.add(rules[idx])
+    rules = sorted
+
+  proc sortScopes(scopes: var seq[LcnApScope]) =
+    var order: seq[(seq[byte], int)]
+    for i, s in scopes:
+      order.add((encode(s).tryGet, i))
+    for i in 0 ..< order.len:
+      for j in i + 1 ..< order.len:
+        if bytesLess(order[j][0], order[i][0]):
+          swap(order[i], order[j])
+    var sorted = newSeqOfCap[LcnApScope](scopes.len)
+    for (_, idx) in order:
+      sorted.add(scopes[idx])
+    scopes = sorted
+
+  proc buildTargetPolicy*(
+      sourceRuntimeId: string,
+      meterRoot, vaultRoot: Digest,
+      denyMeter = false,
+      allowVault = true,
+  ): seq[byte] =
+    var scopes: seq[LcnApScope] = @[
+      LcnApScope(
+        kind: LcnApScopeKind.lcn_Ap_runtime_control,
+        arm_lcn_Ap_runtime_control: LcnApRuntimeControl(),
+      )
+    ]
+    if not denyMeter:
+      scopes.add(
+        LcnApScope(
+          kind: LcnApScopeKind.lcn_Ap_provider_access,
+          arm_lcn_Ap_provider_access: LcnApProviderAccess(
+            contract: contractComm(meterRoot), actions: allProviderActions()
+          ),
+        )
+      )
+    if allowVault:
+      scopes.add(
+        LcnApScope(
+          kind: LcnApScopeKind.lcn_Ap_provider_access,
+          arm_lcn_Ap_provider_access: LcnApProviderAccess(
+            contract: contractComm(vaultRoot), actions: allProviderActions()
+          ),
+        )
+      )
+    # Sort scopes by deterministic CBOR
+    sortScopes(scopes)
+
+    let allowFwd = LcnApRule(
+      kind: LcnApRuleKind.lcn_Ap_allow,
+      arm_lcn_Ap_allow: LcnApAllow(
+        subject: LcnApSubject(runtimes: Opt.some(@[sourceRuntimeId])), scopes: scopes
+      ),
+    )
+    var localExecScopes = @[
+      LcnApScope(
+        kind: LcnApScopeKind.lcn_Ap_module_execution,
+        arm_lcn_Ap_module_execution: LcnApModuleExecution(
+          targets: LcnApSelector(),
+          actions: @[
+            LcnApModuleExecutionActionsLIChoice(
+              kind: LcnApModuleExecutionActionsLIChoiceKind.Stop
+            ),
+            LcnApModuleExecutionActionsLIChoice(
+              kind: LcnApModuleExecutionActionsLIChoiceKind.Start
+            ),
+          ],
+        ),
+      ),
+      LcnApScope(
+        kind: LcnApScopeKind.lcn_Ap_runtime_control,
+        arm_lcn_Ap_runtime_control: LcnApRuntimeControl(),
+      ),
+      LcnApScope(
+        kind: LcnApScopeKind.lcn_Ap_provider_access,
+        arm_lcn_Ap_provider_access: LcnApProviderAccess(
+          contract: contractComm(meterRoot), actions: allProviderActions()
+        ),
+      ),
+    ]
+    sortScopes(localExecScopes)
+    let allowLocalExec = LcnApRule(
+      kind: LcnApRuleKind.lcn_Ap_allow,
+      arm_lcn_Ap_allow: LcnApAllow(subject: LcnApSubject(), scopes: localExecScopes),
+    )
+    var rules = @[allowFwd, allowLocalExec]
+    if denyMeter:
+      rules.add(
+        LcnApRule(
+          kind: LcnApRuleKind.lcn_Ap_deny,
+          arm_lcn_Ap_deny: LcnApDeny(
+            subject: LcnApSubject(runtimes: Opt.some(@[sourceRuntimeId])),
+            scopes: @[
+              LcnApScope(
+                kind: LcnApScopeKind.lcn_Ap_provider_access,
+                arm_lcn_Ap_provider_access: LcnApProviderAccess(
+                  contract: contractComm(meterRoot), actions: allProviderActions()
+                ),
+              )
+            ],
+            code: Opt.some(
+              LcnApDenyCodeChoice(kind: LcnApDenyCodeChoiceKind.Consumer_denied)
+            ),
+          ),
+        )
+      )
+    sortRules(rules)
+    let pol = LcnAuthorityPolicy(
+      source: "test-target", decision_validity_ms: Opt.some(600_000'u64), rules: rules
+    )
+    encode(pol).tryGet
+
+  proc buildSourcePolicy*(
+      targetRuntimeId: string,
+      allowRemoteRc = true,
+      denyProviderRoot = Opt.none(Digest),
+      narrowRemoteRc = false,
+  ): seq[byte] =
+    var localScopes: seq[LcnApScope] = @[
+      LcnApScope(
+        kind: LcnApScopeKind.lcn_Ap_module_execution,
+        arm_lcn_Ap_module_execution: LcnApModuleExecution(
+          targets: LcnApSelector(),
+          actions: @[
+            LcnApModuleExecutionActionsLIChoice(
+              kind: LcnApModuleExecutionActionsLIChoiceKind.Stop
+            ),
+            LcnApModuleExecutionActionsLIChoice(
+              kind: LcnApModuleExecutionActionsLIChoiceKind.Start
+            ),
+          ],
+        ),
+      ),
+      LcnApScope(
+        kind: LcnApScopeKind.lcn_Ap_runtime_control,
+        arm_lcn_Ap_runtime_control: LcnApRuntimeControl(),
+      ),
+    ]
+    if allowRemoteRc:
+      var rrc = LcnApRuntimeControl(runtimes: Opt.some(@[targetRuntimeId]))
+      if narrowRemoteRc:
+        rrc.methods =
+          Opt.some(@[LcnApDecl(kind: LcnApDeclKind.Tstr, arm_Tstr: "get_self")])
+      localScopes.add(
+        LcnApScope(
+          kind: LcnApScopeKind.lcn_Ap_runtime_control, arm_lcn_Ap_runtime_control: rrc
+        )
+      )
+    sortScopes(localScopes)
+    var rules = @[
+      LcnApRule(
+        kind: LcnApRuleKind.lcn_Ap_allow,
+        arm_lcn_Ap_allow: LcnApAllow(subject: LcnApSubject(), scopes: localScopes),
+      )
+    ]
+    if denyProviderRoot.isSome:
+      rules.add(
+        LcnApRule(
+          kind: LcnApRuleKind.lcn_Ap_deny,
+          arm_lcn_Ap_deny: LcnApDeny(
+            subject: LcnApSubject(),
+            scopes: @[
+              LcnApScope(
+                kind: LcnApScopeKind.lcn_Ap_provider_access,
+                arm_lcn_Ap_provider_access: LcnApProviderAccess(
+                  contract: contractComm(denyProviderRoot.get),
+                  actions: allProviderActions(),
+                ),
+              )
+            ],
+            code: Opt.some(
+              LcnApDenyCodeChoice(kind: LcnApDenyCodeChoiceKind.Consumer_denied)
+            ),
+          ),
+        )
+      )
+    sortRules(rules)
+    let pol = LcnAuthorityPolicy(
+      source: "test-source", decision_validity_ms: Opt.some(600_000'u64), rules: rules
+    )
+    encode(pol).tryGet
+
+  # Runtime pair fixture -----------------------------------------------------------------------
+
+  type
+    PairOpts* = object
+      srcPolicy*: AuthzPolicy
+      srcCaPolicy*: Opt[seq[byte]]
+      srcEnrolled*: seq[Party] ## default: @[dst]
+      srcStopDeadlineMs*: int
+      dstDenyMeter*: bool
+      dstAllowVault*: bool
+      withSecondConsumer*: bool
+      withModuleHost*: bool
+
+    RemotePair* = ref object
+      src*, dst*: plumbing.Engine
+      srcSup*, dstSup*: RemoteSupervisor
+      dstRrc*: RemoteRc
+      srcRsrc*: RemoteSrc
+      srcFacts*, dstFacts*: SharedFacts
+      srcCaDir*, dstCaDir*: string
+      srcParty*, dstParty*, extraParty*: Party
+      dstPort*: uint16
+      meterP*, vaultP*: string
+      c1Rc*, c2Rc*: ptr LogosRuntimeControlBinding
+      meterRoot*, vaultRoot*, rcRoot*: Digest
+      meterSchema*, vaultSchema*: seq[byte]
+
+  func tlsAt*(port: uint16): LogosNSRuntimeControlRemoteListenerAddress =
+    LogosNSRuntimeControlRemoteListenerAddress(
+      kind:
+        LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
+      arm_logos_NS_runtime_control_Tls_tcp_runtime_address:
+        LogosNSRuntimeControlTlsTcpRuntimeAddress(host: "127.0.0.1", port: port),
+    )
+
+  proc endpointBytes*(runtimeId: string, port: uint16): seq[byte] =
+    encode(
+      LogosNSRuntimeControlRuntimeEndpoint(
+        runtime_instance_id: Opt.some(runtimeId),
+        address: LogosNSRuntimeControlRuntimeAddress(
+          kind:
+            LogosNSRuntimeControlRuntimeAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
+          arm_logos_NS_runtime_control_Tls_tcp_runtime_address:
+            LogosNSRuntimeControlTlsTcpRuntimeAddress(host: "127.0.0.1", port: port),
+        ),
+      )
+    ).tryGet
+
+  proc caRecord(): ModuleRecord =
+    ModuleRecord(
+      module: AuthorityModule,
+      strategy: stDirectStatic,
+      binding: AuthorityModule,
+      primaryContract: Opt.some(toDigest(caRoots().contract).tryGet),
+      stateAssignment: Opt.some("ca"),
+    )
+
+  proc newRemotePair*(
+      workDir, shortBase: string,
+      srcParty, dstParty, extraParty: Party,
+      opts = PairOpts(dstAllowVault: true),
+  ): RemotePair =
+    resetClientSlots()
+    let rExe = remoteProgram()
+    let meterSet = acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet
+    let meterRoot = meterSet.primary.root
+    let meterSchema = encodeCbor(schemaResponse(meterSet, meterRoot).tryGet)
+    let vaultSet = acceptContractSet(readFile(coreKitDir / "vault_module.cddl")).tryGet
+    let vaultRoot = vaultSet.primary.root
+    let vaultSchema = encodeCbor(schemaResponse(vaultSet, vaultRoot).tryGet)
+    let rcDocs = rcDocuments()
+    let rcSet = acceptContractSet(
+      rcDocs[0], rcDocs[1], rcDocs[2], AcceptOptions(system: true)
+    ).tryGet
+    let rcRoot = rcSet.primary.root
+    let meterStatic =
+      checkStaticRegistration("meter", meterModuleStaticSymbols()).tryGet
+    let vaultStatic =
+      checkStaticRegistration("vault", vaultModuleStaticSymbols()).tryGet
+    let clientStatic = clientStaticReg()
+
+    # --- Target Runtime (IdB) ---
+    let dstPort = freePort()
+    let dstDir = workDir / "dst"
+    createDir(dstDir / "state" / "ca")
+    let dstSnap = snapshotMessage(enrolled([srcParty])).encode.get
+    let dstHooks = RemoteHooks(
+      certificate: dstParty.cert,
+      sign: pairSignHook,
+      signData: cast[pointer](dstParty.key),
+      note: pairNoteHook,
+    )
+    let dstSup = newRemoteSupervisor(
+      rExe, dstDir, dstSnap, dstHooks, endpointDir = shortBase / "dst"
+    )
+    doAssert dstSup != nil
+    let dstFacts = newSharedFacts(dstParty.id)
+    let dstPol = buildTargetPolicy(
+      srcParty.id,
+      meterRoot,
+      vaultRoot,
+      denyMeter = opts.dstDenyMeter,
+      allowVault = opts.dstAllowVault,
+    )
+    wireAuthority(
+      dstDir / "state" / "ca",
+      AuthorityWiring(
+        policy: dstPol,
+        runtimeId: dstParty.id,
+        facts: dstFacts,
+        enrolled: @[srcParty.id],
+      ),
+    ).tryGet
+    var dstCfg = defaultConfig(dstDir)
+    dstCfg.runtimeInstanceId = dstParty.id
+    dstCfg.stateRoot = Opt.some(dstDir / "state")
+    dstCfg.endpointDir = shortBase / "dst"
+    dstCfg.stopDeadline = initDuration(seconds = 10 * Slow)
+    dstCfg.statics = @[meterStatic, vaultStatic, clientStatic, caStaticRegistration()]
+    dstCfg.authority = Opt.some(
+      AuthorityPolicy(
+        instance: CaInstance, evaluationDeadline: initDuration(seconds = 60)
+      )
+    )
+    dstCfg.facts = dstFacts
+    dstCfg.remote = Opt.some(
+      RemoteSetup(
+        listeners: @[
+          LogosNSRuntimeControlRemoteListenerRecord(
+            address: tlsAt(dstPort), enabled: true, runtime_control_enabled: true
+          )
+        ],
+        driver: dstSup.driver,
+      )
+    )
+    let dst = newEngine(dstCfg)
+    let dstRrc = newRemoteRc(dst, dstSup, dstSnap)
+    doAssert dstRrc != nil
+    dstSup.startListener(addressKey(tlsAt(dstPort)), "127.0.0.1", dstPort).tryGet
+    discard dst.create(caRecord(), CaInstance).tryGet
+    let caStart = dst.start(CaInstance).tryGet
+    doAssert caStart.state == msReady, "dst CA failed: " & $caStart.failure
+    let meterP = dst.create(
+      ModuleRecord(
+        module: MeterModule,
+        strategy: stDirectStatic,
+        binding: "meter",
+        primaryContract: Opt.some(meterRoot),
+      ),
+      MeterId,
+    ).tryGet.providerId
+    doAssert dst.start(MeterId).tryGet.state == msReady
+    let vaultP = dst.create(
+      ModuleRecord(
+        module: VaultModule,
+        strategy: stDirectStatic,
+        binding: "vault",
+        primaryContract: Opt.some(vaultRoot),
+      ),
+      VaultId,
+    ).tryGet.providerId
+    doAssert dst.start(VaultId).tryGet.state == msReady
+    # Export both meter and vault through dstPort using a local admin consumer
+    discard dst.create(
+      ModuleRecord(module: ClientModule, strategy: stDirectStatic, binding: "client"),
+      "dst-admin",
+    ).tryGet
+    doAssert dst.start("dst-admin").tryGet.state == msReady
+    let dstAdminRc = clientSlots[0].rc
+    for prov in [meterP, vaultP]:
+      let expReq = encode(
+        LogosNSRuntimeControlSetProviderExportRequest(
+          `export`: LogosNSRuntimeControlProviderExportRecord(
+            listener: tlsAt(dstPort),
+            provider: rc_types.LogosNSRuntimeModuleProviderAddress(provider: prov),
+            enabled: true,
+          )
+        )
+      ).tryGet
+      var outBuf: ptr UncheckedArray[uint8]
+      var outLen: csize_t
+      let res = dstAdminRc.vtable.call(
+        dstAdminRc,
+        "set_provider_export",
+        cast[ptr UncheckedArray[uint8]](unsafeAddr expReq[0]),
+        csize_t(expReq.len),
+        addr outBuf,
+        addr outLen,
+      )
+      doAssert int64(res.code) == 0, "set_provider_export failed: " & $int64(res.code)
+      if outBuf != nil:
+        dstAdminRc.vtable.releaseResponse(dstAdminRc, outBuf, outLen)
+
+    # --- Source Runtime (IdA) ---
+    let srcDir = workDir / "src"
+    createDir(srcDir / "state" / "ca")
+    let srcParties =
+      if opts.srcEnrolled.len > 0:
+        opts.srcEnrolled
+      else:
+        @[dstParty]
+    let srcSnap = snapshotMessage(enrolled(srcParties)).encode.get
+    var srcEnrolledIds: seq[string]
+    for p in srcParties:
+      srcEnrolledIds.add(p.id)
+    let srcHooks = RemoteHooks(
+      certificate: srcParty.cert,
+      sign: pairSignHook,
+      signData: cast[pointer](srcParty.key),
+      note: pairNoteHook,
+    )
+    let srcSup = newRemoteSupervisor(
+      rExe, srcDir, srcSnap, srcHooks, endpointDir = shortBase / "src"
+    )
+    doAssert srcSup != nil
+    var srcCfg = defaultConfig(srcDir)
+    srcCfg.runtimeInstanceId = srcParty.id
+    srcCfg.stateRoot = Opt.some(srcDir / "state")
+    srcCfg.endpointDir = shortBase / "src"
+    srcCfg.transport = Opt.some(defaultTransportConfig())
+    srcCfg.remote = Opt.some(RemoteSetup(driver: srcSup.driver))
+    srcCfg.policy = opts.srcPolicy
+    srcCfg.stopDeadline = initDuration(
+      milliseconds =
+        (if opts.srcStopDeadlineMs > 0: opts.srcStopDeadlineMs
+        else: 10_000 * Slow)
+    )
+    srcCfg.statics = @[clientStatic]
+    if opts.withModuleHost:
+      srcCfg.moduleHost = Opt.some(moduleHostProgram())
+      srcCfg.moduleHostEnv = @SanitizerEnv
+    var srcFacts: SharedFacts = nil
+    var srcCaDir = ""
+    if opts.srcCaPolicy.isSome:
+      srcCaDir = srcDir / "state" / "ca"
+      srcFacts = newSharedFacts(srcParty.id)
+      wireAuthority(
+        srcCaDir,
+        AuthorityWiring(
+          policy: opts.srcCaPolicy.get,
+          runtimeId: srcParty.id,
+          facts: srcFacts,
+          enrolled: srcEnrolledIds,
+        ),
+      ).tryGet
+      srcCfg.statics.add(caStaticRegistration())
+      srcCfg.authority = Opt.some(
+        AuthorityPolicy(
+          instance: CaInstance, evaluationDeadline: initDuration(seconds = 60)
+        )
+      )
+      srcCfg.facts = srcFacts
+    let src = newEngine(srcCfg)
+    let srcRsrc = newRemoteSrc(src, srcSup, srcParty.id, srcEnrolledIds)
+    src.remoteSrc = srcRsrc
+    src.remoteSrcHooks = makeRemoteSrcHooks()
+    if opts.srcCaPolicy.isSome:
+      discard src.create(caRecord(), CaInstance).tryGet
+      doAssert src.start(CaInstance).tryGet.state == msReady
+    let c1Slot = clientCount.load
+    discard src.create(
+      ModuleRecord(module: ClientModule, strategy: stDirectStatic, binding: "client"),
+      "c1",
+    ).tryGet
+    doAssert src.start("c1").tryGet.state == msReady
+    let c1Rc = clientSlots[c1Slot].rc
+    var c2Rc: ptr LogosRuntimeControlBinding = nil
+    if opts.withSecondConsumer:
+      let c2Slot = clientCount.load
+      discard src.create(
+        ModuleRecord(module: ClientModule, strategy: stDirectStatic, binding: "client"),
+        "c2",
+      ).tryGet
+      doAssert src.start("c2").tryGet.state == msReady
+      c2Rc = clientSlots[c2Slot].rc
+
+    RemotePair(
+      src: src,
+      dst: dst,
+      srcSup: srcSup,
+      dstSup: dstSup,
+      dstRrc: dstRrc,
+      srcRsrc: srcRsrc,
+      srcFacts: srcFacts,
+      dstFacts: dstFacts,
+      srcCaDir: srcCaDir,
+      dstCaDir: dstDir / "state" / "ca",
+      srcParty: srcParty,
+      dstParty: dstParty,
+      extraParty: extraParty,
+      dstPort: dstPort,
+      meterP: meterP,
+      vaultP: vaultP,
+      c1Rc: c1Rc,
+      c2Rc: c2Rc,
+      meterRoot: meterRoot,
+      vaultRoot: vaultRoot,
+      rcRoot: rcRoot,
+      meterSchema: meterSchema,
+      vaultSchema: vaultSchema,
+    )
+
+  proc finish*(p: RemotePair) =
+    if p == nil:
+      return
+    p.src.shutdown()
+    closeRemoteSupervisor(p.srcSup)
+    closeRemoteSrc(p.srcRsrc)
+    discard p.src.close(initDuration(seconds = 10 * Slow))
+    if p.srcCaDir.len > 0:
+      unwireAuthority(p.srcCaDir)
+    if p.srcFacts != nil:
+      freeSharedFacts(p.srcFacts)
+    p.dst.shutdown()
+    closeRemoteSupervisor(p.dstSup)
+    closeRemoteRc(p.dstRrc)
+    discard p.dst.close(initDuration(seconds = 10 * Slow))
+    unwireAuthority(p.dstCaDir)
+    freeSharedFacts(p.dstFacts)

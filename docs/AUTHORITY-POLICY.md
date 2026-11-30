@@ -129,11 +129,18 @@ lcn.ap_access = {
   ? subscribe_events: [* lcn.ap_decl],
 }
 
+; [G574] A runtime-control rule naming no `runtimes` covers this Runtime
+; only (never outbound connect_remote). `runtimes` holds lowercase UUIDv4
+; Runtime ids, never this Runtime's own, and permits outbound connect_remote
+; to those Runtimes when `methods`, `events` and `targets` are omitted
+; (a narrowed allow is refused by the source, and the load report names any
+; remote runtime-control rule that specifies them).
 lcn.ap_runtime_control = {
   kind: "runtime-control",
   ? methods: [* lcn.ap_decl],
   ? events: [* lcn.ap_decl],
   ? targets: lcn.ap_selector,
+  ? runtimes: [* tstr .size (1..128)],
 }
 
 lcn.ap_module_execution = {
@@ -282,7 +289,14 @@ A pattern covers a requested scope when everything the scope asks for is inside 
   instance backing the requested provider. `access`, when present, must hold every requested method
   and event root; when absent, any.
 - **`runtime-control`.** Runtime Control methods and events, and the instances they target. An absent
-  list is any; an empty list is none. A pattern with `targets` covers only a request that names its
+  list is any; an empty list is none. A pattern that names no `runtimes` covers this Runtime only
+  (existing local admin rules never grant outbound `connect_remote`, DECISIONS G574). A pattern with
+  `runtimes` (lowercase UUIDv4 ids, never this Runtime's own) covers outbound `connect_remote` to
+  those actively enrolled Runtimes: the source asks its authority once at `connect_remote` (and
+  again for a post-release once-only forwarded `renew_route`/`close_route`, G572) with unconstrained
+  `methods`, `events`, and `targets`, and treats any narrowed allow as a refusal; the load report
+  warns on any remote `runtime-control` rule that specifies `methods`, `events`, or `targets`. A
+  pattern with `targets` covers only a request that names its
   subjects (instances, modules or providers) and no route. So it never covers a request that names no
   subject: a list method (`list_modules`, `list_routes`, `list_remote_listeners`), a Runtime Control
   subscription, a Runtime-wide method or `establish_route`. Nor does it cover `renew_route` or

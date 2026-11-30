@@ -54,8 +54,10 @@ default = "claimed"
 # transport authentication or Runtime enrollment failure (RUN-0587), as a listener observes it: each
 # failed handshake recorded by its cause and the TLS verifier's step, naming no peer. A caller's
 # failed authentication of its target (TRANSPORT l.1226-1227) is observed by the dial, which comes
-# with the source side, 5-7a-4, as do the caller's checks (RUN-0532, RUN-0535, RUN-0538).
-"RUN-1125" = "deferred:tier-5"
+# with the source side, 5-7a-4 (DECISIONS G416, G572-G575; tests/test_remote_source.nim):
+# connect_remote, outbound Runtime Control, remote route materialization and caller-side checks
+# (RUN-0045, RUN-0337, RUN-0339, RUN-0341, RUN-0532, RUN-0535, RUN-0538, RUN-0577, RUN-0578,
+# RUN-1125; plus dial-side RUN-0508 and RUN-0587).
 # Re-pin P4c (DECISIONS G355, G356): a continuation's resolved route (l.3019) and a facade
 # provider's readiness and mapping (l.3175, l.3193) come with facades and continuations, 5-7b.
 "RUN-1167" = "deferred:tier-5"
@@ -68,8 +70,7 @@ default = "claimed"
 # RUN-0007, RUN-0008 and RUN-0014 (the same contract across execution modes) are claimed with step
 # 4b-2b: one scripted sequence through a direct and a transported handle (DECISIONS I90).
 # Remote only (fable-scope §7): `connect_remote` (l.225-232) and the rule that a local route never
-# crosses Runtimes (TRANSPORT l.1117); with the remote profiles.
-"RUN-0045" = "deferred:tier-5"
+# crosses Runtimes (TRANSPORT l.1117); RUN-0045 is claimed with step 5-7a-4 (tests/test_remote_source.nim).
 # The Module Host (step 4b-3, DECISIONS I91): §4.2.1 (a hosted module's Runtime Control binding,
 # its route handles and the ends of its host; G267, G268), §6.2 (a hosted provider's endpoint,
 # readiness and calls; G267, G273, G274), RUN-0200 (§5.1, the endpoint made before the host
@@ -103,26 +104,16 @@ default = "claimed"
 "RUN-1000" = "deferred:tier-5"
 # Remote transport, facades, enrollment, listeners and exports (Tier 5).
 "RUN-0286" = "deferred:tier-5"
-"RUN-0341" = "deferred:tier-5"
-# The source Runtime's half of RUN-0341's paragraph: core builds no source side before 5-7a-4, which claims
-# all three with in-process core cases (stepW2-X-plan §4.2, X0.4; planning, 2026-11-27).
-"RUN-0337" = "deferred:tier-5"
-"RUN-0339" = "deferred:tier-5"
 "RUN-0868" = "deferred:tier-5"
 "RUN-0529" = "deferred:tier-5"
 "RUN-0530" = "deferred:tier-5"
 "RUN-0935" = "deferred:tier-5"
 "RUN-0936" = "deferred:tier-5"
 "RUN-0937" = "deferred:tier-5"
-"RUN-0532" = "deferred:tier-5"
-"RUN-0535" = "deferred:tier-5"
-"RUN-0538" = "deferred:tier-5"
 "RUN-0554" = "deferred:tier-5"
 "RUN-0560" = "deferred:tier-5"
 "RUN-0561" = "deferred:tier-5"
 "RUN-0562" = "deferred:tier-5"
-"RUN-0577" = "deferred:tier-5"
-"RUN-0578" = "deferred:tier-5"
 "RUN-0600" = "deferred:tier-5"
 "RUN-0601" = "deferred:tier-5"
 "RUN-0603" = "deferred:tier-5"

@@ -1,0 +1,316 @@
+## Scripted TLS target for `test_remote_source.nim` (Step 5-7a-4; C8).
+##
+## Runs a `tls_fixtures` TLS server on a background thread with configurable
+## scripted behaviors: honest/wrong/unenrolled TLS identity, malformed Hello
+## responses, scripted `establish_route` descriptors (wrong runtime, unsupported
+## profile, marked method in scope, valid descriptor with ticket counting), and
+## unresponsive RC mode (for G575 stop deadline enforcement).
+
+when defined(posix):
+  import std/[atomics, os, posix]
+  import chronos
+  import chronos/selectors2
+  import results
+  import logos_sdk_common/cbor
+  import logos_sdk_common/cbor/encode
+  import logos_sdk_common/contracts/rc_types
+  import logos_sdk_common/hash/hashinput
+  import logos_sdk_common/iface/[accept, outcome]
+  import ../../src/logos_core/transport/[boundary, envelope, hello, limits]
+  import ../../src/logos_core/transport/tls
+  import ../../src/logos_core/transport/tls/stream as tlsstream
+  import ../../src/logos_core/testing/tls_fixtures
+
+  type
+    ScriptMode* = enum
+      smOkRc ## accepts RC Hello and answers `get_self`
+      smBadHelloModule ## HelloResponse names wrong module
+      smBadHelloToken ## HelloResponse carries non-empty token
+      smBadHelloRoot ## HelloResponse names wrong contract root
+      smUnresponsiveRc ## completes RC Hello then never answers Requests (G575)
+      smBadDescWrongRuntime ## establish_route returns descriptor naming wrong Runtime
+      smBadDescQuic ## establish_route returns unsupported quic descriptor
+      smBadDescMarked ## establish_route returns descriptor with marked method in scope
+      smGoodDescRejectSession
+        ## valid descriptor; rejects session Hello (counts ticket offers)
+
+    ScriptConfig* = object
+      server*: Party ## identity presented in TLS handshake
+      client*: Party ## client party accepted by pinnedCheck
+      mode*: ScriptMode
+      wrongRuntimeId*: string ## for smBadDescWrongRuntime
+      providerName*: string ## provider module name in scripted descriptor
+      providerRoot*: Digest ## expected_contract root in scripted descriptor
+      providerAccess*: LogosNSRuntimeControlRouteAccess
+      routeId*: string
+
+    ScriptedTargetObj = object
+      cfgChan: Channel[ScriptConfig]
+      port*: uint16
+      stopping: Atomic[bool]
+      ready: Atomic[bool]
+      accepts*: Atomic[int]
+      hellos*: Atomic[int]
+      rcRequests*: Atomic[int]
+      ticketOffers*: Atomic[int]
+      activeConns*: Atomic[int]
+      thread: Thread[ptr ScriptedTargetObj]
+      started: bool
+
+    ScriptedTarget* = ptr ScriptedTargetObj
+
+  proc freePort*(): uint16 =
+    let fd = socket(posix.AF_INET, posix.SOCK_STREAM, 0)
+    doAssert fd.cint >= 0
+    var sa: Sockaddr_in
+    sa.sin_family = TSa_Family(posix.AF_INET)
+    sa.sin_addr.s_addr = htonl(0x7f000001'u32)
+    doAssert bindSocket(fd, cast[ptr SockAddr](addr sa), SockLen(sizeof(sa))) == 0
+    var slen = SockLen(sizeof(sa))
+    doAssert getsockname(fd, cast[ptr SockAddr](addr sa), addr slen) == 0
+    result = ntohs(sa.sin_port)
+    discard posix.close(fd)
+
+  proc rcBoundaryForTarget(): Boundary =
+    let docs = rcDocuments()
+    let set = acceptContractSet(docs[0], docs[1], docs[2], AcceptOptions(system: true))
+      .expect("RC contract")
+    boundary(set, set.primary.root).expect("RC boundary")
+
+  proc buildScriptedEstablishResp(
+      t: ScriptedTarget, cfg: ScriptConfig, routeId: string
+  ): seq[byte] =
+    let descRuntime =
+      if cfg.mode == smBadDescWrongRuntime: cfg.wrongRuntimeId else: cfg.server.id
+    let endpoint =
+      if cfg.mode == smBadDescQuic:
+        LogosNSRuntimeControlRemoteListenerAddress(
+          kind:
+            LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Quic_runtime_address,
+          arm_logos_NS_runtime_control_Quic_runtime_address: LogosNSRuntimeControlQuicRuntimeAddress(
+            host: "127.0.0.1",
+            port: t.port,
+            profile: Opt.some("logos.remote.quic"),
+            alpn: Opt.some("logos.remote.quic"),
+          ),
+        )
+      else:
+        LogosNSRuntimeControlRemoteListenerAddress(
+          kind:
+            LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
+          arm_logos_NS_runtime_control_Tls_tcp_runtime_address:
+            LogosNSRuntimeControlTlsTcpRuntimeAddress(host: "127.0.0.1", port: t.port),
+        )
+    var tk = newSeq[byte](32)
+    for i in 0 ..< tk.len:
+      tk[i] = byte(i + 1)
+    let desc = LogosNSRuntimeControlInvocationDescriptorAR1Map(
+      runtime: descRuntime, provider: cfg.providerName, endpoint: endpoint, ticket: tk
+    )
+    let rec = LogosNSRuntimeControlRouteRecord(
+      route: routeId,
+      module: cfg.providerName,
+      consumer: LogosNSRuntimeModuleInstanceAddress(
+        runtime_instance_id: cfg.client.id, module_instance_id: "c1"
+      ),
+      target_provider: LogosNSRuntimeModuleProviderAddress(
+        runtime_instance_id: Opt.some(cfg.server.id), provider: "p-scripted"
+      ),
+      state:
+        LogosNSRuntimeControlRouteState(kind: LogosNSRuntimeControlRouteStateKind.Ready),
+      access: cfg.providerAccess,
+      expected_contract: Opt.some(SchemaCommitment(schema_root: @(cfg.providerRoot))),
+      expires_at: Opt.some(uint64(nowPosix() * 1000 + 600_000)),
+      invocation: Opt.some(
+        LogosNSRuntimeControlInvocationDescriptor(
+          kind: LogosNSRuntimeControlInvocationDescriptorKind.Case1, arm_1: desc
+        )
+      ),
+    )
+    let resp = LogosNSRuntimeControlEstablishRouteResponse(routes: @[rec])
+    encode(resp).get(@[])
+
+  proc sendOkResponse(
+      s: TlsStream, rcB: Boundary, reqId: uint64, bare: string, respBytes: seq[byte]
+  ): Future[void] {.async.} =
+    let val = decodeCbor(respBytes).valueOr:
+      return
+    let comm = rcB.commitResponse(bare, val).valueOr:
+      doAssert false, "scriptedtarget commitResponse(" & bare & ") failed: " & error.msg
+      return
+    let msg = encodeCbor(
+      toCbor(
+        Message(
+          kind: mkResponse,
+          response: Response(id: reqId, ok: true, resultMap: val, commitment: comm),
+        )
+      )
+    )
+    discard await s.writeFrame(msg)
+
+  proc handleConn(
+      t: ScriptedTarget, cfg: ScriptConfig, s: TlsStream, rcB: Boundary
+  ): Future[void] {.async.} =
+    discard t.activeConns.fetchAdd(1)
+    defer:
+      discard t.activeConns.fetchSub(1)
+      asyncSpawn s.close()
+    let f = await s.readFrame()
+    if f.isErr or f.get.isNone:
+      return
+    discard t.hellos.fetchAdd(1)
+    let (h, _) = readHello(f.get.get.body).valueOr:
+      return
+    if h.module != "logos_runtime_control":
+      # Provider session Hello: count every ticket offer even when refused!
+      discard t.ticketOffers.fetchAdd(1)
+      let errFrame = encodeCbor(
+        toCbor(
+          Message(
+            kind: mkProtocolError,
+            protocolError: InvocationFailure(
+              code: ecNotAuthorised, message: Opt.some("scripted refusal")
+            ),
+          )
+        )
+      )
+      discard await s.writeFrame(errFrame)
+      return
+    # RC Hello
+    case cfg.mode
+    of smBadHelloModule:
+      let bad = helloRequest("meter_module", @[], rcB.selected).valueOr:
+        return
+      discard await s.writeFrame(bad)
+      return
+    of smBadHelloToken:
+      let bad = helloRequest("logos_runtime_control", @[0x01'u8], rcB.selected).valueOr:
+        return
+      discard await s.writeFrame(bad)
+      return
+    of smBadHelloRoot:
+      var wrongRoot: Digest
+      wrongRoot[0] = 0xAB'u8
+      let bad = helloRequest("logos_runtime_control", @[], wrongRoot).valueOr:
+        return
+      discard await s.writeFrame(bad)
+      return
+    else:
+      let okHello = helloRequest("logos_runtime_control", @[], rcB.selected).valueOr:
+        return
+      let w = await s.writeFrame(okHello)
+      if w.isErr:
+        return
+
+    if cfg.mode == smUnresponsiveRc:
+      while not t.stopping.load:
+        let rf = await s.readFrame()
+        if rf.isErr or rf.get.isNone:
+          return
+        discard t.rcRequests.fetchAdd(1)
+        # Intentionally never answer; keep connection open until client closes!
+      return
+
+    while not t.stopping.load:
+      let rf = await s.readFrame()
+      if rf.isErr or rf.get.isNone:
+        return
+      discard t.rcRequests.fetchAdd(1)
+      let dm = decodeMessage(rf.get.get.body, defaultLimits().payloadDepth).valueOr:
+        return
+      if dm.kind != mkRequest:
+        continue
+      let req = dm.request
+      if req.methodName == "get_self":
+        let resp = encode(
+          LogosNSRuntimeControlGetSelfResponse(
+            consumer: LogosNSRuntimeModuleInstanceAddress(
+              runtime_instance_id: cfg.client.id, module_instance_id: "c1"
+            )
+          )
+        ).valueOr:
+          return
+        await sendOkResponse(s, rcB, req.id, "get_self", resp)
+      elif req.methodName == "establish_route":
+        let rid = (if cfg.routeId.len > 0: cfg.routeId else: "route-scripted-1")
+        let resp = buildScriptedEstablishResp(t, cfg, rid)
+        await sendOkResponse(s, rcB, req.id, "establish_route", resp)
+      else:
+        let errResp = encodeCbor(
+          toCbor(
+            Message(
+              kind: mkResponse,
+              response: Response(
+                id: req.id, ok: false, failure: InvocationFailure(code: ecNotAuthorised)
+              ),
+            )
+          )
+        )
+        discard await s.writeFrame(errResp)
+
+  proc runServer(t: ScriptedTarget, cfg: ScriptConfig) {.async.} =
+    let ctx = newTlsContext(tlsServer, cfg.server.cert).valueOr:
+      t.ready.store(true)
+      return
+    defer:
+      ctx.free()
+    let reg = newStreamRegistry()
+    let signer = keySigner(cfg.server.key, tlsServer)
+    let peer = pinnedCheck([cfg.client])
+    let rcB = rcBoundaryForTarget()
+    let handler: StreamHandler = proc(
+        s: TlsStream
+    ): Future[void] {.async: (raises: []), gcsafe.} =
+      discard t.accepts.fetchAdd(1)
+      try:
+        await handleConn(t, cfg, s, rcB)
+      except CatchableError:
+        discard
+    let srv = tlsstream.serve(
+      "127.0.0.1", t.port, ctx, peer, signer, fastConfig(5_000), handler, reg
+    ).valueOr:
+      t.ready.store(true)
+      return
+    t.ready.store(true)
+    while not t.stopping.load:
+      try:
+        await sleepAsync(milliseconds(25))
+      except CatchableError:
+        break
+    await reg.closeAll()
+    await srv.close()
+
+  proc serverThread(t: ScriptedTarget) {.thread.} =
+    let cfg = t.cfgChan.recv()
+    try:
+      waitFor runServer(t, cfg)
+    except CatchableError:
+      discard
+    let disp = getThreadDispatcher()
+    discard disp.getIoHandler().close2()
+    disp.callbacks.clear()
+    setThreadDispatcher(nil)
+
+  proc startScriptedTarget*(cfg: ScriptConfig): ScriptedTarget =
+    let t = createShared(ScriptedTargetObj)
+    t.cfgChan.open()
+    t.cfgChan.send(cfg)
+    t.port = freePort()
+    try:
+      createThread(t.thread, serverThread, t)
+      t.started = true
+    except ResourceExhaustedError:
+      t.started = false
+    while not t.ready.load:
+      sleep(5)
+    t
+
+  proc stopScriptedTarget*(t: ScriptedTarget) =
+    if t == nil:
+      return
+    t.stopping.store(true)
+    if t.started:
+      joinThread(t.thread)
+      t.started = false
+    t.cfgChan.close()
+    freeShared(t)
