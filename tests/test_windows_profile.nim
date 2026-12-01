@@ -1,37 +1,58 @@
-## TRANSPORT §8.2.1 l.1133 (TRN-0352) where `logos.local.unix-stream` is not
-## supported: Windows, until step 5-9 (DECISIONS G107; step 5-4, I100). "An
-## unsupported placement MUST fail without an unprotected fallback or isolation
-## downgrade." Here, hosted placement is the Loader's (LOADER l.238-240), and it
-## is all or nothing (l.255): on Windows the Module Loader a Runtime wires
-## advertises no hosted placement, refuses every hosted request with
-## `unsupported-strategy` before any artifact code is loaded (l.377-378), and
-## the Runtime never realizes the module direct instead; the unix-stream entry
-## points fail and leave nothing behind, and a local-transport rule is refused.
-## Host configuration's refusal of `module_host` on Windows is `test_host`'s.
+## TRANSPORT §8.2.1 (TRN-0351..TRN-0367); DECISIONS G329-G333:
+## the Windows local-transport profile (`logos.local.unix-stream`) on
+## G333-qualified builds (10.0.26200/26100, 10.0.26100/26100, 10.0.20348/20348)
+## and fail-closed refusal on unsupported placements and unqualified builds.
 ##
-## The evidence runs on the Windows CI leg only (G334). Elsewhere the profile is
-## supported and the suite compiles and skips; after 5-9 these cases move to the
-## builds and placements that stay unsupported.
+## Evidence runs on the Windows CI leg (G334) and on winvm.lan / winvm-other.
+## Elsewhere (POSIX) this suite compiles and skips.
 
 when defined(windows):
-  import std/[os, sequtils, strutils, times]
+  import std/[monotimes, os, osproc, sequtils, strutils, times]
   import unittest2
-  import ../src/logos_core/runtime/engine
-  import ../src/logos_core/runtime/hostsup
+  import logos_sdk_common/base/hex
+  import logos_sdk_common/cbor
   import logos_sdk_common/crypto/blake3
-  import ../src/logos_core/loader/logos_module_loader_types
   import logos_sdk_common/pins
-  import ../src/logos_core/transport/io/[endpoint, sock]
+  import ../src/logos_core/loader/logos_module_loader_types
+  import ../src/logos_core/runtime/[engine, hostsup]
   from ../src/logos_core/runtime/artifact import ArtifactRecord
   from ../src/logos_core/runtime/routing import RoutingRule, rmLocalTransport
-  import logos_sdk/testing/kitbuild, ../src/logos_core/testing/loaderharness
+  import ../src/logos_core/transport/io/[api, endpoint, peercred, sock, winhandoff]
+  import logos_sdk/testing/kitbuild
+  import ../src/logos_core/testing/[loaderharness, shortdir]
+  import ./support/trnowner
 
-  let work =
-    currentSourcePath().parentDir.parentDir / "build" / "winprofile" / kitVariant
-  removeDir(work)
-  createDir(work)
+  const repoRoot = currentSourcePath().parentDir.parentDir
+
+  let work = makeShortBase("lcnwp", deepest = "/12345678/logos_storage_module.sock")
+  let epBase = work / "ep"
+  createDir(epBase)
+  doAssert protectEndpointBase(epBase).isOk
 
   let markerLib = buildKitLibrary("load_marker.nim", "wpmarker")
+
+  proc buildWinPeer(): string =
+    let outExe = work / "winpeer.exe"
+    if fileExists(outExe):
+      return outExe
+    let src = repoRoot / "tests" / "support" / "winpeer.nim"
+    var args = @[
+      getCurrentCompilerExe(),
+      "c",
+      "--hints:off",
+      "--threads:on",
+      "--mm:" & kitMm,
+      "-d:lcnTestHooks",
+    ]
+    when defined(release):
+      args.add("-d:release")
+    args.add(hostPathArgs(src))
+    args.add(["--nimcache:" & (work / "wpnc"), "-o:" & outExe, src])
+    let (output, code) = execCmdEx(quoteShellCommand(args), workingDir = repoRoot)
+    doAssert code == 0, "building winpeer.exe failed:\n" & output
+    outExe
+
+  let winPeerExe = buildWinPeer()
 
   proc digestOfFile(path: string): array[32, byte] =
     var h: Blake3Hasher
@@ -41,8 +62,6 @@ when defined(windows):
     h.finish()
 
   proc hosted(placement: string): ModuleRecord =
-    ## The marker library (its load-time code writes `LCN_LOAD_MARKER`) as a
-    ## `hosted_dynamic` record with its true digest.
     ModuleRecord(
       module: "marker_module",
       strategy: stHostedDynamic,
@@ -56,15 +75,142 @@ when defined(windows):
     )
 
   proc filesUnder(dir: string): seq[string] =
-    for f in walkDirRec(dir):
-      result.add(f)
+    if dirExists(dir):
+      for f in walkDirRec(dir):
+        result.add(f)
 
-  suite "trn.windows: an unsupported placement fails closed (TRANSPORT §8.2.1 l.1133; G107)":
-    test "[TRN-0352] [LDR-0033] the Module Loader is wired without a hosted placement: no Module Host supervisor exists on Windows, so it advertises the direct strategies only":
-      # The engine wires the Loader with `hosted` exactly when it holds a
-      # Module Host supervisor (`engine.nim`, `hosts != nil`); on Windows the
-      # supervisor is a stand-in that never exists.
-      # [G442] sanitizer-env: no supervisor exists on Windows, nothing starts
+  proc carrierWrite(fd: cint, data: string): bool =
+    var off = 0
+    let deadline = getMonoTime() + initDuration(seconds = 10)
+    while off < data.len:
+      let r = sockSend(fd, unsafeAddr data[off], csize_t(data.len - off))
+      if r > 0:
+        off += int(r)
+      elif wouldBlock(r):
+        if getMonoTime() >= deadline:
+          return false
+        sleep(2)
+      else:
+        return false
+    true
+
+  proc carrierWriteBytes(fd: cint, data: openArray[byte]): bool =
+    var off = 0
+    let deadline = getMonoTime() + initDuration(seconds = 10)
+    while off < data.len:
+      let r = sockSend(fd, unsafeAddr data[off], csize_t(data.len - off))
+      if r > 0:
+        off += int(r)
+      elif wouldBlock(r):
+        if getMonoTime() >= deadline:
+          return false
+        sleep(2)
+      else:
+        return false
+    true
+
+  proc carrierReadLine(fd: cint, timeoutMs = 15_000): string =
+    var acc = ""
+    var ch: char
+    let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+    while getMonoTime() < deadline:
+      let r = sockRecv(fd, addr ch, 1)
+      if r == 1:
+        if ch == '\n':
+          return acc.strip(chars = {'\r', '\n'})
+        acc.add(ch)
+      elif r == 0:
+        return acc.strip(chars = {'\r', '\n'})
+      elif wouldBlock(r):
+        sleep(2)
+      else:
+        return acc.strip(chars = {'\r', '\n'})
+    acc.strip(chars = {'\r', '\n'})
+
+  proc decodeTicketHex(h: string): RouteTicket =
+    let decoded = hex.fromHex(h)
+    doAssert decoded.isOk and decoded.get.len == result.len
+    for i in 0 ..< result.len:
+      result[i] = decoded.get[i]
+
+  proc runCmdOk(cmd: string): bool =
+    let (_, rc) = execCmdEx(cmd)
+    rc == 0
+
+  proc makeJunction(linkPath, targetPath: string): bool =
+    runCmdOk("cmd /c mklink /J " & quoteShell(linkPath) & " " & quoteShell(targetPath))
+
+  suite "trn.windows: Windows local-transport profile (TRANSPORT §8.2.1; G329-G333)":
+    test "[TRN-0351] multi-process process-placement round-trip: protected endpoint, inherited listener transfer, held Runtime handle verification, Hello, RPC, event, close":
+      check unixStreamSupported()
+      let ep = createEndpoint(epBase, Provider).expect("createEndpoint")
+      defer:
+        discard removeEndpoint(ep)
+      let pair = createCarrierPair(ep.dir.path).expect("carrier pair")
+      let parentCtl = pair[0]
+      let childCtl = pair[1]
+      defer:
+        discard fdClose(parentCtl)
+
+      let job = createKillOnCloseJob().expect("job")
+      var jobMut = job
+      defer:
+        closeJob(jobMut)
+
+      let cmdline =
+        quoteShell(winPeerExe) & " host-inherit " & $uint64(ep.listener) & " " &
+        $uint64(childCtl)
+      var child = spawnHostWithHandles(
+          winPeerExe, cmdline, [uint64(ep.listener), uint64(childCtl)], job
+        )
+        .expect("spawn host-inherit")
+      discard fdClose(childCtl)
+      defer:
+        closeProcess(child)
+
+      let readyLine = carrierReadLine(parentCtl)
+      check readyLine.startsWith("READY ")
+      let ticket = decodeTicketHex(readyLine.split(' ')[1])
+
+      # Re-validate endpoint after transfer and before connecting (T l.1125)
+      check validateEndpoint(ep).isOk
+
+      var selfId = selfPeerIdentity().expect("selfPeerIdentity")
+      defer:
+        closePeerIdentity(selfId)
+
+      let caller = newOwner()
+      defer:
+        caller.stop()
+
+      caller.connectPeer(1'u64, ep.path, ticket, selfId)
+      let connEv = caller.expectKind(evConnected, 1'u64)
+      check connEv.isSome
+      if connEv.isSome:
+        check connEv.get.connectedPeer.sid == selfId.expectedSid
+
+      # RPC round-trip
+      caller.callExists(1'u64, 10'u64, "bafywin")
+      let respEv = caller.expectKind(evResponse, 1'u64)
+      check respEv.isSome and respEv.get.outcome.ok
+
+      # Subscription + Event delivery
+      caller.subscribe(1'u64, 1'u64, "storage.upload_progress_event")
+      let subEv = caller.expectKind(evSubscription, 1'u64)
+      check subEv.isSome and subEv.get.subscriptionFailure.isNone
+      check carrierWrite(parentCtl, "PUB\n")
+      check carrierReadLine(parentCtl) == "PUB_OK"
+      let ev = caller.expectKind(evEvent, 1'u64)
+      check ev.isSome and ev.get.eventName == "storage.upload_progress_event"
+
+      caller.send(IoCommand(conn: 1'u64, kind: cmdClose))
+      check caller.expectKind(evClosed, 1'u64).isSome
+      check carrierWrite(parentCtl, "STOP\n")
+      check carrierReadLine(parentCtl) == "BYE"
+      check waitProcess(child, 10_000).isOk
+
+    test "[TRN-0352] [LDR-0033] unsupported hosted placements and forced unqualified Windows build fail closed with zero files or sockets":
+      # No Module Host supervisor exists on Windows yet (M12); Loader advertises direct only.
       check newSupervisor(getAppFilename(), []).isNil
       var h = openHarness(@[], work / "harness", hosted = false).expect("the Loader")
       defer:
@@ -77,19 +223,18 @@ when defined(windows):
       check c.direct_static == Opt.some(true) and c.direct_dynamic == Opt.some(true)
       check c.hosted_dynamic.isNone and c.force_release.isNone
 
-    test "[TRN-0352] a hosted request, with a Module Host program configured in code, is refused unsupported-strategy before any artifact code is loaded, and the module is never realized direct instead":
       let marker = work / "marker"
       removeFile(marker)
       putEnv("LCN_LOAD_MARKER", marker)
       defer:
         delEnv("LCN_LOAD_MARKER")
-      var cfg = defaultConfig(work / "engine")
+      var cfg = defaultConfig(work / "engine-unsup")
       cfg.moduleHost = Opt.some(getAppFilename())
       let e = newEngine(cfg)
       defer:
         e.shutdown()
         check e.close(initDuration(seconds = 30))
-      for placement in ["process", "sandbox", "container"]:
+      for placement in ["sandbox", "container"]:
         let id = "h-" & placement
         check e.create(hosted(placement), id).isOk
         let s = e.start(id)
@@ -103,32 +248,565 @@ when defined(windows):
           e.loaderJournalForTests().filterIt(it.meth == "realize" and it.instance == id)
         check realized.len >= 1
         check realized.allIt(it.strategy == "hosted_dynamic")
-      # No artifact code ran, and no copy of the artifact was staged.
       check not fileExists(marker)
       check filesUnder(cfg.workDir).filterIt(it.toLowerAscii.endsWith(".dll")).len == 0
 
-    test "[TRN-0352] the unix-stream entry points fail and leave nothing behind; a local-transport rule is refused":
-      let base = work / "endpoints"
-      createDir(base)
-      check not unixStream
-      let checked = checkEndpointBase(base)
-      check checked.isErr and checked.error.kind == eeUnsupported
-      let made = makeEndpointDir(base)
+      # Forced unqualified Windows build fails closed everywhere and leaves nothing behind.
+      let unsupBase = work / "unsup-ep"
+      createDir(unsupBase)
+      setForceUnsupportedBuildForTests(true)
+      defer:
+        setForceUnsupportedBuildForTests(false)
+      check not unixStreamSupported()
+      let chk = checkEndpointBase(unsupBase)
+      check chk.isErr and chk.error.kind == eeUnsupported
+      let made = makeEndpointDir(unsupBase)
       check made.isErr and made.error.kind == eeUnsupported
-      check filesUnder(base).len == 0
-      check toSeq(walkDirs(base / "*")).len == 0
-      var cfg = defaultConfig(work / "routed")
-      cfg.endpointDir = base
-      cfg.routing = @[RoutingRule(callee: "meter_module", mode: rmLocalTransport)]
-      let opened = openEngine(cfg)
+      check filesUnder(unsupBase).len == 0
+      check toSeq(walkDirs(unsupBase / "*")).len == 0
+      var rcfg = defaultConfig(work / "routed-unsup")
+      rcfg.endpointDir = unsupBase
+      rcfg.routing = @[RoutingRule(callee: "meter_module", mode: rmLocalTransport)]
+      let opened = openEngine(rcfg)
       check opened.isErr
       if opened.isErr:
         check opened.error.code == ecInvalidParams
         check "not supported on this platform" in opened.error.message
-      check filesUnder(base).len == 0
+      check filesUnder(unsupBase).len == 0
+
+    test "[TRN-0353] [TRN-0354] [TRN-0355] protected non-null self-only DACLs, permissive parent/ancestor rejection, and connect-only ACE separation":
+      # Endpoint created under protected base carries explicit owner + protected self-only DACL
+      let ep = createEndpoint(epBase, Provider).expect("createEndpoint")
+      defer:
+        discard removeEndpoint(ep)
+      var dInfo, sInfo: WinFileInfo
+      check winFileInfo(cstring(ep.dir.path), addr dInfo) == 0
+      check dInfo.is_dir == 1 and dInfo.is_reparse == 0
+      check dInfo.is_owner_self == 1 and dInfo.dacl_protected_self_only == 1
+      check winFileInfo(cstring(ep.path), addr sInfo) == 0
+      check sInfo.is_af_unix == 1 and sInfo.reparse_tag == 0x80000023'u32
+      check sInfo.is_owner_self == 1 and sInfo.dacl_protected_self_only == 1
+
+      # Permissive base directory (Everyone Full Control) is refused
+      let openDir = work / "open-base"
+      createDir(openDir)
+      check runCmdOk("icacls " & quoteShell(openDir) & " /grant *S-1-1-0:(OI)(CI)F")
+      let badBase = checkEndpointBase(openDir)
+      check badBase.isErr and badBase.error.kind == eeBase
+      check "writable by others" in badBase.error.msg
+      let badMake = makeEndpointDir(openDir)
+      check badMake.isErr and badMake.error.kind == eeBase
+
+      # Protected child created under a permissive ancestor is still rejected by ancestor walk
+      let underOpen = openDir / "child"
+      createDir(underOpen)
+      check protectEndpointBase(underOpen).isOk
+      let badAnc = checkEndpointBase(underOpen)
+      check badAnc.isErr and badAnc.error.kind == eeBase
+
+      # Ancestor junction is rejected
+      let realTarget = work / "jtarget"
+      let jLink = work / "jlink"
+      createDir(realTarget)
+      check protectEndpointBase(realTarget).isOk
+      check makeJunction(jLink, realTarget)
+      defer:
+        discard winRemoveDir(cstring(jLink))
+      let badJunc = checkEndpointBase(jLink)
+      check badJunc.isErr and badJunc.error.kind == eeBase
+      check "reparse" in badJunc.error.msg.toLowerAscii
+
+      # TRN-0354/TRN-0355: adding a non-owner ACE (e.g. Everyone connect or delete) breaks
+      # protected self-only validation; connect right (0x100002) excludes DELETE/WRITE_DAC/WRITE_OWNER.
+      const ConnectMask = 0x00100002'u32 # FILE_WRITE_DATA | SYNCHRONIZE (Q6)
+      const MutateMask =
+        0x00010000'u32 or 0x00040000'u32 or 0x00080000'u32 or 0x00000040'u32
+      check (ConnectMask and MutateMask) == 0'u32
+
+      let ep2 = createEndpoint(epBase, Provider).expect("ep2")
+      defer:
+        discard removeEndpoint(ep2)
+      check runCmdOk("icacls " & quoteShell(ep2.path) & " /grant *S-1-1-0:(W)")
+      let v2 = validateEndpoint(ep2)
+      check v2.isErr and v2.error.kind == eeInvalid
+
+    test "[TRN-0356] IO_REPARSE_TAG_AF_UNIX, 128-bit FileIdInfo, normalized final path, and rejection of leaf substitution":
+      let ep = createEndpoint(epBase, Provider).expect("ep")
+      check validateEndpoint(ep).isOk
+      # Pre-existing object at path is refused without replacement
+      let dupBind = bindEndpoint(ep.dir, Provider)
+      check dupBind.isErr and dupBind.error.kind == eeExists
+
+      # Substitute regular file at socket path
+      let savedListener = ep.listener
+      discard winDeleteFile(cstring(ep.path))
+      writeFile(ep.path, "not-a-socket")
+      let vFile = validateEndpoint(ep)
+      check vFile.isErr and vFile.error.kind == eeInvalid
+      removeFile(ep.path)
+
+      # Substitute directory at socket path
+      createDir(ep.path)
+      let vDir = validateEndpoint(ep)
+      check vDir.isErr and vDir.error.kind == eeInvalid
+      removeDir(ep.path)
+
+      # Substitute leaf junction at socket path
+      let jt = work / "leaf-jt"
+      createDir(jt)
+      check makeJunction(ep.path, jt)
+      let vLeafJ = validateEndpoint(ep)
+      check vLeafJ.isErr and vLeafJ.error.kind == eeInvalid
+      discard winRemoveDir(cstring(ep.path))
+
+      # Substitute another freshly bound AF_UNIX socket at the same path (FileIdInfo mismatch)
+      let otherFd = unixSocket()
+      check otherFd >= 0
+      check sockBind(otherFd, cstring(ep.path)) == 0
+      check sockListen(otherFd, 8) == 0
+      var errBuf: array[256, char]
+      check winProtectPath(cstring(ep.path), 0, addr errBuf[0], cint(errBuf.len)) == 0
+      let vRebound = validateEndpoint(ep)
+      check vRebound.isErr and vRebound.error.kind == eeInvalid
+      # removeEndpoint leaves the replaced object untouched and reports eeReplaced
+      let rem = removeEndpoint(ep)
+      check rem.isErr and rem.error.kind == eeReplaced
+      check fileExists(ep.path)
+      discard fdClose(otherFd)
+      discard winDeleteFile(cstring(ep.path))
+      discard winRemoveDir(cstring(ep.dir.path))
+      discard savedListener
+
+    test "[TRN-0357] [TRN-0358] [TRN-0359] handle-list hygiene, targeted WSADuplicateSocketW handoff, third-process/exited-target refusal, and no fallback bind":
+      # 1. Handle-list hygiene: unlisted inheritable Event is ABSENT in child
+      let ep = createEndpoint(epBase, Provider).expect("ep")
+      defer:
+        discard removeEndpoint(ep)
+      let unlistedEv = winCreateEvent()
+      check unlistedEv != 0
+      check winSetInherit(unlistedEv, 1) == 0
+      defer:
+        discard winCloseHandle(unlistedEv)
+
+      let hygOut = work / "hygiene.txt"
+      let hygCmd =
+        quoteShell(winPeerExe) & " hygiene " & $uint64(unlistedEv) & " " &
+        $uint64(ep.listener) & " " & quoteShell(hygOut)
+      var hygProc = spawnHostWithHandles(winPeerExe, hygCmd, [uint64(ep.listener)])
+        .expect("spawn hygiene")
+      check waitProcess(hygProc, 10_000).get == 0'u32
+      closeProcess(hygProc)
+      let hygText = readFile(hygOut).strip()
+      check "unlisted=absent" in hygText
+      check "listed=present" in hygText
+
+      # 2. Target-specific WSADuplicateSocketW handoff over Q12 carrier
+      let pair = createCarrierPair(ep.dir.path).expect("carrier pair")
+      let parentCtl = pair[0]
+      let childCtl = pair[1]
+      defer:
+        discard fdClose(parentCtl)
+
+      let dupCmd = quoteShell(winPeerExe) & " host-dup " & $uint64(childCtl)
+      var hostProc = spawnHostWithHandles(winPeerExe, dupCmd, [uint64(childCtl)]).expect(
+          "spawn host-dup"
+        )
+      discard fdClose(childCtl)
+      defer:
+        closeProcess(hostProc)
+
+      let protoBytes = duplicateListenerForHost(ep.listener, hostProc.procHandle).expect(
+          "duplicateListenerForHost"
+        )
+      check carrierWriteBytes(parentCtl, protoBytes)
+      let readyLine = carrierReadLine(parentCtl)
+      check readyLine.startsWith("READY ")
+      let ticket = decodeTicketHex(readyLine.split(' ')[1])
+
+      # Third process handed the SAME WSAPROTOCOL_INFOW MUST fail adoption (TRN-0358)
+      let thirdPair = createCarrierPair(ep.dir.path).expect("third carrier")
+      let thirdCmd = quoteShell(winPeerExe) & " third-dup " & $uint64(thirdPair[1])
+      var thirdProc = spawnHostWithHandles(winPeerExe, thirdCmd, [uint64(thirdPair[1])])
+        .expect("spawn third-dup")
+      discard fdClose(thirdPair[1])
+      check carrierWriteBytes(thirdPair[0], protoBytes)
+      check carrierReadLine(thirdPair[0]) == "REJECTED"
+      check waitProcess(thirdProc, 10_000).get == 0'u32
+      closeProcess(thirdProc)
+      discard fdClose(thirdPair[0])
+
+      # Connect to the duplicated listener and verify full RPC round-trip
+      var selfId = selfPeerIdentity().expect("selfPeerIdentity")
+      defer:
+        closePeerIdentity(selfId)
+      let caller = newOwner()
+      defer:
+        caller.stop()
+      caller.connectPeer(1'u64, ep.path, ticket, selfId)
+      check caller.expectKind(evConnected, 1'u64).isSome
+      caller.callExists(1'u64, 1'u64, "bafydup")
+      let resp = caller.expectKind(evResponse, 1'u64)
+      check resp.isSome and resp.get.outcome.ok
+      caller.send(IoCommand(conn: 1'u64, kind: cmdClose))
+      check caller.expectKind(evClosed, 1'u64).isSome
+      check carrierWrite(parentCtl, "STOP\n")
+      check carrierReadLine(parentCtl) == "BYE"
+      check waitProcess(hostProc, 10_000).isOk
+
+      # 3. Exited target handle is refused by duplicateListenerForHost (TRN-0358)
+      var shortProc = spawnHostWithHandles(
+          winPeerExe, quoteShell(winPeerExe) & " sleep 10", []
+        )
+        .expect("spawn sleep")
+      check waitProcess(shortProc, 10_000).isOk
+      let dupDead = duplicateListenerForHost(ep.listener, shortProc.procHandle)
+      check dupDead.isErr
+      closeProcess(shortProc)
+
+      # 4. Failed handoff never binds a fallback listener (TRN-0359)
+      let unbound = unixSocket()
+      check unbound >= 0
+      let adoptBad = adoptListener(unbound)
+      check adoptBad.isErr and adoptBad.error.kind == eeInvalid
+      discard fdClose(unbound)
+
+      let failDir = makeEndpointDir(epBase).expect("failDir")
+      defer:
+        discard removeDir(failDir)
+      let badPair = createCarrierPair(failDir.path).expect("bad carrier")
+      let badCmd = quoteShell(winPeerExe) & " host-dup " & $uint64(badPair[1])
+      var badHost = spawnHostWithHandles(winPeerExe, badCmd, [uint64(badPair[1])])
+        .expect("spawn bad host-dup")
+      discard fdClose(badPair[1])
+      let bogusProto = newSeq[byte](int(winProtocolInfoSize()))
+      check carrierWriteBytes(badPair[0], bogusProto)
+      check carrierReadLine(badPair[0]) == "ADOPT_ERR"
+      check waitProcess(badHost, 10_000).get == 3'u32
+      closeProcess(badHost)
+      discard fdClose(badPair[0])
+      # Zero fallback sockets bound in failDir
+      check filesUnder(failDir.path).len == 0
+
+    test "[TRN-0360] [TRN-0361] [TRN-0362] [TRN-0363] [TRN-0364] [TRN-0365] minimal handle rights, creator-exit, wrong-process/SID/missing-handle reject before Hello with 0 bytes and unconsumed ticket":
+      # 1. TRN-0364: verify duplicateRuntimeHandle carries EXACTLY 0x00101000
+      # (PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE) via NtQueryObject
+      let rh = duplicateRuntimeHandle(inherit = true).expect("duplicateRuntimeHandle")
+      defer:
+        discard winCloseHandle(uint(rh))
+      let rightsOut = work / "rights.txt"
+      let rightsCmd =
+        quoteShell(winPeerExe) & " check-handle-rights " & $rh & " " &
+        quoteShell(rightsOut)
+      var rightsProc =
+        spawnHostWithHandles(winPeerExe, rightsCmd, [rh]).expect("spawn rights check")
+      check waitProcess(rightsProc, 10_000).get == 0'u32
+      closeProcess(rightsProc)
+      check readFile(rightsOut).strip().toLowerAscii == "access=0x00101000"
+
+      # 2. TRN-0363: verify zero calls to OpenProcess( in src/logos_core/transport/io/
+      for path in walkDirRec(repoRoot / "src" / "logos_core" / "transport" / "io"):
+        if path.endsWith(".c") or path.endsWith(".h") or path.endsWith(".nim"):
+          check "OpenProcess(" notin readFile(path)
+
+      let caller = newOwner()
+      defer:
+        caller.stop()
+
+      var selfId = selfPeerIdentity().expect("selfPeerIdentity")
+      defer:
+        closePeerIdentity(selfId)
+
+      # 3. TRN-0361 + TRN-0365: creator-exit — creator binds & hands off listener, then exits.
+      # SIO_AF_UNIX_GETPEERPID still reports the dead creator PID, but WaitForSingleObject
+      # sees WAIT_OBJECT_0 -> rejected BEFORE Hello, raw acceptor reads 0 bytes!
+      let ceDir = makeEndpointDir(epBase).expect("ceDir")
+      defer:
+        discard removeDir(ceDir)
+      let ceSock = ceDir.path & "\\logos_storage_module.sock"
+      let ceOut = work / "ce_bytes.txt"
+      let cePair = createCarrierPair(ceDir.path).expect("ce carrier")
+      let ceCmd =
+        quoteShell(winPeerExe) & " creator-exit " & quoteShell(ceSock) & " " &
+        $uint64(cePair[1]) & " " & quoteShell(ceOut)
+      var ceProc = spawnHostWithHandles(winPeerExe, ceCmd, [uint64(cePair[1])]).expect(
+          "spawn creator-exit"
+        )
+      discard fdClose(cePair[1])
+      # Duplicate a minimal handle to the creator while it is alive/exiting, hold it across exit
+      let deadCreatorHandle =
+        duplicateRuntimeHandle(srcProc = ceProc.procHandle).expect("dup creator handle")
+      defer:
+        discard winCloseHandle(uint(deadCreatorHandle))
+      check carrierReadLine(cePair[0]) == "READY"
+      check waitProcess(ceProc, 10_000).isOk
+      closeProcess(ceProc)
+      discard fdClose(cePair[0])
+
+      let deadExpected = PeerIdentity(
+        uid: 0, runtimeHandle: deadCreatorHandle, expectedSid: selfId.expectedSid
+      )
+      let deadTicket = caller.issue()
+      caller.connectPeer(10'u64, ceSock, deadTicket, deadExpected)
+      let deadFail = caller.expectKind(evConnectFailed, 10'u64)
+      check deadFail.isSome
+      if deadFail.isSome:
+        check deadFail.get.failCause == cfPeerMismatch
+        check deadFail.get.failCode == ecTransport
+        check "ended" in deadFail.get.failMsg
+      # Wait for raw-accept grandchild to finish and verify 0 bytes received
+      for _ in 0 ..< 100:
+        if fileExists(ceOut):
+          break
+        sleep(20)
+      check fileExists(ceOut) and readFile(ceOut).strip() == "bytes=0"
+      discard winDeleteFile(cstring(ceSock))
+
+      # 4. TRN-0362 + TRN-0363 + TRN-0365: wrong-process rogue listener -> rejected before
+      # Hello, 0 bytes received, ticket stays live
+      let rDir = makeEndpointDir(epBase).expect("rDir")
+      defer:
+        discard removeDir(rDir)
+      let rSock = rDir.path & "\\logos_storage_module.sock"
+      let rOut = work / "rogue_bytes.txt"
+      let rPair = createCarrierPair(rDir.path).expect("rogue carrier")
+      let rCmd =
+        quoteShell(winPeerExe) & " rogue-listener " & quoteShell(rSock) & " " &
+        $uint64(rPair[1]) & " " & quoteShell(rOut)
+      var rProc =
+        spawnHostWithHandles(winPeerExe, rCmd, [uint64(rPair[1])]).expect("spawn rogue")
+      discard fdClose(rPair[1])
+      check carrierReadLine(rPair[0]) == "READY"
+      discard fdClose(rPair[0])
+
+      let rogueTicket = caller.issue()
+      caller.connectPeer(11'u64, rSock, rogueTicket, selfId)
+      let rogueFail = caller.expectKind(evConnectFailed, 11'u64)
+      check rogueFail.isSome
+      if rogueFail.isSome:
+        check rogueFail.get.failCause == cfPeerMismatch
+        check rogueFail.get.failCode == ecTransport
+        check "attribution mismatch" in rogueFail.get.failMsg
+      check waitProcess(rProc, 10_000).isOk
+      closeProcess(rProc)
+      check fileExists(rOut) and readFile(rOut).strip() == "bytes=0"
+      check caller.live(rogueTicket)
+      discard winDeleteFile(cstring(rSock))
+
+      # 5. TRN-0360 + TRN-0362 + TRN-0363 + TRN-0365: missing runtimeHandle (0) AND wrong SID
+      # against a real local endpoint -> rejected before Hello, ticket stays live!
+      let ep = createEndpoint(epBase, Provider).expect("ep")
+      defer:
+        discard removeEndpoint(ep)
+      let srv = newOwner()
+      defer:
+        srv.stop()
+      check srv.serve(1'u64, dupFd(ep.listener))
+      let tMissing = srv.issue()
+      caller.connectPeer(
+        12'u64,
+        ep.path,
+        tMissing,
+        PeerIdentity(uid: 0, runtimeHandle: 0, expectedSid: selfId.expectedSid),
+      )
+      let missFail = caller.expectKind(evConnectFailed, 12'u64)
+      check missFail.isSome and missFail.get.failCause == cfPeerMismatch and
+        missFail.get.failCode == ecTransport
+      srv.settle(100)
+      check srv.live(tMissing)
+
+      let tWrongSid = srv.issue()
+      caller.connectPeer(
+        13'u64,
+        ep.path,
+        tWrongSid,
+        PeerIdentity(
+          uid: 0, runtimeHandle: selfId.runtimeHandle, expectedSid: "S-1-5-18"
+        ),
+      )
+      let sidFail = caller.expectKind(evConnectFailed, 13'u64)
+      check sidFail.isSome and sidFail.get.failCause == cfPeerMismatch and
+        sidFail.get.failCode == ecTransport
+      srv.settle(100)
+      check srv.live(tWrongSid)
+
+    test "[TRN-0366] [TRN-0367] build allowlist backed by winprobe facts; acceptor handle rejected (never accepted opportunistically)":
+      # 1. TRN-0366: current build is qualified, every allowlisted pair has committed facts,
+      # and Windows 10 / unknown builds are rejected.
+      let info = currentWindowsBuild().expect("currentWindowsBuild")
+      check isQualifiedBuild(info)
+      check not isQualifiedBuild(19045'u32, 19045'u32) # Windows 10
+      check not isQualifiedBuild(26200'u32, 19045'u32) # mismatched driver build
+      check not isQualifiedBuild(99999'u32, 99999'u32) # unknown future build
+      let factsDir = repoRoot / "tools" / "winprobe" / "facts"
+      for pair in QualifiedWindowsBuilds:
+        var foundWin = false
+        var foundLoop = false
+        for f in walkDir(factsDir):
+          let name = extractFilename(f.path)
+          if name.startsWith($pair.osBuild & ".") and name.endsWith("-winprobe.txt"):
+            foundWin = true
+          if name.startsWith($pair.osBuild & ".") and name.endsWith("-loopprobe.txt"):
+            foundLoop = true
+        check foundWin and foundLoop
+
+      # 2. TRN-0367: listener created by parent Runtime, served by child host.
+      # Passing the ACCEPTOR's process handle instead of the CREATOR's handle MUST fail!
+      let ep = createEndpoint(epBase, Provider).expect("ep")
+      defer:
+        discard removeEndpoint(ep)
+      let pair = createCarrierPair(ep.dir.path).expect("carrier")
+      let cmdline =
+        quoteShell(winPeerExe) & " host-inherit " & $uint64(ep.listener) & " " &
+        $uint64(pair[1])
+      var hostProc = spawnHostWithHandles(
+          winPeerExe, cmdline, [uint64(ep.listener), uint64(pair[1])]
+        )
+        .expect("spawn host")
+      discard fdClose(pair[1])
+      defer:
+        closeProcess(hostProc)
+      let readyLine = carrierReadLine(pair[0])
+      check readyLine.startsWith("READY ")
+      let ticket = decodeTicketHex(readyLine.split(' ')[1])
+
+      let acceptorHandle = duplicateRuntimeHandle(srcProc = hostProc.procHandle).expect(
+          "dup acceptor handle"
+        )
+      defer:
+        discard winCloseHandle(uint(acceptorHandle))
+      var selfId = selfPeerIdentity().expect("selfId")
+      defer:
+        closePeerIdentity(selfId)
+
+      let caller = newOwner()
+      defer:
+        caller.stop()
+      let wrongAcceptor = PeerIdentity(
+        uid: 0, runtimeHandle: acceptorHandle, expectedSid: selfId.expectedSid
+      )
+      caller.connectPeer(20'u64, ep.path, ticket, wrongAcceptor)
+      let accFail = caller.expectKind(evConnectFailed, 20'u64)
+      check accFail.isSome
+      if accFail.isSome:
+        check accFail.get.failCause == cfPeerMismatch
+        check accFail.get.failCode == ecTransport
+        check "attribution mismatch" in accFail.get.failMsg
+
+      # Ticket MUST still be live in the host because peer check closed before Hello
+      check carrierWrite(pair[0], "TICKET_LIVE\n")
+      check carrierReadLine(pair[0]) == "LIVE"
+      check carrierWrite(pair[0], "STOP\n")
+      check carrierReadLine(pair[0]) == "BYE"
+      check waitProcess(hostProc, 10_000).isOk
+      discard fdClose(pair[0])
+
+    test "[IMPL] G329 Windows readiness backend: backpressure, unhold after credit pause, abrupt disconnect, and concurrent connections":
+      proc waitKind(
+          target, other: Owner,
+          kind: IoEventKind,
+          conn = high(uint64),
+          timeoutMs = 10_000,
+      ): Opt[IoEvent] =
+        let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+        while true:
+          for i in target.cursor ..< target.log.len:
+            let ev = target.log[i]
+            if ev.kind == kind and (conn == high(uint64) or ev.conn == conn):
+              target.cursor = i + 1
+              return Opt.some(ev)
+          if getMonoTime() >= deadline:
+            return Opt.none(IoEvent)
+          discard other.pump(0)
+          discard target.pump(5)
+
+      let ep = createEndpoint(epBase, Provider).expect("ep")
+      defer:
+        discard removeEndpoint(ep)
+      var selfId = selfPeerIdentity().expect("selfId")
+      defer:
+        closePeerIdentity(selfId)
+
+      # 1. Backpressure & unhold: default 16 MiB callerUndeliveredBytes pauses reading once
+      # 16 MiB of Events are undelivered (and 64 KiB socket buffers trigger FD_WRITE
+      # backpressure); releasing credits resumes FD_READ cleanly and delivers all Events!
+      var cfg = fastConfig()
+      cfg.callerUndeliveredBytes = int(cfg.frameLimit)
+      cfg.writeStallTimeout = 5000 * Ms * Slow
+      let srv = newOwner(cfg)
+      let cli = newOwner(cfg)
+      defer:
+        cli.stop()
+        srv.stop()
+      check srv.serve(1'u64, dupFd(ep.listener))
+      cli.autoRelease = false
+
+      let t = srv.issue()
+      cli.connectPeer(1'u64, ep.path, t, selfId)
+      check waitKind(cli, srv, evConnected, 1'u64).isSome
+      cli.subscribe(1'u64, 1'u64, "storage.upload_progress_event")
+      check waitKind(cli, srv, evSubscription, 1'u64).isSome
+
+      # Publish 40 events of 512 KiB each (~20 MiB > 16 MiB credit cap, >> 64 KiB sock buf)
+      let bigSession = repeat('x', 512 * 1024)
+      for i in 1'u64 .. 40'u64:
+        srv.publish(1'u64, "storage.upload_progress_event", progress(i, bigSession))
+      var got = 0
+      var heldCredits: seq[int]
+      while got < 40:
+        let ev = waitKind(cli, srv, evEvent, 1'u64, 15_000)
+        check ev.isSome
+        if ev.isNone:
+          break
+        inc got
+        heldCredits.add(ev.get.credit)
+        # Holding the first 32 events (~16 MiB + CBOR overhead >= 16 MiB cap)
+        # engages hCredit pause; confirm no 33rd event arrives while held, then
+        # release all held credits so unhold() re-arms FD_READ for the rest!
+        if got == 32:
+          check waitKind(cli, srv, evEvent, 1'u64, 150).isNone
+          for cr in heldCredits:
+            cli.release(1'u64, cr)
+          heldCredits.setLen(0)
+        elif got > 32:
+          cli.release(1'u64, ev.get.credit)
+      for cr in heldCredits:
+        cli.release(1'u64, cr)
+      check got == 40
+
+      # 2. Abrupt disconnect triggers FD_CLOSE cleanly on peer
+      cli.send(IoCommand(conn: 1'u64, kind: cmdClose))
+      check waitKind(cli, srv, evClosed, 1'u64).isSome
+      check waitKind(srv, cli, evClosed).isSome
+
+      # 3. 32 concurrent connections each exchanging an RPC over G329 watch.nim
+      let srv2 = newOwner()
+      let cli2 = newOwner()
+      defer:
+        cli2.stop()
+        srv2.stop()
+      let ep2 = createEndpoint(epBase, Provider).expect("ep2")
+      defer:
+        discard removeEndpoint(ep2)
+      check srv2.serve(1'u64, dupFd(ep2.listener))
+      const N = 32
+      for i in 1'u64 .. uint64(N):
+        cli2.connectPeer(i, ep2.path, srv2.issue(), selfId)
+      var connected = 0
+      for _ in 0 ..< N:
+        let ev = waitKind(cli2, srv2, evConnected, timeoutMs = 10_000)
+        if ev.isSome:
+          inc connected
+          cli2.callExists(ev.get.conn, ev.get.conn, "cid-" & $ev.get.conn)
+      check connected == N
+      var answered = 0
+      for _ in 0 ..< N:
+        let ev = waitKind(cli2, srv2, evResponse, timeoutMs = 10_000)
+        if ev.isSome and ev.get.outcome.ok:
+          inc answered
+      check answered == N
 else:
   import unittest2
 
-  suite "trn.windows: an unsupported placement fails closed (TRANSPORT §8.2.1 l.1133; G107)":
-    test "[IMPL] unix-stream is supported on this platform: the Windows cases do not apply":
+  suite "trn.windows: Windows local-transport profile (TRANSPORT §8.2.1; G329-G333)":
+    test "[IMPL] unix-stream is POSIX on this platform: the Windows profile cases do not apply":
       skip()

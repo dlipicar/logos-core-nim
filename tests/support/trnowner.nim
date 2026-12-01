@@ -320,6 +320,29 @@ proc serve*(
     )
     .get(false)
 
+proc connectPeer*(
+    o: Owner,
+    conn: ConnId,
+    path: string,
+    t: RouteTicket,
+    expected: PeerIdentity,
+    module = Provider,
+    firstId = 0'u64,
+    selected = storageInput(),
+) =
+  o.send(
+    IoCommand(
+      conn: conn,
+      kind: cmdConnect,
+      path: path,
+      expected: expected,
+      module: module,
+      ticket: t,
+      selected: selected,
+      firstId: firstId,
+    )
+  )
+
 proc connect*(
     o: Owner,
     conn: ConnId,
@@ -330,18 +353,7 @@ proc connect*(
     firstId = 0'u64,
     selected = storageInput(),
 ) =
-  o.send(
-    IoCommand(
-      conn: conn,
-      kind: cmdConnect,
-      path: path,
-      expected: PeerIdentity(uid: uid),
-      module: module,
-      ticket: t,
-      selected: selected,
-      firstId: firstId,
-    )
-  )
+  o.connectPeer(conn, path, t, PeerIdentity(uid: uid), module, firstId, selected)
 
 proc callExists*(o: Owner, conn: ConnId, tag: uint64, cid = "bafy") =
   o.send(

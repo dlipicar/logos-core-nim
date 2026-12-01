@@ -102,6 +102,26 @@ proc makeShortBase*(
     removeDir(result)
     createDir(result)
     discard protectEndpointBase(result)
+    if checkEndpointBase(result).isErr:
+      # Fallback when %TEMP% sits under a profile directory with a non-owner
+      # ACE or excessive path length: try a protected dir directly under the
+      # system drive root (e.g. C:\<prefix>-<pid>), which passes Q10 checks.
+      let driveRoot =
+        if root.len >= 2 and root[1] == ':':
+          root[0 .. 1] & "\\"
+        else:
+          "C:\\"
+      let alt = driveRoot & name
+      try:
+        removeDir(alt)
+        createDir(alt)
+        if protectEndpointBase(alt).isOk and checkEndpointBase(alt).isOk:
+          removeDir(result)
+          result = alt
+        else:
+          removeDir(alt)
+      except system.OSError:
+        discard
   else:
     var root = getEnv("TMPDIR", "/tmp").strip(leading = false, chars = {'/'})
     if root.len == 0 or root.len + 1 + name.len + deepest.len + 1 > int(sunPathMax()):
