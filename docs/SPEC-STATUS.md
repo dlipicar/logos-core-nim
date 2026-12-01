@@ -87,7 +87,7 @@ The 308 PKG units by step (`PKG-` omitted):
 | 5-6a-1 | A1 | 20 | 0003-0008, 0366, 0367, 0369-0377, 0379, 0519, 0521 |
 | 5-6a-1 | A2 | 2 | 0513, 0514 |
 | 5-6a-2 | A1 | 2 | 0380, 0388 (built, I141; with App A's copy 0650) |
-| 5-6b | A1 | 55 | 0368, 0378, 0381, 0383-0387, 0520, 0522-0533, 0538-0542, 0544-0562, 0564-0573 (5-6b-1 built 22, I143: 0368, 0378, 0381, 0383-0387, 0525-0533, 0538-0542; with App A's copies 0638 and 0648. 5-6b-2 built 29, I144: 0520, 0522-0524, 0544-0553, 0556-0558, 0560-0562, 0564-0572, four by inspection; with App A's copies 0632, 0634-0636. 5-6b-3 built 3, I148: 0554, 0555 and 0573, two by inspection; 0559 is not met, G504) |
+| 5-6b | A1 | 55 | 0368, 0378, 0381, 0383-0387, 0520, 0522-0533, 0538-0542, 0544-0562, 0564-0573 (5-6b-1 built 22, I143: 0368, 0378, 0381, 0383-0387, 0525-0533, 0538-0542; with App A's copies 0638 and 0648. 5-6b-2 built 29, I144: 0520, 0522-0524, 0544-0553, 0556-0558, 0560-0562, 0564-0572, four by inspection; with App A's copies 0632, 0634-0636. 5-6b-3 built 3, I148: 0554, 0555 and 0573, two by inspection; 0559 built & claimed in Wave 5 pre-close, G700 / I175, resolving G504) |
 | 5-7a | A4 | 1 | 0435 |
 | 5-8 | B | 19 | 0060, 0287, 0289, 0335, 0337-0345, 0347-0351, 0512 (and TXT-0545, riding on 0351: G391) |
 | 5-8 | A2 | 1 | 0354 |
@@ -1210,6 +1210,22 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   `TXT-0182` to `TXT-0188`, `TXT-0205` and `TXT-0206` cleared from `spec/repin-pending.toml`; inspection items
   `RUN-0488`, `RUN-0528` and `RUN-0941` updated. Core RUN gate: **890/890 (0 deferred)**. Phase B (`logosd-nim`)
   follows separately.
+
+- 2026-12-01, Tier 5 pre-close mandatory item `PKG-0559` (I175; G504 resolved, G700), dedicated system-service
+  isolation in hosted endpoints and transport output pools:
+  - Piece (b) off the module thread (`host/endpoint.nim`): `completeOp` copies the outcome payload into shared wiped
+    buffers on `HostInv`, releases `owner`, and enqueues `jkComplete` onto a host worker pool instead of running
+    `checkResponse`, scoped-publication drain, and `d.commit` synchronously on the confined module thread.
+  - System-session output headroom (`transport/io/{api,loop,conn,callee}.nim`): `serveSystem` / `system` propagated
+    from `HostSystemEndpoint` onto `Serve`, `Conn`, and `cmdRespond`; ordinary traffic leaves `systemOutputReserve`
+    (at least one maximal frame) reserved in both `lp.pendingOut` and `io.outputPool`.
+  - Dedicated host-side system workers (`host/endpoint.nim`): `sv.sysPool` (`MaxSystemWorkers = 4`) serves all
+    `d.system` admissions, cancel hooks, and completions outside the 64 ordinary `sv.pool` workers.
+  - New acceptance suite `tests/test_system_isolation.nim` (`[PKG-0559]`, registered in `nix/msan-dlopen-suites.json`)
+    plus transport-level reserve unit check in `tests/transport_io_body.nim`.
+
+  Claimed (core): `PKG-0559` (the last mandatory deferred unit in Tier 5; Core PKG gate: **473/473**, 103 optional
+  deferred for 5-10/5-11).
 
 ## Tiers at f4f83471 (the original plan)
 

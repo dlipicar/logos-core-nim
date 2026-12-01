@@ -60,6 +60,9 @@ import ./[dispatchcount, selected, state]
 
 const
   MaxDispatchWorkers = 64 ## [IMPL] as the Runtime's call workers
+  MaxSystemWorkers = 4
+    ## [IMPL; DECISIONS G504; PKG-0559] dedicated host workers for system-service
+    ## calls and completions, outside the ordinary dispatch pool
   BusyStepMs = 1 ## [IMPL] between offers of a command the loop has no room for
 
 type
@@ -103,18 +106,33 @@ type
       ## deferred: `submit`, a completion, a context operation or `request_cancel`
     publishing: int ## scoped publications not yet answered
     completed, released, submitReturned, cancelKnown, cancelNotified: bool
+    # Set once by `completeOp` before posting `jkComplete` (Piece (b), G504):
+    completionOk: bool
+    completionBytes: ptr UncheckedArray[uint8]
+    completionLen: int
+    completionCode: ErrorCode
+    completionHasMsg: bool
+    completionMsg: ptr UncheckedArray[uint8]
+    completionMsgLen: int
+    completionHasDetail: bool
+    completionDetail: ptr UncheckedArray[uint8]
+    completionDetailLen: int
     next: ptr HostInv
+
+  JobKind = enum
+    jkAdmit ## run an admitted call (`runAdmitted`)
+    jkCancelHook ## run a deferred call's `request_cancel`
+    jkComplete ## finish a deferred call off the module thread (Piece (b), G504)
 
   Job = object
     inv: int ## a `ptr HostInv`; the workers end with the process
-    hook: bool ## run its `request_cancel`
+    kind: JobKind
 
-  Pool = object
+  DispatchPool = object
     ch: Channel[Job]
     lock: Lock
     counts: DispatchCounts
       ## [DECISIONS I146] every job claimed at its post, under `lock`
-    threads: array[MaxDispatchWorkers, Thread[ptr Pool]]
 
   Served = object
     loop: Loop
@@ -137,7 +155,11 @@ type
     running: int ## admitted calls not yet ended, under `lock`
     orders: Channel[seq[byte]] ## lane-2 orders for the ordering thread
     submitter: Thread[void]
-    pool: Pool
+    pool: DispatchPool
+    threads: array[MaxDispatchWorkers, Thread[ptr DispatchPool]]
+    sysPool: DispatchPool
+      ## [DECISIONS G504; PKG-0559] dedicated workers for system-service traffic
+    sysThreads: array[MaxSystemWorkers, Thread[ptr DispatchPool]]
 
 var sv: ptr Served
   ## Set on the lifecycle thread; the threads `serveEndpoint` starts read it.
@@ -154,6 +176,12 @@ proc copyOut(b: openArray[byte]): ptr UncheckedArray[uint8] =
     return nil
   result = cast[ptr UncheckedArray[uint8]](allocShared(b.len))
   copyMem(result, unsafeAddr b[0], b.len)
+
+proc copyOutStr(s: string): ptr UncheckedArray[uint8] =
+  if s.len == 0:
+    return nil
+  result = cast[ptr UncheckedArray[uint8]](allocShared(s.len))
+  copyMem(result, unsafeAddr s[0], s.len)
 
 proc shared(s: string): cstring =
   result = cast[cstring](allocShared0(s.len + 1))
@@ -187,6 +215,9 @@ proc freeInv(d: ptr HostInv) =
   if d.methodName != nil:
     deallocShared(d.methodName)
   freeWiped(d.params, d.paramsLen) # [DECISIONS G276]
+  freeWiped(d.completionBytes, d.completionLen)
+  freeWiped(d.completionMsg, d.completionMsgLen)
+  freeWiped(d.completionDetail, d.completionDetailLen)
   deinitLock(d.lock)
   # [DECISIONS G276] Its commitments: a marked side's value root is the
   # payload's own (TRANSPORT §4.1); plain digests, zeroed in place.
@@ -273,6 +304,7 @@ proc respond(
       else:
         CallOutcome(ok: false, failure: r.error),
     workEnded: workEnded,
+    system: d.system,
   )
   d.commit(cmd, ok)
   wipe(cmd)
@@ -537,6 +569,57 @@ proc releaseOwner(o: LogosResponseOwner) =
   if not o.release.isNil:
     o.release(o.state)
 
+proc post(system: bool, j: Job)
+
+proc setCompletionFailure(d: ptr HostInv, f: var InvocationFailure) =
+  d.completionOk = false
+  d.completionCode = f.code
+  if f.message.isSome:
+    d.completionHasMsg = true
+    d.completionMsg = copyOutStr(f.message.get)
+    d.completionMsgLen = f.message.get.len
+  if f.detail.isSome:
+    d.completionHasDetail = true
+    d.completionDetail = copyOut(f.detail.get)
+    d.completionDetailLen = f.detail.get.len
+  wipe(f) # [DECISIONS G276]
+
+proc takeCompletion(d: ptr HostInv): Result[seq[byte], InvocationFailure] =
+  if d.completionOk:
+    var bytes = newSeq[byte](d.completionLen)
+    if d.completionLen > 0 and d.completionBytes != nil:
+      copyMem(addr bytes[0], d.completionBytes, d.completionLen)
+    freeWiped(d.completionBytes, d.completionLen) # [DECISIONS G276]
+    d.completionBytes = nil
+    d.completionLen = 0
+    return ok(move bytes)
+  var f = InvocationFailure(code: d.completionCode)
+  if d.completionHasMsg:
+    var msg = newString(d.completionMsgLen)
+    if d.completionMsgLen > 0 and d.completionMsg != nil:
+      copyMem(addr msg[0], d.completionMsg, d.completionMsgLen)
+    freeWiped(d.completionMsg, d.completionMsgLen) # [DECISIONS G276]
+    d.completionMsg = nil
+    d.completionMsgLen = 0
+    f.message = Opt.some(move msg)
+  if d.completionHasDetail:
+    var det = newSeq[byte](d.completionDetailLen)
+    if d.completionDetailLen > 0 and d.completionDetail != nil:
+      copyMem(addr det[0], d.completionDetail, d.completionDetailLen)
+    freeWiped(d.completionDetail, d.completionDetailLen) # [DECISIONS G276]
+    d.completionDetail = nil
+    d.completionDetailLen = 0
+    f.detail = Opt.some(move det)
+  err(move f)
+
+proc runComplete(d: ptr HostInv) =
+  ## Host worker: Piece (b) off the module thread [DECISIONS G504; PKG-0559].
+  ## Checks the response against the schema, waits for any pending scoped
+  ## publications, commits the Response, and leaves the invocation entry.
+  var outcome = d.takeCompletion()
+  d.finished(move outcome)
+  d.leave()
+
 proc completeOp(
     inv: ptr LogosProviderInvocation,
     res: LogosResult,
@@ -544,8 +627,11 @@ proc completeOp(
     len: csize_t,
     owner: LogosResponseOwner,
 ) {.cdecl.} =
-  ## [SPEC INTERFACE §2.9.2, l.2085-2094] The provider's one completion, from
-  ## any thread.
+  ## [SPEC INTERFACE §2.9.2, l.2085-2094; DECISIONS G504; PKG-0559] The
+  ## provider's one completion, from any thread. Copies the outcome bytes into
+  ## shared memory, releases `owner`, and hands schema checking and output
+  ## commit to a host worker so a stalled output budget never blocks the
+  ## provider's thread.
   bindingEnter()
   if inv == nil:
     return
@@ -563,24 +649,24 @@ proc completeOp(
   var checked = checkOutcome(res, completionShape(response, len, owner)).providerChecked(
       d.cancelled.load
     )
-  var outcome =
-    if checked.isErr:
-      if ownerValid(owner):
-        releaseOwner(owner)
-      Result[seq[byte], InvocationFailure].err(takeFailure(checked))
-    else:
-      var bytes: seq[byte]
-      if len <= csize_t(high(int)):
-        bytes = view(response, len)
+  if checked.isErr:
+    if ownerValid(owner):
       releaseOwner(owner)
-      if bytes.len == 0:
-        Result[seq[byte], InvocationFailure].err(
-          failure(ecModule, "the provider's response is too long")
-        )
-      else:
-        Result[seq[byte], InvocationFailure].ok(move bytes)
-  d.finished(move outcome)
-  d.leave()
+    var f = takeFailure(checked)
+    d.setCompletionFailure(f)
+  elif len > 0 and len <= csize_t(high(int)):
+    let n = int(len)
+    let p = cast[ptr UncheckedArray[uint8]](allocShared(n))
+    copyMem(p, response, n)
+    releaseOwner(owner)
+    d.completionOk = true
+    d.completionBytes = p
+    d.completionLen = n
+  else:
+    releaseOwner(owner)
+    var f = failure(ecModule, "the provider's response is too long")
+    d.setCompletionFailure(f)
+  post(d.system, Job(inv: cast[int](d), kind: jkComplete))
 
 proc executionReleaseOp(inv: ptr LogosProviderInvocation) {.cdecl.} =
   ## [SPEC INTERFACE l.2096-2100] The provider is done with the invocation; a
@@ -690,7 +776,7 @@ proc runAdmitted(d: ptr HostInv) =
   else:
     d.runSync()
 
-proc poolLoop(p: ptr Pool) =
+proc poolLoop(p: ptr DispatchPool) =
   markHostThread()
   while true:
     var j: Job
@@ -699,33 +785,46 @@ proc poolLoop(p: ptr Pool) =
     except Exception:
       return
     let d = cast[ptr HostInv](j.inv)
-    if j.hook:
-      d.runCancelHook() # its entry was claimed when it was queued
-    else:
+    case j.kind
+    of jkAdmit:
       d.runAdmitted()
+    of jkCancelHook:
+      d.runCancelHook() # its entry was claimed when it was queued
+    of jkComplete:
+      d.runComplete() # its entry was claimed in `completeOp`
     # [DECISIONS I146] A job that waited with every worker busy is this
     # worker's next; otherwise it counts as idle.
     withLock p.lock:
       discard p.counts.finished()
 
-proc poolMain(p: ptr Pool) {.thread.} =
+proc poolMain(p: ptr DispatchPool) {.thread.} =
   poolLoop(p)
   releasePerThread()
 
-proc post(j: Job) =
+proc post(system: bool, j: Job) =
   ## Work for a dispatch worker; the pool grows while every worker is busy.
   ## [DECISIONS I146] The job is claimed here, under the lock: by an idle
   ## worker, by a new one whose thread index the claim takes, or at the cap
   ## as waiting for the next worker to finish. A worker that has not yet
   ## taken the job posted before it is no longer counted idle, and two posts
   ## never start the same thread.
-  let p = addr sv.pool
+  ## [DECISIONS G504; PKG-0559] System-service calls and completions run on
+  ## `sv.sysPool` so stalled ordinary output waits never starve them.
+  let p =
+    if system:
+      addr sv.sysPool
+    else:
+      addr sv.pool
+  let cap = if system: MaxSystemWorkers else: MaxDispatchWorkers
   var claim: tuple[kind: DispatchClaim, index: int]
   withLock p.lock:
-    claim = p.counts.claim(MaxDispatchWorkers)
+    claim = p.counts.claim(cap)
   if claim.kind == dcGrow:
     try:
-      createThread(p.threads[claim.index], poolMain, p)
+      if system:
+        createThread(sv.sysThreads[claim.index], poolMain, p)
+      else:
+        createThread(sv.threads[claim.index], poolMain, p)
     except Exception:
       carrierLost("a dispatch worker cannot start")
   try:
@@ -786,7 +885,7 @@ proc verdict(v: LcnCarrierAdmitVerdict) =
       d.consumerRuntime = fixed(v.consumer_runtime.get)
   d.retainRequest = v.retain_request
   d.retainResponse = v.retain_response
-  post(Job(inv: cast[int](d)))
+  post(d.system, Job(inv: cast[int](d), kind: jkAdmit))
 
 proc cancelCall(call: uint64) =
   ## Ordering thread: `call_cancel`. The flag is set here; a deferred call's
@@ -806,7 +905,7 @@ proc cancelCall(call: uint64) =
         break
       p = p.next
   if hook != nil:
-    post(Job(inv: cast[int](hook), hook: true))
+    post(hook.system, Job(inv: cast[int](hook), kind: jkCancelHook))
 
 proc endedByTerminate(conn: uint64) =
   ## Ordering thread: [SPEC RUNTIME l.1212, l.1271; TRANSPORT l.979; P5 Q3 (a)]
@@ -1007,6 +1106,8 @@ proc serveEndpoint*(
   initCond(sv.cond)
   initLock(sv.pool.lock)
   sv.pool.ch.open()
+  initLock(sv.sysPool.lock)
+  sv.sysPool.ch.open()
   sv.orders.open()
   sv.runtimeId = fixed(runtimeId)
   sv.module = context
@@ -1037,6 +1138,7 @@ proc serveEndpoint*(
         endpoint: system.get.path, provider: module, contracts: @[served.primary.root]
       ),
       contract: served.primary,
+      serveSystem: true,
     )
     if sv.loop.trySubmit(sys) != sbOk:
       return err("the transport loop did not take the system-service listener")

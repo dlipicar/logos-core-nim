@@ -56,6 +56,7 @@ proc serve*(io: Io, cmd: IoCommand) =
     key: io.newKey(),
     id: cmd.endpoint,
     fd: cmd.listener,
+    system: cmd.serveSystem,
     served: cmd.served,
     contracts: set,
   )
@@ -66,6 +67,8 @@ proc serve*(io: Io, cmd: IoCommand) =
     discard unregister2(AsyncFD(s.fd))
     io.failServe(cmd.endpoint, cmd.listener, "the dispatcher refused the listener")
     return
+  if s.system:
+    io.hasSystem = true
   io.serves[s.id] = s
   io.serveByKey[s.key] = s
   io.emit(IoEvent(kind: evListening, listening: s.id))
@@ -119,6 +122,7 @@ proc onAcceptable(arg: pointer) {.gcsafe, raises: [].} =
     let c = io.newConn(io.nextAccepted, roCallee, fd)
     inc io.nextAccepted
     c.endpoint = s.id
+    c.system = s.system
     c.phase = phHello
     # Diagnostics only: the callee's decision is the Hello (§8.1, §8.2).
     let cred = peerCred(fd)

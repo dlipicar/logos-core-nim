@@ -260,17 +260,17 @@ default = "deferred:tier-5"
 "PKG-0555" = "out-of-scope:daemon"
 "PKG-0573" = "out-of-scope:daemon"
 # PKG-0559 (ordinary observation never blocks or consumes capacity reserved for Runtime-owned system-service
-# progress, the runtime handoff's retrieval included) is recorded as not met (DECISIONS G504, the owner's Q11,
-# 2026-11-23): while the host loop's 64 MiB output budget is full, `commit` waits on the module thread and no
-# reply of the Package Manager completes, the binding's handoff included. It is deferred by name until the held
-# large-reply core item lands after the pause, with Fable's five conditions (G493): (1) piece (b), the commit's
-# wait and the response check off the module thread; (2) the binding's own worker (built, G493); (3) room for
-# the system session in both output pools, submitted and committed (the held item's, with piece (b), ruling B);
-# (4) the bound on ordinary handoffs (built: a reader's handoff is a page job, G500); (5) the system session's
-# completions not starved of host workers under piece (b). Its claim's test is the held item's acceptance test:
-# both output pools held full (eight stalled connections), ordinary handoff calls waiting, and a handoff answered
-# within a bound.
-"PKG-0559" = "deferred:tier-5"
+# progress, the runtime handoff's retrieval included): met with Fable's five conditions (DECISIONS G493, G500,
+# G504, G700; I175): (1) piece (b) off the module thread (`host/endpoint.nim`: `completeOp` copies outcome bytes
+# to shared memory, releases `owner`, and hands `finished` + `leave` to a host worker); (2) the binding's own
+# Runtime worker (`sysCalls`, G493); (3) dedicated system-session headroom (`systemOutputReserve`, at least one
+# maximal frame) in both `lp.pendingOut` (`transport/io/loop.nim`) and `io.outputPool` (`transport/io/conn.nim`);
+# (4) the bound on ordinary handoffs (a reader's handoff is a page job on the read-only worker, G500); and (5)
+# dedicated host-side system workers (`sv.sysPool`, `MaxSystemWorkers = 4`) outside the 64 ordinary `sv.pool`
+# workers. Tested in `tests/test_system_isolation.nim` (`[PKG-0559]`: 8 stalled ordinary connections holding both
+# output pools full, ordinary reader handoffs queued behind them, and a Runtime system-service handoff answering
+# cleanly well below `writeStallTimeout`).
+"PKG-0559" = "claimed"
 # §2: the Nix profile comes with step 5-10. The catalog, Storage and backend metadata a
 # manifest must win over (PKG-0019, PKG-0021) are claimed through "§2" by step 5-3b-1:
 # tests/test_pm_driver.nim (DECISIONS G401, G405).

@@ -193,6 +193,9 @@ type
       listener*: cint ## an adopted listening fd; the I/O thread owns this copy
       served*: CalleeEndpoint
       contract*: ContractInput ## the provider's primary contract
+      serveSystem*: bool
+        ## [DECISIONS G504; PKG-0559] system-service listener: reserves output
+        ## headroom in both pools for connections accepted here
     of cmdStopServing:
       stopEndpoint*: EndpointId
     of cmdAdmit:
@@ -201,6 +204,9 @@ type
       requestId*: uint64
       outcome*: CallOutcome
       workEnded*: bool ## also `cmdWorkEnded`: the common case
+      system*: bool
+        ## [DECISIONS G504; PKG-0559] response on a system-service session:
+        ## may use the reserved headroom of `maxPendingOutputBytes`
     of cmdConnect:
       path*: string ## the exact endpoint path (§9.1)
       expected*: PeerIdentity
@@ -446,6 +452,15 @@ const
   Millisecond = 1_000_000'i64
   Second = 1000 * Millisecond
   MiB = 1024 * 1024
+
+func systemOutputReserve*(budget, frameLimit: int): int =
+  ## [DECISIONS G504; PKG-0559] Output-pool headroom reserved for
+  ## system-service sessions: one maximal frame (`frameLimit`) whenever the
+  ## pool budget exceeds it, else half the budget.
+  if budget > frameLimit:
+    frameLimit
+  else:
+    budget div 2
 
 # Erasure ([DECISIONS G276]) --------------------------------------------------------
 

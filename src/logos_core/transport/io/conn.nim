@@ -127,6 +127,7 @@ type
     callsCounted, subsCounted, idsCounted: int
     # callee
     endpoint*: EndpointId
+    system*: bool ## [DECISIONS G504; PKG-0559] accepted on a system-service listener
     peer*: Opt[PeerCred]
     callee*: CalleeConn
     dispatched*: HashSet[uint64]
@@ -152,6 +153,7 @@ type
     key*: uint64
     id*: EndpointId
     fd*: cint
+    system*: bool ## [DECISIONS G504; PKG-0559] system-service listener
     served*: CalleeEndpoint
     contracts*: ContractSet
     boundaries*: Table[Digest, Boundary] ## by selected contract
@@ -200,6 +202,8 @@ type
     responseOverhead: int
     requestOverhead*: int
       ## an upper bound of a Request's frame less its method name and params
+    hasSystem*: bool
+      ## [DECISIONS G504; PKG-0559] a system-service listener is served on this loop
     stopping*: bool
 
 var theIo* {.threadvar.}: Io ## the I/O thread's state; nil elsewhere
@@ -703,6 +707,22 @@ proc onStall(arg: pointer) {.gcsafe, raises: [].} =
 proc dataRoom(io: Io, c: Conn): int =
   io.config.connOutputBytes - io.config.controlReserve - c.dataBytes
 
+func outputAvailable*(io: Io, c: Conn): int =
+  ## [DECISIONS G504; PKG-0559] Committed output pool bytes available to `c`.
+  ## When a system-service endpoint is served, ordinary connections leave
+  ## headroom for at least one maximal system-service frame.
+  let reserve =
+    if io.hasSystem and not c.system:
+      systemOutputReserve(io.config.maxOutputBytes, int(io.config.peerFrameLimit) + 4)
+    else:
+      0
+  max(0, io.outputPool.available - reserve)
+
+proc tryReserveOutput(io: Io, c: Conn, n: int): bool =
+  if n < 0 or n > io.outputAvailable(c):
+    return false
+  io.outputPool.tryReserve(n)
+
 proc commit*(io: Io, c: Conn, body: openArray[byte], cls: FrameClass): bool =
   ## Appends one frame to the connection's ordered output: it is committed.
   ## False, and nothing committed, when there is no room: a data frame then
@@ -712,7 +732,7 @@ proc commit*(io: Io, c: Conn, body: openArray[byte], cls: FrameClass): bool =
     return false
   let n = body.len + 4
   var f = OutFrame()
-  if n <= io.dataRoom(c) and io.outputPool.tryReserve(n):
+  if n <= io.dataRoom(c) and io.tryReserveOutput(c, n):
     f.pooled = n
     c.dataBytes += n
   elif cls == fcControl and c.reserveBytes + n <= io.config.controlReserve:
@@ -748,7 +768,7 @@ proc commitResponse(io: Io, c: Conn, id: uint64, outcome: Outcome) =
 
 proc fitsNow*(io: Io, c: Conn, size: int): bool =
   ## Whether a data frame of `size` bytes, prefix included, can be committed now.
-  size <= io.dataRoom(c) and size <= io.outputPool.available
+  size <= io.dataRoom(c) and size <= io.outputAvailable(c)
 
 proc drainPending(io: Io, c: Conn) =
   ## Commits waiting ok-Responses, in order, while they fit; a request whose

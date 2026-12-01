@@ -40,6 +40,8 @@ type
     stopping: Atomic[bool]
     users: Atomic[int]
     pendingOut: Atomic[int] ## payload bytes submitted and not yet committed
+    hasSystem: Atomic[bool]
+      ## [DECISIONS G504; PKG-0559] a system-service listener is served on this loop
     thread: Thread[ptr LoopObj]
     config: TransportConfig
     limits: TransportLimits
@@ -376,15 +378,25 @@ proc startTransport*(
     return err("the transport I/O thread could not start: " & e.msg)
   ok(lp)
 
-proc reserveOutput(lp: Loop, n: int): bool =
-  ## [SPEC TRANSPORT §5.2, §8.6] Counts `n` payload bytes against
-  ## `maxPendingOutputBytes`. A payload larger than the whole budget passes
-  ## when nothing else is pending, so it is never refused forever [IMPL].
+proc reserveOutput(lp: Loop, n: int, system: bool): bool =
+  ## [SPEC TRANSPORT §5.2, §8.6; DECISIONS G504; PKG-0559] Counts `n` payload
+  ## bytes against `maxPendingOutputBytes`. When a system-service endpoint is
+  ## served, ordinary commands leave `systemOutputReserve` headroom for
+  ## system-service responses. A payload larger than the cap passes when
+  ## nothing else is pending, so it is never refused forever [IMPL].
   if n <= 0:
     return true
+  let cap =
+    if lp.hasSystem.load and not system:
+      lp.config.maxPendingOutputBytes -
+        systemOutputReserve(
+          lp.config.maxPendingOutputBytes, int(lp.config.peerFrameLimit)
+        )
+    else:
+      lp.config.maxPendingOutputBytes
   var cur = lp.pendingOut.load
   while true:
-    if cur > 0 and cur + n > lp.config.maxPendingOutputBytes:
+    if cur > 0 and cur + n > cap:
       return false
     if lp.pendingOut.compareExchange(cur, cur + n):
       return true
@@ -398,8 +410,11 @@ proc trySubmit*(lp: Loop, cmd: var IoCommand): SubmitResult =
   if lp.stopping.load:
     discard lp.users.fetchSub(1)
     return sbStopped
+  if cmd.kind == cmdServe and cmd.serveSystem:
+    lp.hasSystem.store(true)
   let n = charge(cmd)
-  if not lp.reserveOutput(n):
+  let sys = cmd.kind == cmdRespond and cmd.system
+  if not lp.reserveOutput(n, sys):
     discard lp.users.fetchSub(1)
     return sbBusy
   lp.chan.send(move cmd)

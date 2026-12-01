@@ -24,6 +24,7 @@
   "test_standin_runtime",
   "test_storage_fetch",
   "test_system_binding",
+  "test_system_isolation",
   "test_windows_profile",
   "test_wipe_routes"
  ]

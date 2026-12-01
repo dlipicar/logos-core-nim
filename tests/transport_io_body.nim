@@ -1936,6 +1936,62 @@ suite "trnio.limits: aggregate limits (TRANSPORT §8.6)":
       edit(c)
       check c.validate().isErr
 
+  test "[IMPL-DECISION G504] system-service output reserve: ordinary commands stop at maxPendingOutputBytes minus the reserve while system-service responses still fit":
+    var cfg = fastConfig()
+    cfg.maxPendingOutputBytes = 20 * MiB
+    let ep = newEndpoint()
+    let o = newOwner(cfg)
+    var serveCmd = IoCommand(
+      kind: cmdServe,
+      endpoint: 1,
+      listener: dupCloexec(ep.listener),
+      served:
+        CalleeEndpoint(endpoint: ep.path, provider: Provider, contracts: @[storageRoot]),
+      contract: storageInput(),
+      serveSystem: true,
+    )
+    check o.loop.trySubmit(serveCmd) == sbOk
+    check o.waitN(evListening, high(uint64)).len == 1
+    let payload = newSeq[byte](3 * MiB)
+    o.closeGate()
+    o.callExists(99, 1) # hold the I/O thread in the sink so pendingOut stays charged
+    check pumpUntil(
+      [o],
+      proc(): bool =
+        o.atGate(),
+    )
+    # Ordinary cap is 20 MiB - 16 MiB = 4 MiB: 3 MiB fits, second 3 MiB is sbBusy.
+    var ord1 = IoCommand(
+      conn: 9,
+      kind: cmdRespond,
+      requestId: 1,
+      outcome: CallOutcome(ok: true, result: payload),
+      workEnded: true,
+      system: false,
+    )
+    var ord2 = IoCommand(
+      conn: 9,
+      kind: cmdRespond,
+      requestId: 2,
+      outcome: CallOutcome(ok: true, result: payload),
+      workEnded: true,
+      system: false,
+    )
+    var sys1 = IoCommand(
+      conn: 9,
+      kind: cmdRespond,
+      requestId: 3,
+      outcome: CallOutcome(ok: true, result: newSeq[byte](14 * MiB)),
+      workEnded: true,
+      system: true,
+    )
+    check o.loop.trySubmit(ord1) == sbOk
+    check o.loop.trySubmit(ord2) == sbBusy
+    # System response uses the 16 MiB reserve (3 + 14 = 17 <= 20 MiB): sbOk.
+    check o.loop.trySubmit(sys1) == sbOk
+    o.openGate()
+    o.done(ep)
+
 suite "trnio.hello: pipelined frames (TRANSPORT §2.3, §3.1)":
   test "[TRN-0273] [TRN-0274] [IMPL] a Hello and a Request in one write: the Request is dispatched after establishment (S10a-1)":
     let (o, ep) = served()
