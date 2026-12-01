@@ -214,9 +214,11 @@ Every call on the connection is made as that **forwarded consumer**, which logos
 - Audit records, decisions and grants name the consumer by its own address, its Runtime included.
 
 `establish_route`, `renew_route` and `close_route` make and end remote routes ("Remote routes to this
-Runtime's providers", below). Until step 5-7b, which delivers Runtime Control events to another
-Runtime with its reflected state, a subscription to a Runtime Control event is refused with
-MODULE_ERROR.
+Runtime's providers", below). Runtime Control event subscriptions (`subscribe`/`unsubscribe`) are served to
+forwarded consumers (DECISIONS G699, lifting G413's interim): each delivery re-checks the forwarded consumer's
+observation authority (`RUN-0676`) and applies export filtering on `module_state_changed` and `inventory_changed`
+so unexported local instances and facades are never revealed (`RUN-0677`). Subscriptions end automatically when
+the connection closes or its listener is disabled.
 
 An example rule letting the consumers of Runtime `0b6f3c3e-…` list and change this Runtime's listeners:
 
@@ -386,3 +388,36 @@ process in the `target` role (`runtime/remotesup.nim`; `remote/target.nim`):
   permitted scope includes a marked method before opening a session (defence in depth beside target
   enforcement). Dial-side TLS handshake failures are folded and recorded by cause and verifier step,
   naming no peer (RUN-0587).
+
+## Remote-module facades and continuations (G355, G356, G697, G698)
+
+A remote-module facade is a local provider record declared in protected host configuration
+(`lcn.app_remote.facades`, `docs/HOST-CONFIG.md`) that points to a provider on an enrolled remote Runtime.
+It is routing state, never a local module instance, never realized by the Module Loader, and never persisted
+as local execution intent (`RUN-0286`, `RUN-0628`, `RUN-0992`, `RUN-1050`).
+
+- **Process layout.** Each started facade pins one dedicated `logos_remote target` process keyed by
+  `facade:<providerId>` (`remotesup.nim`). Module payloads pass directly between the consumer (direct or Module
+  Host) and that target process's unix-stream local leg; no module payload crosses the engine or `logosd`.
+  Unexpected target-process exit transitions the facade to `error` + `facade-failed`, emits
+  `module_state_changed_event`, and terminates directly-backed routes (`RUN-0607`, `RUN-0608`, `RUN-0610`).
+- **Consumer-attributed reflection and NL-07 state.** Reflection runs only when a local consumer calls
+  `establish_route` (no background polling, `RUN-0600`, `RUN-0601`), using that consumer's own outbound Runtime
+  Control connection. Refresh results commit only when `(providerId, configGen)` still matches a locally started,
+  non-failed facade (`RUN-1045`–`RUN-1049`). Reflected state older than `facade_freshness_ms` (default 30 s) or
+  timed out reports `error` + `remote-state-unknown` (`RUN-1054`, `RUN-1058`, `RUN-1061`, `RUN-1062`, `RUN-1190`).
+  State mapping (NL-07 / G355): locally stopped -> `unloaded` (no failure); started with `remote-not-ready` or
+  `remote-stopped` -> `loaded`; started with `remote-state-unknown`, `facade-failed`, `remote-unreachable`,
+  `remote-failed`, `contract-mismatch` or `authority-denied` -> `error`; fresh compatible readiness -> `ready`
+  (clearing prior failure, `RUN-1059`).
+- **Continuations.** For a forwarded consumer, an authorized, started, exported facade whose remote target
+  provider is known emits a `route_continuation` (`RUN-0554`, `RUN-0560`, `RUN-0561`) instead of dialing onward;
+  unexported, unauthorized, or stopped facades are hidden. For a local consumer, the Runtime transparently
+  follows continuations within `max_continuation_hops` (default 4) with `(runtimeId, providerId)` cycle detection
+  (`RUN-0562`) and enrolled-target authentication at every hop (`RUN-0868`, `RUN-0937`). A resolved route whose
+  identifier collides with any route the consumer already holds (local or remote) fails resolution with
+  `TRANSPORT_ERROR` (`RUN-1167`). Final resolved routes carry the final provider's route id, `target_provider`,
+  and descriptor bound to the original consumer (`TXT-0182`–`TXT-0185`), are materializable, renewable, and
+  closable directly on the consumer's local Runtime Control binding (direct and hosted), and stay independent of
+  traversed intermediate facades (`TXT-0186`, `TXT-0187`). Over a `connect_remote` binding, `resp.continuations`
+  is passed through unchanged to the module (`TXT-0188`).

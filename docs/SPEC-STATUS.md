@@ -138,10 +138,10 @@ The plan's §6, with the owner's decisions so far. *Open* names the decision tha
 | 5-7a | NA-04 (G255); TF-30 point 1 (G194) | kept | decided (B9) |
 | 5-7a | enrollment and trust-anchor changes (G87) | offline, under the session lock, at the next start | decided (B3) |
 | 5-7a | G298 | its answers stay for a profile the build lacks; *no record is kept* is re-decided with listener records | decided (B8); re-decided 2026-11-22 by 5-7a-2 (G412): records kept, only enabling fails |
-| 5-7a, 5-7b | the remote process layout; facades | Runtime-owned TLS processes, a signing seam (logosd signs by default); a facade is a provider record, never served by logosd | decided (B1, B4) |
-| 5-7b | NL-07 (G355) | the `route_failure` spellings and the state table | decided (B6) |
-| 5-7b | NR-04 (G356) | resolve or fail | decided (B7) |
-| 5-7b | Runtime Control events to a consumer of another Runtime (G413's interim) | a Subscribe over remote Runtime Control is SubscriptionResult MODULE_ERROR; 5-7b, with reflected state, delivers them (R l.3184, in RUN-0600's paragraph) and extends the claimed RUN-0676 and RUN-0677 to such a subscriber | decided 2026-11-22 (planning) |
+| 5-7a, 5-7b | the remote process layout; facades | Runtime-owned TLS processes, a signing seam (logosd signs by default); a facade is a provider record, never served by logosd | decided (B1, B4); built in 5-7a & 5-7b Phase A (G697, I174) |
+| 5-7b | NL-07 (G355) | the `route_failure` spellings and the state table | decided (B6, row 37); built in 5-7b Phase A (G355, G697, I174) |
+| 5-7b | NR-04 (G356) | transparent resolution for local consumers; `connect_remote` pass-through | decided (B7, row 37); built in 5-7b Phase A (G356, G698, I174); `lcn_call` hop following in Phase B |
+| 5-7b | Runtime Control events to a consumer of another Runtime (G413's interim) | remote forwarded subscribers receive RC events with per-delivery authority recheck and export filtering (`RUN-0676`, `RUN-0677`) | built in 5-7b Phase A (G699, I174), lifting G413's Subscribe interim |
 | 5-8 | TF-44 (G351); a D9 stop | fresh handoff on every start/restart/recovery; `local_path` and equal-commitment `signer` (retaining original signer) alone may differ | decided (D2, owner row 38); built in 5-8 Phase A (G692, I173) |
 | 5-8 | how a package-backed instance comes to exist | configured entries `(a)`/`(a2)` and in-process protected pins `(b)` (`runtimeSetPackagePin`) | decided (D1); built in 5-8 Phase A (G691, I173) |
 | 5-8 | TF-04, TS-06, TP-07 | `requires` stays advisory; a pin is protected input; `create_module` carries none | decided (D3); built in 5-8 Phase A (G693, I173) |
@@ -1175,6 +1175,41 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   positive evidence on `RUN-0258`, `RUN-0637`, `RUN-0994`, re-read inspection items `RUN-0638`, `RUN-0844`, `RUN-0865`,
   and `PKG-0338`, `PKG-0347`, `PKG-0351`, `PKG-0626`, `PKG-0627` and `TXT-0545` cleared from `spec/repin-pending.toml`.
   Core gate: PKG 472/472 (104 deferred), RUN 849/849 (41 deferred). Phase B (`logosd-nim`) follows separately.
+
+- 2026-12-01, Tier 5 step 5-7b Phase A (core) (I174; G355, G356, G413, G697-G699; owner rows 5, 7, 37, 38),
+  remote-module facades, continuations and remote Runtime Control events:
+  - Configuration and provider facts: `host_config.cddl` adds `? facades: [* lcn.app_remote_facade]`,
+    `? facade_freshness_ms: uint32` (100 ms–3,600,000 ms, default 30,000 ms), and `? max_continuation_hops: uint8`
+    (1–16, default 4) under `lcn.app_remote`, strictly rejecting local realization fields (`RUN-0286`);
+    `authority/facts.nim` gains an optional `"f"` facade provider map (`putFacade`/`removeFacade`) so module-scoped
+    rules match facades while `instances: [...]` selectors never match.
+  - Facade state model & process supervision (`runtime/facades.nim`, `remotesup.nim`, `engine.nim`, `host.nim`):
+    `State.facades` stays strictly separate from `State.instances` and `store.nim` (`RUN-0628`, `RUN-0992`,
+    `RUN-1050`); each started facade pins one dedicated `logos_remote target` process keyed by `facade:<providerId>`
+    with unexpected-exit notification (`mkFacadeProcEnded` -> `msError` + `facade-failed`, `RUN-0607`, `RUN-0608`,
+    `RUN-0610`); exact NL-07 `state`/`failure` mapping (`msUnloaded` when stopped, `msLoaded` for `remote-not-ready`
+    and `remote-stopped`, `msError` for `remote-state-unknown`, `facade-failed`, `remote-unreachable`, `remote-failed`,
+    `contract-mismatch`, `authority-denied`); lifecycle name-only counting across instances + facades (`RUN-1044`)
+    and `expected_execution_revision` refusal without detail (`RUN-1043`); `configGen`-guarded refresh commits
+    (`RUN-1045`–`RUN-1049`).
+  - Consumer-attributed refresh & continuations (`runtime/remotesrc.nim`, `bindings.nim`, `invoke.nim`, `engine.nim`):
+    strictly consumer-attributed refresh at `establish_route` with zero background polling (`RUN-0600`, `RUN-0601`);
+    forwarded continuation emission for authorized started exported facades (`RUN-0554`, `RUN-0560`, `RUN-0561`);
+    transparent continuation resolution for local consumers within `max_continuation_hops` with cycle detection
+    (`RUN-0562`) and enrolled-target authentication (`RUN-0868`, `RUN-0937`); route-ID collision refusal with
+    `TRANSPORT_ERROR` (`RUN-1167`); final-provider independence (`TXT-0182`–`TXT-0187`); `connect_remote`
+    pass-through (`TXT-0188`); direct and hosted Module Host local-binding materialization, renewal and closure.
+  - Remote Runtime Control event subscriptions (`runtime/remoterc.nim`, `engine.nim`): G413's Subscribe interim
+    lifted (`G699`) with per-delivery authority recheck (`RUN-0676`) and export filtering (`RUN-0677`).
+  - Suites `tests/test_remote_facades.nim` (7 tests) and `tests/test_remote_continuations.nim` (4 tests).
+
+  Claimed (core): all 41 remaining deferred RUN units (`RUN-0286`, `RUN-0529`, `RUN-0530`, `RUN-0554`, `RUN-0560` to
+  `RUN-0562`, `RUN-0600`, `RUN-0601`, `RUN-0603` to `RUN-0605`, `RUN-0607` to `RUN-0611`, `RUN-0628`, `RUN-0868`,
+  `RUN-0935` to `RUN-0937`, `RUN-0992`, `RUN-1043` to `RUN-1050`, `RUN-1054`, `RUN-1058`, `RUN-1059`, `RUN-1061`,
+  `RUN-1062`, `RUN-1167`, `RUN-1174` to `RUN-1176`, `RUN-1190`); `RUN-1167`, `RUN-1174` to `RUN-1176`, `RUN-1190`,
+  `TXT-0182` to `TXT-0188`, `TXT-0205` and `TXT-0206` cleared from `spec/repin-pending.toml`; inspection items
+  `RUN-0488`, `RUN-0528` and `RUN-0941` updated. Core RUN gate: **890/890 (0 deferred)**. Phase B (`logosd-nim`)
+  follows separately.
 
 ## Tiers at f4f83471 (the original plan)
 

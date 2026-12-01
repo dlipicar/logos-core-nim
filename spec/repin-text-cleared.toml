@@ -4016,3 +4016,54 @@ test = "tests/test_pm_install.nim"
 id = "TXT-0545"
 step = "P8"
 test = "tests/test_package_selection.nim"
+
+# Tier 5 step 5-7b Phase A: deferred entries that leave with their units (RUNTIME §9.3.13, §9.3.14, §9.3.19;
+# G355, G356, G697, G698, I174) ---------------------------------------------------------------------------
+# RUN-1167, RUN-1174 to RUN-1176 and RUN-1190 are claimed by 5-7b Phase A, and TXT-0182 to TXT-0188
+# (riding RUN-1167) and TXT-0205 to TXT-0206 (riding RUN-1190) leave [deferred] with them. Their
+# [[deferred]] records above stay; step is each entry's step in the frozen list.
+
+[[text]]
+id = "TXT-0182"
+step = "P4"
+test = "tests/test_remote_continuations.nim"
+
+[[text]]
+id = "TXT-0183"
+step = "P4"
+test = "tests/test_remote_continuations.nim"
+
+[[text]]
+id = "TXT-0184"
+step = "P4"
+test = "tests/test_remote_continuations.nim"
+
+[[text]]
+id = "TXT-0185"
+step = "P4"
+test = "tests/test_remote_continuations.nim"
+
+[[text]]
+id = "TXT-0186"
+step = "P4"
+test = "tests/test_remote_continuations.nim"
+
+[[text]]
+id = "TXT-0187"
+step = "P4"
+test = "tests/test_remote_continuations.nim"
+
+[[text]]
+id = "TXT-0188"
+step = "P4"
+test = "tests/test_remote_continuations.nim"
+
+[[text]]
+id = "TXT-0205"
+step = "P5"
+test = "tests/test_remote_facades.nim"
+
+[[text]]
+id = "TXT-0206"
+step = "P5"
+test = "tests/test_remote_facades.nim"

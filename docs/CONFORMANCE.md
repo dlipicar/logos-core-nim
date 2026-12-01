@@ -949,6 +949,30 @@ owner Batch D1–D4, D7, D8; `docs/HOST-CONFIG.md`).
     with `placement: "process"` (never `direct_static`, never `direct_dynamic`), so it requires `package_manager`
     and `runtime.module_host` (POSIX local transport; not available on Windows until step 5-9).
 
+### What Tier 5 step 5-7b (core) changes
+
+Remote-module facades, transparent continuation resolution, and remote Runtime Control event subscriptions in
+`logos-core-nim` (DECISIONS I174; G355, G356, G413, G697 to G699; owner rows 5, 7, 37, 38; `docs/REMOTE.md`,
+`docs/HOST-CONFIG.md`).
+
+- **Claimed (41 RUN units — RUN reaches 0 deferred):**
+  - **RUNTIME** (RUN 890/890, **0 deferred**): all 41 remaining deferred `RUN` units are claimed with
+    `tests/test_remote_facades.nim` and `tests/test_remote_continuations.nim` (`RUN-0286`, `RUN-0529`, `RUN-0530`,
+    `RUN-0554`, `RUN-0560` to `RUN-0562`, `RUN-0600`, `RUN-0601`, `RUN-0603` to `RUN-0605`, `RUN-0607` to
+    `RUN-0611`, `RUN-0628`, `RUN-0868`, `RUN-0935` to `RUN-0937`, `RUN-0992`, `RUN-1043` to `RUN-1050`,
+    `RUN-1054`, `RUN-1058`, `RUN-1059`, `RUN-1061`, `RUN-1062`, `RUN-1167`, `RUN-1174` to `RUN-1176`, `RUN-1190`).
+  - `RUN-1167`, `RUN-1174` to `RUN-1176`, `RUN-1190`, `TXT-0182` to `TXT-0188`, `TXT-0205` and `TXT-0206` leave
+    `spec/repin-pending.toml`.
+  - G413's interim on remote Runtime Control event subscriptions is lifted (`G699`): `RUN-0676` and `RUN-0677`
+    now carry positive remote-subscriber evidence in `tests/test_remote_facades.nim`.
+  - Inspection items `RUN-0488`, `RUN-0528` and `RUN-0941` are updated to cover remote-module facades and
+    continuation resolution.
+- **Limits of the claim:**
+  - `tls-tcp` remote transport only (QUIC remote transport remains deferred to step 5-12); POSIX only (Windows
+    local/remote transport remains step 5-9).
+  - Daemon-level `logosd` facade configuration wiring and `lcn_call` continuation hop following (owner row 38 / Q3)
+    belong to step 5-7b Phase B in `logosd-nim`.
+
 ## Properties not claimed
 
 - A complete Logos module system (BCP §5.1; owner decision 10 (a), K18; DECISIONS G310, I97): core now

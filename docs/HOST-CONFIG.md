@@ -923,6 +923,15 @@ can apply a new value while it runs) and, optionally, a package `default_value`.
   with the requested record. This Runtime keeps a listener record only for a state other than the
   default, so the lists stay empty, an export naming that listener still finds no record, and no
   `inventory_changed` hint is sent.
+- **Remote-module facades and continuations** (`remote.facades`, `remote.facade_freshness_ms`,
+  `remote.max_continuation_hops`; DECISIONS G355, G356, G697, G698; `docs/REMOTE.md`). Each `remote.facades`
+  entry configures one local facade provider record (`provider`, `module`, `primary_contract`, optional
+  `implements`/`extends`, `target`, optional `started`) with strictly no local realization fields (`RUN-0286`).
+  Provider ids must be unique, must not start with `logos_` or match a Runtime-assigned name form, and must not
+  collide with any local instance or provider id. `target.runtime_instance_id` must be a canonical lowercase
+  UUIDv4 distinct from this Runtime's id; `started: true` requires `runtime.remote_program` and a `tls-tcp`
+  target address. `facade_freshness_ms` bounds reflected-state validity (100 ms–3,600,000 ms, default
+  30,000 ms); `max_continuation_hops` bounds transparent continuation resolution (1–16, default 4).
 - **Results.** A result's message and detail stay in the calling thread's storage until that
   thread's next call into the library, or until the thread exits (our reading where RUNTIME l.3953
   is silent); `LOGOS_OK` carries neither.
