@@ -4,9 +4,19 @@
 import std/[json, os, strutils]
 import unittest2
 import logos_sdk_common/base/hex
+import logos_sdk_common/cbor
+from logos_sdk_common/codegen/describe import describe, described
+from logos_sdk_common/contracts/rc_types import
+  LogosNSModuleConfigurationConfigurationDeclaration,
+  LogosNSModuleConfigurationSchemaBinding, LogosNSModuleConfigurationSchemaCommitment,
+  encode
 import logos_sdk_common/crypto/blake3
+from logos_sdk_common/iface/accept import
+  AcceptOptions, acceptBinding, acceptContractSet, declarationRoot, find
+from logos_sdk_common/iface/surface import schemaCommitment
 import logos_sdk_common/pins
 import ../src/logos_core/package/lgx
+import ../src/logos_core/permissions
 import ../src/logos_core/pm/catalog
 import ../src/lcn_pkg
 
@@ -298,3 +308,369 @@ suite "pkg.cli: lcn-pkg catalog (G401)":
     check catalogCmd(dup, "-1", work / "neg.cbor") == 1
     check catalogCmd(dup, "", work / "none.cbor") == 1
     check catalogCmd(work / "absent.edn", "1", work / "absent.cbor") == 1
+
+suite "pkg.cli: lcn-pkg pack, merge-stages, repo-sync, and catalog-from":
+  const
+    supportCddl = """
+acme.shared.label = tstr .size (1..64)
+"""
+    ifaceCddl = """
+_interface = "acme.metrics"
+
+acme.metrics.collect_request = {}
+acme.metrics.collect_response = {
+  label: acme.shared.label,
+  count: uint64,
+}
+"""
+    cfgSchemaCddl = """
+acme.widget_config.config = {
+  enabled: bool,
+}
+"""
+
+  let
+    ifaceSet = acceptContractSet(ifaceCddl, [], [supportCddl], AcceptOptions()).get
+    ifaceRootHex = ifaceSet.primary.root.toHex
+    baseModCddl =
+      "_module = \"widget_module\"\n" & "_implements = [h'" & ifaceRootHex & "']\n\n" &
+      "acme.widget.ping_request = {}\n" & "acme.widget.ping_response = { ok: bool }\n"
+    v2ModCddl =
+      baseModCddl & "\nacme.widget.status_request = {}\n" &
+      "acme.widget.status_response = { label: acme.shared.label }\n"
+
+  let
+    packWork = work / "pack"
+    supportPath = packWork / "shared.cddl"
+    ifacePath = packWork / "metrics.cddl"
+    baseModPath = packWork / "widget_v1.cddl"
+    v2ModPath = packWork / "widget_v2.cddl"
+    declPath = packWork / "configuration-declaration.cbor"
+    defCfgPath = packWork / "default.cbor"
+    realBinPath = packWork / "real" / "libwidget_module.so"
+    binPath = packWork / "libwidget_module.so"
+
+  put(supportPath, supportCddl)
+  put(ifacePath, ifaceCddl)
+  put(baseModPath, baseModCddl)
+  put(v2ModPath, v2ModCddl)
+  put(realBinPath, "WIDGET-ELF-BYTES")
+  when defined(posix):
+    createSymlink("real" / "libwidget_module.so", binPath)
+  else:
+    put(binPath, "WIDGET-ELF-BYTES")
+
+  let
+    cfgSet = acceptContractSet(cfgSchemaCddl, [], [], AcceptOptions()).get
+    cfgRootDecl = cfgSet.primary.model.find("acme.widget_config.config").get
+    cfgSubtree = declarationRoot(cfgSet.primary.model, cfgRootDecl)
+    cfgDeclObj = LogosNSModuleConfigurationConfigurationDeclaration(
+      schema: LogosNSModuleConfigurationSchemaBinding(
+        document: cfgSchemaCddl,
+        root: "acme.widget_config.config",
+        live_reconfiguration: Opt.some(true),
+        schema_commitment: LogosNSModuleConfigurationSchemaCommitment(
+          schema_root: @(cfgSet.primary.root), schema_subtree_root: @(cfgSubtree)
+        ),
+      )
+    )
+    defCfgBytes = encodeCbor(cborMap((cbor("enabled"), cbor(true))))
+  put(declPath, str(cfgDeclObj.encode().get))
+  put(defCfgPath, str(defCfgBytes))
+
+  test "pack builds, signs, packs and verifies a module with implements, extends, support, config-decl, permission and symlinked binary":
+    let
+      outLgx = packWork / "widget-1.2.0.lgx"
+      packTrust = packWork / "trust.json"
+      pub = publicKey(keyOf(keyPath))
+    trustFile(packTrust, pub, @["acme.widget"])
+
+    check packCmd(
+      package = "acme.widget",
+      version = "1.2.0",
+      module = "widget_module",
+      binary = binPath,
+      contract = v2ModPath,
+      supports = @[supportPath],
+      implements = @[ifacePath],
+      extends = @[baseModPath],
+      configDecl = declPath,
+      configDefault = defCfgPath,
+      permissions = @["host-ambient"],
+      reason = "widget needs host-ambient",
+      platformText = "linux/x86_64",
+      kidText = "dev-1",
+      keyPath = keyPath,
+      output = outLgx,
+      stageOnly = "",
+    ) == 0
+    check verifyCmd(outLgx, packTrust, "linux/x86_64/gnu") == 0
+
+    var trust: TrustInput
+    check trust.addAnchor(b("dev-1"), @pub, @["acme.widget"]).isOk
+    let opened = openLgx(
+      b(readFile(outLgx)),
+      trust,
+      Platform(os: "linux", architecture: "x86_64", abi: Opt.some("gnu")),
+    )
+    check opened.isOk
+    let
+      pkg = opened.get
+      m = pkg.verified.manifest
+      d = m.modules[0]
+      expectedBinding = acceptBinding(
+        "widget_module",
+        Opt.some(v2ModCddl),
+        [ifaceCddl],
+        [supportCddl],
+        AcceptOptions(),
+        [baseModCddl],
+      ).get
+    check:
+      m.package == "acme.widget"
+      m.version == "1.2.0"
+      pkg.variant.id == "linux-x86_64"
+      d.module == "widget_module"
+      d.artifact == "widget_module"
+      d.primaryContract.isSome
+      encodeCbor(d.primaryContract.get) ==
+        encodeCbor(schemaCommitment(expectedBinding.primary.get.root))
+      d.implements.len == 1
+      encodeCbor(d.implements[0]) == encodeCbor(schemaCommitment(ifaceSet.primary.root))
+      d.extends.len == 1
+      encodeCbor(d.extends[0]) ==
+        encodeCbor(schemaCommitment(expectedBinding.extends[0].root))
+      d.requestedPermissions.len == 1
+      d.requestedPermissions[0].permission == HostAmbient
+      d.requestedPermissions[0].constraints == HostAmbientConstraints
+      d.requestedPermissions[0].reason == Opt.some("widget needs host-ambient")
+      d.configuration.isSome
+      d.configuration.get.schemaArtifact == "config-schema"
+      d.configuration.get.root == "acme.widget_config.config"
+      d.configuration.get.defaultArtifact == Opt.some("config-default")
+      d.configuration.get.liveReconfiguration == true
+      encodeCbor(d.configuration.get.schemaCommitment) ==
+        encodeCbor(schemaCommitment(cfgSet.primary.root))
+
+  test "pack accepts a .lcnbd binding description as --contract":
+    let
+      binding = acceptBinding(
+        "widget_module",
+        Opt.some(v2ModCddl),
+        [ifaceCddl],
+        [supportCddl],
+        AcceptOptions(),
+        [baseModCddl],
+      ).get
+      lcnbdBytes = describe(described(binding)).get
+      lcnbdPath = packWork / "widget_module.lcnbd"
+      outLgx = packWork / "widget-lcnbd.lgx"
+      packTrust = packWork / "trust.json"
+    put(lcnbdPath, str(lcnbdBytes))
+    check packCmd(
+      package = "acme.widget",
+      version = "1.2.1",
+      module = "widget_module",
+      binary = binPath,
+      contract = lcnbdPath,
+      supports = @[],
+      implements = @[],
+      extends = @[],
+      configDecl = "",
+      configDefault = "",
+      permissions = @["host-ambient"],
+      reason = "",
+      platformText = "linux/x86_64",
+      kidText = "dev-1",
+      keyPath = keyPath,
+      output = outLgx,
+      stageOnly = "",
+    ) == 0
+    check verifyCmd(outLgx, packTrust, "linux/x86_64/gnu") == 0
+
+  test "pack --stage-only, merge-stages, sign, lgx pack, and verify across platforms":
+    let
+      stageLinux = packWork / "stage-linux"
+      stageDarwin = packWork / "stage-darwin"
+      stageMerged = packWork / "stage-merged"
+      darwinBin = packWork / "libwidget_module.dylib"
+      mergedCose = packWork / "merged.cose"
+      mergedLgx = packWork / "widget-multi.lgx"
+      packTrust = packWork / "trust.json"
+    put(darwinBin, "WIDGET-MACHO-BYTES")
+
+    check packCmd(
+      package = "acme.widget",
+      version = "2.0.0",
+      module = "widget_module",
+      binary = binPath,
+      contract = v2ModPath,
+      supports = @[supportPath],
+      implements = @[ifacePath],
+      extends = @[baseModPath],
+      configDecl = declPath,
+      configDefault = defCfgPath,
+      permissions = @["host-ambient"],
+      reason = "",
+      platformText = "linux/x86_64",
+      kidText = "",
+      keyPath = "",
+      output = "",
+      stageOnly = stageLinux,
+    ) == 0
+    check not symlinkExists(
+      stageLinux / "variants" / "linux-x86_64" / "lib" / "libwidget_module.so"
+    )
+
+    check packCmd(
+      package = "acme.widget",
+      version = "2.0.0",
+      module = "widget_module",
+      binary = darwinBin,
+      contract = v2ModPath,
+      supports = @[supportPath],
+      implements = @[ifacePath],
+      extends = @[baseModPath],
+      configDecl = declPath,
+      configDefault = defCfgPath,
+      permissions = @["host-ambient"],
+      reason = "",
+      platformText = "darwin/aarch64",
+      kidText = "",
+      keyPath = "",
+      output = "",
+      stageOnly = stageDarwin,
+    ) == 0
+
+    check mergeStagesCmd(@[stageLinux, stageDarwin], stageMerged) == 0
+    check signCmd(stageMerged / "manifest.cbor", "dev-1", keyPath, "", "", mergedCose) ==
+      0
+    check lgxPack(
+      stageMerged / "manifest.cbor", mergedCose, stageMerged / "variants", mergedLgx
+    ) == 0
+    check:
+      verifyCmd(mergedLgx, packTrust, "linux/x86_64/gnu") == 0
+      verifyCmd(mergedLgx, packTrust, "darwin/aarch64") == 0
+      verifyCmd(mergedLgx, packTrust, "windows/x86_64") == 1
+
+    # Invalid flag combinations are refused.
+    check packCmd(
+      package = "acme.widget",
+      version = "2.0.0",
+      module = "widget_module",
+      binary = binPath,
+      contract = v2ModPath,
+      supports = @[supportPath],
+      implements = @[ifacePath],
+      extends = @[],
+      configDecl = "",
+      configDefault = defCfgPath,
+      permissions = @[],
+      reason = "",
+      platformText = "linux/x86_64",
+      kidText = "",
+      keyPath = "",
+      output = "",
+      stageOnly = packWork / "bad-stage",
+    ) == 1
+    check packCmd(
+      package = "acme.widget",
+      version = "2.0.0",
+      module = "widget_module",
+      binary = binPath,
+      contract = v2ModPath,
+      supports = @[supportPath],
+      implements = @[ifacePath],
+      extends = @[],
+      configDecl = "",
+      configDefault = "",
+      permissions = @["unknown-perm"],
+      reason = "",
+      platformText = "linux/x86_64",
+      kidText = "",
+      keyPath = "",
+      output = "",
+      stageOnly = packWork / "bad-stage2",
+    ) == 1
+    check packCmd(
+      package = "acme.widget",
+      version = "2.0.0",
+      module = "widget_module",
+      binary = binPath,
+      contract = v2ModPath,
+      supports = @[supportPath],
+      implements = @[ifacePath],
+      extends = @[],
+      configDecl = "",
+      configDefault = "",
+      permissions = @[],
+      reason = "",
+      platformText = "linux/x86_64",
+      kidText = "dev-1",
+      keyPath = keyPath,
+      output = packWork / "conflict.lgx",
+      stageOnly = packWork / "conflict-stage",
+    ) == 1
+
+  test "repo-sync indexes *.lgx and catalog.cbor by BLAKE3-256 and uses manifest identity":
+    let
+      repoDir = packWork / "repo"
+      pkgA = repoDir / "zzz_not_the_name.lgx"
+      pkgB = repoDir / "aaa_other_name.lgx"
+    createDir(repoDir)
+    # Copy two distinct signed packages with unrelated filenames.
+    copyFile(packWork / "widget-1.2.0.lgx", pkgA)
+    copyFile(packagePath, pkgB)
+
+    check repoSyncCmd(repoDir, "", "9", "", "", asJson = true) == 0
+    let
+      catPath = repoDir / "catalog.cbor"
+      catBytes = b(readFile(catPath))
+      c = decodeCatalog(catBytes).get
+      catDigestHex = c.digest.toHex
+      digA = blake3(b(readFile(pkgA))).toHex
+      digB = blake3(b(readFile(pkgB))).toHex
+    check:
+      c.sequence == 9
+      c.entries.len == 2
+      # Canonical order by manifest identity: acme.widget@1.2.0 before logos.example@0.1.0
+      $c.entries[0].identity == "acme.widget@1.2.0"
+      c.entries[0].source.storage == "local"
+      c.entries[0].source.objectLocator.toHex == digA
+      $c.entries[1].identity == "logos.example@0.1.0"
+      c.entries[1].source.storage == "local"
+      c.entries[1].source.objectLocator.toHex == digB
+      fileExists(repoDir / "objects" / digA)
+      fileExists(repoDir / "objects" / digB)
+      fileExists(repoDir / "objects" / catDigestHex)
+      b(readFile(repoDir / "objects" / digA)) == b(readFile(pkgA))
+      b(readFile(repoDir / "objects" / catDigestHex)) == catBytes
+
+  test "catalog-from writes canonical catalog from FILE.lgx=LOCATOR_HEX pairs":
+    let
+      outCat = packWork / "from.cbor"
+      loc1 = "deadbeef01020304"
+      loc2 = "cafebabe05060708"
+    check catalogFromCmd(
+      "main",
+      "12",
+      @[packagePath & "=" & loc1, (packWork / "widget-1.2.0.lgx") & "=" & loc2],
+      outCat,
+      asJson = true,
+    ) == 0
+    let c = decodeCatalog(b(readFile(outCat))).get
+    check:
+      c.sequence == 12
+      c.entries.len == 2
+      $c.entries[0].identity == "acme.widget@1.2.0"
+      c.entries[0].source.storage == "main"
+      c.entries[0].source.objectLocator.toHex == loc2
+      $c.entries[1].identity == "logos.example@0.1.0"
+      c.entries[1].source.storage == "main"
+      c.entries[1].source.objectLocator.toHex == loc1
+
+    # Bad specs are refused without writing output.
+    let badOut = packWork / "bad-from.cbor"
+    check catalogFromCmd("main", "12", @[packagePath], badOut) == 1
+    check catalogFromCmd("main", "12", @[packagePath & "=zzzz"], badOut) == 1
+    check not fileExists(badOut)

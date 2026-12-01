@@ -23,8 +23,12 @@ import std/[algorithm, json, os, parseopt, strutils, tables]
 import results
 import logos_sdk_common/base/hex
 import logos_sdk_common/cbor
+import logos_sdk_common/codegen/describe
+import logos_sdk_common/contracts/rc_types
 import logos_sdk_common/crypto/blake3
+import logos_sdk_common/iface/[accept, surface]
 import ./logos_core/package/[lgx, records]
+import ./logos_core/permissions
 import ./logos_core/pm/catalog
 
 const usage = """
@@ -38,6 +42,20 @@ Usage:
                    --out:PACKAGE.lgx
   lcn-pkg verify PACKAGE.lgx --trust:TRUST.json [--platform:OS/ARCH[/ABI]]
   lcn-pkg catalog SOURCE.edn --sequence:N [--out:catalog.cbor]
+  lcn-pkg pack --package:NAME --version:SEMVER --module:MOD --binary:LIB_PATH
+               --contract:CONTRACT.{cddl,lcnbd} [--support:SUPPORT.{cddl,lcnbd}]...
+               [--implements:IFACE.{cddl,lcnbd}]... [--extends:BASE.{cddl,lcnbd}]...
+               [--config-decl:DECLARATION.cbor [--config-default:DEFAULT.cbor]]
+               [--permission:host-ambient]... [--reason:TEXT]
+               [--platform:OS/ARCH[/ABI]]
+               (--kid:KID --key:KEY --out:PACKAGE.lgx | --stage-only:DIR)
+               [--json]
+  lcn-pkg merge-stages --stage:DIR [--stage:DIR]... --out:DIR [--json]
+  lcn-pkg repo-sync --dir:REPO_DIR [--storage:BINDING] --sequence:N
+                    [--objects-dir:DIR] [--out:catalog.cbor] [--json]
+  lcn-pkg catalog-from --storage:BINDING --sequence:N
+                       --entry:FILE.lgx=LOCATOR_HEX [--entry:...]
+                       [--out:catalog.cbor] [--json]
 
 keygen         writes a fresh SLH-DSA-SHA2-192s secret key (FIPS 205 key
                generation from the operating-system CSPRNG, PM §4.3) readable
@@ -56,6 +74,16 @@ catalog        writes the canonical catalog document (G401) of the entries in
                BLAKE3-256 digest for the daemon configuration. It signs
                nothing: the catalog is unsigned, and its entries are location
                data only (PM §6)
+pack           builds a canonical manifest from a module binary, CDDL/LCNBD
+               contracts, optional configuration declaration and permissions,
+               then either signs and packs an LGX archive or stages an unsigned
+               manifest.cbor + variants/ tree (--stage-only)
+merge-stages   combines multiple single-platform staged trees into one
+               multi-variant manifest.cbor + variants/ tree
+repo-sync      scans REPO_DIR for *.lgx archives, indexes them and the resulting
+               canonical catalog by BLAKE3-256 into objects/<hex>
+catalog-from   builds a canonical catalog from FILE.lgx=LOCATOR_HEX pairs,
+               reading package identity from each archive's manifest.cbor
 
 KID is text, or hex:<digits> for raw bytes.
 """
@@ -434,10 +462,608 @@ proc catalogCmd*(source, sequenceText, output: string): int =
   echo "digest: ", c.digest.toHex
   0
 
+proc writeRegularBytes(path: string, data: openArray[byte]): Result[void, string] =
+  ## Write regular file bytes, unlinking any existing symlink first so we never
+  ## write through a symlink or leave symlinks in a staged variant tree (PM §7.1).
+  try:
+    let dir = path.parentDir
+    if dir.len > 0:
+      createDir(dir)
+    if symlinkExists(path):
+      removeFile(path)
+  except CatchableError as e:
+    return err("cannot prepare " & path & ": " & e.msg)
+  writeBytes(path, data)
+
+proc readTextFile(path: string): Result[string, string] =
+  try:
+    ok(readFile(path))
+  except CatchableError as e:
+    err("cannot read " & path & ": " & e.msg)
+
+proc defaultPackPlatform(): Platform =
+  ## Host OS and architecture without pinning ABI unless explicitly requested,
+  ## so staged/packed variants default to `linux/x86_64`, `linux/aarch64`,
+  ## `darwin/aarch64`, etc.
+  let hp = hostPlatform()
+  Platform(os: hp.os, architecture: hp.architecture, abi: Opt.none(string))
+
+func variantIdOf(p: Platform): string =
+  if p.abi.isSome:
+    p.os & "-" & p.architecture & "-" & p.abi.get
+  else:
+    p.os & "-" & p.architecture
+
+func digestOf(bytes: openArray[byte]): Result[Digest, string] =
+  if bytes.len != DigestLen:
+    return err("expected 32-byte digest, got " & $bytes.len)
+  var d: Digest
+  for i in 0 ..< DigestLen:
+    d[i] = bytes[i]
+  ok(d)
+
+proc addUnique(list: var seq[string], item: string) =
+  if item notin list:
+    list.add(item)
+
+proc loadContractInput(
+    path: string,
+    isPrimary: bool,
+    role: string,
+    primaryDoc: var Opt[string],
+    ifaceDocs, supportDocs, extendsDocs: var seq[string],
+): Result[void, string] =
+  ## Load a `.cddl` or `.lcnbd` schema input. For `.lcnbd`, decode the binding
+  ## description and extract its canonical CDDL document sources.
+  if path.endsWith(DescriptionExt):
+    let raw = ?readBytes(path)
+    let (desc, _) = readDescription(raw).valueOr:
+      return err(path & ": " & error)
+    if isPrimary:
+      if desc.primary.isSome:
+        primaryDoc = Opt.some(desc.primary.get.source)
+      for c in desc.interfaces:
+        addUnique(ifaceDocs, c.source)
+      for c in desc.supporting:
+        addUnique(supportDocs, c.source)
+      for c in desc.extends:
+        addUnique(extendsDocs, c.source)
+    else:
+      if desc.primary.isNone:
+        return err(path & ": binding description has no primary document")
+      let src = desc.primary.get.source
+      case role
+      of "implements":
+        addUnique(ifaceDocs, src)
+      of "extends":
+        addUnique(extendsDocs, src)
+      else:
+        if declaredRole(src) == srInterface:
+          addUnique(ifaceDocs, src)
+        else:
+          addUnique(supportDocs, src)
+      for c in desc.supporting:
+        addUnique(supportDocs, c.source)
+    return ok()
+
+  let src = ?readTextFile(path)
+  if isPrimary:
+    primaryDoc = Opt.some(src)
+  else:
+    case role
+    of "implements":
+      addUnique(ifaceDocs, src)
+    of "extends":
+      addUnique(extendsDocs, src)
+    else:
+      if declaredRole(src) == srInterface:
+        addUnique(ifaceDocs, src)
+      else:
+        addUnique(supportDocs, src)
+  ok()
+
+proc artifactMap(id, kind, path: string, data: openArray[byte]): CborValue =
+  cborMap(
+    (cbor("id"), cbor(id)),
+    (cbor("kind"), cbor(kind)),
+    (cbor("path"), cbor(path)),
+    (cbor("hash"), cbor(blake3(data))),
+  )
+
+proc readLgxManifest(path: string): Result[(Manifest, seq[byte]), string] =
+  let data = ?readBytes(path)
+  let archive = readLgx(data).valueOr:
+    return err(path & ": " & $error)
+  for e in archive.entries:
+    if e.kind == lekFile and e.path == ManifestCborPath:
+      let m = decodeManifest(e.data).valueOr:
+        return err(path & ": " & $error)
+      return ok((m, data))
+  err(path & ": archive has no " & ManifestCborPath)
+
+proc catalogEntriesJson(entries: openArray[CatalogEntry]): JsonNode =
+  var arr = newJArray()
+  for e in entries:
+    var obj = %*{"package": e.identity.package, "version": e.identity.version}
+    case e.source.kind
+    of skLgx:
+      obj["storage"] = %e.source.storage
+      obj["object"] = %e.source.objectLocator.toHex
+    of skNix:
+      obj["flake_ref"] = %e.source.flakeRef
+    arr.add(obj)
+  arr
+
+proc packCmd*(
+    package, version, module, binary, contract: string,
+    supports, implements, extends: seq[string],
+    configDecl, configDefault: string,
+    permissions: seq[string],
+    reason, platformText: string,
+    kidText, keyPath, output, stageOnly: string,
+    asJson = false,
+): int =
+  if package.len == 0:
+    return fail("pack needs --package\n" & usage)
+  if version.len == 0:
+    return fail("pack needs --version\n" & usage)
+  if module.len == 0:
+    return fail("pack needs --module\n" & usage)
+  if binary.len == 0:
+    return fail("pack needs --binary\n" & usage)
+  if contract.len == 0 and implements.len == 0:
+    return fail("pack needs --contract (or --implements)\n" & usage)
+  if configDefault.len > 0 and configDecl.len == 0:
+    return fail("--config-default requires --config-decl")
+
+  let staging = stageOnly.len > 0
+  if staging:
+    if kidText.len > 0 or keyPath.len > 0 or output.len > 0:
+      return fail("--stage-only cannot be combined with --kid, --key, or --out")
+  else:
+    if kidText.len == 0 or keyPath.len == 0 or output.len == 0:
+      return fail("pack needs either (--kid, --key, --out) or --stage-only\n" & usage)
+
+  let plat =
+    if platformText.len > 0:
+      parsePlatform(platformText).valueOr:
+        return fail(error)
+    else:
+      defaultPackPlatform()
+  let vid = variantIdOf(plat)
+  if not isVariantId(vid):
+    return fail("invalid variant id derived from platform: " & vid)
+
+  let libName = binary.extractFilename
+  if libName.len == 0:
+    return fail("--binary has no file name: " & binary)
+  let libRel = "lib/" & libName
+  checkArtifactPath(libRel).isOkOr:
+    return fail(error)
+  let binBytes = readBytes(binary).valueOr:
+    return fail(error)
+
+  var
+    primaryDoc = Opt.none(string)
+    ifaceDocs: seq[string] = @[]
+    supportDocs: seq[string] = @[]
+    extendsDocs: seq[string] = @[]
+  if contract.len > 0:
+    loadContractInput(
+      contract, true, "primary", primaryDoc, ifaceDocs, supportDocs, extendsDocs
+    ).isOkOr:
+      return fail(error)
+  for p in supports:
+    loadContractInput(
+      p, false, "support", primaryDoc, ifaceDocs, supportDocs, extendsDocs
+    ).isOkOr:
+      return fail(error)
+  for p in implements:
+    loadContractInput(
+      p, false, "implements", primaryDoc, ifaceDocs, supportDocs, extendsDocs
+    ).isOkOr:
+      return fail(error)
+  for p in extends:
+    loadContractInput(
+      p, false, "extends", primaryDoc, ifaceDocs, supportDocs, extendsDocs
+    ).isOkOr:
+      return fail(error)
+
+  let acceptOpts = AcceptOptions(system: module.startsWith("logos_"), byOwnName: true)
+  let binding = acceptBinding(
+    module, primaryDoc, ifaceDocs, supportDocs, acceptOpts, extendsDocs
+  ).valueOr:
+    return fail("contract validation failed: " & error)
+
+  var files: seq[(string, seq[byte])] = @[(libRel, binBytes)]
+  var artifacts: seq[CborValue] =
+    @[artifactMap(module, "module-binary", libRel, binBytes)]
+  var cfgField = Opt.none(CborValue)
+
+  if configDecl.len > 0:
+    let declBytes = readBytes(configDecl).valueOr:
+      return fail(error)
+    let decl = LogosNSModuleConfigurationConfigurationDeclaration.decode(declBytes).valueOr:
+      return fail(configDecl & ": decode failed: " & error)
+    let cfgRoot = digestOf(decl.schema.schema_commitment.schema_root).valueOr:
+      return fail(configDecl & ": invalid schema_root: " & error)
+    const
+      schemaRel = "config/schema.cddl"
+      defaultRel = "config/default.cbor"
+    let schemaBytes = bytesOf(decl.schema.document)
+    files.add((schemaRel, schemaBytes))
+    artifacts.add(artifactMap("config-schema", "schema", schemaRel, schemaBytes))
+    var cfgEntries = @[
+      (cbor("schema_artifact"), cbor("config-schema")),
+      (cbor("root"), cbor(decl.schema.root)),
+      (cbor("schema_commitment"), schemaCommitment(cfgRoot)),
+    ]
+    if configDefault.len > 0:
+      let defBytes = readBytes(configDefault).valueOr:
+        return fail(error)
+      files.add((defaultRel, defBytes))
+      artifacts.add(artifactMap("config-default", "data", defaultRel, defBytes))
+      cfgEntries.add((cbor("default_artifact"), cbor("config-default")))
+    elif decl.default_value.isSome:
+      let defBytes = decl.default_value.get
+      files.add((defaultRel, defBytes))
+      artifacts.add(artifactMap("config-default", "data", defaultRel, defBytes))
+      cfgEntries.add((cbor("default_artifact"), cbor("config-default")))
+    if decl.schema.live_reconfiguration.get(false):
+      cfgEntries.add((cbor("live_reconfiguration"), cbor(true)))
+    cfgField = Opt.some(cborMap(cfgEntries))
+
+  var permItems: seq[CborValue] = @[]
+  var seenPerms = initTable[string, bool]()
+  for p in permissions:
+    if p == "host-ambient" or p == HostAmbient:
+      if HostAmbient in seenPerms:
+        return fail("duplicate --permission: " & p)
+      seenPerms[HostAmbient] = true
+      var pe = @[
+        (cbor("permission"), cbor(HostAmbient)),
+        (cbor("constraints"), cbor(HostAmbientConstraints)),
+      ]
+      if reason.len > 0:
+        pe.add((cbor("reason"), cbor(reason)))
+      permItems.add(cborMap(pe))
+    else:
+      return fail("unknown permission '" & p & "' (supported: host-ambient)")
+
+  var modEntries = @[(cbor("module"), cbor(module)), (cbor("artifact"), cbor(module))]
+  if binding.primary.isSome:
+    modEntries.add(
+      (cbor("primary_contract"), schemaCommitment(binding.primary.get.root))
+    )
+  if binding.interfaces.len > 0:
+    var items: seq[CborValue] = @[]
+    for c in binding.interfaces:
+      items.add(schemaCommitment(c.root))
+    modEntries.add((cbor("implements"), CborValue(kind: ckArray, items: items)))
+  if binding.extends.len > 0:
+    var items: seq[CborValue] = @[]
+    for c in binding.extends:
+      items.add(schemaCommitment(c.root))
+    modEntries.add((cbor("extends"), CborValue(kind: ckArray, items: items)))
+  if permItems.len > 0:
+    modEntries.add(
+      (cbor("requested_permissions"), CborValue(kind: ckArray, items: permItems))
+    )
+  if cfgField.isSome:
+    modEntries.add((cbor("configuration"), cfgField.get))
+
+  var platEntries =
+    @[(cbor("os"), cbor(plat.os)), (cbor("architecture"), cbor(plat.architecture))]
+  if plat.abi.isSome:
+    platEntries.add((cbor("abi"), cbor(plat.abi.get)))
+
+  let variantEntry = cborMap(
+    (cbor("id"), cbor(vid)),
+    (cbor("platform"), cborMap(platEntries)),
+    (cbor("artifacts"), CborValue(kind: ckArray, items: artifacts)),
+  )
+  let manifestVal = cborMap(
+    (cbor("package"), cbor(package)),
+    (cbor("version"), cbor(version)),
+    (cbor("modules"), cborArray(cborMap(modEntries))),
+    (cbor("variants"), cborArray(variantEntry)),
+  )
+  canonicalize(manifestVal)
+  let m = decodeManifest(encodeCbor(manifestVal)).valueOr:
+    return fail($error)
+  let c = m.commitment.valueOr:
+    return fail($error)
+
+  files.sort(
+    proc(a, b: (string, seq[byte])): int =
+      cmp(a[0], b[0])
+  )
+
+  if staging:
+    let manifestOut = stageOnly / ManifestCborPath
+    writeRegularBytes(manifestOut, m.encoded).isOkOr:
+      return fail(error)
+    for (rel, data) in files:
+      writeRegularBytes(stageOnly / VariantsDir / vid / rel, data).isOkOr:
+        return fail(error)
+    if asJson:
+      echo $(
+        %*{
+          "package": m.package,
+          "version": m.version,
+          "variant": vid,
+          "manifest": manifestOut,
+          "variants": stageOnly / VariantsDir,
+          "value_root": c.valueRoot.toHex,
+        }
+      )
+    else:
+      echo manifestOut
+      echo "package: ", m.package, " ", m.version
+      echo "variant: ", vid
+      echo "value root: ", c.valueRoot.toHex
+    return 0
+
+  let kid = parseKid(kidText).valueOr:
+    return fail(error)
+  var key = loadKey(keyPath).valueOr:
+    return fail(error)
+  let coseRes = signManifest(m, kid, key)
+  key.clear()
+  let coseBytes = coseRes.valueOr:
+    return fail($error)
+  let archive = writeLgx(m.encoded, coseBytes, @[(vid, files)]).valueOr:
+    return fail(error)
+  readLgx(archive).isOkOr:
+    return fail("the written archive does not read back: " & $error)
+  writeBytes(output, archive).isOkOr:
+    return fail(error)
+  let archiveDigest = blake3(archive)
+  if asJson:
+    echo $(
+      %*{
+        "package": m.package,
+        "version": m.version,
+        "variant": vid,
+        "value_root": c.valueRoot.toHex,
+        "digest": archiveDigest.toHex,
+        "out": output,
+      }
+    )
+  else:
+    echo output
+    echo "package: ", m.package, " ", m.version
+    echo "variant: ", vid
+    echo "value root: ", c.valueRoot.toHex
+    echo "digest: ", archiveDigest.toHex
+  0
+
+proc mergeStagesCmd*(stages: seq[string], outDir: string, asJson = false): int =
+  if stages.len == 0 or outDir.len == 0:
+    return fail("merge-stages needs at least one --stage and --out\n" & usage)
+
+  var
+    baseVal: CborValue = nil
+    baseManifest = Manifest()
+    seenVariants = initTable[string, bool]()
+    mergedVariants: seq[CborValue] = @[]
+    allFiles: seq[(string, seq[(string, seq[byte])])] = @[]
+
+  for i, stageDir in stages:
+    let manifestPath = stageDir / ManifestCborPath
+    let raw = readBytes(manifestPath).valueOr:
+      return fail(error)
+    let m = decodeManifest(raw).valueOr:
+      return fail(manifestPath & ": " & $error)
+    if i == 0:
+      baseVal = m.value
+      baseManifest = m
+    else:
+      if m.package != baseManifest.package or m.version != baseManifest.version:
+        return fail(
+          stageDir & ": package identity " & m.package & "@" & m.version &
+            " does not match " & baseManifest.package & "@" & baseManifest.version
+        )
+      for field in ["modules", "dependencies", "contract_documents"]:
+        let a = baseVal.lookup(field)
+        let b = m.value.lookup(field)
+        if a.isSome != b.isSome or (a.isSome and encodeCbor(a.get) != encodeCbor(b.get)):
+          return fail(stageDir & ": " & field & " differs from " & stages[0])
+    let variantsArr = m.value.lookup("variants").get
+    for vi, v in m.variants:
+      if v.id in seenVariants:
+        return fail("duplicate variant id across stages: " & v.id)
+      seenVariants[v.id] = true
+      let files = variantFiles(stageDir / VariantsDir / v.id).valueOr:
+        return fail(error)
+      var byPath = initTable[string, seq[byte]]()
+      for (rel, data) in files:
+        byPath[rel] = data
+      for a in v.artifacts:
+        if a.path notin byPath:
+          return fail(stageDir & ": variant " & v.id & " missing " & a.path)
+        if blake3(byPath[a.path]) != a.hash:
+          return fail(stageDir & ": variant " & v.id & " hash mismatch for " & a.path)
+      mergedVariants.add(variantsArr.items[vi])
+      allFiles.add((v.id, files))
+
+  var mergedEntries: seq[(CborValue, CborValue)] = @[]
+  for (k, v) in baseVal.entries:
+    if k.getText == Opt.some("variants"):
+      mergedEntries.add((k, CborValue(kind: ckArray, items: mergedVariants)))
+    else:
+      mergedEntries.add((k, v))
+  let mergedVal = cborMap(mergedEntries)
+  canonicalize(mergedVal)
+  let m = decodeManifest(encodeCbor(mergedVal)).valueOr:
+    return fail($error)
+  let c = m.commitment.valueOr:
+    return fail($error)
+
+  let manifestOut = outDir / ManifestCborPath
+  writeRegularBytes(manifestOut, m.encoded).isOkOr:
+    return fail(error)
+  for (vid, files) in allFiles:
+    for (rel, data) in files:
+      writeRegularBytes(outDir / VariantsDir / vid / rel, data).isOkOr:
+        return fail(error)
+
+  if asJson:
+    var vids = newJArray()
+    for v in m.variants:
+      vids.add(%v.id)
+    echo $(
+      %*{
+        "package": m.package,
+        "version": m.version,
+        "variants": vids,
+        "manifest": manifestOut,
+        "value_root": c.valueRoot.toHex,
+      }
+    )
+  else:
+    echo manifestOut
+    echo "package: ", m.package, " ", m.version
+    echo "variants: ", m.variants.len
+    echo "value root: ", c.valueRoot.toHex
+  0
+
+proc repoSyncCmd*(
+    repoDir, storageText, sequenceText, objectsDirArg, outArg: string, asJson = false
+): int =
+  if repoDir.len == 0 or sequenceText.len == 0:
+    return fail("repo-sync needs --dir and --sequence\n" & usage)
+  if not dirExists(repoDir):
+    return fail("no repository directory " & repoDir)
+  let sequence =
+    try:
+      parseBiggestUInt(sequenceText)
+    except ValueError:
+      return fail("--sequence is not an unsigned integer: " & sequenceText)
+  let storage = if storageText.len > 0: storageText else: "local"
+  let objectsDir =
+    if objectsDirArg.len > 0:
+      objectsDirArg
+    else:
+      repoDir / "objects"
+  let outPath =
+    if outArg.len > 0:
+      outArg
+    else:
+      repoDir / "catalog.cbor"
+
+  var lgxNames: seq[string] = @[]
+  try:
+    for kind, name in walkDir(repoDir, relative = true):
+      if kind in {pcFile, pcLinkToFile} and name.endsWith(".lgx"):
+        lgxNames.add(name)
+  except CatchableError as e:
+    return fail("cannot list " & repoDir & ": " & e.msg)
+  lgxNames.sort(cmp)
+
+  var entries: seq[CatalogEntry] = @[]
+  for name in lgxNames:
+    let (m, data) = readLgxManifest(repoDir / name).valueOr:
+      return fail(error)
+    let digest = blake3(data)
+    let digestHex = digest.toHex
+    writeRegularBytes(objectsDir / digestHex, data).isOkOr:
+      return fail(error)
+    entries.add(
+      CatalogEntry(
+        identity: m.identity,
+        source: PackageSource(kind: skLgx, storage: storage, objectLocator: @digest),
+      )
+    )
+
+  let bytes = encodeCatalog(uint64(sequence), entries).valueOr:
+    return fail(error)
+  let c = decodeCatalog(bytes).valueOr:
+    return fail("the document would be refused: " & error)
+  let digestHex = c.digest.toHex
+  writeBytes(outPath, bytes).isOkOr:
+    return fail(error)
+  writeRegularBytes(objectsDir / digestHex, bytes).isOkOr:
+    return fail(error)
+
+  if asJson:
+    echo $(
+      %*{
+        "sequence": c.sequence,
+        "catalog": outPath,
+        "object": digestHex,
+        "digest": digestHex,
+        "entries": catalogEntriesJson(c.entries),
+      }
+    )
+  else:
+    echo "catalog: ", outPath
+    echo "object: ", digestHex
+    echo "digest: ", digestHex
+    echo "entries: ", c.entries.len
+  0
+
+proc catalogFromCmd*(
+    storageText, sequenceText: string,
+    entrySpecs: seq[string],
+    outArg: string,
+    asJson = false,
+): int =
+  if storageText.len == 0 or sequenceText.len == 0 or entrySpecs.len == 0:
+    return fail("catalog-from needs --storage, --sequence, and --entry\n" & usage)
+  let sequence =
+    try:
+      parseBiggestUInt(sequenceText)
+    except ValueError:
+      return fail("--sequence is not an unsigned integer: " & sequenceText)
+  let outPath = if outArg.len > 0: outArg else: "catalog.cbor"
+
+  var entries: seq[CatalogEntry] = @[]
+  for spec in entrySpecs:
+    let eq = spec.rfind('=')
+    if eq <= 0 or eq == spec.high:
+      return fail("--entry must be FILE.lgx=LOCATOR_HEX: " & spec)
+    let lgxPath = spec[0 ..< eq]
+    let locHex = spec[eq + 1 .. ^1].strip
+    let locator = hex.fromHex(locHex).valueOr:
+      return fail("--entry " & spec & ": invalid locator hex: " & error)
+    let (m, _) = readLgxManifest(lgxPath).valueOr:
+      return fail(error)
+    entries.add(
+      CatalogEntry(
+        identity: m.identity,
+        source: PackageSource(kind: skLgx, storage: storageText, objectLocator: locator),
+      )
+    )
+
+  let bytes = encodeCatalog(uint64(sequence), entries).valueOr:
+    return fail(error)
+  let c = decodeCatalog(bytes).valueOr:
+    return fail("the document would be refused: " & error)
+  let digestHex = c.digest.toHex
+  writeBytes(outPath, bytes).isOkOr:
+    return fail(error)
+
+  if asJson:
+    echo $(
+      %*{
+        "sequence": c.sequence,
+        "catalog": outPath,
+        "digest": digestHex,
+        "entries": catalogEntriesJson(c.entries),
+      }
+    )
+  else:
+    echo outPath
+    echo "sequence: ", c.sequence
+    echo "entries: ", c.entries.len
+    echo "digest: ", digestHex
+  0
+
 proc main(): int =
   var
-    args: seq[string]
-    opts: seq[(string, string)]
+    args: seq[string] = @[]
+    opts: seq[(string, string)] = @[]
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
@@ -455,9 +1081,24 @@ proc main(): int =
         return v
     ""
 
+  proc optAll(name: string): seq[string] =
+    result = @[]
+    for (k, v) in opts:
+      if k == name:
+        result.add(v)
+
+  proc hasOpt(name: string): bool =
+    for (k, _) in opts:
+      if k == name:
+        return true
+    false
+
   const known = [
     "out", "variants", "kid", "key", "emit-tbs", "attach-sig", "manifest", "cose",
-    "trust", "platform", "sequence",
+    "trust", "platform", "sequence", "package", "version", "module", "binary",
+    "contract", "support", "implements", "extends", "config-decl", "config-default",
+    "permission", "reason", "stage-only", "stage", "dir", "storage", "objects-dir",
+    "entry", "json",
   ]
   for (k, _) in opts:
     if k notin known:
@@ -519,6 +1160,42 @@ proc main(): int =
         opt("out")
       else:
         "catalog.cbor",
+    )
+  of "pack":
+    packCmd(
+      opt("package"),
+      opt("version"),
+      opt("module"),
+      opt("binary"),
+      opt("contract"),
+      optAll("support"),
+      optAll("implements"),
+      optAll("extends"),
+      opt("config-decl"),
+      opt("config-default"),
+      optAll("permission"),
+      opt("reason"),
+      opt("platform"),
+      opt("kid"),
+      opt("key"),
+      opt("out"),
+      opt("stage-only"),
+      hasOpt("json"),
+    )
+  of "merge-stages":
+    mergeStagesCmd(optAll("stage"), opt("out"), hasOpt("json"))
+  of "repo-sync":
+    repoSyncCmd(
+      opt("dir"),
+      opt("storage"),
+      opt("sequence"),
+      opt("objects-dir"),
+      opt("out"),
+      hasOpt("json"),
+    )
+  of "catalog-from":
+    catalogFromCmd(
+      opt("storage"), opt("sequence"), optAll("entry"), opt("out"), hasOpt("json")
     )
   else:
     fail(usage.strip)

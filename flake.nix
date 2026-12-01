@@ -80,9 +80,31 @@
           };
         };
       bySystem = sdk.lib.forAllSystems perSystem;
+      lgxLib = import ./nix/lgx.nix {
+        inherit lib;
+        defaultLcnPkgFor = system: core.packages.${system}.lcn-pkg;
+      };
     in
     core
     // {
+      lib = {
+        inherit (lgxLib) mkLgxStage mkMultiPlatformLgxStage;
+      };
+
+      bundlers = sdk.lib.forAllSystems (
+        system:
+        let
+          lgx = lgxLib.mkBundler {
+            pkgs = bySystem.${system}.pkgs;
+            lcnPkg = core.packages.${system}.lcn-pkg;
+          };
+        in
+        {
+          inherit lgx;
+          default = lgx;
+        }
+      );
+
       packages = sdk.lib.forAllSystems (
         system:
         let
