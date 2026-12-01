@@ -22,7 +22,7 @@ import results
 import logos_sdk_common/cbor
 import logos_sdk_common/iface/[outcome, surface]
 import ../[access, boundary, envelope, session]
-import ./[api, conn, endpoint, peercred, sock]
+import ./[api, conn, endpoint, peercred, sock, watch]
 
 type Outcome = outcome.Outcome ## `commitment/choice` exports another `Outcome`
 
@@ -60,11 +60,11 @@ proc serve*(io: Io, cmd: IoCommand) =
     served: cmd.served,
     contracts: set,
   )
-  if register2(AsyncFD(s.fd)).isErr:
+  if not watchRegister(s.fd):
     io.failServe(cmd.endpoint, cmd.listener, "the dispatcher refused the listener")
     return
-  if addReader2(AsyncFD(s.fd), onAcceptable, keyArg(s.key)).isErr:
-    discard unregister2(AsyncFD(s.fd))
+  if not watchAddAccept(s.fd, onAcceptable, keyArg(s.key)):
+    watchUnregister(s.fd)
     io.failServe(cmd.endpoint, cmd.listener, "the dispatcher refused the listener")
     return
   if s.system:
@@ -82,8 +82,8 @@ proc stopServing*(io: Io, id: EndpointId, closePending = true) =
   if not io.serves.pop(id, s):
     return
   io.serveByKey.del(s.key)
-  discard removeReader2(AsyncFD(s.fd))
-  discard unregister2(AsyncFD(s.fd))
+  watchRemoveAccept(s.fd)
+  watchUnregister(s.fd)
   discard fdClose(s.fd)
   if closePending:
     var pend: seq[Conn]

@@ -22,8 +22,12 @@ from ../src/logos_core/runtime/plumbing import
   stopDeadlineFor
 import ../src/logos_core/permissions
 from ../src/logos_core/crypto/slhdsa import Seed, keyPairFromSeeds
-from std/posix import Mode, chmod
-from ../src/logos_core/transport/io/sock import unixStream
+when defined(posix):
+  from std/posix import Mode, chmod
+elif defined(windows):
+  import std/osproc
+  from ../src/logos_core/transport/io/sock import WinFileInfo, winFileInfo
+from ../src/logos_core/transport/io/sock import unixStreamSupported
 from ../src/logos_core/transport/framing import MinFrameLimit
 import
   logos_sdk_common/testing/tunerconfig,
@@ -613,7 +617,7 @@ suite "run.host-config: logos-core-nim.app-config.v1 (RUNTIME §13.3; G76)":
         rule("meter_module", direct = true, Opt.some("test_orchestrator")),
       ]
     )
-    when unixStream:
+    if unixStreamSupported():
       let h = parse(c).get
       check h.routing.len == 2
       # The rule naming the caller wins; then the rule for any caller; else direct.
@@ -2120,7 +2124,7 @@ suite "run.host-api: startup (RUNTIME §13.2, l.1553, l.3838-3940) [G191]":
     rt.finish()
 
   test "[I90] [IMPL] with a local-transport rule, the endpoint directory is made private at start; an unsafe one fails start":
-    when unixStream:
+    if unixStreamSupported():
       let rule = LcnAppRoutingRule(
         callee: "meter_module",
         mode: LcnAppRoutingRuleModeChoice(
@@ -2139,7 +2143,12 @@ suite "run.host-api: startup (RUNTIME §13.2, l.1553, l.3838-3940) [G191]":
       check runtimeStart(rt).ec == ecOk
       let dir = c.runtime.work_dir / "endpoints"
       check dirExists(dir)
-      check getFilePermissions(dir) == {fpUserRead, fpUserWrite, fpUserExec}
+      when defined(posix):
+        check getFilePermissions(dir) == {fpUserRead, fpUserWrite, fpUserExec}
+      elif defined(windows):
+        var info: WinFileInfo
+        check winFileInfo(cstring(dir), addr info) == 0
+        check info.is_owner_self == 1 and info.dacl_protected_self_only == 1
       rt.finish()
       # Without a rule, no endpoint directory is made.
       let plain = deployment()
@@ -2153,7 +2162,12 @@ suite "run.host-api: startup (RUNTIME §13.2, l.1553, l.3838-3940) [G191]":
       u.runtime.work_dir = short / "u"
       let open = u.runtime.work_dir / "open"
       createDir(open)
-      check chmod(cstring(open), Mode(0o777)) == 0
+      when defined(posix):
+        check chmod(cstring(open), Mode(0o777)) == 0
+      elif defined(windows):
+        let (_, rc) =
+          execCmdEx("icacls " & quoteShell(open) & " /grant *S-1-1-0:(OI)(CI)F")
+        check rc == 0
       u.runtime.endpoint_dir = Opt.some(open)
       let rt3 = registered(u)
       let r = runtimeStart(rt3)

@@ -4,9 +4,7 @@
 ## unix-stream is POSIX-only until 5-9 (TRANSPORT §8.2.1, G107): elsewhere the
 ## suite compiles and skips (G334).
 
-import ../src/logos_core/transport/io/sock
-
-when unixStream:
+when defined(posix):
   include ./transport_io_body
 else:
   import unittest2

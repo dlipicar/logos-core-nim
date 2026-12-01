@@ -231,14 +231,14 @@ proc absentFrom(e: Engine): bool =
 
 # Set-up -----------------------------------------------------------------------------
 
-when unixStream:
+when defined(posix):
   # The endpoints go under a short private base (sun_path), removed at the
   # exit (`shortdir`).
   let shortBase = makeShortBase("lcnwr", "/e999/12345678/logos_vault_module.sock")
 
 proc wipeConfig(transported = false): EngineConfig =
   result = config(extra = @[vaultStatic, dvaultStatic])
-  when unixStream:
+  when defined(posix):
     if transported:
       result.routing = @[RoutingRule(callee: "vault_module", mode: rmLocalTransport)]
       result.endpointDir = shortBase / ("e" & $engines)
@@ -685,7 +685,7 @@ suite "wipe: G244 lifted (W-10)":
       check e.routes().len == 0
     check e.view(Vault).tryGet.state == msReady
     e.finish()
-    when unixStream:
+    when defined(posix):
       let (t, torch) = ready(wipeConfig(transported = true))
       when ChannelsMove:
         check torch.vaultRoute(t, Vault, "transported").code == ecOk
@@ -708,7 +708,7 @@ suite "wipe: a transported route (W-6)":
 
   test "[IFC-0575] [IFC-0576] every method and rejection of a marked contract on a local-transport route leaves no copy in the Runtime, its served endpoint or the caller's binding":
     when ChannelsMove:
-      when unixStream:
+      when defined(posix):
         let (e, orch) = ready(wipeConfig(transported = true))
         var h = orch.vaultHandle(e, Vault, "w6")
         arm()
@@ -849,7 +849,7 @@ suite "wipe: retention of a marked payload (W-9)":
 
   test "[IFC-0581] the same on a local-transport route: the served endpoint admits through the same check":
     when ChannelsMove:
-      when unixStream:
+      when defined(posix):
         let (e, orch) = caReady(transported = true)
         e.retention(orch)
         e.finish()
@@ -988,7 +988,7 @@ proc deferredCalls(transported: bool) =
   if scans:
     check hits() == 0
 
-when unixStream:
+when defined(posix):
   # The serving loop alone, its owner standing in for both Runtimes.
   from ./support/trnowner import
     Owner, newOwner, serve, connect, issue, pump, send, stop
@@ -1117,7 +1117,7 @@ suite "wipe: asynchronous calls (W-5)":
 
   test "[IFC-0576] [IFC-0575] the same through a local-transport route: a Cancel and a late Response":
     when ChannelsMove:
-      when unixStream:
+      when defined(posix):
         deferredCalls(transported = true)
       else:
         skip()
@@ -1125,7 +1125,7 @@ suite "wipe: asynchronous calls (W-5)":
       skip() # [DECISIONS G277] a refc build routes no marked contract (W-10)
 
   test "[IFC-0575] the serving loop alone: a provider's answer after its CANCELLED is discarded and leaves no copy":
-    when unixStream:
+    when defined(posix):
       lateAnswer()
     else:
       skip()

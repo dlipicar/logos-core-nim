@@ -4,9 +4,7 @@
 ## Transported routes are POSIX-only (TRANSPORT §8.2.1): elsewhere the suite
 ## compiles and skips.
 
-import ../src/logos_core/transport/io/sock
-
-when unixStream:
+when defined(posix):
   const caParity = true
   const transportParity = true
   include ./test_routes

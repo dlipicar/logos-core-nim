@@ -136,7 +136,7 @@ template ltTest(name: string, body: untyped) =
   ## the host configuration refuses the rule on Windows): elsewhere the case
   ## compiles and skips.
   test name:
-    when unixStream:
+    when defined(posix):
       body
     else:
       skip()

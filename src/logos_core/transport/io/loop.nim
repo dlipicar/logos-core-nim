@@ -25,11 +25,7 @@
 import std/[algorithm, atomics, monotimes, os, times]
 import chronos/[asyncloop, threadsync]
 import logos_sdk_common/base/perthread
-import ./[api, sock]
-
-when unixStream:
-  import chronos/selectors2
-  import ./[callee, caller, conn]
+import ./[api, callee, caller, conn, sock, watch]
 
 export api
 
@@ -343,8 +339,7 @@ proc run(lp: Loop) =
 proc teardown(lp: Loop) =
   discard lp.signal.close()
   let disp = getThreadDispatcher()
-  when unixStream:
-    discard disp.getIoHandler().close2()
+  watchCloseDispatcher()
   disp.callbacks.clear()
   setThreadDispatcher(nil)
 

@@ -143,11 +143,11 @@ from ../transport/hello import
   NotAuthorisedMessage, acceptSystemHello, SystemBinding, SystemHelloCheck,
   SystemPurpose, helloRequest
 from ../pm/contractset import pmContractSet
-from ../transport/io/endpoint import checkEndpointBase
-from ../transport/io/sock import unixStream
+from ../transport/io/endpoint import checkEndpointBase, protectEndpointBase
+from ../transport/io/sock import unixStreamSupported
 from ./tport import
   newTransportPorts, freeTransportPorts, ensureStarted, closeTransport, releaseOwner,
-  closing, submit, submitOwner, newConnId, started, setHosted
+  closing, submit, submitOwner, newConnId, started, setHosted, expectedPeer
 from ../permissions import
   PermissionProfile, build, selected, checkProfile, checkSettings, checkOrder,
   checkDefined, activeIn, missing
@@ -10515,7 +10515,7 @@ proc connectLink(st: State, q: Request, r: Route) =
     conn: conn,
     kind: IoCommandKind.cmdConnect,
     path: m.path,
-    expected: PeerIdentity(uid: st.shared.tport.euid),
+    expected: st.shared.tport.expectedPeer(),
     module: e.module,
     ticket: m.ticket,
     selected: ContractInput(root: h.root, schema: schema, system: true),
@@ -11148,7 +11148,7 @@ proc materializeRemote(st: State, q: Request) =
     conn: conn,
     kind: IoCommandKind.cmdConnect,
     path: q.legPath,
-    expected: PeerIdentity(uid: st.shared.tport.euid),
+    expected: st.shared.tport.expectedPeer(),
     module: q.module,
     ticket: rt,
     selected: ContractInput(root: h.root, schema: q.payload, system: true),
@@ -13900,7 +13900,7 @@ proc sysConnect(st: State, b: SysBinding) =
     conn: conn,
     kind: IoCommandKind.cmdConnect,
     path: b.path,
-    expected: PeerIdentity(uid: st.shared.tport.euid),
+    expected: st.shared.tport.expectedPeer(),
     module: b.provider,
     ticket: t,
     selected: ContractInput(root: b.contract, schema: b.schema, system: true),
@@ -15330,7 +15330,10 @@ proc startTransportFor(s: ptr Shared, cfg: EngineConfig): Opt[EngineError] =
   try:
     if not dirExists(base):
       createDir(base)
-      setFilePermissions(base, {fpUserRead, fpUserWrite, fpUserExec})
+      when defined(posix):
+        setFilePermissions(base, {fpUserRead, fpUserWrite, fpUserExec})
+      protectEndpointBase(base).isOkOr:
+        return Opt.some(engineError(ecModule, "the endpoint directory: " & error.msg))
   except OSError, IOError:
     return Opt.some(
       engineError(
@@ -15615,7 +15618,7 @@ proc openEngine*(cfg: EngineConfig): Result[Engine, EngineError] =
       )
     )
   # [IMPL-DECISION G254; I90] Rules built in code get the decode checks.
-  checkRules(cfg.routing, unixStream).isOkOr:
+  checkRules(cfg.routing, unixStreamSupported()).isOkOr:
     return err(engineError(ecInvalidParams, "routing: " & error))
   var tcfg = cfg.transport.get(defaultTransportConfig())
   tcfg.maxPayloadDepth = depth # [G241] one payload depth for every decoder

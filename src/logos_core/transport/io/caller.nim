@@ -17,7 +17,7 @@ import results
 import logos_sdk_common/cbor
 import logos_sdk_common/iface/[outcome, surface]
 import ../[boundary, envelope, hello, session]
-import ./[api, conn, peercred, sock]
+import ./[api, conn, peercred, sock, watch]
 
 type Outcome = outcome.Outcome ## `commitment/choice` exports another `Outcome`
 
@@ -61,27 +61,25 @@ proc onRetry(arg: pointer) {.gcsafe, raises: [].} =
   io.tryConnect(c)
 
 proc established(io: Io, c: Conn) =
-  ## [SPEC TRANSPORT §8.2] The connection completed: the peer's identity is
-  ## compared with the expected one before any byte is written. On a mismatch,
-  ## or when it cannot be read, nothing is sent: the ticket is neither disclosed
-  ## nor consumed (TRN-0190).
-  let cred = peerCred(c.fd)
-  if cred.isErr or cred.get.uid != c.expected.uid:
+  ## [SPEC TRANSPORT §8.2, §8.2.1; DECISIONS G330] The connection completed: the
+  ## peer's identity is compared with the expected one before any byte is
+  ## written. On a mismatch, or when it cannot be read, nothing is sent: the
+  ## ticket is neither disclosed nor consumed (TRN-0190, TRN-0365).
+  let verified = verifyPeer(c.fd, c.expected)
+  if verified.isErr:
     zero(c.hello)
+    let cred = peerCred(c.fd)
     let observed =
       if cred.isOk:
         Opt.some(cred.get)
       else:
         Opt.none(PeerCred)
     var f = ConnectFail(
-      code: ecTransport,
-      cause: cfPeerMismatch,
-      msg: "the endpoint's peer is not the expected identity",
-      observed: observed,
+      code: ecTransport, cause: cfPeerMismatch, msg: verified.error, observed: observed
     )
     io.closeConn(c, ccProtocol, ecTransport, failure = Opt.some(f))
     return
-  c.peer = Opt.some(cred.get)
+  c.peer = Opt.some(verified.get)
   if not c.register():
     io.closeConn(
       c,
@@ -104,9 +102,9 @@ proc onConnectReady(arg: pointer) {.gcsafe, raises: [].} =
   let c = io.lookup(argKey(arg))
   if c.isNil or c.phase != phConnecting:
     return
-  discard removeWriter2(AsyncFD(c.fd))
+  watchRemoveConnect(c.fd)
   c.writing = false
-  let r = connectResult(c.fd)
+  let r = watchConnectError(c.fd)
   if r != 0:
     io.closeConn(
       c, ccPeerClosed, failure = fail(ecTransport, cfConnect, "connect: " & errText(r))
@@ -130,7 +128,7 @@ proc tryConnect(io: Io, c: Conn) =
     io.established(c)
   elif -r == EINPROGRESS:
     c.fd = fd
-    if not c.register() or addWriter2(AsyncFD(fd), onConnectReady, keyArg(c.key)).isErr:
+    if not c.register() or not watchAddConnect(fd, onConnectReady, keyArg(c.key)):
       io.closeConn(
         c,
         ccPeerClosed,
@@ -164,6 +162,12 @@ proc connect*(io: Io, cmd: var IoCommand) =
     return
   if io.stopping:
     io.failNow(cmd.conn, ecTransport, cfShutdown, "the loop is stopping")
+    return
+  if not unixStreamSupported():
+    io.failNow(
+      cmd.conn, ecTransport, cfUnsupported,
+      "unix-stream is not supported on this platform/build (§8.2.1)",
+    )
     return
   if io.outbound >= io.config.maxOutbound:
     # [SPEC TRANSPORT §8.6] Local capacity: MODULE_ERROR, nothing opened.

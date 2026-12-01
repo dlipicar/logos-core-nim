@@ -21,7 +21,7 @@ import logos_sdk_common/abi/host
 import ./[artifact, configcheck, plumbing]
 import ./host_config_types
 import ../transport/io/api
-from ../transport/io/sock import unixStream
+from ../transport/io/sock import unixStreamSupported
 from ../transport/framing import MinFrameLimit
 from ../authority/policy import
   isRuntimeIdV4, loadPolicy, narrowedRemoteControlReport, runtimeRefs, unenrolledReport
@@ -766,7 +766,7 @@ proc checkRouting(
         ,
       )
     )
-  checkRules(c.routing, unixStream).isOkOr:
+  checkRules(c.routing, unixStreamSupported()).isOkOr:
     return err(configError("routing: " & error))
   ok()
 

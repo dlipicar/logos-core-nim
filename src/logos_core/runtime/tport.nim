@@ -25,7 +25,7 @@
 
 import std/[atomics, os]
 import results
-import ../transport/io/[api, loop, sock]
+import ../transport/io/[api, loop, peercred, sock]
 import ./hostnum
 
 export api
@@ -43,6 +43,9 @@ type
     users: Atomic[int]
     nextConn: Atomic[uint64]
     euid*: uint32 ## [SPEC TRANSPORT §8.2; TRN-0187] the Runtime's effective uid
+    expectedSelf*: PeerIdentity
+      ## [SPEC TRANSPORT §8.2, §8.2.1; G330] the Runtime's expected peer identity
+      ## (on Windows, holds a minimal-rights handle to this process until free)
     config*: TransportConfig ## validated at open
 
   TransportPorts* = ptr TransportPortsObj
@@ -54,13 +57,26 @@ proc newTransportPorts*(config: TransportConfig): Result[TransportPorts, string]
   ?config.validate()
   let p = createShared(TransportPortsObj)
   p.config = config
-  when unixStream:
+  when defined(posix):
     p.euid = geteuid()
+    p.expectedSelf = PeerIdentity(uid: p.euid)
+  elif defined(windows):
+    if unixStreamSupported():
+      let selfId = selfPeerIdentity()
+      if selfId.isOk:
+        p.expectedSelf = selfId.get
   ok(p)
+
+proc expectedPeer*(p: TransportPorts): PeerIdentity =
+  ## The expected peer identity for local-transport calls to this Runtime.
+  if p == nil:
+    return PeerIdentity()
+  p.expectedSelf
 
 proc freeTransportPorts*(p: TransportPorts) =
   ## After `closeTransport`.
   if p != nil:
+    closePeerIdentity(p.expectedSelf)
     freeShared(p)
 
 func started*(p: TransportPorts): bool =

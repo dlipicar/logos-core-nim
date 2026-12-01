@@ -40,7 +40,7 @@ import results
 import logos_sdk_common/cbor
 import logos_sdk_common/iface/[outcome, surface]
 import ../[boundary, envelope, framing, session]
-import ./[api, aggregate, sock]
+import ./[api, aggregate, sock, watch]
 
 export deques, sets, tables, timer, api, aggregate, session
 
@@ -304,7 +304,7 @@ proc closed*(c: Conn): bool =
 proc register*(c: Conn): bool =
   ## Registers the fd with the dispatcher once.
   if not c.registered:
-    if register2(AsyncFD(c.fd)).isErr:
+    if not watchRegister(c.fd):
       return false
     c.registered = true
   true
@@ -430,10 +430,10 @@ proc readable(c: Conn): bool =
 proc updateReading*(io: Io, c: Conn) =
   let want = c.readable and c.registered
   if want and not c.reading:
-    if addReader2(AsyncFD(c.fd), onReadable, keyArg(c.key)).isOk:
+    if watchAddReader(c.fd, onReadable, keyArg(c.key)):
       c.reading = true
   elif not want and c.reading:
-    discard removeReader2(AsyncFD(c.fd))
+    watchRemoveReader(c.fd)
     c.reading = false
 
 proc inputEnded(io: Io, c: Conn) =
@@ -567,10 +567,10 @@ proc armStall(io: Io, c: Conn) =
 proc updateWriting(io: Io, c: Conn) =
   let want = c.outq.len > 0 and not c.writeFailed and c.registered and c.phase != phDone
   if want and not c.writing:
-    if addWriter2(AsyncFD(c.fd), onWritable, keyArg(c.key)).isOk:
+    if watchAddWriter(c.fd, onWritable, keyArg(c.key)):
       c.writing = true
   elif not want and c.writing:
-    discard removeWriter2(AsyncFD(c.fd))
+    watchRemoveWriter(c.fd)
     c.writing = false
   if want:
     io.armStall(c)
@@ -625,6 +625,7 @@ proc flush(io: Io, c: Conn) =
       sockSend(c.fd, addr f.data[c.outOff], csize_t(f.data.len - c.outOff))
     if r < 0:
       if wouldBlock(r):
+        watchNoteWriteBlocked(c.fd)
         break
       io.writeFailedAt(c)
       return
@@ -855,13 +856,13 @@ proc finalClose*(io: Io, c: Conn) =
   ]:
     cancelTimer(t[])
   if c.reading:
-    discard removeReader2(AsyncFD(c.fd))
+    watchRemoveReader(c.fd)
     c.reading = false
   if c.writing:
-    discard removeWriter2(AsyncFD(c.fd))
+    watchRemoveWriter(c.fd)
     c.writing = false
   if c.registered:
-    discard unregister2(AsyncFD(c.fd))
+    watchUnregister(c.fd)
     c.registered = false
   if c.fd >= 0:
     discard fdClose(c.fd)
