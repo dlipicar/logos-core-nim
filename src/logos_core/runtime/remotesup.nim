@@ -126,6 +126,13 @@ type
     close*: proc(data: pointer, tokens: seq[string]) {.nimcall, gcsafe, raises: [].}
       ## the engine ended these admitted connections (`RemoteDriver.close`);
       ## on the calling thread, at once
+    rcEvent*: proc(
+      data: pointer, token: string, subId: uint64, event: string, bytes: seq[byte]
+    ) {.nimcall, gcsafe, raises: [].}
+      ## [5-7b; G413 lifted] deliver one RC event on connection `token`
+    rcSubEnd*: proc(data: pointer, token: string, subId: uint64, code: ErrorCode) {.
+      nimcall, gcsafe, raises: []
+    .} ## [5-7b; G413 lifted] end one RC subscription on connection `token`
 
   RemoteOutbound* = object
     ## [G416, G572] Who takes what a target process relays (`remotesrc.nim`).
@@ -162,6 +169,9 @@ type
     jkTargetAcquire
     jkTargetRelease
     jkTargetKill
+    jkFacadeStart
+    jkFacadeStop
+    jkFacadeKill
 
   StartReply = object
     ## A start's answer, which the supervision thread writes and the caller
@@ -179,6 +189,8 @@ type
   Job = object
     kind: JobKind
     key: seq[byte]
+    targetKey: string ## targets table key (`runtime` or `"facade:" & provider`)
+    facadeProvider: string ## non-empty for facade target processes
     runtime: string
     run: uint64
     host: string
@@ -223,10 +235,13 @@ type
     restartAt: MonoTime
 
   TargetProc = ref object
-    ## [G416, G572] One target process per remote Runtime; the supervision
-    ## thread's only. Never auto-restarted on crash (`RUN-0045`).
+    ## [G416, G572, 5-7b] One target process per remote Runtime or per facade;
+    ## the supervision thread's only. Never auto-restarted on crash (`RUN-0045`).
     id: uint64
-    runtime: string
+    key: string ## table key: `runtime` or `"facade:" & facadeProvider`
+    runtime: string ## 36-byte remote Runtime UUIDv4 sent in `target_init`
+    facadeProvider: string ## non-empty for a dedicated facade process
+    pinned: bool ## true while facade is locally started (no idle exit)
     when defined(posix):
       ep: Endpoint
     hasEp: bool
@@ -284,6 +299,10 @@ func lockFileName*(key: openArray[byte]): string =
   for i in 0 ..< 16:
     result.add(toHex(int(d[i]), 2).toLowerAscii)
   result.add(".lock")
+
+func facadeTargetKey*(provider: string): string =
+  ## [5-7b; B1/B4] Target process table key for a dedicated facade process.
+  "facade:" & provider
 
 func targetLockFileName*(runtime: string): string =
   ## [G275's mechanism; G572; plan §3.1 item 3] A fixed-length name for the
@@ -705,7 +724,7 @@ when defined(posix):
     if val.isErr:
       discard removeEndpoint(ep)
       return err("target local-leg endpoint failed validation: " & val.error.msg)
-    let lockFd = s.takeTargetLock(p.runtime).valueOr:
+    let lockFd = s.takeTargetLock(p.key).valueOr:
       discard removeEndpoint(ep)
       return err(error)
     var pair: array[2, cint]
@@ -810,7 +829,7 @@ when defined(posix):
       if p.state != psListening:
         return true
       if s.outbound.frame != nil:
-        s.outbound.frame(s.outbound.data, p.runtime, p.id, body)
+        s.outbound.frame(s.outbound.data, p.key, p.id, body)
     else:
       return false
     true
@@ -837,7 +856,7 @@ when defined(posix):
     p.pid = -1
     p.cleanupTargetEp()
     if s.outbound.ended != nil:
-      s.outbound.ended(s.outbound.data, p.runtime, p.id)
+      s.outbound.ended(s.outbound.data, p.key, p.id)
     let how =
       if WIFEXITED(status):
         "exited with status " & $WEXITSTATUS(status)
@@ -846,10 +865,20 @@ when defined(posix):
       else:
         "ended"
     if p.state == psStarting:
-      s.note("the target process for " & p.runtime & " " & how & " before it was ready")
+      s.note("the target process for " & p.key & " " & how & " before it was ready")
       p.replyTargets(ecTransport, "the target process " & how & " before it was ready")
     elif p.state == psListening:
-      s.note("the target process for " & p.runtime & " " & how)
+      s.note("the target process for " & p.key & " " & how)
+      if p.facadeProvider.len > 0 and p.pinned and s.engine != nil:
+        s.engine.post(
+          Msg(
+            kind: mkFacadeProcEnded,
+            facadeProvider: p.facadeProvider,
+            facadeRun: p.id,
+            facadeHow: how,
+          )
+        )
+    p.pinned = false
     p.state = psStopping
 
   proc superviseMain(s: RemoteSupervisor) {.thread.} =
@@ -863,36 +892,52 @@ when defined(posix):
       if shutting:
         j.reply.answerTarget(ecNotReady, 0, "", "the Runtime is closing")
         return
-      var p = targets.getOrDefault(j.runtime)
+      let tk = if j.targetKey.len > 0: j.targetKey else: j.runtime
+      let isFacade = j.kind == jkFacadeStart
+      var p = targets.getOrDefault(tk)
       if p != nil:
         if p.state == psListening:
-          inc p.uses
+          if isFacade:
+            p.pinned = true
+          else:
+            inc p.uses
           j.reply.answerTarget(ecOk, p.id, p.ep.path, "")
           return
         if p.state == psStarting:
-          inc p.uses
+          if isFacade:
+            p.pinned = true
+          else:
+            inc p.uses
           p.waiters.add(j.reply)
           return
         # Still stopping from idle grace or crash: retry right after reap.
         deferredTargets.add(j)
         return
-      p = TargetProc(runtime: j.runtime, ctl: -1, pid: -1, uses: 1)
+      p = TargetProc(
+        key: tk,
+        runtime: j.runtime,
+        facadeProvider: j.facadeProvider,
+        pinned: isFacade,
+        ctl: -1,
+        pid: -1,
+        uses: (if isFacade: 0 else: 1),
+      )
       let spawned = s.spawnTargetProc(p, nextId)
       if spawned.isErr:
         j.reply.answerTarget(ecTransport, 0, "", spawned.error)
         return
       p.waiters.add(j.reply)
-      targets[j.runtime] = p
+      targets[tk] = p
 
     while true:
       # Retry deferred target acquires once the previous run has exited.
       if deferredTargets.len > 0:
         var keep: seq[Job]
         for dj in deferredTargets:
+          let tk = if dj.targetKey.len > 0: dj.targetKey else: dj.runtime
           if shutting:
             dj.reply.answerTarget(ecNotReady, 0, "", "the Runtime is closing")
-          elif dj.runtime in targets and
-              targets.getOrDefault(dj.runtime).state == psStopping:
+          elif tk in targets and targets.getOrDefault(tk).state == psStopping:
             keep.add(dj)
           else:
             handleTargetAcquire(dj)
@@ -950,18 +995,26 @@ when defined(posix):
           let p = procs.getOrDefault(j.key)
           if p != nil and p.state != psStopping:
             p.beginStop(closeNow = false)
-        of jkTargetAcquire:
+        of jkTargetAcquire, jkFacadeStart:
           handleTargetAcquire(j)
         of jkTargetRelease:
-          let p = targets.getOrDefault(j.runtime)
+          let tk = if j.targetKey.len > 0: j.targetKey else: j.runtime
+          let p = targets.getOrDefault(tk)
           if p != nil and p.id == j.run and p.uses > 0:
             dec p.uses
-            if p.uses == 0:
+            if p.uses == 0 and not p.pinned:
               p.idleAt = getMonoTime() + TargetIdleGrace
-        of jkTargetKill:
-          let p = targets.getOrDefault(j.runtime)
+        of jkTargetKill, jkFacadeKill:
+          let tk = if j.targetKey.len > 0: j.targetKey else: j.runtime
+          let p = targets.getOrDefault(tk)
           if p != nil and p.pid > 0:
             s.killTargetGroup(p, "killed for crash test")
+        of jkFacadeStop:
+          let p = targets.getOrDefault(j.targetKey)
+          if p != nil:
+            p.pinned = false
+            if p.state != psStopping:
+              p.beginTargetStop(closeNow = false)
       if s.closing.load and not shutting:
         shutting = true
         for p in procs.values:
@@ -1113,7 +1166,8 @@ when defined(posix):
             t.closeTargetCtl()
             t.state = psStopping
             t.killAt = now
-          elif t.state == psListening and t.uses == 0 and now >= t.idleAt:
+          elif t.state == psListening and not t.pinned and t.uses == 0 and
+              now >= t.idleAt:
             # [G572] 2 s idle grace elapsed after last binding/session/once-only.
             t.beginTargetStop(closeNow = false)
           elif t.state == psStopping and now >= t.killAt:
@@ -1232,15 +1286,16 @@ proc stopListener*(s: RemoteSupervisor, key: seq[byte]) =
     s.wake()
 
 proc acquireTarget*(
-    s: RemoteSupervisor, runtime: string
+    s: RemoteSupervisor, runtime: string, key = ""
 ): Result[tuple[run: uint64, legPath: string], EngineError] =
-  ## [G416, G572] Ensures a target process for `runtime` is running and holds
-  ## one use against its idle grace; returns its run id and local-leg path.
+  ## [G416, G572, 5-7b] Ensures a target process for `runtime` (or `key` when
+  ## targeting a dedicated facade process) is running and holds one use against
+  ## its idle grace; returns its run id and local-leg path.
   if s == nil:
     return
       err(engineError(ecModule, "remote transport is not supported by this Runtime"))
   let r = createShared(StartReply)
-  s.jobs.send(Job(kind: jkTargetAcquire, runtime: runtime, reply: r))
+  s.jobs.send(Job(kind: jkTargetAcquire, targetKey: key, runtime: runtime, reply: r))
   s.wake()
   acquire(s.lock)
   while not r.done.load(moAcquire):
@@ -1259,17 +1314,76 @@ proc acquireTarget*(
     return err(engineError(code, message))
   ok((run, legPath))
 
-proc releaseTarget*(s: RemoteSupervisor, runtime: string, run: uint64) =
-  ## [G572] Releases one use of `runtime`'s target process; when uses reach 0,
-  ## the 2 s idle grace starts.
+proc releaseTarget*(s: RemoteSupervisor, runtime: string, run: uint64, key = "") =
+  ## [G572, 5-7b] Releases one use of the target process; when uses reach 0 and
+  ## it is not pinned by a started facade, the 2 s idle grace starts.
   if s != nil:
-    s.jobs.send(Job(kind: jkTargetRelease, runtime: runtime, run: run))
+    s.jobs.send(Job(kind: jkTargetRelease, targetKey: key, runtime: runtime, run: run))
+    s.wake()
+
+proc startFacadeProc*(
+    s: RemoteSupervisor, provider, targetRuntime: string
+): Result[uint64, EngineError] =
+  ## [5-7b; B1/B4] Starts and pins a dedicated `logos_remote target` process
+  ## for facade `provider` targeting `targetRuntime`. Returns its run id.
+  if s == nil:
+    return
+      err(engineError(ecModule, "remote transport is not supported by this Runtime"))
+  let r = createShared(StartReply)
+  s.jobs.send(
+    Job(
+      kind: jkFacadeStart,
+      targetKey: facadeTargetKey(provider),
+      facadeProvider: provider,
+      runtime: targetRuntime,
+      reply: r,
+    )
+  )
+  s.wake()
+  acquire(s.lock)
+  while not r.done.load(moAcquire):
+    wait(s.cond, s.lock)
+  release(s.lock)
+  let code = r.code
+  let run = r.run
+  var message = newString(r.messageLen)
+  if r.messageLen > 0:
+    copyMem(addr message[0], addr r.message[0], r.messageLen)
+  freeShared(r)
+  if code != ecOk:
+    return err(engineError(code, message))
+  ok(run)
+
+proc stopFacadeProc*(s: RemoteSupervisor, provider: string) =
+  ## [5-7b; B1/B4] Unpins and stops the dedicated target process for facade
+  ## `provider`.
+  if s != nil:
+    s.jobs.send(
+      Job(
+        kind: jkFacadeStop,
+        targetKey: facadeTargetKey(provider),
+        facadeProvider: provider,
+      )
+    )
     s.wake()
 
 proc killTargetForTest*(s: RemoteSupervisor, runtime: string) =
   ## [RUN-0045] Kills the target process for `runtime` with SIGKILL (tests).
   if s != nil:
     s.jobs.send(Job(kind: jkTargetKill, runtime: runtime))
+    s.wake()
+
+proc killFacadeForTest*(s: RemoteSupervisor, provider: string) =
+  ## [5-7b; RUN-0607, RUN-0608] Kills the facade process for `provider` with
+  ## SIGKILL to trigger `facade-failed` (tests).
+  if s != nil:
+    s.jobs.send(
+      Job(
+        kind: jkFacadeKill,
+        targetKey: facadeTargetKey(provider),
+        facadeProvider: provider,
+      )
+    )
     s.wake()
 
 proc driverStart(
@@ -1284,6 +1398,28 @@ proc driverClose(data: pointer, tokens: seq[string]) {.nimcall, gcsafe, raises: 
   let s = cast[RemoteSupervisor](data)
   if s.inbound.close != nil:
     s.inbound.close(s.inbound.data, tokens)
+
+proc driverStartFacade(
+    data: pointer, provider, targetRuntime: string
+): Result[uint64, EngineError] {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteSupervisor](data).startFacadeProc(provider, targetRuntime)
+
+proc driverStopFacade(data: pointer, provider: string) {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteSupervisor](data).stopFacadeProc(provider)
+
+proc driverRcEvent(
+    data: pointer, token: string, subId: uint64, event: string, bytes: seq[byte]
+) {.nimcall, gcsafe, raises: [].} =
+  let s = cast[RemoteSupervisor](data)
+  if s.inbound.rcEvent != nil:
+    s.inbound.rcEvent(s.inbound.data, token, subId, event, bytes)
+
+proc driverRcSubEnd(
+    data: pointer, token: string, subId: uint64, code: ErrorCode
+) {.nimcall, gcsafe, raises: [].} =
+  let s = cast[RemoteSupervisor](data)
+  if s.inbound.rcSubEnd != nil:
+    s.inbound.rcSubEnd(s.inbound.data, token, subId, code)
 
 proc driverPersist(
     data: pointer,
@@ -1307,6 +1443,10 @@ proc driver*(s: RemoteSupervisor): RemoteDriver =
     stop: driverStop,
     persist: (if s.hooks.persist == nil: nil else: driverPersist),
     close: driverClose,
+    startFacade: driverStartFacade,
+    stopFacade: driverStopFacade,
+    rcEvent: driverRcEvent,
+    rcSubEnd: driverRcSubEnd,
   )
 
 proc closeRemoteSupervisor*(s: RemoteSupervisor) =

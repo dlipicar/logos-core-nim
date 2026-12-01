@@ -851,6 +851,36 @@ proc remoteClosed*(e: Engine, token: string) =
   ## remote provider session `remoteRouteAdmit` gave it.
   discard e.call(Request(kind: rqRemoteClosed, attempt: token))
 
+proc remoteRcSubscribe*(
+    e: Engine, consumer, token: string, subId: uint64, event: string
+): Result[void, InvocationFailure] =
+  ## [5-7b; G413 lifted; RUN-0676, RUN-0677] Registers a remote forwarded
+  ## consumer's Runtime Control event subscription on connection `token`.
+  let r = e.call(
+    Request(
+      kind: rqRemoteRcSubscribe,
+      origin: moduleOrigin(consumer),
+      attempt: token,
+      subId: LogosSubscriptionId(subId),
+      bare: event,
+    )
+  )
+  if r.error.isSome:
+    return err(failureOf(r.error.get))
+  ok()
+
+proc remoteRcUnsubscribe*(e: Engine, consumer, token: string, subId: uint64) =
+  ## [5-7b; G413 lifted] Unsubscribes a remote forwarded consumer's Runtime
+  ## Control event subscription.
+  discard e.call(
+    Request(
+      kind: rqRemoteRcUnsubscribe,
+      origin: moduleOrigin(consumer),
+      attempt: token,
+      subId: LogosSubscriptionId(subId),
+    )
+  )
+
 type RouteSessionAdmit* = object ## [G414] An admitted remote provider session.
   token*: string ## the engine's name for it, which `remoteClosed` takes
   path*: string ## the provider's local endpoint
@@ -875,6 +905,44 @@ proc remoteRouteAdmit*(
   if r.error.isSome:
     return err(r.error.get)
   ok(RouteSessionAdmit(token: r.id, path: r.legPath, hello: r.bytes))
+
+proc facadeLifecycleWork(
+    e: Engine, instance, attempt: string, rc: RcCall, phase1: Reply
+): Reply =
+  ## [5-7b; B1/B4; RUN-1045..1050] Off-Runtime-thread process start/stop for
+  ## facade `start_module` / `stop_module`.
+  let w = phase1.remote
+  let d = e.remote
+  case w.facadeWork
+  of fwNone:
+    return phase1
+  of fwStop:
+    if d.stopFacade != nil:
+      d.stopFacade(d.data, w.provider)
+    return phase1
+  of fwStart:
+    if d.startFacade == nil:
+      return Reply(
+        error: Opt.some(engineError(ecModule, NoRemoteTransport)),
+        capture: phase1.capture,
+      )
+    let started = d.startFacade(d.data, w.provider, w.facadeTargetRuntime)
+    if started.isErr:
+      return Reply(error: Opt.some(started.error), capture: phase1.capture)
+    var reply = e.call(
+      Request(
+        kind: rqFacadeLifecycleCommit,
+        origin: moduleOrigin(instance),
+        attempt: attempt,
+        rc: rc,
+        module: w.provider,
+        facadeRun: started.get,
+      )
+    )
+    if reply.error.isSome and d.stopFacade != nil:
+      d.stopFacade(d.data, w.provider)
+    reply.capture = phase1.capture
+    return reply
 
 proc rcAuthorizeMethod*(
     e: Engine, instance, attempt, bare: string
@@ -959,6 +1027,10 @@ proc rcInvoke*(
   )
   if remoteSet and reply.error.isNone:
     reply = e.remoteWork(instance, attempt, rc, reply)
+  elif reply.error.isNone and reply.remote.facadeWork != fwNone:
+    acquire(e.remoteLock)
+    reply = e.facadeLifecycleWork(instance, attempt, rc, reply)
+    release(e.remoteLock)
   var held = reply.config # [I87] references this thread releases
   defer:
     held.release()
@@ -980,7 +1052,7 @@ proc rcInvoke*(
   let encoded =
     if typed.isSome:
       typedResponse(m, typed.get)
-    elif m in {rmStartModule, rmStopModule, rmRecoverModule}:
+    elif m in {rmStartModule, rmStopModule, rmRecoverModule} and reply.bytes.len == 0:
       lifecycleResponse(m, reply.view)
     elif m in {rmGetConfigurationSchema, rmGetConfiguration, rmUpdateConfiguration}:
       let target = if m == rmUpdateConfiguration: rc.cfgUpdate.target else: rc.cfgTarget

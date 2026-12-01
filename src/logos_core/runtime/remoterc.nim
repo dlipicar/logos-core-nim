@@ -22,8 +22,11 @@
 ##   resolves, and its worker asks the method's authorization first, then
 ##   checks the commitment and schema, then invokes it (RUNTIME l.1835,
 ##   RUN-1124). Every invocation is bound to the connection's consumer.
-## - **Subscriptions** are refused (MODULE_ERROR) [G413 interim]: Runtime
-##   Control events are not delivered to a remote consumer until step 5-7b.
+## - **Subscriptions** (G413 lifted; RUN-0676, RUN-0677): forwarded to the
+##   engine for the connection's authenticated consumer, with per-delivery
+##   authority recheck and export filtering; events and subscription ends go
+##   back to the connection over `LcnRchRcOut`, and all subscriptions are
+##   cleaned up when the connection ends.
 ## - **A provider session** (G414; step 5-7a-3): a Hello whose `module` is
 ##   not `logos_runtime_control`, from a peer that passes the same snapshot
 ##   check, goes to the engine whole with the connection's channel binding
@@ -66,6 +69,10 @@ type
     ikAdmitted ## an admission's answer
     ikRouteAdmitted ## [G414] a provider session's admission
     ikDone ## an invocation's outcome
+    ikSubResult ## [5-7b; G413 lifted] a subscribe's outcome
+    ikUnsubResult ## [5-7b; G413 lifted] an unsubscribe's outcome
+    ikEvent ## [5-7b; G413 lifted] an RC event for a remote subscription
+    ikSubEnd ## [5-7b; G413 lifted] an RC subscription end for a remote subscription
     ikStop
 
   Inbox = object
@@ -75,17 +82,20 @@ type
     body: seq[byte]
     tokens: seq[string]
     token: string
-    code: ErrorCode ## ikAdmitted, ikRouteAdmitted: ecOk once admitted
+    name: string ## ikEvent: qualified event name
+    code: ErrorCode ## ikAdmitted, ikRouteAdmitted, ikSubEnd: ecOk once admitted
     path: string ## ikRouteAdmitted: the leg's endpoint (`body`: its Hello)
-    ok: bool ## ikDone: `response` holds the result; else `failure`
+    ok: bool ## ikDone, ikSubResult: `response` holds the result; else `failure`
     response: seq[byte] ## ikDone: the encoded response value
-    failure: InvocationFailure ## ikDone
+    failure: InvocationFailure ## ikDone, ikSubResult
     closeConn: bool ## ikDone: the payload check ends the connection
 
   JobKind = enum
     jbAdmit
     jbRouteAdmit ## [G414] `consumer` is the peer Runtime, `params` the Hello
     jbCall
+    jbSubscribe ## [5-7b; G413 lifted] `id` = subId, `methodName` = event name
+    jbUnsubscribe ## [5-7b; G413 lifted] `id` = subId
     jbClosed
     jbStop
 
@@ -278,6 +288,21 @@ proc workerMain(r: RemoteRc) {.thread.} =
       r.engine.remoteClosed(j.token)
     of jbCall:
       r.inbox.send(r.invoke(j))
+    of jbSubscribe:
+      let res = r.engine.remoteRcSubscribe(j.consumer, j.token, j.id, j.methodName)
+      r.inbox.send(
+        Inbox(
+          kind: ikSubResult,
+          run: j.run,
+          conn: j.conn,
+          id: j.id,
+          ok: res.isOk,
+          failure: (if res.isErr: res.error else: InvocationFailure()),
+        )
+      )
+    of jbUnsubscribe:
+      r.engine.remoteRcUnsubscribe(j.consumer, j.token, j.id)
+      r.inbox.send(Inbox(kind: ikUnsubResult, run: j.run, conn: j.conn, id: j.id))
 
 # The session thread ------------------------------------------------------------------------
 
@@ -345,24 +370,30 @@ proc act(r: RemoteRc, k: ConnKey, c: var Conn, acts: seq[CalleeAction]) =
     of caStop:
       discard # its CANCELLED is committed; the invocation runs to its end
     of caSubscribe:
-      # [G413 interim] No Runtime Control event reaches a remote consumer
-      # until step 5-7b.
-      let res = c.session.subscriptionResult(
-        a.subId,
-        Opt.some(
-          InvocationFailure(
-            code: ecModule,
-            message:
-              Opt.some("Runtime Control events are not served to another Runtime yet"),
-          )
-        ),
+      # [5-7b; G413 lifted; RUN-0676, RUN-0677] Serve Runtime Control event
+      # subscriptions to remote forwarded consumers via the engine.
+      r.queue(
+        Job(
+          kind: jbSubscribe,
+          run: k[0],
+          conn: k[1],
+          consumer: c.consumer,
+          token: c.token,
+          id: a.subId,
+          methodName: a.event,
+        )
       )
-      if res.isSome:
-        r.send(k[0], toMessage(LcnRchRcOut(id: k[1], frame: res.get)))
     of caUnsubscribe:
-      let res = c.session.subscriptionResult(a.id, Opt.none(InvocationFailure))
-      if res.isSome:
-        r.send(k[0], toMessage(LcnRchRcOut(id: k[1], frame: res.get)))
+      r.queue(
+        Job(
+          kind: jbUnsubscribe,
+          run: k[0],
+          conn: k[1],
+          consumer: c.consumer,
+          token: c.token,
+          id: a.id,
+        )
+      )
     of caClose:
       r.endConn(k, c, a.close.send.get(newSeq[byte]()))
 
@@ -534,6 +565,43 @@ proc sessionMain(r: RemoteRc) {.thread.} =
           if bytes.isSome and not c.ending:
             r.send(k[0], toMessage(LcnRchRcOut(id: k[1], frame: bytes.get)))
           r.act(k, c[], c.session.workEnded(m.id))
+    of ikSubResult:
+      dec r.busy
+      let k = (m.run, m.conn)
+      conns.withValue(k, c):
+        if not c.ending:
+          let fail =
+            if m.ok:
+              Opt.none(InvocationFailure)
+            else:
+              Opt.some(m.failure)
+          let res = c.session.subscriptionResult(m.id, fail)
+          if res.isSome:
+            r.send(k[0], toMessage(LcnRchRcOut(id: k[1], frame: res.get)))
+    of ikUnsubResult:
+      dec r.busy
+      let k = (m.run, m.conn)
+      conns.withValue(k, c):
+        if not c.ending:
+          let res = c.session.subscriptionResult(m.id, Opt.none(InvocationFailure))
+          if res.isSome:
+            r.send(k[0], toMessage(LcnRchRcOut(id: k[1], frame: res.get)))
+    of ikEvent:
+      for k, c in conns.mpairs:
+        if c.token == m.token and c.admitted and not c.ending and not c.route:
+          let val = decodeCbor(m.body)
+          if val.isOk:
+            let pub = c.session.publish(m.id, val.get)
+            if pub.isOk:
+              r.send(k[0], toMessage(LcnRchRcOut(id: k[1], frame: pub.get)))
+          break
+    of ikSubEnd:
+      for k, c in conns.mpairs:
+        if c.token == m.token and c.admitted and not c.ending and not c.route:
+          let ended = c.session.endSubscription(m.id)
+          if ended.isSome:
+            r.send(k[0], toMessage(LcnRchRcOut(id: k[1], frame: ended.get)))
+          break
 
 # Inbound hooks (the supervision thread, or the engine's caller) -------------------------------
 
@@ -549,6 +617,20 @@ proc inEnded(
 
 proc inClose(data: pointer, tokens: seq[string]) {.nimcall, gcsafe, raises: [].} =
   cast[RemoteRc](data).inbox.send(Inbox(kind: ikClose, tokens: tokens))
+
+proc inRcEvent(
+    data: pointer, token: string, subId: uint64, event: string, bytes: seq[byte]
+) {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteRc](data).inbox.send(
+    Inbox(kind: ikEvent, token: token, id: subId, name: event, body: bytes)
+  )
+
+proc inRcSubEnd(
+    data: pointer, token: string, subId: uint64, code: ErrorCode
+) {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteRc](data).inbox.send(
+    Inbox(kind: ikSubEnd, token: token, id: subId, code: code)
+  )
 
 # The handle ------------------------------------------------------------------------------
 
@@ -573,7 +655,16 @@ proc newRemoteRc*(e: Engine, sup: RemoteSupervisor, snapshot: seq[byte]): Remote
     freeShared(r)
     return nil
   sup.setEngine(e) # [G571] failed handshakes, recorded where the Runtime's are
-  sup.setInbound(RemoteInbound(data: r, frame: inFrame, ended: inEnded, close: inClose))
+  sup.setInbound(
+    RemoteInbound(
+      data: r,
+      frame: inFrame,
+      ended: inEnded,
+      close: inClose,
+      rcEvent: inRcEvent,
+      rcSubEnd: inRcSubEnd,
+    )
+  )
   r
 
 proc closeRemoteRc*(r: RemoteRc) =

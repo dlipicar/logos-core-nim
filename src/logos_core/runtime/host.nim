@@ -607,6 +607,13 @@ proc launch(h: ptr HostRuntime): LogosResult =
             "remote listener " & addressText(l.address) &
               ": remote transport is not supported by this Runtime",
           )
+      for f in rc.facades:
+        if f.started:
+          return answer(
+            ecModule,
+            "remote facade " & f.provider &
+              ": remote transport is not supported by this Runtime",
+          )
     cfg.remote = Opt.some(
       RemoteSetup(
         listeners: rc.listeners,
@@ -676,6 +683,16 @@ proc launch(h: ptr HostRuntime): LogosResult =
             error.code,
             "remote listener " & addressText(l.address) & ": " & error.message,
           )
+    # [5-7b; B1/B4, RUN-1050] Start configured `started: true` facade processes
+    # without creating local execution intent.
+    for f in c.remote.get.facades:
+      if f.started:
+        let run = sup.startFacadeProc(f.provider, f.target.runtimeInstanceId).valueOr:
+          return
+            answer(error.code, "remote facade " & f.provider & ": " & error.message)
+        e.activateConfiguredFacade(f.provider, run).isOkOr:
+          return
+            answer(error.code, "remote facade " & f.provider & ": " & error.message)
   if c.authority.isSome:
     # [C9] Wired before bootstrap initializes the authority, at the directory
     # the realizer gives its state assignment, with the identity the engine

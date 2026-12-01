@@ -478,16 +478,43 @@ type
     ## provider sessions it admitted (`rqRemoteRouteHello`), from the Runtime
     ## thread: it only queues, and takes no lock of the engine's.
 
+  RemoteFacadeStart* = proc(
+    data: pointer, provider, targetRuntime: string
+  ): Result[uint64, EngineError] {.nimcall, gcsafe, raises: [].}
+    ## [5-7b] Starts a dedicated `logos_remote target` process for facade
+    ## `provider` targeting `targetRuntime`; returns its run id once ready.
+
+  RemoteFacadeStop* =
+    proc(data: pointer, provider: string) {.nimcall, gcsafe, raises: [].}
+    ## [5-7b] Stops the dedicated target process for facade `provider`.
+
+  RemoteRcEventFn* = proc(
+    data: pointer, token: string, subId: uint64, event: string, bytes: seq[byte]
+  ) {.nimcall, gcsafe, raises: [].}
+    ## [5-7b; G413 lifted] Delivers one Runtime Control event to a remote
+    ## forwarded subscription on connection `token`. Non-blocking.
+
+  RemoteRcSubEndFn* = proc(data: pointer, token: string, subId: uint64, code: ErrorCode) {.
+    nimcall, gcsafe, raises: []
+  .}
+    ## [5-7b; G413 lifted] Ends a remote forwarded Runtime Control subscription
+    ## on connection `token`. Non-blocking.
+
   RemoteDriver* = object
-    ## [G411, G412] The engine's way to remote transport: the remote
+    ## [G411, G412, 5-7b] The engine's way to remote transport: the remote
     ## supervisor (`remotesup.nim`) and logosd's exposure store. Each
-    ## procedure but `close` runs on the Runtime Control call's own thread,
-    ## never on the Runtime thread, with the engine's remote lock held.
+    ## procedure but `close`, `rcEvent`, `rcSubEnd` runs on the Runtime Control
+    ## call's own thread, never on the Runtime thread, with the engine's remote
+    ## lock held.
     data*: pointer
     start*: RemoteStart ## nil: no remote transport here (G298)
     stop*: RemoteStop
     persist*: RemotePersist ## nil: nothing is recorded across a restart
     close*: RemoteClose ## nil: no remote Runtime Control connection exists
+    startFacade*: RemoteFacadeStart ## [5-7b] nil: no remote transport
+    stopFacade*: RemoteFacadeStop ## [5-7b]
+    rcEvent*: RemoteRcEventFn ## [5-7b] nil: no remote RC subscriber sink
+    rcSubEnd*: RemoteRcSubEndFn ## [5-7b] nil: no remote RC subscriber sink
 
   HostedRemoteMaterialize* = object
     ## [G573] Outcome of materializing a remote route for a hosted consumer:
@@ -536,6 +563,10 @@ type
     bindingTarget*: proc(binding: ptr LogosRuntimeControlBinding): string {.
       nimcall, gcsafe, raises: []
     .}
+    endFacadeRoutes*:
+      proc(src: pointer, provider: string) {.nimcall, gcsafe, raises: [].}
+      ## [5-7b; RUN-0610, TXT-0187] Terminates remote routes directly backed by
+      ## facade `provider` (never continuation-resolved routes).
 
 const
   DefaultFacadeFreshnessMs* = 30_000'u32
@@ -581,18 +612,27 @@ type
     maxContinuationHops*: uint8
     driver*: RemoteDriver
 
+  FacadeWorkKind* = enum
+    fwNone
+    fwStart
+    fwStop
+
   RemoteWork* = object
-    ## [G412] rqRc phase 1 of `set_remote_listener` or `set_provider_export`:
-    ## what the call's thread does before (`pending`) or after the commit.
+    ## [G412, 5-7b] rqRc phase 1 of `set_remote_listener`, `set_provider_export`,
+    ## or facade `start_module`/`stop_module`: what the call's thread does
+    ## before (`pending`) or after the commit.
     pending*: bool
-      ## a commit (rqRemoteCommit) follows the work; false: phase 1 committed
+      ## a commit (rqRemoteCommit / rqFacadeLifecycleCommit) follows the work;
+      ## false: phase 1 committed
     start*: bool ## pending: start the listener process at `key` first
     stop*: bool ## phase 1 disabled the listener: end its process
+    facadeWork*: FacadeWorkKind ## [5-7b] facade target process start/stop work
+    facadeTargetRuntime*: string ## [5-7b] target Runtime UUIDv4 for fwStart
     key*: seq[byte] ## the listener address's deterministic-CBOR bytes
     host*: string
     port*: uint16
     persist*: bool ## the driver records the fields left off (`off`)
-    provider*: string ## an export's provider id; empty: the listener
+    provider*: string ## an export's or facade's provider id; empty: the listener
     off*: set[ExposureField]
     consumer*: string ## the consumer making the change, as an address text
     close*: seq[string]
@@ -875,6 +915,14 @@ type
       ## [5-8 D1(b)] protected in-process host call: remove runtime pin for `module`
     rqInstanceHandoff
       ## [5-8] protected in-process host call: query verified handoff info for `instance`
+    rqFacadeLifecycleCommit
+      ## [5-7b] phase 2 of facade `start_module` after target process started
+    rqFacadeActivate
+      ## [5-7b] bootstrap activation of a configured `started: true` facade
+    rqRemoteRcSubscribe
+      ## [5-7b; G413 lifted] remote forwarded consumer `subscribe` on RC
+    rqRemoteRcUnsubscribe
+      ## [5-7b; G413 lifted] remote forwarded consumer `unsubscribe` on RC
 
   RcMethod* = enum
     ## The Runtime Control methods this Runtime performs (RUNTIME §9.3).
@@ -1175,6 +1223,7 @@ type
     expiresAt*: Opt[uint64] ## [G416] rqMaterializeRemote: remote route expiry
     packagePin*: PackagePin ## [5-8 D1(b)] rqSetPackagePin: exact package pin
     persistentState*: bool ## [5-8 D1(b)] rqSetPackagePin: fresh state assignment
+    facadeRun*: uint64 ## [5-7b] facade target process run id
     reply*: ReplyChannel
 
   JobKind* = enum
@@ -1345,6 +1394,7 @@ type
       ## that follows from it (`host`, `hostEnd`)
     mkSubEndDone ## [G225] a subscription-end report job ended (`job`)
     mkSysCallDone ## [G492] the binding's own worker finished with a call
+    mkFacadeProcEnded ## [5-7b] a facade's target process ended unexpectedly
 
   HostEndNote* = object
     ## [R7] How a Module Host ended, as plain values (`hostsup.HostEnd`).
@@ -1386,6 +1436,10 @@ type
     of mkHostEnded:
       host*: pointer ## retained for the message; the Runtime thread drops it
       hostEnd*: HostEndNote
+    of mkFacadeProcEnded:
+      facadeProvider*: string
+      facadeRun*: uint64
+      facadeHow*: string
 
   ReplySlot = object
     ## One reply channel, reused by one call after another [IMPL]. A sender

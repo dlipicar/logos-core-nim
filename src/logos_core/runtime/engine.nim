@@ -154,10 +154,10 @@ from ../permissions import
 import
   ./[
     asynccall, authbinding, authscopes, bell, bindings, callside, dcache, events,
-    execauth, firstfresh, forwarded, handoffcheck, hostlock, hostsup, inventory, invoke,
-    loaderbinding, observe, plumbing, rcevents, remotemarked, remoterecords,
-    remoteroutes, served, servedroots, sessionauth, settings, sidetable, statexfer,
-    store, subend, sysbind, transported,
+    execauth, facades, firstfresh, forwarded, handoffcheck, hostlock, hostsup,
+    inventory, invoke, loaderbinding, observe, plumbing, rcevents, remotemarked,
+    remoterecords, remoteroutes, served, servedroots, sessionauth, settings, sidetable,
+    statexfer, store, subend, sysbind, transported,
   ]
 
 export plumbing
@@ -391,12 +391,15 @@ type
     stale: bool ## a pending hint holds subjects judged under other conditions
 
   RcRec = ref object
-    ## [G178] The Runtime thread's record of one Runtime Control subscription.
-    sub: pointer ## its `rcevents.RcSub`, with the reference this record holds
+    ## [G178, 5-7b] The Runtime thread's record of one Runtime Control subscription.
+    sub: pointer
+      ## its `rcevents.RcSub`, with the reference this record holds; nil if `remote`
     id: uint64
-    attempt: string ## the binding it was made through
+    attempt: string ## the binding or remote connection token it was made through
     subscriber: string
     event: RcEvent
+    remote: bool ## [5-7b; G413 lifted] remote forwarded RC subscription
+    remoteDraining: bool ## [5-7b] waiting on async re-evaluation for remote delivery
     active: bool
     queue: Deque[RcEntry] ## judged and admitted, in committed order
     unjudged: Deque[RcEntry] ## waiting for their decisions, in committed order
@@ -747,7 +750,16 @@ type
     stepCommitted: HashSet[string]
       ## [IMPL-DECISION G227] the instances committed during the current step
     rcSubs: OrderedTable[pointer, RcRec]
-      ## [G178] every Runtime Control subscription held, by its shared state
+      ## [G178] every local Runtime Control subscription held, by its shared state
+    remoteRcSubs: Table[(string, uint64), RcRec]
+      ## [5-7b; G413 lifted] remote forwarded RC subscriptions by (connToken, subId)
+    facades: OrderedTable[string, Facade]
+      ## [5-7b; B4] remote-module facade provider records, strictly separate from
+      ## `instances` and `store.nim`
+    facadeFreshnessMs: uint32
+      ## [5-7b; RUN-1061] freshness window for reflected facade state
+    maxContinuationHops: uint8
+      ## [5-7b; RUN-0562] max continuation hops followed for local consumers
     rcByEvent: array[RcEvent, seq[RcRec]] ## [G178] the active ones, in creation order
     rcReady: Deque[RcRec]
       ## [G178] subscriptions with entries, waiting for a worker slot of their
@@ -1176,7 +1188,8 @@ proc deactivateRc(st: State, rec: RcRec) =
   if not rec.active:
     return
   rec.active = false
-  deactivate(rcSubOf(rec.sub))
+  if not rec.remote and rec.sub != nil:
+    deactivate(rcSubOf(rec.sub))
   rec.queue.clear()
   rec.unjudged.clear()
   for k in InvKind:
@@ -1207,13 +1220,18 @@ proc rcBinding(st: State, rec: RcRec): ptr AttemptServices =
   nil
 
 proc endRc(st: State, rec: RcRec, reason: ErrorCode) =
-  ## [SPEC INTERFACE l.1472-1481; DECISIONS G225] The Runtime ends an active
-  ## subscription: nothing of it is judged, queued or delivered again, and
-  ## its binding reports it once with `reason` when a registration is
+  ## [SPEC INTERFACE l.1472-1481; DECISIONS G225; 5-7b] The Runtime ends an
+  ## active subscription: nothing of it is judged, queued or delivered again,
+  ## and its binding reports it once with `reason` when a registration is
   ## installed now. `unsubscribe` of it stays LOGOS_OK once.
   if not rec.active:
     return
   st.deactivateRc(rec)
+  if rec.remote:
+    if st.cfg.remote.isSome and st.cfg.remote.get.driver.rcSubEnd != nil:
+      let d = st.cfg.remote.get.driver
+      d.rcSubEnd(d.data, rec.attempt, rec.id, reason)
+    return
   let s = st.rcBinding(rec)
   if s.isNil or not s.subEnd.owed:
     return
@@ -1248,8 +1266,11 @@ proc loseRc(st: State, rec: RcRec, why: string) =
     st.endRc(rec, ecModule)
 
 proc freeRc(st: State, rec: RcRec) =
-  st.rcSubs.del(rec.sub)
-  drop(rcSubOf(rec.sub))
+  if rec.remote:
+    st.remoteRcSubs.del((rec.attempt, rec.id))
+  else:
+    st.rcSubs.del(rec.sub)
+    drop(rcSubOf(rec.sub))
 
 proc removeRc(st: State, rec: RcRec) =
   ## Unsubscribed, or its binding ended: the record goes once no drain holds
@@ -1258,6 +1279,14 @@ proc removeRc(st: State, rec: RcRec) =
   if rec.gone:
     return
   rec.gone = true
+  if rec.remote:
+    let c = st.remoteConns.getOrDefault(rec.attempt)
+    if c != nil:
+      let i = c.inst.rcSubs.find(rec)
+      if i >= 0:
+        c.inst.rcSubs.delete(i)
+    st.freeRc(rec)
+    return
   let x = st.instances.getOrDefault(rec.subscriber)
   if x != nil:
     let i = x.rcSubs.find(rec)
@@ -1265,6 +1294,16 @@ proc removeRc(st: State, rec: RcRec) =
       x.rcSubs.delete(i)
   if not rec.running:
     st.freeRc(rec)
+
+proc clearRemoteRcSubs(st: State, token: string) =
+  ## [5-7b; G413 lifted] Removes every remote RC subscription owned by remote
+  ## connection `token`.
+  let c = st.remoteConns.getOrDefault(token)
+  if c.isNil:
+    return
+  var gone = c.inst.rcSubs
+  for rec in gone:
+    st.removeRc(rec)
 
 proc endRcSubs(st: State, x: Inst) =
   ## [G178] The commit that takes `x` out of `loaded`/`ready` ends every
@@ -1366,7 +1405,12 @@ proc pumpRc(st: State) =
       st.dispatchRc(rec)
   st.rcReady = move waiting
 
+proc drainRemoteRc(st: State, rec: RcRec) {.gcsafe.}
+
 proc scheduleRc(st: State, rec: RcRec) =
+  if rec.remote:
+    st.drainRemoteRc(rec)
+    return
   if not rec.scheduled and rec.active and rec.queue.len > 0:
     rec.scheduled = true
     st.rcReady.addLast(rec)
@@ -3795,6 +3839,32 @@ proc eventRefused(answers: seq[AuthzAnswer]): bool =
   ## allow only filters subjects (`rcAdmits`).
   answers.len > 0 and answers[0].outcome != azAllow
 
+proc remoteExportAllowsSubject(
+    st: State, event: RcEvent, collection: InvKind, hint: bool, s: Subject
+): bool =
+  ## [5-7b; RUN-0677] Export filter for remote forwarded RC event subscribers:
+  ## never reveal unexported local providers or unrelated inventory.
+  if event == reModuleState or (hint and collection == InvKind.Modules):
+    if s.provider.len > 0:
+      return st.remote.exportedThroughEnabled(s.provider)
+    if s.instance.len > 0:
+      let y = st.instances.getOrDefault(s.instance)
+      return
+        y != nil and y.providerId.len > 0 and
+        st.remote.exportedThroughEnabled(y.providerId)
+    return false
+  if event == reRouteState or (hint and collection == InvKind.Routes):
+    return s.provider.len > 0 and st.remote.exportedThroughEnabled(s.provider)
+  true
+
+proc remoteExportAdmitsEntry(st: State, rec: RcRec, e: RcEntry): bool =
+  if not e.hint:
+    return st.remoteExportAllowsSubject(rec.event, e.collection, false, e.subject)
+  for s in e.facts:
+    if st.remoteExportAllowsSubject(rec.event, e.collection, true, s):
+      return true
+  false
+
 proc judged(st: State, rec: RcRec, e: RcEntry, answers: seq[AuthzAnswer]) =
   ## [G178 (D3)] Admitted, the entry joins the queue or its pending hint; a
   ## subject the decisions do not admit is dropped. [G225] An event decision
@@ -3803,6 +3873,9 @@ proc judged(st: State, rec: RcRec, e: RcEntry, answers: seq[AuthzAnswer]) =
     return
   if eventRefused(answers):
     st.endRc(rec, ecNotAuthorised)
+    return
+  if rec.remote and
+      not st.remoteExportAllowsSubject(rec.event, e.collection, e.hint, e.subject):
     return
   st.judgedBy(e, answers)
   if not st.rcAdmits(e.subject, answers):
@@ -5580,6 +5653,9 @@ proc createInst(
     # start and restart [IMPL: one per instance].
     inc st.providerCount
     x.providerId = "p-" & st.prefix & "-" & $st.providerCount
+    while x.providerId in st.facades:
+      inc st.providerCount
+      x.providerId = "p-" & st.prefix & "-" & $st.providerCount
     for y in st.instances.values:
       if y.providerId == x.providerId:
         return err(engineError(ecModule, "a fresh provider id collided"))
@@ -5892,6 +5968,56 @@ proc rcPrecheck(st: State, q: Request) =
     st.require(q, st.listRequest(x, q.bare))
   q.reply.answer(Reply())
 
+type
+  LifecycleTargetKind = enum
+    ltInstance
+    ltFacade
+
+  LifecycleTarget = object
+    case kind: LifecycleTargetKind
+    of ltInstance:
+      instance: string
+    of ltFacade:
+      facade: Facade
+
+proc emitFacadeState(st: State, f: Facade) =
+  ## [5-7b; RUN-0607, RUN-0608, RUN-0992] Emits `module_state_changed_event`
+  ## (with local `provider` and no `instance`) and `inventory_changed` hint
+  ## whenever a facade's observable state or failure transitions.
+  let (curState, curFail, curReason) = facadeState(f, st.monoNow, st.facadeFreshnessMs)
+  let subj = instanceSubject(f.module, "", f.providerId)
+  if (curState != f.seenState or curFail != f.seenFailure) and
+      st.rcByEvent[reModuleState].len > 0:
+    let ev = facadeStateChangedEvent(
+      f, st.runtimeId, f.seenState, curState, curFail, curReason
+    )
+    st.publishRc(reModuleState, subj, encode(ev).get(newSeq[byte]()))
+  f.seenState = curState
+  f.seenFailure = curFail
+  st.hintRc(InvKind.Modules, subj)
+
+proc facadeLifecycleResponse(
+    st: State, m: RcMethod, f: Facade
+): Result[seq[byte], string] =
+  let (curState, _, _) = facadeState(f, st.monoNow, st.facadeFreshnessMs)
+  let pAddr = facadeProviderAddress(f, st.runtimeId)
+  if m == rmStartModule:
+    encode(
+      LogosNSRuntimeControlStartModuleResponse.accepted(
+        LogosNSRuntimeControlStartModuleResponseARMapModuleStateMap(
+          module: f.module, provider: Opt.some(pAddr), state: rcStateOf(curState)
+        )
+      )
+    )
+  else:
+    encode(
+      LogosNSRuntimeControlStopModuleResponse.accepted(
+        LogosNSRuntimeControlStopModuleResponseARMapModuleStateMap(
+          module: f.module, provider: Opt.some(pAddr), state: rcStateOf(curState)
+        )
+      )
+    )
+
 proc selectLifecycle(
     st: State,
     x: Inst,
@@ -5899,18 +6025,37 @@ proc selectLifecycle(
     instance: Opt[string],
     provider: Opt[LogosNSRuntimeModuleProviderAddress],
     expected: Opt[uint64],
-): Result[string, EngineError] =
-  ## [SPEC RUNTIME §9.3 l.3523-3543] The local instance a Runtime Control
-  ## `start_module` or `stop_module` request selects. No remote-module facade
-  ## exists here, so a provider selector names a local implementation.
+): Result[LifecycleTarget, EngineError] =
+  ## [SPEC RUNTIME §9.3 l.3523-3543; 5-7b; RUN-1043, RUN-1044] The local
+  ## instance or remote-module facade a Runtime Control `start_module`,
+  ## `stop_module`, or `get_readiness` request selects.
   if instance.isSome and provider.isSome:
     return err(engineError(ecInvalidParams, "both selectors are present"))
+  let action = if operation == $rmGetReadiness: aaObserve else: aaLifecycle
   if provider.isSome:
     if expected.isSome:
       return err(engineError(ecInvalidParams, "a facade has no execution revision"))
     let p = provider.get
     if p.runtime_instance_id.isSome and p.runtime_instance_id.get != st.runtimeId:
       return err(engineError(ecInvalidParams, "the provider names another Runtime"))
+    let fac = st.facades.getOrDefault(p.provider)
+    if fac != nil:
+      let refused = st.check(
+        AuthzRequest(
+          action: action,
+          operation: operation,
+          consumer: x.id,
+          target: p.provider,
+          provider: p.provider,
+          providerSelector: true,
+          module: fac.module,
+        )
+      )
+      if refused.isSome:
+        return err(refused.get)
+      if module != fac.module:
+        return err(engineError(ecInvalidParams, "the module name does not match"))
+      return ok(LifecycleTarget(kind: ltFacade, facade: fac))
     var owner: Inst
     for y in st.instances.values:
       if y.providerId.len > 0 and y.providerId == p.provider:
@@ -5919,7 +6064,7 @@ proc selectLifecycle(
       return err(notAuthorised())
     let refused = st.check(
       AuthzRequest(
-        action: aaLifecycle,
+        action: action,
         operation: operation,
         consumer: x.id,
         target: p.provider,
@@ -5936,9 +6081,10 @@ proc selectLifecycle(
       engineError(ecInvalidParams, "the provider selector names a local implementation")
     )
   if instance.isSome:
-    return ok(instance.get)
-  # [SPEC RUNTIME §9.3 l.3533-3538] Observation authority over the whole name
-  # scope comes first, whatever the number of matches.
+    return ok(LifecycleTarget(kind: ltInstance, instance: instance.get))
+  # [SPEC RUNTIME §9.3 l.3533-3538; RUN-1044] Observation authority over the
+  # whole name scope comes first, whatever the number of matches; both local
+  # instances and facades are counted together.
   let refused = st.check(
     AuthzRequest(
       action: aaObserve, operation: operation, consumer: x.id, module: module
@@ -5946,21 +6092,30 @@ proc selectLifecycle(
   )
   if refused.isSome:
     return err(refused.get)
-  var found: seq[string]
+  var instMatches: seq[string]
   for y in st.instances.values:
     if y.record.module == module:
-      found.add(y.id)
-  if found.len != 1:
+      instMatches.add(y.id)
+  var facadeMatches: seq[Facade]
+  for f in st.facades.values:
+    if f.module == module:
+      facadeMatches.add(f)
+  if instMatches.len + facadeMatches.len != 1:
     return err(
-      engineError(
-        ecInvalidParams, "the module name does not select exactly one instance"
-      )
+      engineError(ecInvalidParams, "the module name does not select exactly one target")
     )
-  ok(found[0])
+  if facadeMatches.len == 1:
+    let f = facadeMatches[0]
+    if expected.isSome:
+      # [RUN-1043] After an authorized selection of a facade by module name,
+      # `expected_execution_revision` produces INVALID_PARAMS without detail.
+      return err(engineError(ecInvalidParams, "a facade has no execution revision"))
+    return ok(LifecycleTarget(kind: ltFacade, facade: f))
+  ok(LifecycleTarget(kind: ltInstance, instance: instMatches[0]))
 
 proc lifecycleCall(st: State, q: Request, x: Inst) =
-  ## `start_module` and `stop_module` through the step 2 paths, with this
-  ## module as origin; the reply's view becomes the response.
+  ## `start_module` and `stop_module` through the step 2 paths (for local
+  ## instances) or facade lifecycle (for remote-module facades).
   var r = q
   # [IMPL] Field by field: Nim 2.2.14 builds a tuple's copy of an `Opt` by
   # resetting a temporary it never initialized (`=wasMoved` reads its
@@ -5978,13 +6133,122 @@ proc lifecycleCall(st: State, q: Request, x: Inst) =
   let target = st.selectLifecycle(x, operation, module, instance, provider, expected).valueOr:
     q.answerFailure(error)
     return
-  r.instance = target
-  r.module = module
-  r.expectedRevision = expected
-  if start:
-    st.start(r)
-  else:
-    st.stop(r)
+  case target.kind
+  of ltInstance:
+    r.instance = target.instance
+    r.module = module
+    r.expectedRevision = expected
+    if start:
+      st.start(r)
+    else:
+      st.stop(r)
+  of ltFacade:
+    let f = target.facade
+    st.require(
+      q,
+      AuthzRequest(
+        action: aaLifecycle,
+        operation: operation,
+        consumer: x.id,
+        target: f.providerId,
+        provider: f.providerId,
+        providerSelector: true,
+        module: f.module,
+      ),
+    )
+    st.requireReady(q)
+    if start:
+      if not st.remoteAvailable:
+        q.reply.answerError(ecModule, NoRemoteTransport)
+        return
+      if f.localStarted and not f.procFailed and f.procRun != 0:
+        q.reply.answerEncoded(st.facadeLifecycleResponse(rmStartModule, f))
+        return
+      q.reply.answer(
+        Reply(
+          remote: RemoteWork(
+            pending: true,
+            facadeWork: fwStart,
+            provider: f.providerId,
+            facadeTargetRuntime: f.target.runtimeInstanceId,
+          )
+        )
+      )
+    else:
+      # [RUN-1045..1050, TXT-0187] Stopping a facade increments configGen to
+      # invalidate any in-flight refresh, clears reflected state, creates no
+      # execution intent, and ends ONLY directly-backed routes (never
+      # continuation-resolved routes).
+      let wasRunning = f.localStarted or f.procRun != 0
+      inc f.configGen
+      f.localStarted = false
+      f.procFailed = false
+      f.procFailReason = Opt.none(string)
+      f.procRun = 0
+      f.reflected = ReflectedState()
+      if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
+        st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, f.providerId)
+      st.emitFacadeState(f)
+      let bytes = st.facadeLifecycleResponse(rmStopModule, f).valueOr:
+        q.reply.answerError(ecModule, "the response cannot be encoded")
+        return
+      var w = RemoteWork()
+      if wasRunning:
+        w.facadeWork = fwStop
+        w.provider = f.providerId
+      q.reply.answer(Reply(bytes: bytes, remote: w))
+
+proc facadeLifecycleCommit(st: State, q: Request) =
+  ## [5-7b; RUN-1045..1050] Phase 2 of facade `start_module` after the
+  ## dedicated target process reached `target_ready`.
+  discard st.caller(q).valueOr:
+    q.reply.answerError(error.code, error.message)
+    return
+  st.requireReady(q)
+  let f = st.facades.getOrDefault(q.module)
+  if f.isNil:
+    q.reply.answerError(ecNotAuthorised, "not authorised")
+    return
+  inc f.configGen
+  f.localStarted = true
+  f.procFailed = false
+  f.procFailReason = Opt.none(string)
+  f.procRun = q.facadeRun
+  f.reflected = ReflectedState()
+  st.emitFacadeState(f)
+  q.reply.answerEncoded(st.facadeLifecycleResponse(rmStartModule, f))
+
+proc facadeActivate(st: State, q: Request) =
+  ## [5-7b; RUN-1050] Activates a configured `started: true` facade at
+  ## bootstrap without creating any local execution intent.
+  let f = st.facades.getOrDefault(q.module)
+  if f.isNil:
+    q.reply.answerError(ecInvalidParams, "unknown facade")
+    return
+  inc f.configGen
+  f.localStarted = true
+  f.procFailed = false
+  f.procFailReason = Opt.none(string)
+  f.procRun = q.facadeRun
+  f.reflected = ReflectedState()
+  let (curState, curFail, _) = facadeState(f, st.monoNow, st.facadeFreshnessMs)
+  f.seenState = curState
+  f.seenFailure = curFail
+  q.reply.answer(Reply())
+
+proc facadeProcEnded(st: State, provider: string, run: uint64, how: string) =
+  ## [5-7b; RUN-0607, RUN-0608, RUN-0610] Unexpected exit of a started facade's
+  ## dedicated `logos_remote target` process marks `facade-failed` (`msError`),
+  ## emits `module_state_changed_event`, and terminates directly-backed routes.
+  let f = st.facades.getOrDefault(provider)
+  if f.isNil or not f.localStarted or f.procRun != run:
+    return
+  f.procFailed = true
+  f.procFailReason = Opt.some("facade process " & how)
+  f.procRun = 0
+  if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
+    st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, f.providerId)
+  st.emitFacadeState(f)
 
 func rcState(s: ModuleState): LogosNSRuntimeControlState =
   LogosNSRuntimeControlState(
@@ -6050,50 +6314,70 @@ proc observedRc(st: State, x: Inst) {.gcsafe.} =
   st.hintRc(InvKind.Modules, instanceSubject(v.module, v.instance, x.providerId))
 
 proc readiness(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §9.3 get_readiness, l.3523-3543, l.3358-3360] The
-  ## selected local instance's lifecycle and execution state from one
-  ## committed snapshot. Selection as for start and stop; the selected record
-  ## needs observation authority (aaObserve; G161 interim for name-only
-  ## selection).
+  ## [SPEC RUNTIME §9.3 get_readiness, l.3523-3543, l.3358-3360; 5-7b] The
+  ## selected local instance's or remote-module facade's lifecycle state.
   let req = q.rc.readiness
   let target = st.selectLifecycle(
     x, $rmGetReadiness, req.module, req.instance, req.provider, Opt.none(uint64)
   ).valueOr:
     q.answerFailure(error)
     return
-  let y = st.instances.getOrDefault(target)
-  if y.isNil and st.authorityMode:
-    q.reply.answerError(ecNotAuthorised, "not authorised")
-    return
-  st.require(
-    q,
-    AuthzRequest(
-      action: aaObserve,
-      operation: $rmGetReadiness,
-      consumer: x.id,
-      target: target,
-      instance: target,
-      module: y.moduleOf,
-    ),
-  )
-  if y.isNil:
-    q.reply.answerError(ecNotAuthorised, "not authorised")
-    return
-  if req.module != y.record.module:
-    q.reply.answerError(ecInvalidParams, "the module name does not match")
-    return
-  st.requireReady(q)
-  let v = y.exposed
-  var response = LogosNSRuntimeControlGetReadinessResponse(
-    module: v.module,
-    instance: Opt.some(v.instance),
-    execution: Opt.some(rcExecution(v)),
-    state: rcState(v.state),
-  )
-  if v.failure.isSome:
-    response.failure = Opt.some(v.failure.get.classification)
-    response.reason = disclosedReason(v.failure.get)
-  q.reply.answerEncoded(encode(response))
+  case target.kind
+  of ltFacade:
+    let f = target.facade
+    st.require(
+      q,
+      AuthzRequest(
+        action: aaObserve,
+        operation: $rmGetReadiness,
+        consumer: x.id,
+        target: f.providerId,
+        provider: f.providerId,
+        providerSelector: true,
+        module: f.module,
+      ),
+    )
+    if req.module != f.module:
+      q.reply.answerError(ecInvalidParams, "the module name does not match")
+      return
+    st.requireReady(q)
+    let resp =
+      facadeReadinessResponse(f, st.runtimeId, st.monoNow, st.facadeFreshnessMs)
+    q.reply.answerEncoded(encode(resp))
+  of ltInstance:
+    let y = st.instances.getOrDefault(target.instance)
+    if y.isNil and st.authorityMode:
+      q.reply.answerError(ecNotAuthorised, "not authorised")
+      return
+    st.require(
+      q,
+      AuthzRequest(
+        action: aaObserve,
+        operation: $rmGetReadiness,
+        consumer: x.id,
+        target: target.instance,
+        instance: target.instance,
+        module: y.moduleOf,
+      ),
+    )
+    if y.isNil:
+      q.reply.answerError(ecNotAuthorised, "not authorised")
+      return
+    if req.module != y.record.module:
+      q.reply.answerError(ecInvalidParams, "the module name does not match")
+      return
+    st.requireReady(q)
+    let v = y.exposed
+    var response = LogosNSRuntimeControlGetReadinessResponse(
+      module: v.module,
+      instance: Opt.some(v.instance),
+      execution: Opt.some(rcExecution(v)),
+      state: rcState(v.state),
+    )
+    if v.failure.isSome:
+      response.failure = Opt.some(v.failure.get.classification)
+      response.reason = disclosedReason(v.failure.get)
+    q.reply.answerEncoded(encode(response))
 
 proc rcRecover(st: State, q: Request, x: Inst) =
   ## [SPEC RUNTIME §9.3 recover_module] Through Runtime Control: `x` requests,
@@ -7441,6 +7725,20 @@ proc listModules(st: State, q: Request, x: Inst) =
       keyed.add((1, y.providerId, r, subject))
     else:
       keyed.add((0, y.id, r, subject))
+  # [5-7b; RUN-0603, RUN-0604, RUN-0628, RUN-0992] Remote-module facades have
+  # no local `instance`, so they appear only when `req.instance.isNone`,
+  # export-filtered for forwarded callers, provider-keyed after instances.
+  if req.instance.isNone:
+    for f in st.facades.values:
+      if req.module.isSome and f.module != req.module.get:
+        continue
+      if x.id.isForwarded and not st.remote.exportedThroughEnabled(f.providerId):
+        continue
+      let subject = instanceSubject(f.module, "", f.providerId)
+      if not st.admits(a, $rmListModules, subject):
+        continue
+      let r = facadeModuleRecord(f, st.runtimeId, st.monoNow, st.facadeFreshnessMs)
+      keyed.add((1, f.providerId, r, subject))
   keyed.sort(
     proc(p, o: (int, string, LogosNSRuntimeControlModuleRecord, Subject)): int =
       result = cmp(p[0], o[0])
@@ -7744,10 +8042,14 @@ proc commitListener(
     return
   st.remote.putListener(r, roRc, consumer)
   if not (r.enabled and r.runtime_control_enabled):
+    var tokensToClear: seq[string]
     for token, c in st.remoteConns:
       if c.key == key and not c.closed:
         c.closed = true
         result.add(token)
+        tokensToClear.add(token)
+    for token in tokensToClear:
+      st.clearRemoteRcSubs(token)
   if not r.enabled:
     st.revokeExposed(key, "", rfListenerDisabled)
   st.diagnose(
@@ -7759,15 +8061,15 @@ proc commitListener(
 proc commitExport(
     st: State,
     r: LogosNSRuntimeControlProviderExportRecord,
-    owner: Inst,
-    consumer: string,
+    module, instance, consumer: string,
 ) =
-  ## [G412] As `commitListener`, for an export of `owner`'s provider.
+  ## [G412, 5-7b] As `commitListener`, for an export of a local provider or
+  ## remote-module facade.
   let key = addressKey(r.listener)
   let cur = st.remote.exportOf(key, r.provider.provider)
   if cur.isSome and cur.get.record.enabled == r.enabled:
     return
-  st.remote.putExport(r, roRc, consumer, owner.moduleOf, owner.id)
+  st.remote.putExport(r, roRc, consumer, module, instance)
   if not r.enabled:
     st.revokeExposed(key, r.provider.provider, rfExportDisabled)
   let e = st.remote.exportOf(key, r.provider.provider).get
@@ -7777,29 +8079,27 @@ proc commitExport(
   )
   st.hintRc(InvKind.Provider_exports, e.exportSubject)
 
-proc exportOwner(st: State, provider: string): Inst =
+proc exportOwnerInfo(
+    st: State, provider: string
+): tuple[found: bool, module, instance: string] =
   for y in st.instances.values:
     if y.providerId.len > 0 and y.providerId == provider:
-      return y
+      return (true, y.record.module, y.id)
+  let fac = st.facades.getOrDefault(provider)
+  if fac != nil:
+    return (true, fac.module, "")
+  (false, "", "")
 
 proc setExport(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME l.3289-3312, l.3292-3300; G412] `set_provider_export`. A
-  ## provider of another Runtime is an invalid export request the request
-  ## itself discloses: INVALID_PARAMS. The provider is the target: unknown,
-  ## hidden or denied is one non-revealing NOT_AUTHORISED (l.3297), as for
-  ## `describe_provider`. Then an address that contradicts its profile, or a
-  ## listener with no record, is INVALID_PARAMS without detail (l.3296-3298,
-  ## l.3309-3310), and readiness. An export may be enabled while its listener
-  ## is disabled (l.3311-3312). Enabling first removes a retained disable on
-  ## the call's thread (Q4), then commits (`rqRemoteCommit`); anything else
-  ## commits here and then records what is off.
+  ## [SPEC RUNTIME l.3289-3312, l.3292-3300; G412, 5-7b] `set_provider_export`.
+  ## Supports both local providers and remote-module facades (for continuations).
   let req = q.rc.setExport.export
   let p = req.provider
   if p.runtime_instance_id.isSome and p.runtime_instance_id.get != st.runtimeId:
     q.reply.answerError(ecInvalidParams, "the provider names another Runtime")
     return
-  let owner = st.exportOwner(p.provider)
-  if owner.isNil and st.authorityMode:
+  let owner = st.exportOwnerInfo(p.provider)
+  if not owner.found and st.authorityMode:
     q.reply.answerError(ecNotAuthorised, "not authorised")
     return
   st.require(
@@ -7811,10 +8111,10 @@ proc setExport(st: State, q: Request, x: Inst) =
       target: p.provider,
       provider: p.provider,
       providerSelector: true,
-      module: owner.moduleOf,
+      module: owner.module,
     ),
   )
-  if owner.isNil:
+  if not owner.found:
     q.reply.answerError(ecNotAuthorised, "not authorised")
     return
   # [SPEC RUNTIME l.1831-1832] A failure of the method's own conditions comes
@@ -7840,7 +8140,7 @@ proc setExport(st: State, q: Request, x: Inst) =
     w.pending = true
     q.reply.answer(Reply(remote: w))
     return
-  st.commitExport(req, owner, w.consumer)
+  st.commitExport(req, owner.module, owner.instance, w.consumer)
   var r = req
   r.provider = st.remote.normalized(p)
   let bytes = encode(LogosNSRuntimeControlSetProviderExportResponse(`export`: r))
@@ -7925,11 +8225,11 @@ proc remoteCommit(st: State, q: Request) =
     )
   of rmSetProviderExport:
     let req = q.rc.setExport.export
-    let owner = st.exportOwner(req.provider.provider)
-    if owner.isNil:
+    let owner = st.exportOwnerInfo(req.provider.provider)
+    if not owner.found:
       q.reply.answerError(ecNotAuthorised, "not authorised")
       return
-    st.commitExport(req, owner, st.consumerText(x))
+    st.commitExport(req, owner.module, owner.instance, st.consumerText(x))
     var r = req
     r.provider = st.remote.normalized(req.provider)
     q.reply.answerEncoded(
@@ -7958,13 +8258,15 @@ proc remoteHello(st: State, q: Request) =
   q.reply.answer(Reply(id: token))
 
 proc remoteClosed(st: State, q: Request) =
-  ## [G413] A remote Runtime Control connection ended: its consumer binds
-  ## nothing more. [G414] A remote provider session's connection ended: the
-  ## session ends, and its leg with it (TRANSPORT l.1276-1277).
+  ## [G413, 5-7b] A remote Runtime Control connection ended: its consumer binds
+  ## nothing more and its remote RC subscriptions are cleaned up. [G414] A
+  ## remote provider session's connection ended: the session ends, and its leg
+  ## with it (TRANSPORT l.1276-1277).
   let rs = st.remoteSessions.getOrDefault(q.attempt)
   if rs != nil:
     st.endRemoteSession(rs, "its connection closed", close = false)
   else:
+    st.clearRemoteRcSubs(q.attempt)
     st.remoteConns.del(q.attempt)
   q.reply.answer(Reply())
 
@@ -8106,11 +8408,14 @@ proc describeProvider(st: State, q: Request, x: Inst) =
   for y in st.instances.values:
     if y.providerId.len > 0 and y.providerId == p.provider:
       owner = y
+  var fac: Facade = st.facades.getOrDefault(p.provider)
   if x.id.isForwarded and not st.remote.exportedThroughEnabled(p.provider):
     owner = nil
-  if owner.isNil and st.authorityMode:
+    fac = nil
+  if owner.isNil and fac.isNil and st.authorityMode:
     q.reply.answerError(ecNotAuthorised, "not authorised")
     return
+  let targetModule = if fac != nil: fac.module else: owner.moduleOf
   st.require(
     q,
     AuthzRequest(
@@ -8120,11 +8425,50 @@ proc describeProvider(st: State, q: Request, x: Inst) =
       target: p.provider,
       provider: p.provider,
       providerSelector: true,
-      module: owner.moduleOf,
+      module: targetModule,
     ),
   )
-  if owner.isNil:
+  if owner.isNil and fac.isNil:
     q.reply.answerError(ecNotAuthorised, "not authorised")
+    return
+  if fac != nil:
+    let contracts =
+      if fac.reflected.surfaceContracts.len > 0:
+        fac.reflected.surfaceContracts
+      else:
+        facadeAllContracts(fac)
+    var reqs: seq[AuthzRequest]
+    for c in contracts:
+      reqs.add(
+        AuthzRequest(
+          action: aaDiscover,
+          operation: $rmDescribeProvider,
+          consumer: x.id,
+          target: p.provider,
+          provider: p.provider,
+          module: fac.module,
+          contract: @c,
+        )
+      )
+    let d = st.decide(reqs).valueOr:
+      return
+    for i, a in d:
+      if not a.allows:
+        q.reply.answerError(ecNotAuthorised, "not authorised")
+        return
+      if a.source == psAuthority:
+        let shown = providersOf(a, st.requestBytes(reqs[i]), st.runtimeId)
+        if shown.isSome and p.provider notin shown.get:
+          q.reply.answerError(ecNotAuthorised, "not authorised")
+          return
+    st.requireReady(q)
+    let (fst, _, _) = facadeState(fac, st.monoNow, st.facadeFreshnessMs)
+    if fst != msReady or fac.reflected.surface.len == 0:
+      q.reply.answerError(
+        ecNotReady, "the facade provider has no fresh validated surface"
+      )
+      return
+    q.reply.answer(Reply(bytes: fac.reflected.surface))
     return
   # Before any bind, the contracts its record expects (the surface it can be
   # bound with); after, the exact contracts of the validated surface.
@@ -11904,7 +12248,7 @@ proc subscribeRc(st: State, q: Request) =
   )
   st.requireReady(q)
   if x.rcSubs.len >= st.limits.rcSubsPerSubscriber or
-      st.rcSubs.len >= st.limits.rcSubsTotal:
+      st.rcSubs.len + st.remoteRcSubs.len >= st.limits.rcSubsTotal:
     q.reply.answerError(ecModule, "no Runtime Control subscription capacity")
     return
   if x.rcAttempt != q.attempt:
@@ -11949,6 +12293,60 @@ proc unsubscribeRc(st: State, q: Request) =
   retain(rcSubOf(p)) # the caller's, for its wait
   st.removeRc(found)
   q.reply.answer(Reply(subs: @[p]))
+
+proc remoteLive(st: State, rec: RcRec): bool =
+  if not rec.active or rec.gone:
+    return false
+  let c = st.remoteConns.getOrDefault(rec.attempt)
+  c != nil and not c.closed and c.inst.id == rec.subscriber
+
+proc remoteRcSubscribe(st: State, q: Request) =
+  ## [5-7b; G413 lifted; RUN-0676, RUN-0677] Subscribes a remote forwarded
+  ## consumer to a Runtime Control event on its admitted connection.
+  let x = st.caller(q).valueOr:
+    q.reply.answerError(error.code, error.message)
+    return
+  let event = rcEventOf(q.bare).valueOr:
+    q.reply.answerError(ecNotAuthorised, q.bare & " is not a Runtime Control event")
+    return
+  st.require(
+    q,
+    AuthzRequest(
+      action: aaObserveEvent, operation: $event, consumer: x.id, filters: true
+    ),
+  )
+  st.requireReady(q)
+  let c = st.remoteConns.getOrDefault(q.attempt)
+  if c.isNil or c.closed:
+    q.reply.answerError(ecNotReady, "the remote Runtime Control connection ended")
+    return
+  if (q.attempt, uint64(q.subId)) in st.remoteRcSubs:
+    q.reply.answerError(ecInvalidParams, "duplicate subscription id")
+    return
+  if x.rcSubs.len >= st.limits.rcSubsPerSubscriber or
+      st.rcSubs.len + st.remoteRcSubs.len >= st.limits.rcSubsTotal:
+    q.reply.answerError(ecModule, "no Runtime Control subscription capacity")
+    return
+  let rec = RcRec(
+    id: uint64(q.subId),
+    attempt: q.attempt,
+    subscriber: x.id,
+    event: event,
+    remote: true,
+    active: true,
+  )
+  st.remoteRcSubs[(q.attempt, uint64(q.subId))] = rec
+  x.rcSubs.add(rec)
+  st.rcByEvent[event].add(rec)
+  q.reply.answer(Reply())
+
+proc remoteRcUnsubscribe(st: State, q: Request) =
+  ## [5-7b; G413 lifted] Unsubscribes a remote forwarded consumer's RC event
+  ## subscription.
+  let rec = st.remoteRcSubs.getOrDefault((q.attempt, uint64(q.subId)))
+  if rec != nil:
+    st.removeRc(rec)
+  q.reply.answer(Reply())
 
 proc rcLive(st: State, rec: RcRec): Inst =
   ## The subscriber, while the subscription is active and the binding it was
@@ -11998,6 +12396,43 @@ proc handOver(x: Inst, e: RcEntry, reply: ReplyChannel) =
   ## Admitted: the handler counts toward its subscriber until it returns.
   inc x.rcHandlers
   reply.answer(Reply(admitted: true, name: e.blob.name, bytes: e.blob.bytes))
+
+proc drainRemoteRc(st: State, rec: RcRec) {.gcsafe.} =
+  ## [5-7b; G413 lifted; RUN-0676, RUN-0677] Delivers queued Runtime Control
+  ## events to a remote forwarded subscriber with per-delivery authority
+  ## recheck and export filtering.
+  while rec.active and not rec.gone and not rec.remoteDraining and rec.queue.len > 0:
+    if not st.remoteLive(rec):
+      rec.queue.clear()
+      return
+    let e = rec.queue.popFirst()
+    if e.hint and rec.hints[e.collection] == e:
+      rec.hints[e.collection] = nil
+    if st.fresh(e):
+      if st.remoteExportAdmitsEntry(rec, e) and st.cfg.remote.isSome and
+          st.cfg.remote.get.driver.rcEvent != nil:
+        let d = st.cfg.remote.get.driver
+        d.rcEvent(d.data, rec.attempt, rec.id, e.blob.name, e.blob.bytes)
+      continue
+    rec.remoteDraining = true
+    st.decideDetached(
+      rcRequests(rec, e),
+      proc(answers: seq[AuthzAnswer]) =
+        rec.remoteDraining = false
+        if st.remoteLive(rec):
+          if eventRefused(answers):
+            st.endRc(rec, ecNotAuthorised)
+          elif st.deliverable(rec, e, answers) and st.remoteExportAdmitsEntry(rec, e) and
+              st.cfg.remote.isSome and st.cfg.remote.get.driver.rcEvent != nil:
+            let d = st.cfg.remote.get.driver
+            d.rcEvent(d.data, rec.attempt, rec.id, e.blob.name, e.blob.bytes)
+          if rec.active and rec.queue.len > 0:
+            st.drainRemoteRc(rec)
+      ,
+      proc() =
+        rec.remoteDraining = false,
+    )
+    return
 
 proc deliverRc(st: State, q: Request) =
   ## [G178; SPEC RUNTIME l.3362, l.3277] An event worker draining a
@@ -12439,6 +12874,14 @@ proc handle(st: State, q: Request) {.gcsafe.} =
     st.unsubscribeRc(q)
   of rqRcDeliver:
     st.deliverRc(q)
+  of rqFacadeLifecycleCommit:
+    st.facadeLifecycleCommit(q)
+  of rqFacadeActivate:
+    st.facadeActivate(q)
+  of rqRemoteRcSubscribe:
+    st.remoteRcSubscribe(q)
+  of rqRemoteRcUnsubscribe:
+    st.remoteRcUnsubscribe(q)
   of rqDiagnostics:
     # [I95 amended 2026-11-16] Those after the cursor, and how many after it
     # the ring dropped.
@@ -14126,7 +14569,7 @@ proc handle(st: State, m: sink Msg) =
     dec st.busy
     st.jobClock = getMonoTime()
   of mkCallDone, mkDiagnostic, mkAsync, mkCallJobDone, mkDeferredIdle, mkEvaluated,
-      mkRcHandled, mkIo, mkHostEnded, mkSubEndDone, mkSysCallDone:
+      mkRcHandled, mkIo, mkHostEnded, mkSubEndDone, mkSysCallDone, mkFacadeProcEnded:
     discard
   case m.kind
   of mkBound:
@@ -14189,6 +14632,8 @@ proc handle(st: State, m: sink Msg) =
     let h = cast[Host](m.host)
     st.hostEnded(h, m.hostEnd)
     dropHost(h) # the message's
+  of mkFacadeProcEnded:
+    st.facadeProcEnded(m.facadeProvider, m.facadeRun, m.facadeHow)
   of mkRequest, mkJobDone:
     discard
   st.settle()
@@ -14798,10 +15243,39 @@ proc runtimeLoop(s: ptr Shared) =
     first.request.reply.answer(Reply(error: failed))
     s.finished = true
     return
-  # [G412] The configuration's records, under the identity the store settled.
+  # [G412, 5-7b] The configuration's records, under the identity the store settled.
   let rs = cfg.remote.get(RemoteSetup())
   st.remote = configRecords(st.runtimeId, rs.listeners, rs.exports)
   st.remoteAvailable = rs.driver.start != nil
+  st.facadeFreshnessMs =
+    if rs.facadeFreshnessMs > 0: rs.facadeFreshnessMs else: DefaultFacadeFreshnessMs
+  st.maxContinuationHops =
+    if rs.maxContinuationHops > 0:
+      rs.maxContinuationHops
+    else:
+      DefaultMaxContinuationHops
+  for fc in rs.facades:
+    for y in st.instances.values:
+      if y.providerId == fc.provider:
+        first.request.reply.answer(
+          Reply(
+            error: Opt.some(
+              engineError(
+                ecInvalidParams,
+                "facade provider " & fc.provider &
+                  " collides with local provider of instance " & y.id,
+              )
+            )
+          )
+        )
+        s.finished = true
+        return
+    st.facades[fc.provider] = newFacade(fc)
+    if st.cfg.facts != nil:
+      discard st.cfg.facts.putFacade(fc.provider, fc.module)
+    for k, ex in st.remote.exports.mpairs:
+      if ex.provider == fc.provider and ex.module.len == 0:
+        ex.module = fc.module
   # [plan §2.6 step 1] The bootstrap mechanism's one registration.
   discard st.realizer.registerStatic(loaderStaticRegistration())
   st.side = s.side
@@ -15536,6 +16010,16 @@ proc instanceHandoff*(
     err(engineError(ecModule, "missing handoff info"))
   else:
     ok(r.handoff.get)
+
+proc activateConfiguredFacade*(
+    e: Engine, provider: string, run: uint64
+): Result[void, EngineError] =
+  ## [5-7b; RUN-1050] Marks a configured `started: true` facade locally started
+  ## after its dedicated target process reached `target_ready`.
+  let r = e.call(Request(kind: rqFacadeActivate, module: provider, facadeRun: run))
+  if r.error.isSome:
+    return err(r.error.get)
+  ok()
 
 proc bootstrap*(
     e: Engine,
