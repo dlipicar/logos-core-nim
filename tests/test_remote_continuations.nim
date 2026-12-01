@@ -1149,3 +1149,6 @@ when defined(posix):
       let dupLocal = establishReq(p.c1Rc, "k-col-4", mRoot, Opt.some("fac-r2"))
       check dupLocal.code == ecTransport
       check dupLocal.resp.routes.len == 0
+
+  for p in [partyA, partyB, partyC]:
+    p.free()

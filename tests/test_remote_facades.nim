@@ -739,7 +739,7 @@ when defined(posix):
       defer:
         stopScriptedTarget(stMismatch)
       let deadPort = freePort()
-      let freshnessMs = uint32(500 * Slow)
+      let freshnessMs = uint32(if Slow > 1: 5_000 else: 500)
 
       let p = newRemotePair(
         w,
@@ -1056,12 +1056,22 @@ when defined(posix):
         )
       ).tryGet
       require rcCall(p.dstAdminRc, "set_provider_export", disReq).code == ecOk
-      sleep(100)
+      # Let any in-flight events from the pre-disable start settle before snapshotting.
+      var prevCount = watch.meterEvents.load
+      for _ in 0 ..< 20:
+        sleep(100 * Slow)
+        let cur = watch.meterEvents.load
+        if cur == prevCount:
+          break
+        prevCount = cur
       let countBefore = watch.meterEvents.load
       require p.dst.stop(MeterId).tryGet.state == msUnloaded
       require p.dst.start(MeterId).tryGet.state == msReady
-      sleep(150)
+      sleep(150 * Slow)
       check watch.meterEvents.load == countBefore
 
       # Clean unsubscribe works
       check ErrorCode(rb.vtable.unsubscribe(addr rb, subId).code) == ecOk
+
+  for p in [partyA, partyB, partyC]:
+    p.free()
