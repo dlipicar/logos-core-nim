@@ -11,6 +11,7 @@
   "test_kit_mixed",
   "test_module_host",
   "test_orchestration_host",
+  "test_package_selection",
   "test_persist",
   "test_pm_hosted",
   "test_pm_module",

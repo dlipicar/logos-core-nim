@@ -2589,3 +2589,237 @@ suite "run.host-api: the termination hook (RUNTIME l.3685-3688) [IMPL-DECISION G
     )
     check ErrorCode(rDenied.code) == ecNotAuthorised
     check outBinding.vtable == nil
+
+  test "[5-8] host_config validates package-backed modules, declarations, default_package_permissions, and runtimeSetOnRetire":
+    # Build a minimal valid package-backed host config with package_manager + module_host.
+    let baseDir = work / "pkg-config-checks"
+    createDir(baseDir)
+    let fakeHost = baseDir / "fake-host"
+    writeFile(fakeHost, "#!/bin/sh\nexit 0\n")
+    when defined(posix):
+      setFilePermissions(fakeHost, {fpUserRead, fpUserWrite, fpUserExec})
+
+    let pmMod = cborMap(
+      (cbor("instance"), cbor("pm")),
+      (cbor("module"), cbor("logos_package_manager")),
+      (
+        cbor("implementation"),
+        cborMap(
+          (cbor("strategy"), cbor("hosted_dynamic")),
+          (cbor("placement"), cbor("process")),
+          (
+            cbor("artifact"),
+            cborMap(
+              (cbor("id"), cbor("pm")),
+              (cbor("local_path"), cbor("/tmp/libpm.so")),
+              (cbor("hash"), cbor(newSeq[byte](32))),
+              (cbor("hash_suite"), cbor("logos.hash-suite.blake3-256")),
+            ),
+          ),
+        ),
+      ),
+    )
+    let orchMod = cborMap(
+      (cbor("instance"), cbor("orch")),
+      (cbor("module"), cbor("orch_mod")),
+      (
+        cbor("implementation"),
+        cborMap(
+          (cbor("strategy"), cbor("direct_static")), (cbor("binding"), cbor("orch"))
+        ),
+      ),
+    )
+    proc pkgMod(
+        inst, module, pkg, ver: string, extra: seq[(CborValue, CborValue)] = @[]
+    ): CborValue =
+      var entries = @[
+        (cbor("instance"), cbor(inst)),
+        (cbor("module"), cbor(module)),
+        (
+          cbor("implementation"),
+          cborMap(
+            (cbor("strategy"), cbor("package")),
+            (cbor("placement"), cbor("process")),
+            (
+              cbor("package"),
+              cborMap((cbor("package"), cbor(pkg)), (cbor("version"), cbor(ver))),
+            ),
+          ),
+        ),
+      ]
+      for e in extra:
+        entries.add(e)
+      CborValue(kind: ckMap, entries: entries)
+
+    proc buildCfg(
+        mods: seq[CborValue],
+        withPm = true,
+        withHost = true,
+        decls: seq[CborValue] = @[],
+        extra: seq[(CborValue, CborValue)] = @[],
+    ): Result[HostConfig, ConfigError] =
+      var rtEntries = @[(cbor("work_dir"), cbor(baseDir / "work"))]
+      if withHost:
+        rtEntries.add((cbor("module_host"), cbor(fakeHost)))
+      var entries = @[
+        (cbor("runtime"), CborValue(kind: ckMap, entries: rtEntries)),
+        (cbor("policy"), cborMap((cbor("kind"), cbor("allow-all")))),
+        (cbor("orchestration"), cbor("orch")),
+        (cbor("modules"), CborValue(kind: ckArray, items: mods)),
+      ]
+      if withPm:
+        entries.add((cbor("package_manager"), cbor("pm")))
+      if decls.len > 0:
+        entries.add((cbor("declarations"), CborValue(kind: ckArray, items: decls)))
+      for e in extra:
+        entries.add(e)
+      parseHostConfig(
+        AppConfigFormat, encodeCbor(CborValue(kind: ckMap, entries: entries))
+      )
+
+    when defined(posix):
+      # Valid form (a) and form (a2).
+      let decl = cborMap(
+        (cbor("module"), cbor("beta_mod")),
+        (
+          cbor("implementation"),
+          cborMap(
+            (cbor("strategy"), cbor("package")),
+            (cbor("placement"), cbor("process")),
+            (
+              cbor("package"),
+              cborMap(
+                (cbor("package"), cbor("logos.beta")), (cbor("version"), cbor("2.0.0"))
+              ),
+            ),
+          ),
+        ),
+      )
+      let okCfg = buildCfg(
+        @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
+        decls = @[decl],
+      )
+      check okCfg.isOk
+      if okCfg.isOk:
+        check okCfg.get.modules[2].record.pendingPackage ==
+          Opt.some(PackagePin(package: "logos.alpha", version: "1.0.0"))
+        check okCfg.get.declarations[0].record.pendingPackage ==
+          Opt.some(PackagePin(package: "logos.beta", version: "2.0.0"))
+
+      # Missing package_manager refused.
+      let noPm = buildCfg(
+        @[orchMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")], withPm = false
+      )
+      check noPm.isErr and "package_manager" in noPm.error.message
+
+      # Missing module_host refused.
+      let noHost = buildCfg(
+        @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
+        withHost = false,
+      )
+      check noHost.isErr and "module_host" in noHost.error.message
+
+      # Invalid SemVer refused.
+      let badVer = buildCfg(
+        @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "v1.0.0")]
+      )
+      check badVer.isErr and "SemVer" in badVer.error.message
+
+      # Reserved logos_ module name refused.
+      let badMod = buildCfg(
+        @[orchMod, pmMod, pkgMod("app1", "logos_evil", "logos.alpha", "1.0.0")]
+      )
+      check badMod.isErr
+
+      # Explicit primary_contract refused on package-backed entry.
+      let badContract = buildCfg(
+        @[
+          orchMod,
+          pmMod,
+          pkgMod(
+            "app1",
+            "alpha_mod",
+            "logos.alpha",
+            "1.0.0",
+            @[
+              (
+                cbor("primary_contract"),
+                cborMap(
+                  (cbor("commitment_model"), cbor("logos.commitment-model.2026-10")),
+                  (cbor("schema_root"), cbor(newSeq[byte](32))),
+                  (
+                    cbor("hash_profile"),
+                    cbor("logos.hash-profile.2026-08.choice-index"),
+                  ),
+                  (cbor("hash_suite"), cbor("logos.hash-suite.blake3-256")),
+                ),
+              )
+            ],
+          ),
+        ]
+      )
+      check badContract.isErr and "package-backed" in badContract.error.message
+
+      # artifact_adoption cannot name a package-backed instance.
+      let badAdopt = buildCfg(
+        @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
+        extra = @[(cbor("artifact_adoption"), cborArray(cbor("app1")))],
+      )
+      check badAdopt.isErr and "artifact_adoption" in badAdopt.error.message
+
+      # permissions.default_package_permissions validated.
+      let okPerms = buildCfg(
+        @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
+        extra = @[
+          (
+            cbor("permissions"),
+            cborMap(
+              (cbor("profile"), cbor("logos-core-nim.permission-profile.v1")),
+              (
+                cbor("initial"),
+                cborArray(
+                  cborMap(
+                    (cbor("module"), cbor("orch_mod")),
+                    (
+                      cbor("permissions"),
+                      cborArray(
+                        cborMap(
+                          (cbor("permission"), cbor("logos-core-nim.host-ambient")),
+                          (cbor("constraints"), cbor(encodeCbor(cborMap()))),
+                        )
+                      ),
+                    ),
+                  )
+                ),
+              ),
+              (
+                cbor("default_package_permissions"),
+                cborArray(
+                  cborMap(
+                    (cbor("permission"), cbor("logos-core-nim.host-ambient")),
+                    (cbor("constraints"), cbor(encodeCbor(cborMap()))),
+                  )
+                ),
+              ),
+            ),
+          )
+        ],
+      )
+      check okPerms.isOk
+      if okPerms.isOk:
+        check okPerms.get.defaultPackagePermissions.isSome
+        check okPerms.get.defaultPackagePermissions.get.len == 1
+        check okPerms.get.defaultPackagePermissions.get[0].permission ==
+          "logos-core-nim.host-ambient"
+
+    # runtimeSetOnRetire validation: nil handle/hook refused; setting after start refused.
+    check runtimeSetOnRetire(nil, nil, nil).ec == ecInvalidParams
+    let rt = registered(deployment())
+    check runtimeSetOnRetire(rt, nil, nil).ec == ecInvalidParams
+    proc dummyRetire(data: pointer, instance: string) {.nimcall, gcsafe, raises: [].} =
+      discard
+
+    check runtimeSetOnRetire(rt, dummyRetire, nil).ec == ecOk
+    check runtimeStart(rt).ec == ecOk
+    check runtimeSetOnRetire(rt, dummyRetire, nil).ec == ecNotReady
+    rt.finish()

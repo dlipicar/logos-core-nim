@@ -422,6 +422,28 @@ type
     ## must end to clean (RUNTIME l.3685): their instance ids. It must not
     ## call into the engine.
 
+  RetireHook* = proc(data: pointer, instance: string) {.nimcall, gcsafe, raises: [].}
+    ## [5-8] Called once, on the Runtime thread, right after `instance` is
+    ## retired (`retireCommitted`). Must return promptly and must NOT call back
+    ## into the Runtime or Capability Authority synchronously (queue work to a
+    ## background thread instead).
+
+  InstanceHandoffInfo* = object
+    ## [5-8; logosd Option 2] Verified package-backed handoff facts of a live
+    ## instance, returned by `runtimeInstanceHandoff`.
+    instance*: string
+    module*: string
+    providerId*: string
+    package*: string
+    version*: string
+    manifestCommitment*: ManifestCommitment
+    signerProfile*: string
+    signerPublicKey*: seq[byte]
+    primaryContract*: Opt[Digest]
+    implements*: seq[Digest]
+    extends*: seq[Digest]
+    resolved*: bool
+
   ExposureField* = enum
     ## [G412; Q4] A field of a listener or export record Runtime Control can
     ## turn off.
@@ -640,6 +662,10 @@ type
       ## [IMPL-DECISION G304] an in-process host's (logosd's) receiver of each
       ## retained call record (`callaudit.nim`); nil: none
     callRecordSinkData*: pointer ## passed to `callRecordSink`
+    onRetire*: RetireHook
+      ## [5-8] an in-process host's (logosd's) notice that an instance was
+      ## retired; nil: none
+    retireData*: pointer ## passed to `onRetire`
     routing*: seq[RoutingRule]
       ## [IMPL-DECISION G254; I90] the routing-selection input; empty:
       ## every route is direct (`routing.nim`)
@@ -806,6 +832,13 @@ type
       ## [I90] the checks of an invocation-scoped publication on a session
       ## (`conn`) before its payload is validated
     rqPublishVerdict ## [I90; E2] wait for the verdict on scoped publication `pubTag`
+    rqSetPackagePin
+      ## [5-8 D1(b)] protected in-process host call: pin `module` to `packagePin`
+      ## for subsequent `create_module` calls (RUNTIME l.3490)
+    rqClearPackagePin
+      ## [5-8 D1(b)] protected in-process host call: remove runtime pin for `module`
+    rqInstanceHandoff
+      ## [5-8] protected in-process host call: query verified handoff info for `instance`
 
   RcMethod* = enum
     ## The Runtime Control methods this Runtime performs (RUNTIME §9.3).
@@ -1029,6 +1062,8 @@ type
     legPath*: string
       ## [G414] rqRemoteRouteHello: the provider's endpoint the leg connects
       ## to; `bytes` is the leg's Hello and `id` the session's token
+    handoff*: Opt[InstanceHandoffInfo]
+      ## [5-8] rqInstanceHandoff: verified handoff info of a package-backed instance
 
   PublishTarget* = object
     ## [I90; plan §2.7] One transported subscriber connection of an ordinary
@@ -1102,6 +1137,8 @@ type
     localTicket*: seq[byte] ## [G416] rqMaterializeRemote: 32-byte one-time local ticket
     accessBytes*: seq[byte] ## [G416] rqMaterializeRemote: encoded route_access
     expiresAt*: Opt[uint64] ## [G416] rqMaterializeRemote: remote route expiry
+    packagePin*: PackagePin ## [5-8 D1(b)] rqSetPackagePin: exact package pin
+    persistentState*: bool ## [5-8 D1(b)] rqSetPackagePin: fresh state assignment
     reply*: ReplyChannel
 
   JobKind* = enum

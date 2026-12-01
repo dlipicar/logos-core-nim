@@ -55,6 +55,11 @@ type
     clock: Clock
     limits: AuthorityLimits
     profile: ProfileSource
+    authority: Authority
+      ## [5-8] live authority while CaModule is initialized; nil otherwise
+    inFlight: int
+      ## [5-8] active issueProtectedFor / revokeProtectedFor calls on `authority`
+    cond: Cond ## [5-8] signalled when `inFlight` drops to 0
     next: ptr WiringEntry
 
 var wiringLock: Lock
@@ -68,6 +73,7 @@ proc sharedText(s: string): cstring =
   p
 
 proc freeEntry(e: ptr WiringEntry) =
+  deinitCond(e.cond)
   deallocShared(e.stateDir)
   deallocShared(e.runtimeId)
   deallocShared(e.enrolled)
@@ -85,6 +91,7 @@ proc wireAuthority*(stateDir: string, w: AuthorityWiring): Result[void, string] 
   if w.runtimeId.len == 0:
     return err("the wiring has no runtime id")
   let e = cast[ptr WiringEntry](allocShared0(sizeof(WiringEntry)))
+  initCond(e.cond)
   e.stateDir = sharedText(stateDir)
   e.runtimeId = sharedText(w.runtimeId)
   var ids = ""
@@ -124,11 +131,78 @@ proc unwireAuthority*(stateDir: string) =
     while p[] != nil:
       if $p[].stateDir == stateDir:
         gone = p[]
+        gone.authority = nil
+        while gone.inFlight > 0:
+          wait(gone.cond, wiringLock)
         p[] = gone.next
         break
       p = addr p[].next
   if gone != nil:
     freeEntry(gone)
+
+proc attachAuthority(stateDir: string, a: Authority) =
+  withLock wiringLock:
+    var p = wirings
+    while p != nil:
+      if $p.stateDir == stateDir:
+        p.authority = a
+        return
+      p = p.next
+
+proc detachAuthority(stateDir: string, a: Authority) =
+  withLock wiringLock:
+    var p = wirings
+    while p != nil:
+      if $p.stateDir == stateDir and p.authority == a:
+        p.authority = nil
+        while p.inFlight > 0:
+          wait(p.cond, wiringLock)
+        return
+      p = p.next
+
+proc acquireAuthority(stateDir: string): (ptr WiringEntry, Authority) =
+  withLock wiringLock:
+    var p = wirings
+    while p != nil:
+      if $p.stateDir == stateDir and p.authority != nil:
+        inc p.inFlight
+        return (p, p.authority)
+      p = p.next
+  (nil, nil)
+
+proc releaseAuthority(e: ptr WiringEntry) =
+  withLock wiringLock:
+    dec e.inFlight
+    if e.inFlight == 0:
+      broadcast(e.cond)
+
+proc issueProtectedFor*(
+    stateDir, source: string,
+    target: Address,
+    scopes: seq[Scope],
+    expiresAt: Opt[uint64] = Opt.none(uint64),
+    commitment: Opt[CommitmentRequirements] = Opt.none(CommitmentRequirements),
+): Result[Grant, CaError] =
+  ## [SPEC CA l.688; 5-8] Protected grant issuance for the live CA wired at
+  ## `stateDir`. Returns `authority-unavailable` if no CA instance is live.
+  let (e, a) = acquireAuthority(stateDir)
+  if a == nil:
+    return err(caError(CaCode.Authority_unavailable))
+  defer:
+    releaseAuthority(e)
+  a.issueProtected(source, target, scopes, expiresAt, commitment)
+
+proc revokeProtectedFor*(
+    stateDir, source, grantId: string, reason = Opt.none(string)
+): Result[Grant, CaError] =
+  ## [SPEC CA l.688; 5-8] Protected grant revocation for the live CA wired at
+  ## `stateDir`. Returns `authority-unavailable` if no CA instance is live.
+  let (e, a) = acquireAuthority(stateDir)
+  if a == nil:
+    return err(caError(CaCode.Authority_unavailable))
+  defer:
+    releaseAuthority(e)
+  a.revokeProtected(source, grantId, reason)
 
 proc readWiring(stateDir: string): Opt[AuthorityWiring] =
   withLock wiringLock:
@@ -158,6 +232,7 @@ type
 
   CaModule* = ref object
     ## One CA instance: the authority it opened and the services it was given.
+    stateDir: string
     authority: Authority
     services: ModuleServices
     sinkEnv: ptr SinkEnv
@@ -204,11 +279,17 @@ proc initModule(
   let a = openAuthority(cfg).valueOr:
     deallocShared(env)
     return err(moduleError("the capability authority does not start: " & error))
-  ok(CaModule(authority: a, services: init.services, sinkEnv: env))
+  attachAuthority(init.stateDir.get, a)
+  ok(
+    CaModule(
+      stateDir: init.stateDir.get, authority: a, services: init.services, sinkEnv: env
+    )
+  )
 
 proc destroyModule(m: CaModule) =
   ## [§2.3] Closes the authority: new requests are refused, queued ones
   ## answered, every watch ends, audit is flushed and the thread joined.
+  detachAuthority(m.stateDir, m.authority)
   closeAuthority(m.authority)
   deallocShared(m.sinkEnv)
 

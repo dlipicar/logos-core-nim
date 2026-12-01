@@ -100,6 +100,12 @@ type
     hosted*: bool
       ## [SPEC CA l.320-321; plan §2.11; G272] an execution in a Module Host:
       ## mode `local-transport`, placement `process`; false: `direct`
+    package*: string
+      ## [5-8; PKG-0346, PKG-0512] package name for package-backed `aaExecute`
+    version*: string
+      ## [5-8; PKG-0346, PKG-0512] exact package version for package-backed `aaExecute`
+    artifact*: string
+      ## [5-8; PKG-0346, PKG-0512] artifact id for package-backed `aaExecute`
     permissions*: seq[PermissionSetting]
       ## [TF-32 interim; G217 amended; I93] an execution request under a
       ## selected permission profile: the instance's saved settings at
@@ -244,7 +250,7 @@ func key*(q: AuthzRequest): string =
     q.targetRuntime & "\x1F" & q.module & "\x1F" & q.route & "\x1F" & q.instance & "\x1F" &
     q.provider & "\x1F" & hexOf(q.contract) & "\x1F" & hexOf(q.declaration) & "\x1F" &
     hexOf(q.access) & "\x1F" & $q.providerSelector & "\x1F" & $q.renewal & "\x1F" &
-    $q.filters
+    $q.filters & "\x1F" & q.package & "\x1F" & q.version & "\x1F" & q.artifact
 
 proc retain*(a: var Authorizer, answer: AuthzAnswer) =
   ## Keeps one answer for observation, the oldest dropped first.

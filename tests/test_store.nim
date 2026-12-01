@@ -576,3 +576,103 @@ suite "run.store: the Runtime state store [IMPL]":
     var empty = toRs(meterRecord())
     empty.extends = Opt.some(newSeq[typeof(empty.implements.get[0])]())
     check fromRs(empty).error == "a record's extends is present but empty"
+
+  test "[5-8] package-backed pending and resolved selections round-trip and enforce invariants":
+    # Pending form (a) package-backed instance before first handoff.
+    var pendingRec = ModuleRecord(
+      module: "alpha_module",
+      strategy: stHostedDynamic,
+      placement: "process",
+      pendingPackage: Opt.some(PackagePin(package: "logos.alpha", version: "1.2.3")),
+      stateAssignment: Opt.some("a-state"),
+    )
+    var s1 = sample()
+    s1.createKeys = @[]
+    s1.instances = @[
+      StoredInstance(
+        instance: "alpha-1",
+        record: pendingRec,
+        state: msUnloaded,
+        revision: 1'u64 shl 32,
+        intent: inUninitialized,
+        packagePin: Opt.some(PackagePin(package: "logos.alpha", version: "1.2.3")),
+      )
+    ]
+    let b1 = encodeSnapshot(s1).tryGet
+    let d1 = decodeSnapshot(b1).tryGet
+    check d1.instances.len == 1
+    check d1.instances[0].record.pendingPackage ==
+      Opt.some(PackagePin(package: "logos.alpha", version: "1.2.3"))
+    check d1.instances[0].packagePin ==
+      Opt.some(PackagePin(package: "logos.alpha", version: "1.2.3"))
+    check d1.instances[0].packageSelection.isNone
+    check encodeSnapshot(d1).tryGet == b1
+
+    # Resolved package-backed instance with manifest commitment and signer.
+    var mc = ManifestCommitment(
+      commitmentModel: "logos.commitment-model.2026-10",
+      hashProfile: "logos.hash-profile.2026-08.choice-index",
+      hashSuite: "logos.hash-suite.blake3-256",
+    )
+    mc.schemaRoot[0] = 0x11
+    mc.schemaSubtreeRoot[0] = 0x22
+    mc.valueRoot[0] = 0x33
+    let pubKey = newSeqWith(PackageSignerKeyBytes, 0xAB'u8)
+    let sel = RetainedPackageSelection(
+      package: "logos.alpha",
+      version: "1.2.3",
+      manifestCommitment: mc,
+      signerProfile: PackageSigningProfileId,
+      signerPublicKey: pubKey,
+    )
+    var resolvedRec = meterRecord()
+    resolvedRec.module = "alpha_module"
+    resolvedRec.strategy = stHostedDynamic
+    resolvedRec.placement = "process"
+    resolvedRec.binding = ""
+    resolvedRec.artifact = ArtifactRecord(
+      id: "alpha",
+      localPath: "/tmp/libalpha.so",
+      hash: default(array[32, byte]),
+      hashSuite: "logos.hash-suite.blake3-256",
+    )
+    var s2 = sample()
+    s2.createKeys = @[]
+    s2.instances = @[
+      StoredInstance(
+        instance: "alpha-1",
+        providerId: "p-1",
+        record: resolvedRec,
+        state: msUnloaded,
+        revision: 2'u64 shl 32,
+        intent: inRequested,
+        intentRevision: 1'u64 shl 32,
+        origin: hostOrigin(),
+        packagePin: Opt.some(PackagePin(package: "logos.alpha", version: "1.2.3")),
+        packageSelection: Opt.some(sel),
+      )
+    ]
+    let b2 = encodeSnapshot(s2).tryGet
+    let d2 = decodeSnapshot(b2).tryGet
+    check d2.instances[0].record.pendingPackage.isNone
+    check d2.instances[0].packagePin ==
+      Opt.some(PackagePin(package: "logos.alpha", version: "1.2.3"))
+    check d2.instances[0].packageSelection == Opt.some(sel)
+    check encodeSnapshot(d2).tryGet == b2
+
+    # Invariant: mismatched package_pin vs package_selection refused.
+    var bad = s2
+    bad.instances[0].packagePin =
+      Opt.some(PackagePin(package: "logos.alpha", version: "9.9.9"))
+    let badBytes = encodeSnapshot(bad).tryGet
+    check decodeSnapshot(badBytes).isErr
+
+    # Invariant: resolved package_pin without package_selection refused.
+    var missingSel = s2
+    missingSel.instances[0].packageSelection = Opt.none(RetainedPackageSelection)
+    check decodeSnapshot(encodeSnapshot(missingSel).tryGet).isErr
+
+    # Invariant: pending package record with non-unloaded state refused.
+    var badPending = s1
+    badPending.instances[0].state = msReady
+    check decodeSnapshot(encodeSnapshot(badPending).tryGet).isErr

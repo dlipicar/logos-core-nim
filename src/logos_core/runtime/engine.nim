@@ -124,7 +124,7 @@ import logos_sdk_common/cbor/[decode, utf8]
 import logos_sdk_common/commitment
 from ../durable import syncDir
 from ./protinput import removeProtectedInput, MaxProtectedInputBytes
-import logos_sdk_common/iface/[accept, outcome, surface]
+import logos_sdk_common/iface/[accept, names, outcome, surface]
 from logos_sdk_common/iface/provider import matchesContracts
 import logos_sdk_common/contracts/rc_arms
 import ../loader/contract
@@ -154,7 +154,7 @@ from ../permissions import
 import
   ./[
     asynccall, authbinding, authscopes, bell, bindings, callside, dcache, events,
-    execauth, firstfresh, forwarded, hostlock, hostsup, inventory, invoke,
+    execauth, firstfresh, forwarded, handoffcheck, hostlock, hostsup, inventory, invoke,
     loaderbinding, observe, plumbing, rcevents, remotemarked, remoterecords,
     remoteroutes, served, servedroots, sessionauth, settings, sidetable, statexfer,
     store, subend, sysbind, transported,
@@ -328,6 +328,13 @@ type
       ## binding (`configurable`); owned here
     apply: ApplyRun
       ## [I87] the live configuration application in flight; its realization
+    packagePin: Opt[PackagePin]
+      ## [5-8 D1/D2] exact package pin for package-backed instances
+    packageSelection: Opt[RetainedPackageSelection]
+      ## [5-8 D2] retained handoff facts once resolved; none before first handoff
+    pendingProvisioned: Opt[seq[byte]]
+      ## [5-8 D1(a)] configured `provisioned_configuration` for a pending
+      ## package-backed instance, validated when first handoff resolves
       ## is not released before the hook returns (LDR-0136, CFG-0138)
     when defined(lcnTestHooks):
       tableState: ModuleState
@@ -473,13 +480,28 @@ type
 
   PendingExec = ref object
     ## [SPEC RUNTIME §3.6 step 3; plan §2.9] An accepted start or recovery
-    ## waiting for its execution decision; the instance stays as it was.
+    ## waiting for its Package Manager handoff or execution decision; the
+    ## instance stays as it was.
     waiters: seq[Waiter]
     joined: seq[OpCtx] ## later starts that join while it can still succeed
     cancelled: bool
     settingsRevision: uint64
       ## [I93] the settings revision its request carries: a replacement saved
       ## meanwhile makes the answer stale
+    handoffId: uint64
+      ## [5-8 D2] active `requestHandoff` handle while waiting for fresh handoff; 0: none
+
+  PendingCreate = ref object
+    ## [5-8 D1(a2)/(b)] A `create_module` request waiting for a fresh PM handoff.
+    handoffId: uint64
+    q: Request
+    joined: seq[ReplyChannel] ## duplicate-key requests waiting on the same handoff
+    consumerId: string
+    module: string
+    requestKey: string
+    pin: PackagePin
+    persistentState: bool
+    cancelled: bool
 
   LoaderCallKind = enum
     lcCapabilities ## the binding check's `list_capabilities`
@@ -664,6 +686,11 @@ type
     sysNote: string ## the realization whose binding refusal was diagnosed
     sysRoot: Opt[Digest] ## the pinned Package Manager contract's root, once built
     sysConns: HashSet[ConnId] ## the engine's client connections to it
+    runtimePins: Table[string, tuple[pin: PackagePin, persistentState: bool]]
+      ## [5-8 D1(b)] protected runtime pins set by in-process host (`rqSetPackagePin`);
+      ## affects only subsequent `create_module` calls (RUNTIME l.3490)
+    pendingCreates: Table[uint64, PendingCreate]
+      ## [5-8 D1(a2)/(b)] `create_module` calls parked on a PM handoff
     when defined(lcnTestHooks):
       connectFault: Opt[ConnectFailure]
         ## [plan §4.1] the next materialization fails with this cause
@@ -2117,6 +2144,8 @@ proc snapshot(st: State): Snapshot =
       failure: x.failure,
       revision: x.revision,
       intent: x.intent,
+      packagePin: x.packagePin,
+      packageSelection: x.packageSelection,
     )
     if x.intent == inRequested:
       s.intentRevision = x.intentRevision
@@ -2517,10 +2546,14 @@ proc settingsRefusal(st: State, x: Inst): Opt[EngineError] =
     st.commit(x)
   Opt.some(engineError(ecNotAuthorised, "execution is not authorised"))
 
-proc initialFor(st: State, module, id: string): seq[PermissionSetting] =
-  ## [SPEC RUNTIME l.2468-2470; G110, G253] A new instance's protected initial
-  ## settings: the Loader's construction gives the profile's minimum; else
-  ## the entry naming the instance, else its module's entry, else none.
+proc initialFor(
+    st: State, module, id: string, packageBacked = false
+): seq[PermissionSetting] =
+  ## [SPEC RUNTIME l.2468-2470; G110, G253; 5-8 D4] A new instance's protected
+  ## initial settings: the Loader's construction gives the profile's minimum;
+  ## else the entry naming the instance, else its module's entry, else for a
+  ## package-backed instance `defaultPackagePermissions` when configured, else
+  ## none.
   if id == LoaderInstanceId:
     return st.profile.minimum
   var byModule = Opt.none(seq[PermissionSetting])
@@ -2531,7 +2564,11 @@ proc initialFor(st: State, module, id: string): seq[PermissionSetting] =
       return e.permissions
     if e.instance.len == 0:
       byModule = Opt.some(e.permissions)
-  byModule.get(newSeq[PermissionSetting]())
+  if byModule.isSome:
+    return byModule.get
+  if packageBacked and st.cfg.defaultPackagePermissions.isSome:
+    return st.cfg.defaultPackagePermissions.get
+  newSeq[PermissionSetting]()
 
 proc endAttempted(x: Inst) =
   ## [SPEC CONFIG §6 l.241-246 (CFG-0074, CFG-0075)] The attempt can no
@@ -3358,17 +3395,18 @@ proc prerequisites(st: State, x: Inst): Prerequisites =
       if p.state != msReady:
         result = prWaiting
 
-proc blockedBy(st: State, x: Inst, kind: FailureKind) =
-  ## [SPEC RUNTIME l.3611, l.3613; P5 §0.3 item 3] A start or recovery
-  ## refused for a cause of l.3613 records that cause: it replaces the one
-  ## recorded (a later failure supplies the current cause), committed only
-  ## when it changes, so orchestration's repeated probes publish nothing new
-  ## (l.3368 still holds: a change is a new revision).
+proc blockedBy(st: State, x: Inst, kind: FailureKind, reason = "") =
+  ## [SPEC RUNTIME l.3611, l.3613; P5 §0.3 item 3; 5-8 D7] A start or recovery
+  ## refused for a cause of l.3613 records that cause (with optional diagnostic
+  ## `reason`): it replaces the one recorded (a later failure supplies the
+  ## current cause), committed only when it changes, so orchestration's
+  ## repeated probes publish nothing new (l.3368 still holds: a change is a new
+  ## revision).
   if x.orchestration and st.bootstrapReply != nil:
     # [SPEC RUNTIME l.3955; P5 §3.3] What refused the bootstrap's request.
     st.bootCause = Opt.some(kind)
-  if x.failure.isNone or x.failure.get.kind != kind:
-    x.failure = Opt.some(Failure(kind: kind))
+  if x.failure.isNone or x.failure.get.kind != kind or x.failure.get.reason != reason:
+    x.failure = Opt.some(Failure(kind: kind, reason: reason))
     st.commit(x)
 
 proc prerequisiteRefusal(st: State, x: Inst, p: Prerequisites) =
@@ -3416,6 +3454,11 @@ proc followPrerequisites(st: State) =
 
 proc handle(st: State, q: Request) {.gcsafe.}
 proc beginAttempt(st: State, a: Attempt) {.gcsafe.}
+proc requestHandoff(
+  st: State, package, version, module: string, deadline: MonoTime, resume: HandoffResume
+): uint64 {.gcsafe.}
+
+proc withdrawHandoff(st: State, id: uint64) {.gcsafe.}
 proc stopInstance(
   st: State,
   x: Inst,
@@ -4365,11 +4408,36 @@ proc notice(st: State, q: Request) =
 # Facts -------------------------------------------------------------------------------------
 
 proc putFacts(st: State, x: Inst) =
-  ## [G47; C11] The attribute source learns an instance before it is exposed.
+  ## [G47; C11; 5-8 D8; R l.3390] The attribute source learns an instance before
+  ## it is exposed. For package-backed instances, `selection.package` is
+  ## populated so policy rules naming `packages: [...]` match; `selection.signer`
+  ## stays none (D8 recorded limit).
   let f = st.cfg.facts
   if f == nil:
     return
-  putInstance(f, x.id, InstanceFacts(module: x.record.module)).isOkOr:
+  var instFacts = InstanceFacts(module: x.record.module)
+  if x.packagePin.isSome:
+    let pin = x.packagePin.get
+    instFacts.selection = Opt.some(
+      ExecutionSelection(
+        implementation: LogosNSRuntimeControlExecutionSelectionImplementationChoice(
+          kind:
+            LogosNSRuntimeControlExecutionSelectionImplementationChoiceKind.Hosted_dynamic,
+          arm_Hosted_dynamic: LogosNSRuntimeControlExecutionSelectionImplementationARHostedDynamicMap(
+            placement: LogosNSRuntimeControlExecutionSelectionImplementationARHostedDynamicPlacementChoice(
+              kind:
+                LogosNSRuntimeControlExecutionSelectionImplementationARHostedDynamicPlacementChoiceKind.Process
+            )
+          ),
+        ),
+        package: Opt.some(
+          LogosNSRuntimeControlExecutionSelectionPackageMap(
+            package: pin.package, version: pin.version
+          )
+        ),
+      )
+    )
+  putInstance(f, x.id, instFacts).isOkOr:
     st.diagnose("the attribute source refused instance " & x.id & ": " & error)
     return
   if x.providerId.len > 0:
@@ -4469,13 +4537,18 @@ proc answerExec(pe: PendingExec, code: ErrorCode, message: string) =
   pe.joined.setLen(0)
 
 proc cancelExec(st: State, x: Inst, pe: PendingExec) =
-  ## [I85] Shutdown was accepted while the execution decision was pending:
-  ## the start and every start that joined it are NOT_READY; intent stays.
+  ## [I85; 5-8] Shutdown was accepted while the PM handoff or execution decision
+  ## was pending: the start and every start that joined it are NOT_READY; intent
+  ## stays.
   if pe.cancelled:
     return
   pe.cancelled = true
+  let hid = pe.handoffId
+  pe.handoffId = 0
   if x.pendingExec == pe:
     x.pendingExec = nil
+  if hid != 0:
+    st.withdrawHandoff(hid)
   pe.answerExec(ecNotReady, "the Runtime is shutting down")
 
 proc selectConfig(st: State, x: Inst, pe: PendingExec): Opt[Opt[ValueRecord]] =
@@ -4605,20 +4678,149 @@ proc executeDecided(st: State, x: Inst, pe: PendingExec, a: AuthzAnswer) =
       Opt.none(seq[PermissionSetting])
   st.beginAttempt(at)
 
+proc handoffResolved(
+    st: State, x: Inst, pe: PendingExec, outcome: CallOutcome
+) {.gcsafe.} =
+  ## [5-8 D2 / TF-44, D7; owner row 38] Handles the fresh Package Manager
+  ## handoff response before every start, restart, and recovery of a
+  ## package-backed instance.
+  pe.handoffId = 0
+  if pe.cancelled or x.pendingExec != pe:
+    return
+  if x.state notin {msUnloaded, msError} or x.attempt != nil or x.teardown != 0 or
+      x.realization != nil or x.intent != inRequested:
+    x.pendingExec = nil
+    pe.answerExec(ecNotReady, "the module instance can no longer start")
+    return
+  proc failHandoff(reason: string) =
+    x.pendingExec = nil
+    st.diagnose("instance " & x.id & ": " & reason)
+    st.blockedBy(x, fkPrerequisiteUnavailable, reason)
+    pe.answerExec(ecNotReady, reason)
+
+  let firstResolution = x.packageSelection.isNone
+  let prov =
+    if firstResolution:
+      x.pendingProvisioned
+    else:
+      Opt.none(seq[byte])
+  let vh = verifyHandoff(
+    outcome, x.packagePin.get, x.record.module, x.record.stateAssignment, prov,
+    st.shared.payloadDepth,
+  ).valueOr:
+    failHandoff(error.reason)
+    return
+
+  if firstResolution:
+    # First handoff for a configured form (a) package-backed instance: resolve
+    # record, providerId, configuration side record, and selection atomically.
+    let oldRec = x.record
+    let oldProv = x.providerId
+    let oldSel = x.packageSelection
+    var cfgWritten = false
+    if vh.record.primaryContract.isSome or vh.record.implements.len > 0:
+      inc st.providerCount
+      let pid = "p-" & st.prefix & "-" & $st.providerCount
+      for y in st.instances.values:
+        if y.providerId == pid:
+          failHandoff("a fresh provider id collided")
+          return
+      x.providerId = pid
+    if vh.configuration.isSome:
+      var cfgState = initialState(vh.configuration.get)
+      if not cfgState.admissible:
+        cfgState.release()
+        x.providerId = oldProv
+        failHandoff(
+          "the configuration state would not fit a get_configuration response"
+        )
+        return
+      let bytes = configBytes(cfgState).valueOr:
+        cfgState.release()
+        x.providerId = oldProv
+        failHandoff("the configuration state cannot be encoded")
+        return
+      st.store.putSide(ConfigSide, x.id, bytes).isOkOr:
+        st.diagnose("the configuration of " & x.id & " was not written: " & error)
+        cfgState.release()
+        x.providerId = oldProv
+        failHandoff(ConfigNotPersisted)
+        return
+      x.config = cfgState
+      cfgWritten = true
+    x.record = vh.record
+    x.packageSelection = Opt.some(vh.selection)
+    let w = st.persist()
+    if w.isErr:
+      x.record = oldRec
+      x.packageSelection = oldSel
+      x.providerId = oldProv
+      if cfgWritten:
+        discard st.store.deleteSide(ConfigSide, x.id)
+        x.config.release()
+      st.storeFailure(w.error)
+      failHandoff(NotPersisted)
+      return
+    st.written(nil)
+    x.pendingProvisioned = Opt.none(seq[byte])
+    st.putFacts(x)
+  else:
+    # Subsequent start / restart / recovery (D2 / TF-44): exact match required
+    # on package, version, manifest_commitment, artifact.id/hash/hash_suite,
+    # and declaration facts. Only local_path and signer (under equal commitment)
+    # may differ; retained selection keeps the original accepted signer (owner
+    # row 38, R l.3384-3386).
+    matchesRetainedHandoff(x.record, x.packageSelection.get, vh.record, vh.selection).isOkOr:
+      failHandoff(error)
+      return
+    if vh.record.artifact.localPath != x.record.artifact.localPath:
+      let oldPath = x.record.artifact.localPath
+      x.record.artifact.localPath = vh.record.artifact.localPath
+      let w = st.persist()
+      if w.isErr:
+        x.record.artifact.localPath = oldPath
+        st.storeFailure(w.error)
+        failHandoff(NotPersisted)
+        return
+      st.written(nil)
+  st.decideExec(x, pe)
+
+proc startWithHandoff(st: State, x: Inst, pe: PendingExec) {.gcsafe.} =
+  ## [5-8 D2 / TF-44] Requests a fresh authenticated Package Manager handoff
+  ## before execution authorization and realization.
+  x.pendingExec = pe
+  let pin = x.packagePin.get
+  var resumedSync = false
+  let hid = st.requestHandoff(
+    pin.package,
+    pin.version,
+    x.record.module,
+    getMonoTime() + st.cfg.startupDeadline,
+    proc(outcome: CallOutcome) {.closure, gcsafe, raises: [].} =
+      resumedSync = true
+      st.handoffResolved(x, pe, outcome),
+  )
+  if not resumedSync and not pe.cancelled and x.pendingExec == pe:
+    pe.handoffId = hid
+
 proc execute(st: State, x: Inst, reply: ReplyChannel, origin: string) {.gcsafe.} =
   ## [SPEC RUNTIME §3.6, §9.3] What `start` and `recover` share once intent is
   ## `requested`, in one order of the causes of l.3613 (P5 §0.3 item 1):
-  ## prerequisites, execution authorization for the retained origin (the
-  ## settings first, pending meanwhile, `PendingExec`), configuration, the
-  ## static binding, then the accepting commit and the attempt
-  ## (`beginAttempt`).
+  ## prerequisites, Package Manager handoff (for package-backed instances, 5-8
+  ## D2), execution authorization for the retained origin (the settings first,
+  ## pending meanwhile, `PendingExec`), configuration, the static binding, then
+  ## the accepting commit and the attempt (`beginAttempt`).
   let ordering = st.prerequisites(x)
   if ordering != prReady:
     # [SPEC RUNTIME §3.7, §10.1] A dependent waits for every prerequisite.
     st.prerequisiteRefusal(x, ordering)
     reply.answerError(ecNotReady, "a lifecycle prerequisite is not ready")
     return
-  st.decideExec(x, PendingExec(waiters: @[Waiter(reply: reply, origin: origin)]))
+  let pe = PendingExec(waiters: @[Waiter(reply: reply, origin: origin)])
+  if x.packagePin.isSome:
+    st.startWithHandoff(x, pe)
+  else:
+    st.decideExec(x, pe)
 
 proc decideExec(st: State, x: Inst, pe: PendingExec) =
   ## [SPEC RUNTIME §3.6 step 3] Execution authorization, for the retained
@@ -4628,11 +4830,13 @@ proc decideExec(st: State, x: Inst, pe: PendingExec) =
   ## setting.
   let refused = st.settingsRefusal(x)
   if refused.isSome:
+    if x.pendingExec == pe:
+      x.pendingExec = nil
     pe.answerExec(refused.get.code, refused.get.message)
     return
   pe.settingsRevision = x.settings.revision
   x.pendingExec = pe
-  let q = AuthzRequest(
+  var q = AuthzRequest(
     action: aaExecute,
     operation: "execute",
     consumer: (if x.intentOrigin.host: "" else: x.intentOrigin.instance),
@@ -4646,6 +4850,13 @@ proc decideExec(st: State, x: Inst, pe: PendingExec) =
       else:
         newSeq[PermissionSetting](),
   )
+  if x.packageSelection.isSome:
+    # [5-8; PKG-0346, PKG-0512] Pass verified package, version, and artifact id
+    # into ModuleExecutionScope for execution authorization.
+    let sel = x.packageSelection.get
+    q.package = sel.package
+    q.version = sel.version
+    q.artifact = x.record.artifact.id
   st.decideDetached(
     @[q],
     proc(got: seq[AuthzAnswer]) =
@@ -4700,16 +4911,21 @@ proc lookup(st: State, q: Request, operation: string): Result[Inst, EngineError]
       )
     ]
     if operation == "stop_module" and st.authorityMode:
-      reqs.add(
-        AuthzRequest(
-          action: aaStop,
-          operation: "stop",
-          consumer: q.origin.instance,
-          target: x.id,
-          instance: x.id,
-          module: x.record.module,
-        )
+      var sq = AuthzRequest(
+        action: aaStop,
+        operation: "stop",
+        consumer: q.origin.instance,
+        target: x.id,
+        instance: x.id,
+        module: x.record.module,
+        hosted: x.hosted,
       )
+      if x.packageSelection.isSome:
+        let sel = x.packageSelection.get
+        sq.package = sel.package
+        sq.version = sel.version
+        sq.artifact = x.record.artifact.id
+      reqs.add(sq)
     let refused = st.check(reqs)
     if refused.isSome:
       return err(refused.get)
@@ -5036,7 +5252,11 @@ proc stopInstance(
   let pe = x.pendingExec
   if pe != nil:
     pe.cancelled = true
+    let hid = pe.handoffId
+    pe.handoffId = 0
     x.pendingExec = nil
+    if hid != 0:
+      st.withdrawHandoff(hid)
   defer:
     if pe != nil:
       if keepIntent:
@@ -5288,6 +5508,9 @@ proc createInst(
     key = Opt.none(CreateKey),
     configuration = Opt.none(AcceptedConfiguration),
     retiring: Inst = nil,
+    packagePin = Opt.none(PackagePin),
+    packageSelection = Opt.none(RetainedPackageSelection),
+    pendingProvisioned = Opt.none(seq[byte]),
 ): Result[Inst, EngineError] =
   ## A local module-instance record: `unloaded`, intent `uninitialized`
   ## (§9.3 l.3492), written before it is exposed. Records come from the host
@@ -5339,6 +5562,7 @@ proc createInst(
     # retired instance keeps its own reserved (l.3452)
     if st.assignmentInUse(record.stateAssignment.get).isSome:
       return err(engineError(ecInvalidParams, "the state assignment is in use"))
+  let effectivePin = if packagePin.isSome: packagePin else: record.pendingPackage
   let x = Inst(
     id: id,
     record: record,
@@ -5346,6 +5570,9 @@ proc createInst(
     intent: inUninitialized,
     revision: st.epoch shl 32,
     created: created,
+    packagePin: effectivePin,
+    packageSelection: packageSelection,
+    pendingProvisioned: pendingProvisioned,
   )
   if record.primaryContract.isSome or record.implements.len > 0:
     # [SPEC RUNTIME §9.3 l.2799-2806] Its provider record, kept across stop,
@@ -5379,7 +5606,9 @@ proc createInst(
     # before the snapshot names it, as its configuration is: the protected
     # provisioning, else revision 1 with none (G281). Never from
     # `requested_permissions` (RUN-0894).
-    x.settings = initialSettings(st.initialFor(record.module, id))
+    x.settings = initialSettings(
+      st.initialFor(record.module, id, packageBacked = effectivePin.isSome)
+    )
     let written = block:
       let bytes = prmBytes(x.settings)
       if bytes.isErr:
@@ -5586,6 +5815,27 @@ proc beginShutdown(st: State) =
     # executions are NOT_READY and the cache is cleared. The binding is not
     # lost by it.
     st.failOutstanding("the Runtime is shutting down", shutdown = true)
+    # [5-8] Cancel any pending starts waiting on a PM handoff and any parked
+    # package-backed `create_module` requests.
+    for y in st.instances.values:
+      if y.pendingExec != nil:
+        st.cancelExec(y, y.pendingExec)
+    var pcs: seq[PendingCreate]
+    for pc in st.pendingCreates.values:
+      pcs.add(pc)
+    st.pendingCreates.clear()
+    for pc in pcs:
+      if pc.cancelled:
+        continue
+      pc.cancelled = true
+      let hid = pc.handoffId
+      pc.handoffId = 0
+      if hid != 0:
+        st.withdrawHandoff(hid)
+      pc.q.reply.answerError(ecNotReady, "the Runtime is shutting down")
+      for r in pc.joined:
+        r.answerError(ecNotReady, "the Runtime is shutting down")
+      pc.joined.setLen(0)
     st.cache.clear()
     # [SPEC RUNTIME l.3713-3716; plan §2.9] No endpoint takes a new
     # connection; established sessions drain as their routes end.
@@ -5885,6 +6135,8 @@ proc retireCommitted(st: State, y: Inst) =
   # [SPEC RUNTIME l.3275, l.3278] A membership change, judged by the retained
   # facts of the record that left.
   st.hintRc(InvKind.Modules, instanceSubject(y.record.module, y.id, y.providerId))
+  if st.cfg.onRetire != nil:
+    st.cfg.onRetire(st.cfg.retireData, y.id)
 
 proc retireInst(st: State, y: Inst): Result[void, string] =
   ## [SPEC RUNTIME l.3450-3453, l.3460] One durable write before the answer
@@ -5991,9 +6243,85 @@ proc retire(st: State, q: Request, x: Inst) =
     )
   )
 
+proc createHandoffResolved(
+    st: State, pc: PendingCreate, outcome: CallOutcome
+) {.gcsafe.} =
+  ## [5-8 D1(a2)/(b), D7] Completes a package-backed `create_module` once the
+  ## Package Manager handoff returns. Any PM unavailability, refusal, or
+  ## validation failure answers `declaration-unavailable` without creating or
+  ## retaining anything (RUNTIME l.1822, l.3485).
+  let hid = pc.handoffId
+  pc.handoffId = 0
+  if hid != 0:
+    st.pendingCreates.del(hid)
+  if pc.cancelled:
+    return
+  proc answerAllError(code: ErrorCode, msg: string) =
+    pc.q.reply.answerError(code, msg)
+    for r in pc.joined:
+      r.answerError(code, msg)
+    pc.joined.setLen(0)
+
+  proc answerAllTyped(code: RcErrorCode) =
+    pc.q.reply.answerTyped(code)
+    for r in pc.joined:
+      r.answerTyped(code)
+    pc.joined.setLen(0)
+
+  proc answerAllEncoded(bytes: Result[seq[byte], string]) =
+    pc.q.reply.answerEncoded(bytes)
+    for r in pc.joined:
+      r.answerEncoded(bytes)
+    pc.joined.setLen(0)
+
+  if st.shuttingDown:
+    answerAllError(ecNotReady, "the Runtime is shutting down")
+    return
+  if st.instances.len >= MaxInstances:
+    answerAllError(ecModule, "the Runtime holds as many instances as it can")
+    return
+  var assignment = Opt.none(string)
+  if pc.persistentState:
+    if st.cfg.stateRoot.isNone:
+      answerAllError(ecModule, "persistent_state needs state_root")
+      return
+    assignment = Opt.some("s-" & st.prefix & "-" & $(st.assignments + 1))
+  let vh = verifyHandoff(
+    outcome, pc.pin, pc.module, assignment, Opt.none(seq[byte]), st.shared.payloadDepth
+  ).valueOr:
+    st.diagnose("create_module " & pc.module & ": " & error.reason)
+    answerAllTyped(recDeclarationUnavailable)
+    return
+  if pc.persistentState:
+    inc st.assignments
+  let y = st.createInst(
+    vh.record,
+    "",
+    pc.q.origin,
+    created = true,
+    key = Opt.some(
+      CreateKey(consumer: pc.consumerId, key: pc.requestKey, module: pc.module)
+    ),
+    configuration = vh.configuration,
+    packagePin = Opt.some(pc.pin),
+    packageSelection = Opt.some(vh.selection),
+  ).valueOr:
+    answerAllError(error.code, error.message)
+    return
+  answerAllEncoded(
+    encode(
+      LogosNSRuntimeControlCreateModuleResponse.accepted(
+        LogosNSRuntimeControlCreateModuleResponseARMapInstanceModuleMap(
+          module: y.record.module, instance: y.id
+        )
+      )
+    )
+  )
+
 proc createModule(st: State, q: Request, x: Inst) =
   ## [SPEC RUNTIME §9.3 create_module, l.3480-3503] A fresh instance from the
-  ## one accepted declaration for `module` (G55), once per request key.
+  ## one accepted declaration for `module` (G55) or a protected runtime package
+  ## pin (5-8 D1(b)), once per request key.
   ## [SPEC RUNTIME l.1826-1833] Authority (step 4), a key reused for another
   ## module (row 2), readiness (step 7), then the replay, or
   ## `declaration-unavailable` after the table (l.1822; reading R2), the
@@ -6029,6 +6357,16 @@ proc createModule(st: State, q: Request, x: Inst) =
           )
         )
       return
+  for pc in st.pendingCreates.values:
+    if not pc.cancelled and pc.consumerId == x.id and pc.requestKey == req.request_key:
+      if pc.module != req.module:
+        q.reply.answerError(
+          ecInvalidParams, "the request key was used for another module"
+        )
+      else:
+        st.requireReady(q)
+        pc.joined.add(q.reply)
+      return
   st.requireReady(q)
   var found = false
   var d: ModuleDeclaration
@@ -6036,7 +6374,19 @@ proc createModule(st: State, q: Request, x: Inst) =
     if c.record.module == req.module:
       d = c
       found = true
-  if not found:
+  var pinFound = false
+  var pin: PackagePin
+  var pinPersistent = false
+  if found and d.record.pendingPackage.isSome:
+    pinFound = true
+    pin = d.record.pendingPackage.get
+    pinPersistent = d.persistentState
+  elif not found and req.module in st.runtimePins:
+    let rp = st.runtimePins.getOrDefault(req.module)
+    pinFound = true
+    pin = rp.pin
+    pinPersistent = rp.persistentState
+  if not found and not pinFound:
     # [SPEC RUNTIME l.1822, l.3485; G195 replaced] No selectable declaration:
     # `declaration-unavailable`, to a caller authorized to create `module`
     # (the `require` above answered any other NOT_AUTHORISED, TXT-0198).
@@ -6046,6 +6396,34 @@ proc createModule(st: State, q: Request, x: Inst) =
   if st.instances.len >= MaxInstances:
     # [SPEC RUNTIME l.3300-3301; BCP l.375] a resource bound, not readiness
     q.reply.answerError(ecModule, "the Runtime holds as many instances as it can")
+    return
+  if pinFound:
+    # [5-8 D1(a2), D1(b), D7] Request authenticated PM handoff before creating
+    # the instance.
+    if pinPersistent and st.cfg.stateRoot.isNone:
+      q.reply.answerError(ecModule, "persistent_state needs state_root")
+      return
+    let pc = PendingCreate(
+      q: q,
+      consumerId: x.id,
+      module: req.module,
+      requestKey: req.request_key,
+      pin: pin,
+      persistentState: pinPersistent,
+    )
+    var resumedSync = false
+    let hid = st.requestHandoff(
+      pin.package,
+      pin.version,
+      req.module,
+      getMonoTime() + st.cfg.startupDeadline,
+      proc(outcome: CallOutcome) {.closure, gcsafe, raises: [].} =
+        resumedSync = true
+        st.createHandoffResolved(pc, outcome),
+    )
+    if not resumedSync and not pc.cancelled:
+      pc.handoffId = hid
+      st.pendingCreates[hid] = pc
     return
   var record = d.record
   if d.persistentState:
@@ -7210,6 +7588,22 @@ proc summary(st: State, q: Request, x: Inst) =
             )
           ),
         )
+  var sel = LogosNSRuntimeControlExecutionSelection(implementation: implementation)
+  if y.packageSelection.isSome:
+    # [SPEC RUNTIME l.3384-3388; RUN-0637, RUN-0994, RUN-0995; 5-8 D2]
+    # Package-backed instances report both the accepted package identity and
+    # retained signer once resolved from an authenticated PM handoff.
+    let ps = y.packageSelection.get
+    sel.package = Opt.some(
+      LogosNSRuntimeControlExecutionSelectionPackageMap(
+        package: ps.package, version: ps.version
+      )
+    )
+    sel.signer = Opt.some(
+      LogosNSRuntimeControlExecutionSelectionSignerMap(
+        profile: ps.signerProfile, public_key: ps.signerPublicKey
+      )
+    )
   var r = LogosNSRuntimeControlGetExecutionSummaryResponse(
     target: LogosNSRuntimeModuleInstanceAddress(
       runtime_instance_id: st.runtimeId, module_instance_id: y.id
@@ -7219,12 +7613,10 @@ proc summary(st: State, q: Request, x: Inst) =
     realization: rcRealization(y.realizationStatus),
     # [SPEC RUNTIME l.3384 (RUN-1184; P5 claims it); plan §2.7] The strategy the
     # Module Loader realizes the instance with; the Loader itself, realized
-    # by the bootstrap mechanism, is `implementation-specific` (G57). No
-    # selection is package-backed, so no `package` or `signer` (RUN-0637,
-    # RUN-0994); no path, configuration, credential or invocation descriptor
-    # (RUN-0642).
-    selection:
-      Opt.some(LogosNSRuntimeControlExecutionSelection(implementation: implementation)),
+    # by the bootstrap mechanism, is `implementation-specific` (G57). Non-package
+    # instances report no `package` or `signer` (RUN-0637, RUN-0994); no path,
+    # configuration, credential or invocation descriptor (RUN-0642).
+    selection: Opt.some(sel),
   )
   if v.failure.isSome:
     r.failure = Opt.some(v.failure.get.classification)
@@ -8612,10 +9004,50 @@ proc reprovision(st: State, configured: seq[BootstrapInstance]): Opt[EngineError
 
   for b in configured:
     let x = st.instances.getOrDefault(b.instance)
-    if x.isNil or x.mismatched or not x.configurable or b.configuration.isNone:
+    if x.isNil or x.mismatched:
       continue
-    let p = b.configuration.get.provisioned
-    if p.isNone or x.config.lastProvisioned == Opt.some(p.get.valueRoot):
+    var provBytes: seq[byte]
+    var provRoot: Digest
+    var haveProv = false
+    if b.record.pendingPackage.isSome:
+      if x.packageSelection.isNone or b.pendingProvisioned.isNone:
+        continue
+      if not x.configurable:
+        unwind()
+        return Opt.some(
+          engineError(
+            ecInvalidParams,
+            "instance " & x.id &
+              ": provisioned_configuration supplied for a package module without configuration",
+          )
+        )
+      provBytes = b.pendingProvisioned.get
+      let checked = checkValue(
+        x.config.binding.digest, x.config.binding.document, x.config.binding.root,
+        x.config.binding.commitment.subtreeRoot, provBytes, st.shared.payloadDepth,
+      )
+      if checked.isErr:
+        unwind()
+        return Opt.some(
+          engineError(
+            ecInvalidParams,
+            "instance " & x.id &
+              ": provisioned_configuration is not a complete value of " &
+              x.config.binding.root,
+          )
+        )
+      provRoot = checked.get
+      haveProv = true
+    else:
+      if not x.configurable or b.configuration.isNone:
+        continue
+      let p = b.configuration.get.provisioned
+      if p.isNone:
+        continue
+      provBytes = p.get.bytes
+      provRoot = p.get.valueRoot
+      haveProv = true
+    if not haveProv or x.config.lastProvisioned == Opt.some(provRoot):
       continue
     if not x.config.canMutate:
       unwind()
@@ -8624,9 +9056,9 @@ proc reprovision(st: State, configured: seq[BootstrapInstance]): Opt[EngineError
           ecModule, "the configuration revision of instance " & x.id & " is exhausted"
         )
       )
-    let blob = newBlob(p.get.bytes)
-    var next = x.config.withStaged(blob, p.get.valueRoot, pvProtectedProvisioning)
-    next.lastProvisioned = Opt.some(p.get.valueRoot)
+    let blob = newBlob(provBytes)
+    var next = x.config.withStaged(blob, provRoot, pvProtectedProvisioning)
+    next.lastProvisioned = Opt.some(provRoot)
     todo.add((x, next, blob))
     if not next.admissible:
       unwind()
@@ -8693,6 +9125,59 @@ proc reconcile(st: State, configured: seq[BootstrapInstance]): Opt[EngineError] 
             ecInvalidParams,
             "module instance " & b.instance & " names static binding " & b.record.binding &
               ", which is not registered",
+          )
+        )
+    elif b.record.pendingPackage.isSome or x.packagePin.isSome:
+      # [5-8; G92, RUN-0997, RUN-1000] Package-backed instances keep their exact
+      # package pin, module, and state_assignment across restarts; changing a
+      # pin requires a replacement instance (+ state_transfers), and
+      # artifact_adoption (G505) never applies to package-backed instances.
+      if b.instance in st.cfg.artifactAdoption:
+        return Opt.some(
+          engineError(
+            ecInvalidParams,
+            "artifact_adoption cannot name package-backed instance " & b.instance &
+              " (G505)",
+          )
+        )
+      if b.record.pendingPackage.isNone:
+        return Opt.some(
+          engineError(
+            ecInvalidParams,
+            "instance " & b.instance &
+              " is package-backed and cannot change to a non-package declaration",
+          )
+        )
+      if x.packagePin.isNone:
+        return Opt.some(
+          engineError(
+            ecInvalidParams,
+            "instance " & b.instance &
+              " is not package-backed and cannot change to a package-backed declaration",
+          )
+        )
+      if x.packagePin.get != b.record.pendingPackage.get:
+        return Opt.some(
+          engineError(
+            ecInvalidParams,
+            "the configured package pin of instance " & b.instance &
+              " differs from the retained pin; use a replacement instance",
+          )
+        )
+      if x.record.module != b.record.module:
+        return Opt.some(
+          engineError(
+            ecInvalidParams,
+            "the configured module of instance " & b.instance &
+              " differs from the retained one",
+          )
+        )
+      if x.record.stateAssignment != b.record.stateAssignment:
+        return Opt.some(
+          engineError(
+            ecInvalidParams,
+            "the configured state_assignment of instance " & b.instance &
+              " differs from the retained one",
           )
         )
     elif x.record.strategy != stDirectStatic and
@@ -9096,7 +9581,13 @@ proc applyTransfers(
       unstage()
       return Opt.some(transferError(ecModule, t, "its record could not be persisted"))
     let x = st.createInst(
-      b.record, t.target, hostOrigin(), configuration = b.configuration, retiring = y
+      b.record,
+      t.target,
+      hostOrigin(),
+      configuration = b.configuration,
+      retiring = y,
+      packagePin = b.record.pendingPackage,
+      pendingProvisioned = b.pendingProvisioned,
     ).valueOr:
       discard st.store.deleteSide(XferSide, t.target)
       unstage()
@@ -9192,10 +9683,20 @@ proc bootstrap(st: State, q: Request) =
     var x = st.instances.getOrDefault(b.instance)
     if x.isNil:
       x = st.createInst(
-        b.record, b.instance, hostOrigin(), configuration = b.configuration
+        b.record,
+        b.instance,
+        hostOrigin(),
+        configuration = b.configuration,
+        packagePin = b.record.pendingPackage,
+        pendingProvisioned = b.pendingProvisioned,
       ).valueOr:
         q.reply.answerError(error.code, error.message)
         return
+    elif b.record.pendingPackage.isSome:
+      # [5-8] Retain resolved record/selection if already resolved; update
+      # pendingProvisioned if not yet resolved.
+      if x.packageSelection.isNone:
+        x.pendingProvisioned = b.pendingProvisioned
     elif not x.mismatched and recordBytes(x.record) != recordBytes(b.record):
       # [IMPL-DECISION G160] Equal facts: the retained record takes the
       # configured artifact path and permission reasons. A mismatched one
@@ -11737,6 +12238,51 @@ proc handle(st: State, q: Request) {.gcsafe.} =
     st.scopedConn(q)
   of rqPublishVerdict:
     st.publishVerdict(q)
+  of rqSetPackagePin:
+    if st.shuttingDown:
+      q.reply.answerError(ecNotReady, "the Runtime is shutting down")
+    else:
+      let modOk = checkModuleName(q.module, system = false)
+      if modOk.isErr:
+        q.reply.answerError(ecInvalidParams, modOk.error)
+      else:
+        let pinOk = checkPackagePin(q.packagePin)
+        if pinOk.isErr:
+          q.reply.answerError(ecInvalidParams, pinOk.error)
+        elif q.persistentState and st.cfg.stateRoot.isNone:
+          q.reply.answerError(ecInvalidParams, "persistent_state needs state_root")
+        else:
+          st.runtimePins[q.module] =
+            (pin: q.packagePin, persistentState: q.persistentState)
+          q.reply.answer(Reply())
+  of rqClearPackagePin:
+    st.runtimePins.del(q.module)
+    q.reply.answer(Reply())
+  of rqInstanceHandoff:
+    let x = st.instances.getOrDefault(q.instance)
+    if x.isNil:
+      q.reply.answerError(ecNotReady, "unknown module instance")
+    elif x.packagePin.isNone:
+      q.reply.answerError(ecInvalidParams, "instance is not package-backed")
+    else:
+      let pin = x.packagePin.get
+      var info = InstanceHandoffInfo(
+        instance: x.id,
+        module: x.record.module,
+        providerId: x.providerId,
+        package: pin.package,
+        version: pin.version,
+      )
+      if x.packageSelection.isSome:
+        let sel = x.packageSelection.get
+        info.resolved = true
+        info.manifestCommitment = sel.manifestCommitment
+        info.signerProfile = sel.signerProfile
+        info.signerPublicKey = sel.signerPublicKey
+        info.primaryContract = x.record.primaryContract
+        info.implements = x.record.implements
+        info.extends = x.record.extends
+      q.reply.answer(Reply(handoff: Opt.some(info)))
   of rqCreate:
     st.create(q)
   of rqStart:
@@ -13906,6 +14452,8 @@ proc restore(st: State, snap: Snapshot) =
       failure: s.failure,
       revision: (st.epoch shl 32) + 1,
       intent: s.intent,
+      packagePin: s.packagePin,
+      packageSelection: s.packageSelection,
     )
     if s.intent == inRequested:
       x.intentRevision = s.intentRevision
@@ -14946,6 +15494,46 @@ proc authorityBound*(e: Engine): (bool, uint64) =
   ## every loss advances.
   let r = e.call(Request(kind: rqAuthorityState))
   (r.bound, r.generation)
+
+proc setPackagePin*(
+    e: Engine, module, package, version: string, persistentState = true
+): Result[void, EngineError] =
+  ## [5-8 D1(b); RUNTIME l.3490] Protected in-process host call: sets the exact
+  ## package pin for `module`, affecting only subsequent `create_module` calls.
+  let r = e.call(
+    Request(
+      kind: rqSetPackagePin,
+      module: module,
+      packagePin: PackagePin(package: package, version: version),
+      persistentState: persistentState,
+    )
+  )
+  if r.error.isSome:
+    err(r.error.get)
+  else:
+    ok()
+
+proc clearPackagePin*(e: Engine, module: string): Result[void, EngineError] =
+  ## [5-8 D1(b); RUNTIME l.3490] Protected in-process host call: clears the
+  ## runtime package pin for `module`. Never alters existing instances.
+  let r = e.call(Request(kind: rqClearPackagePin, module: module))
+  if r.error.isSome:
+    err(r.error.get)
+  else:
+    ok()
+
+proc instanceHandoff*(
+    e: Engine, instance: string
+): Result[InstanceHandoffInfo, EngineError] =
+  ## [5-8; logosd Option 2] Protected in-process host call: returns verified
+  ## package-backed handoff facts for `instance`.
+  let r = e.call(Request(kind: rqInstanceHandoff, instance: instance))
+  if r.error.isSome:
+    err(r.error.get)
+  elif r.handoff.isNone:
+    err(engineError(ecModule, "missing handoff info"))
+  else:
+    ok(r.handoff.get)
 
 proc bootstrap*(
     e: Engine,

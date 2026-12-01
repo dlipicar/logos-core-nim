@@ -1,0 +1,1894 @@
+## Package-backed module selection and Runtime handoff (Tier 5 step 5-8; Batch D:
+## D1, D2 / TF-44, D3, D4, D7, D8; RUNTIME §8, §9.3; PACKAGE MANAGER §12).
+##
+## Covers:
+## - Independent handoff verification (`runtime/handoffcheck.nim`) and D2 comparison matrix;
+## - Configured form (a), configured declaration form (a2), and runtime pin form (b);
+## - Real hosted Package Manager + signed LGX packages containing real compiled `meter_impl`
+##   binaries, realized inside real `logos-module-host` processes;
+## - Restart & recovery D2 verification (unchanged, signer rotation under equal commitment
+##   retaining original signer, differing commitment/declaration, removed package, revoked signer);
+## - Contract verification at bind (`primary_contract`, `implements`, `extends`);
+## - Upgrades under package pins (installing v2 leaves v1 intact; pin change refused; replacement
+##   instance + `state_transfers` succeeds);
+## - Capability Authority policy (`packages: [...]` matches, `signers: [...]` matches nothing [D8],
+##   `ModuleExecutionScope` carries `package`/`version`/`artifact`, `default_package_permissions`,
+##   `runtimeSetOnRetire`, `runtimeIssueProtectedGrant` / `runtimeRevokeProtectedGrant`).
+
+import std/[atomics, monotimes, os, strutils, times]
+import unittest2
+import
+  ../src/logos_core/runtime/[engine, handoffcheck, host, host_config, routes, store]
+import ../src/logos_core/runtime/host_config_types except
+  LcnAuthorityPolicy, LcnAuthorityPolicyAuditMap,
+  LcnApModuleExecutionActionsLIChoiceKind, LcnApActionKind
+import ../src/logos_core/pm/logos_package_manager_types as pm_types
+import ../src/logos_core/transport/io/api
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/cbor
+import logos_sdk_common/codegen/common_types
+import logos_sdk_common/commitment
+import logos_sdk_common/crypto/blake3
+import logos_sdk_common/iface/[accept, outcome, provider, surface]
+import logos_sdk_common/pins
+import logos_sdk_common/testing/[kitruntime, specdata, testdirs, tunerconfig]
+import logos_sdk/testing/kitbuild
+import logos_sdk/testing/fixtures/meter_impl
+import logos_sdk/testing/generated/meter_module_calls
+import logos_sdk_common/contracts/generated/lcn_storage_fetch_root
+import ../src/logos_core/pins as core_pins
+import ../src/logos_core/authority/provider except
+  LogosNSRuntimeModuleInstanceAddress, LogosNSRuntimeModuleInstanceId,
+  LogosNSRuntimeModuleName, LogosNSRuntimeModuleProviderAddress,
+  LogosNSRuntimeModuleProviderId, LogosNSRuntimeModuleStateAssignmentId,
+  LogosNSRuntimeRouteId, LogosNSRuntimeRuntimeInstanceId
+import ../src/logos_core/testing/authfixture except
+  LogosNSRuntimeModuleInstanceAddress, LogosNSRuntimeModuleInstanceId,
+  LogosNSRuntimeModuleName, LogosNSRuntimeModuleProviderAddress,
+  LogosNSRuntimeModuleProviderId, LogosNSRuntimeModuleStateAssignmentId,
+  LogosNSRuntimeRouteId, LogosNSRuntimeRuntimeInstanceId
+from ../src/logos_core/permissions import HostAmbient
+
+let
+  repo = currentSourcePath().parentDir.parentDir
+  work = repo / "build" / "package-selection" / kitVariant
+  cfgTypesDoc = mirror("CFG/9.configuration-types.cddl")
+removeDir(work)
+createDir(work)
+
+include ./support/routefixture
+
+# Unit tests (platform-independent) ----------------------------------------------------
+
+proc fillBytes(n: int, b: byte): seq[byte] =
+  result = newSeq[byte](n)
+  for i in 0 ..< n:
+    result[i] = b
+
+proc onRetireCb(data: pointer, instance: string) {.nimcall, gcsafe, raises: [].} =
+  discard instance
+  let cnt = cast[ptr Atomic[int]](data)
+  discard cnt[].fetchAdd(1)
+
+proc sampleHandoffResp(
+    pkg = "logos.meter",
+    ver = "1.0.0",
+    module = "meter_module",
+    artId = "meter",
+    localPath = "/abs/path/libmeter.so",
+    artHash = fillBytes(32, 0x42'u8),
+    valRootByte = 0x99'u8,
+    pubByte = 0xAA'u8,
+    reasonText = "needs host ambient",
+    withConfig = false,
+): seq[byte] =
+  var h = pm_types.LogosNSPackageManagerRuntimeHandoff(
+    signer: pm_types.LogosNSPackageManagerPackageSigner(
+      profile: PackageSigningProfileId,
+      public_key: fillBytes(PackageSignerKeyBytes, pubByte),
+    ),
+    module: module,
+    package: pm_types.LogosNSPackageManagerPackageIdentity(package: pkg, version: ver),
+    artifact: pm_types.LogosNSPackageManagerRuntimeArtifact(
+      id: artId, local_path: localPath, hash: artHash, hash_suite: HashSuiteId
+    ),
+    manifest_commitment: pm_types.LogosNSPackageManagerManifestCommitment(
+      commitment_model: CommitmentModelId,
+      schema_root: fillBytes(32, 0x11'u8),
+      schema_subtree_root: fillBytes(32, 0x22'u8),
+      value_root: fillBytes(32, valRootByte),
+      hash_profile: HashProfileId,
+      hash_suite: HashSuiteId,
+    ),
+    primary_contract: Opt.some(
+      pm_types.SchemaCommitment(
+        commitment_model: CommitmentModelId,
+        schema_root: @meterRoot,
+        hash_profile: HashProfileId,
+        hash_suite: HashSuiteId,
+      )
+    ),
+    requires: Opt.some(
+      @[
+        pm_types.LogosNSPackageManifestProviderRequirement(
+          contract: pm_types.SchemaCommitment(
+            commitment_model: CommitmentModelId,
+            schema_root: fillBytes(32, 0x77'u8),
+            hash_profile: HashProfileId,
+            hash_suite: HashSuiteId,
+          ),
+          cardinality: pm_types.LogosNSPackageManifestProviderRequirementCardinalityChoice(
+            kind:
+              pm_types.LogosNSPackageManifestProviderRequirementCardinalityChoiceKind.Single
+          ),
+        )
+      ]
+    ),
+    requested_permissions: Opt.some(
+      @[
+        pm_types.LogosNSPackageManifestRequestedPermission(
+          permission: "host-ambient",
+          constraints: encodeCbor(cborMap()),
+          reason: Opt.some(reasonText),
+        )
+      ]
+    ),
+  )
+  if withConfig:
+    let (sr, sub) = rootsOf(tunerDocument, TunerRoot)
+    h.configuration = Opt.some(
+      pm_types.LogosNSModuleConfigurationConfigurationDeclaration(
+        schema: pm_types.LogosNSModuleConfigurationSchemaBinding(
+          document: tunerDocument,
+          root: TunerRoot,
+          schema_commitment: pm_types.LogosNSModuleConfigurationSchemaCommitment(
+            commitment_model: CommitmentModelId,
+            schema_root: sr,
+            schema_subtree_root: sub,
+            hash_profile: HashProfileId,
+            hash_suite: HashSuiteId,
+          ),
+        ),
+        default_value: Opt.some(tunerValue()),
+      )
+    )
+  let resp = pm_types.LogosNSPackageManagerGetRuntimeHandoffResponse(
+    kind: pm_types.LogosNSPackageManagerGetRuntimeHandoffResponseKind.Map_handoff,
+    arm_Map_handoff:
+      pm_types.LogosNSPackageManagerGetRuntimeHandoffResponseARMapHandoffMap(handoff: h),
+  )
+  pm_types.encode(resp).tryGet
+
+suite "run.pkg-selection.unit: handoffcheck validation and D2 comparison matrix":
+  test "[PKG-0335] [PKG-0338] [PKG-0345] [PKG-0354] [RUN-1023] [RUN-1024] [RUN-1025] verifyHandoff independently validates every field":
+    let pin = PackagePin(package: "logos.meter", version: "1.0.0")
+    let okOutcome = CallOutcome(ok: true, result: sampleHandoffResp(withConfig = true))
+    let v = verifyHandoff(okOutcome, pin, "meter_module", Opt.some("s1")).tryGet
+    check v.record.strategy == stHostedDynamic
+    check v.record.placement == "process"
+    check v.record.artifact.id == "meter"
+    check v.record.artifact.localPath == "/abs/path/libmeter.so"
+    check v.record.primaryContract == Opt.some(meterRoot)
+    check v.record.requires.len == 1 # advisory preserved
+    check v.record.requestedPermissions.len == 1
+    check v.record.requestedPermissions[0].reason == Opt.some("needs host ambient")
+    check v.configuration.isSome
+    check v.record.configuration == Opt.some(v.configuration.get.digest)
+    check v.selection.package == "logos.meter"
+    check v.selection.version == "1.0.0"
+
+    # Transport / not-ready failure -> hfNotReady.
+    let nr = verifyHandoff(
+      CallOutcome(
+        ok: false,
+        failure: InvocationFailure(code: ecNotReady, message: Opt.some("pending")),
+      ),
+      pin,
+      "meter_module",
+    )
+    check nr.isErr and nr.error.kind == hfNotReady
+
+    # Typed PM error refusal -> hfRefused with code text.
+    let pmErrBytes = pm_types.encode(
+      pm_types.LogosNSPackageManagerGetRuntimeHandoffResponse(
+        kind: pm_types.LogosNSPackageManagerGetRuntimeHandoffResponseKind.Map_error,
+        arm_Map_error: pm_types.LogosNSPackageManagerGetRuntimeHandoffResponseARMapErrorMap(
+          error: pm_types.LogosNSPackageManagerPackageError(
+            code: pm_types.LogosNSPackageManagerPackageErrorCode(
+              kind:
+                pm_types.LogosNSPackageManagerPackageErrorCodeKind.Package_not_installed
+            ),
+            message: Opt.some("not installed"),
+          )
+        ),
+      )
+    ).tryGet
+    let rf =
+      verifyHandoff(CallOutcome(ok: true, result: pmErrBytes), pin, "meter_module")
+    check rf.isErr and rf.error.kind == hfRefused
+    check rf.error.pmCode == Opt.some("package-not-installed")
+
+    # Wrong version or package refused (RUN-1023..1025).
+    let wrongVer = verifyHandoff(
+      CallOutcome(ok: true, result: sampleHandoffResp(ver = "2.0.0")),
+      pin,
+      "meter_module",
+    )
+    check wrongVer.isErr and wrongVer.error.kind == hfInvalid
+
+    let wrongPkg = verifyHandoff(
+      CallOutcome(ok: true, result: sampleHandoffResp(pkg = "logos.other")),
+      pin,
+      "meter_module",
+    )
+    check wrongPkg.isErr and wrongPkg.error.kind == hfInvalid
+
+    # Reserved logos_ module name refused.
+    let sysMod = verifyHandoff(
+      CallOutcome(ok: true, result: sampleHandoffResp(module = "logos_evil")),
+      pin,
+      "logos_evil",
+    )
+    check sysMod.isErr and sysMod.error.kind == hfInvalid
+
+    # Relative local_path refused (PKG-0354).
+    let relPath = verifyHandoff(
+      CallOutcome(ok: true, result: sampleHandoffResp(localPath = "rel/libmeter.so")),
+      pin,
+      "meter_module",
+    )
+    check relPath.isErr and relPath.error.kind == hfInvalid
+
+    # Provisioned configuration for a module without configuration refused.
+    let noCfgProv = verifyHandoff(
+      CallOutcome(ok: true, result: sampleHandoffResp(withConfig = false)),
+      pin,
+      "meter_module",
+      provisioned = Opt.some(tunerValue()),
+    )
+    check noCfgProv.isErr and noCfgProv.error.kind == hfInvalid
+
+  test "[PKG-0335] [PKG-0627] matchesRetainedHandoff D2 comparison matrix (owner row 38)":
+    let pin = PackagePin(package: "logos.meter", version: "1.0.0")
+    let base = verifyHandoff(
+      CallOutcome(ok: true, result: sampleHandoffResp()), pin, "meter_module"
+    ).tryGet
+
+    # Exact match succeeds.
+    check matchesRetainedHandoff(
+      base.record, base.selection, base.record, base.selection
+    ).isOk
+
+    # local_path change only succeeds.
+    let moved = verifyHandoff(
+      CallOutcome(
+        ok: true, result: sampleHandoffResp(localPath = "/other/path/libmeter.so")
+      ),
+      pin,
+      "meter_module",
+    ).tryGet
+    check matchesRetainedHandoff(
+      base.record, base.selection, moved.record, moved.selection
+    ).isOk
+
+    # Signer rotation with equal manifest_commitment succeeds (owner row 38).
+    let rotated = verifyHandoff(
+      CallOutcome(ok: true, result: sampleHandoffResp(pubByte = 0xBB'u8)),
+      pin,
+      "meter_module",
+    ).tryGet
+    check matchesRetainedHandoff(
+      base.record, base.selection, rotated.record, rotated.selection
+    ).isOk
+
+    # Permission reason text only differs -> succeeds (PKG-0335).
+    let diffReason = verifyHandoff(
+      CallOutcome(
+        ok: true, result: sampleHandoffResp(reasonText = "updated explanation")
+      ),
+      pin,
+      "meter_module",
+    ).tryGet
+    check matchesRetainedHandoff(
+      base.record, base.selection, diffReason.record, diffReason.selection
+    ).isOk
+
+    # Differing manifest_commitment fails.
+    let diffCommit = verifyHandoff(
+      CallOutcome(ok: true, result: sampleHandoffResp(valRootByte = 0x88'u8)),
+      pin,
+      "meter_module",
+    ).tryGet
+    check matchesRetainedHandoff(
+      base.record, base.selection, diffCommit.record, diffCommit.selection
+    ).isErr
+
+    # Differing artifact hash fails.
+    let diffHash = verifyHandoff(
+      CallOutcome(ok: true, result: sampleHandoffResp(artHash = fillBytes(32, 0x55'u8))),
+      pin,
+      "meter_module",
+    ).tryGet
+    check matchesRetainedHandoff(
+      base.record, base.selection, diffHash.record, diffHash.selection
+    ).isErr
+
+    # Differing artifact id fails.
+    let diffArtId = verifyHandoff(
+      CallOutcome(ok: true, result: sampleHandoffResp(artId = "meter-alt")),
+      pin,
+      "meter_module",
+    ).tryGet
+    check matchesRetainedHandoff(
+      base.record, base.selection, diffArtId.record, diffArtId.selection
+    ).isErr
+
+    # Differing declaration (configuration added) fails.
+    let diffCfg = verifyHandoff(
+      CallOutcome(ok: true, result: sampleHandoffResp(withConfig = true)),
+      pin,
+      "meter_module",
+    ).tryGet
+    check matchesRetainedHandoff(
+      base.record, base.selection, diffCfg.record, diffCfg.selection
+    ).isErr
+
+# End-to-end POSIX hosted Package Manager + Module Host + CA tests ---------------------
+
+when defined(posix):
+  import
+    ./support/lgxbuild,
+    ../src/logos_core/testing/
+      [modulehostbuild, pmbuild, pmfixture, sanitizerenv, shortdir]
+  import ../src/logos_core/pm/input_types
+  from logos_sdk/testing/generated/fetch_fake_module_calls import
+    invoke, FetchFakeSetReadinessRequest, FetchFakeSetReadinessRequestReadinessChoice,
+    FetchFakeSetReadinessRequestReadinessChoiceKind
+
+  const
+    Answer = 60 * Slow
+    PmModule = "logos_package_manager"
+    MeterModule = "meter_module"
+    Hosts = [
+      ("linux-x86_64", "linux", "x86_64"),
+      ("linux-aarch64", "linux", "aarch64"),
+      ("darwin-aarch64", "darwin", "aarch64"),
+      ("darwin-x86_64", "darwin", "x86_64"),
+    ]
+
+  let
+    hostProgram = moduleHostProgram()
+    fakeLib = buildKitLibrary("fetch_fake_impl.nim", "psfake")
+    meterLib = buildKitLibrary("meter_impl.nim", "psmeter")
+    tunerLib = buildKitLibrary("tuner_impl.nim", "pstuner")
+    pmLib = pmLibrary()
+    shortBase = makeShortBase("lcnps", "/e999/12345678/logos_package_manager.sock")
+    contractDoc = readFile(sdkContractDir / "lcn_storage_fetch.cddl")
+    fakeSet = acceptContractSet(
+      readFile(fixtureDir / "fetch_fake_module.cddl"), [contractDoc]
+    ).tryGet
+    fakeRoot = fakeSet.primary.root
+    fakeSchema = encodeCbor(schemaResponse(fakeSet, fakeRoot).tryGet)
+    tunerSet = acceptContractSet(readFile(fixtureDir / "tuner_module.cddl")).tryGet
+    tunerRoot = tunerSet.primary.root
+    pmSet = acceptContractSet(
+      core_pins.PackageManagerContractDocument,
+      [],
+      [core_pins.PackageManifestDocument, cfgTypesDoc],
+      AcceptOptions(system: true),
+    ).tryGet
+    pmRoot = pmSet.primary.root
+    pmSchema = encodeCbor(schemaResponse(pmSet, pmRoot).tryGet)
+
+  proc digestOf(path: string): array[32, byte] =
+    let bytes = readFile(path)
+    blake3(bytes.toOpenArrayByte(0, bytes.high))
+
+  proc fileBytes(path: string): seq[byte] =
+    let s = readFile(path)
+    result = newSeq[byte](s.len)
+    if s.len > 0:
+      copyMem(addr result[0], unsafeAddr s[0], s.len)
+
+  let
+    fakeDigest = digestOf(fakeLib)
+    pmDigest = digestOf(pmLib)
+    meterBytes = fileBytes(meterLib)
+    tunerBytes = fileBytes(tunerLib)
+    (orgKey1, orgPub1) = testKey(11)
+    (orgKey2, orgPub2) = testKey(22)
+
+  proc buildModulePackage(
+      name, version, modName, artId: string,
+      binBytes: seq[byte],
+      kid: string,
+      key: SecretKey,
+      primary = Opt.some(meterRoot),
+      extraExtends: seq[Digest] = @[],
+      withConfig = false,
+      extraData = "",
+  ): seq[byte] =
+    ## Builds a real signed LGX package containing `binBytes` for every host variant.
+    let binRel =
+      when defined(macosx):
+        "lib/lib" & artId & ".dylib"
+      else:
+        "lib/lib" & artId & ".so"
+    var modEntries = @[(cbor("module"), cbor(modName)), (cbor("artifact"), cbor(artId))]
+    if primary.isSome:
+      modEntries.add((cbor("primary_contract"), commitmentValue(@(primary.get))))
+    if extraExtends.len > 0:
+      var exts: seq[CborValue]
+      for d in extraExtends:
+        exts.add(commitmentValue(@d))
+      modEntries.add((cbor("extends"), CborValue(kind: ckArray, items: exts)))
+    # Advisory requires for an absent contract (PKG-0338, D3): must never block.
+    modEntries.add(
+      (
+        cbor("requires"),
+        cborArray(
+          cborMap(
+            (cbor("contract"), commitmentValue(0x66'u8)),
+            (cbor("cardinality"), cbor("single")),
+          )
+        ),
+      )
+    )
+    # Requested permission with explanatory reason (PKG-0335).
+    modEntries.add(
+      (
+        cbor("requested_permissions"),
+        cborArray(
+          cborMap(
+            (cbor("permission"), cbor("host-ambient")),
+            (cbor("constraints"), cbor(encodeCbor(cborMap()))),
+            (cbor("reason"), cbor("telemetry reading")),
+          )
+        ),
+      )
+    )
+    var artList = @[
+      cborMap(
+        (cbor("id"), cbor(artId)),
+        (cbor("kind"), cbor("module-binary")),
+        (cbor("path"), cbor(binRel)),
+        (cbor("hash"), cbor(blake3(binBytes))),
+      )
+    ]
+    var vFiles = @[(binRel, binBytes)]
+    if withConfig:
+      let spec = tunerSpec()
+      let schemaBytes = bytesOf(spec.schema)
+      let defaultBytes = spec.default.get
+      let (sr, _) = rootsOf(spec.schema, spec.root)
+      modEntries.add(
+        (
+          cbor("configuration"),
+          cborMap(
+            (cbor("schema_artifact"), cbor(artId & "-config")),
+            (cbor("root"), cbor(spec.root)),
+            (cbor("schema_commitment"), commitmentValue(sr)),
+            (cbor("default_artifact"), cbor(artId & "-defaults")),
+          ),
+        )
+      )
+      artList.add(
+        cborMap(
+          (cbor("id"), cbor(artId & "-config")),
+          (cbor("kind"), cbor("schema")),
+          (cbor("path"), cbor("schema/cfg.cddl")),
+          (cbor("hash"), cbor(blake3(schemaBytes))),
+        )
+      )
+      artList.add(
+        cborMap(
+          (cbor("id"), cbor(artId & "-defaults")),
+          (cbor("kind"), cbor("data")),
+          (cbor("path"), cbor("data/defaults.cbor")),
+          (cbor("hash"), cbor(blake3(defaultBytes))),
+        )
+      )
+      vFiles.add(("schema/cfg.cddl", schemaBytes))
+      vFiles.add(("data/defaults.cbor", defaultBytes))
+    if extraData.len > 0:
+      let dbytes = bytesOf(extraData)
+      artList.add(
+        cborMap(
+          (cbor("id"), cbor("zz-extra")),
+          (cbor("kind"), cbor("data")),
+          (cbor("path"), cbor("data/extra.bin")),
+          (cbor("hash"), cbor(blake3(dbytes))),
+        )
+      )
+      vFiles.add(("data/extra.bin", dbytes))
+
+    # Artifacts must be strictly increasing by id (PM §4).
+    var variants: seq[CborValue]
+    var dirs: seq[(string, seq[(string, seq[byte])])]
+    for (vid, osName, archName) in Hosts:
+      variants.add(
+        cborMap(
+          (cbor("id"), cbor(vid)),
+          (
+            cbor("platform"),
+            cborMap((cbor("os"), cbor(osName)), (cbor("architecture"), cbor(archName))),
+          ),
+          (cbor("artifacts"), CborValue(kind: ckArray, items: artList)),
+        )
+      )
+      dirs.add((vid, vFiles))
+
+    let manifestVal = cborMap(
+      (cbor("package"), cbor(name)),
+      (cbor("version"), cbor(version)),
+      (cbor("modules"), cborArray(CborValue(kind: ckMap, entries: modEntries))),
+      (cbor("variants"), CborValue(kind: ckArray, items: variants)),
+    )
+    let m = decodeManifest(encodeCbor(manifestVal)).tryGet
+    let cose = signManifest(m, bytesOf(kid), key).tryGet
+    writeLgx(m.encoded, cose, dirs).tryGet
+
+  proc buildMeterPackage(
+      name, version, kid: string,
+      key: SecretKey,
+      primary = Opt.some(meterRoot),
+      extraExtends: seq[Digest] = @[],
+      extraData = "",
+  ): seq[byte] =
+    buildModulePackage(
+      name,
+      version,
+      MeterModule,
+      "meter",
+      meterBytes,
+      kid,
+      key,
+      primary,
+      extraExtends,
+      withConfig = false,
+      extraData = extraData,
+    )
+
+  # Build the signed LGX packages once (SLH-DSA signing takes ~1s each).
+  var wrongRoot: Digest
+  wrongRoot[0] = 0xDE
+  wrongRoot[1] = 0xAD
+  var bogusExt: Digest
+  bogusExt[0] = 0xEE
+  let
+    pkgMeter100 = buildMeterPackage("logos.meter", "1.0.0", "org1", orgKey1)
+    pkgMeter100Key2 = buildMeterPackage("logos.meter", "1.0.0", "org2", orgKey2)
+    pkgMeter100AltCommit =
+      buildMeterPackage("logos.meter", "1.0.0", "org1", orgKey1, extraData = "changed")
+    pkgMeter200 = buildMeterPackage("logos.meter", "2.0.0", "org1", orgKey1)
+    pkgTuner100 = buildModulePackage(
+      "logos.tuner",
+      "1.0.0",
+      "tuner_module",
+      "tuner",
+      tunerBytes,
+      "org1",
+      orgKey1,
+      primary = Opt.some(tunerRoot),
+      withConfig = true,
+    )
+    pkgWrongContract = buildMeterPackage(
+      "logos.wrong", "1.0.0", "org1", orgKey1, primary = Opt.some(wrongRoot)
+    )
+    pkgWrongExtends = buildMeterPackage(
+      "logos.badext", "1.0.0", "org1", orgKey1, extraExtends = @[bogusExt]
+    )
+    allPkgs = @["logos.badext", "logos.meter", "logos.tuner", "logos.wrong"]
+    trustBoth = trustOf(
+      [anchorOf("org1", allPkgs, orgPub1), anchorOf("org2", allPkgs, orgPub2)]
+    ).trustBytes
+    trustOnlyKey1 = trustOf([anchorOf("org1", allPkgs, orgPub1)]).trustBytes
+    trustRevoked = trustOf([anchorOf("org2", allPkgs, orgPub2)]).trustBytes
+
+  proc makeCatalog(
+      entries: openArray[(string, string, string)], seqNo = 1'u64
+  ): seq[byte] =
+    var xs: seq[CatalogEntry]
+    for (p, v, loc) in entries:
+      xs.add(entryOf(p, v, locator = "fetch-fake/state/" & loc))
+    catalogBytes(xs, sequence = seqNo)
+
+  let
+    catMain = makeCatalog(
+      [
+        ("logos.meter", "1.0.0", "meter-1.0.0"),
+        ("logos.meter", "2.0.0", "meter-2.0.0"),
+        ("logos.tuner", "1.0.0", "tuner-1.0.0"),
+        ("logos.wrong", "1.0.0", "wrong-1.0.0"),
+        ("logos.badext", "1.0.0", "badext-1.0.0"),
+      ],
+      seqNo = 1'u64,
+    )
+    catKey2 = makeCatalog([("logos.meter", "1.0.0", "meter-1.0.0-key2")], seqNo = 2'u64)
+    catAltCommit =
+      makeCatalog([("logos.meter", "1.0.0", "meter-1.0.0-alt")], seqNo = 3'u64)
+    catMain4 = makeCatalog([("logos.meter", "1.0.0", "meter-1.0.0")], seqNo = 4'u64)
+
+  proc writeStorageObjects(
+      stateRoot, assignment: string,
+      catalog: seq[byte],
+      objs: openArray[(string, seq[byte])],
+  ) =
+    let dir = stateRoot / assignment / "objects"
+    createDir(dir)
+    writeFile(dir / "catalog", textOf(catalog))
+    for (name, bytes) in objs:
+      writeFile(dir / name, textOf(bytes))
+
+  proc pmInput(trust, catalog: seq[byte]): seq[byte] =
+    pmValue(
+      trust,
+      catalog,
+      bindings = [("main", "hf")],
+      catalogLocator = "fetch-fake/state/catalog",
+    ).encode.tryGet
+
+  proc fakeRecord(): ModuleRecord =
+    ModuleRecord(
+      module: "fetch_fake_module",
+      strategy: stHostedDynamic,
+      placement: "process",
+      artifact: ArtifactRecord(
+        id: "fetchfake", localPath: fakeLib, hash: fakeDigest, hashSuite: HashSuiteId
+      ),
+      primaryContract: Opt.some(fakeRoot),
+      implements: @[LcnStorageFetchRoot],
+      stateAssignment: Opt.some("f"),
+    )
+
+  proc pmRecord(): ModuleRecord =
+    ModuleRecord(
+      module: PmModule,
+      strategy: stHostedDynamic,
+      placement: "process",
+      artifact: ArtifactRecord(
+        id: PmModule, localPath: pmLib, hash: pmDigest, hashSuite: HashSuiteId
+      ),
+      primaryContract: Opt.some(pmRoot),
+      stateAssignment: Opt.some("p"),
+    )
+
+  proc pkgRecord(
+      module, pkg, ver: string, assignment = Opt.none(string)
+  ): ModuleRecord =
+    ModuleRecord(
+      module: module,
+      strategy: stHostedDynamic,
+      placement: "process",
+      pendingPackage: Opt.some(PackagePin(package: pkg, version: ver)),
+      stateAssignment: assignment,
+    )
+
+  var suiteIdx = 0
+  proc hostedConfig(
+      trust, catalog: seq[byte],
+      storeDir = Opt.none(string),
+      stateRoot = Opt.none(string),
+      workDirOverride = Opt.none(string),
+      runtimeId = "",
+      decls: seq[engine.ModuleDeclaration] = @[],
+  ): EngineConfig =
+    inc suiteIdx
+    result = config()
+    if workDirOverride.isSome:
+      result.workDir = workDirOverride.get
+      createDir(result.workDir)
+    result.stateRoot =
+      if stateRoot.isSome:
+        stateRoot
+      else:
+        Opt.some(result.workDir / "state")
+    result.storeDir = storeDir
+    if runtimeId.len > 0:
+      result.runtimeInstanceId = runtimeId
+    result.moduleHost = Opt.some(hostProgram)
+    result.moduleHostEnv = @SanitizerEnv
+    result.endpointDir = shortBase / ("e" & $suiteIdx)
+    var t = defaultTransportConfig()
+    t.helloTimeout = int64(Answer) * 1_000_000_000'i64
+    t.admissionTimeout = int64(Answer) * 1_000_000_000'i64
+    t.writeStallTimeout = 10_000'i64 * 1_000_000'i64 * Slow
+    result.transport = Opt.some(t)
+    result.shutdownGrace = initDuration(seconds = 10 * Slow)
+    result.protectedInputs = @[("pm", pmInput(trust, catalog))]
+    result.packageManager = Opt.some("pm")
+    result.declarations = decls
+
+  var openedRoutes = 0
+  proc openRoute(
+      rc: ptr LogosRuntimeControlBinding, root: Digest, schema: seq[byte]
+  ): LogosRouteHandle =
+    inc openedRoutes
+    let made = rc.establish("ps-r-" & $openedRoutes, root)
+    doAssert made.code == ecOk, "establish failed: " & $made.code & " " & made.message
+    let (code, h) = rc.materialize(made.routesOf.routes[0].route, root, schema)
+    doAssert code == ecOk, "materialize failed: " & $code
+    h
+
+  proc pmCall(h: var LogosRouteHandle, meth: string, req: CborValue): CborValue =
+    let r = raw(h, meth, encodeCbor(req))
+    doAssert r.code == ecOk, meth & " failed: " & $r.code & " " & r.message
+    decodeCbor(r.response).tryGet
+
+  proc installPkg(h: var LogosRouteHandle, pkg, ver: string) =
+    let v = h.pmCall(
+      "install_package",
+      cborMap((cbor("package"), cbor(pkg)), (cbor("version"), cbor(ver))),
+    )
+    doAssert v.lookup("installed").isSome, "install_package refused: " & toDiag(v)
+
+  proc removePkg(h: var LogosRouteHandle, pkg, ver: string) =
+    let v = h.pmCall(
+      "remove_package",
+      cborMap(
+        (
+          cbor("identity"),
+          cborMap((cbor("package"), cbor(pkg)), (cbor("version"), cbor(ver))),
+        )
+      ),
+    )
+    doAssert v.lookup("error").isNone, "remove_package refused: " & toDiag(v)
+
+  proc waitPmReady(e: Engine, pm: var LogosRouteHandle, pkg, ver: string) =
+    let until = getMonoTime() + initDuration(seconds = Answer)
+    var okInspect = false
+    while getMonoTime() < until:
+      let r = raw(
+        pm,
+        "inspect_package",
+        encodeCbor(cborMap((cbor("package"), cbor(pkg)), (cbor("version"), cbor(ver)))),
+      )
+      if r.code == ecOk and decodeCbor(r.response).isOk and
+          decodeCbor(r.response).get.lookup("inspection").isSome:
+        okInspect = true
+        break
+      sleep(10)
+    doAssert okInspect, "PM did not acquire catalog in time"
+    doAssert waitUntil(
+      proc(): bool =
+        e.systemBindingForTests().state == "bsReady",
+      Answer,
+    )
+
+  proc summaryOf(
+      rc: ptr LogosRuntimeControlBinding, runtimeId, inst: string
+  ): LogosNSRuntimeControlGetExecutionSummaryResponse =
+    let r = rc.rcCall(
+      "get_execution_summary",
+      encode(
+        LogosNSRuntimeControlGetExecutionSummaryRequest(
+          target: LogosNSRuntimeModuleInstanceAddress(
+            runtime_instance_id: runtimeId, module_instance_id: inst
+          )
+        )
+      ).tryGet,
+    )
+    doAssert r.code == ecOk,
+      "get_execution_summary failed: " & $r.code & " " & r.message
+    LogosNSRuntimeControlGetExecutionSummaryResponse.decode(r.response).tryGet
+
+  proc latestClientRc(): ptr LogosRuntimeControlBinding =
+    let i = (clientInits.load - 1) mod MaxClients
+    cast[ptr LogosRuntimeControlBinding](clients[i].load)
+
+  proc createViaRc(
+      rc: ptr LogosRuntimeControlBinding, module, key: string
+  ): LogosNSRuntimeControlCreateModuleResponse =
+    let r = rc.rcCall(
+      "create_module",
+      encode(LogosNSRuntimeControlCreateModuleRequest(module: module, request_key: key)).tryGet,
+    )
+    doAssert r.code == ecOk, "create_module failed: " & $r.code & " " & r.message
+    LogosNSRuntimeControlCreateModuleResponse.decode(r.response).tryGet
+
+  suite "run.pkg-selection: end-to-end package-backed selection, handoff, restart, upgrades, CA":
+    test "[PKG-0287] [PKG-0335] [PKG-0338] [PKG-0345] [PKG-0347] [PKG-0354] [PKG-0626] [PKG-0627] [RUN-0637] [RUN-0994] [RUN-0995] form (a) configured entry: PM not ready -> not installed -> installed -> ready -> summary & config":
+      let cfg = hostedConfig(trustOnlyKey1, catMain)
+      writeStorageObjects(
+        cfg.stateRoot.get,
+        "f",
+        catMain,
+        [
+          ("meter-1.0.0", pkgMeter100),
+          ("meter-2.0.0", pkgMeter200),
+          ("tuner-1.0.0", pkgTuner100),
+        ],
+      )
+      let e = openEngine(cfg).tryGet
+      defer:
+        e.shutdown()
+        check e.close()
+
+      let cView = e.started(client(), "c")
+      check cView.state == msReady
+      let rc = latestClientRc()
+      let rtId = e.runtimeInstanceId()
+
+      # Configure form (a) package-backed instance before PM is even started.
+      let mCreated =
+        e.create(pkgRecord(MeterModule, "logos.meter", "1.0.0", Opt.some("m1")), "m1")
+      check mCreated.isOk
+
+      # 1. Start before PM is ready -> prerequisite-unavailable, intent stays requested (D7).
+      let beforePm = e.start("m1")
+      check beforePm.isErr and beforePm.error.code == ecNotReady
+      let v1 = e.view("m1").tryGet
+      check v1.state == msUnloaded
+      check v1.execution.intent == inRequested
+      check v1.failure.isSome and v1.failure.get.kind == fkPrerequisiteUnavailable
+      check v1.failure.get.reason.len > 0
+
+      # Start storage fake + PM.
+      check e.started(fakeRecord(), "hf").state == msReady
+      check e.started(pmRecord(), "pm").state == msReady
+      var driver = openRoute(rc, fakeRoot, fakeSchema)
+      var pm = openRoute(rc, pmRoot, pmSchema)
+      defer:
+        driver.release()
+        pm.release()
+      check invoke(
+        addr driver,
+        FetchFakeSetReadinessRequest(
+          readiness: FetchFakeSetReadinessRequestReadinessChoice(
+            kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+          )
+        ),
+      ).isOk
+      waitPmReady(e, pm, "logos.meter", "1.0.0")
+
+      # 2. Start while package is NOT installed -> prerequisite-unavailable, reason names refusal (D7).
+      let beforeInstall = e.start("m1")
+      check beforeInstall.isErr and beforeInstall.error.code == ecNotReady
+      let v2 = e.view("m1").tryGet
+      check v2.state == msUnloaded
+      check v2.execution.intent == inRequested
+      check v2.failure.isSome and v2.failure.get.kind == fkPrerequisiteUnavailable
+      check "package-not-installed" in v2.failure.get.reason
+
+      # 3. Install logos.meter@1.0.0 and start -> ready!
+      installPkg(pm, "logos.meter", "1.0.0")
+      let started = e.start("m1")
+      checkpoint (if started.isErr: started.error.message else: "ok")
+      check started.isOk and started.get.state == msReady
+
+      # 4. get_execution_summary reports package + signer for m1 (RUN-0995),
+      # and neither for non-package instances c and pm (RUN-0637, RUN-0994).
+      let sumM = summaryOf(rc, rtId, "m1")
+      check sumM.selection.isSome
+      check sumM.selection.get.implementation.kind ==
+        LogosNSRuntimeControlExecutionSelectionImplementationChoiceKind.Hosted_dynamic
+      check sumM.selection.get.package.isSome
+      check sumM.selection.get.package.get.package == "logos.meter"
+      check sumM.selection.get.package.get.version == "1.0.0"
+      check sumM.selection.get.signer.isSome
+      check sumM.selection.get.signer.get.profile == PackageSigningProfileId
+      check sumM.selection.get.signer.get.public_key == @orgPub1
+
+      let sumC = summaryOf(rc, rtId, "c")
+      check sumC.selection.isSome
+      check sumC.selection.get.package.isNone
+      check sumC.selection.get.signer.isNone
+      let sumPm = summaryOf(rc, rtId, "pm")
+      check sumPm.selection.isSome
+      check sumPm.selection.get.package.isNone
+      check sumPm.selection.get.signer.isNone
+
+      # 5. Configuration from package default (PKG-0345) accepted & promoted on configurable tuner_module.
+      installPkg(pm, "logos.tuner", "1.0.0")
+      check e.create(
+        pkgRecord("tuner_module", "logos.tuner", "1.0.0", Opt.some("t1")), "t1"
+      ).isOk
+      let tStarted = e.start("t1")
+      check tStarted.isOk and tStarted.get.state == msReady
+      let cfgSumRes = rc.rcCall(
+        "get_configuration_summary",
+        encode(
+          LogosNSRuntimeControlGetConfigurationSummaryRequest(
+            target: LogosNSRuntimeModuleInstanceAddress(
+              runtime_instance_id: rtId, module_instance_id: "t1"
+            )
+          )
+        ).tryGet,
+      )
+      check cfgSumRes.code == ecOk
+      let cfgSum = LogosNSRuntimeControlGetConfigurationSummaryResponse.decode(
+        cfgSumRes.response
+      ).tryGet
+      check cfgSum.state.current.isSome
+
+      # 6. Protected host query instanceHandoff returns verified facts.
+      let info = e.instanceHandoff("m1").tryGet
+      check info.resolved
+      check info.package == "logos.meter"
+      check info.version == "1.0.0"
+      check info.signerPublicKey == @orgPub1
+      check info.primaryContract == Opt.some(meterRoot)
+      check info.providerId.len > 0
+
+      # 7. Real route call into the package-backed meter module succeeds!
+      var mh = openRoute(rc, meterRoot, meterSchema)
+      defer:
+        mh.release()
+      let ping = invoke(addr mh, MeterReadRequest(channel: 1'u32))
+      check ping.isOk
+
+    test "[RUN-1023] [RUN-1024] [RUN-1025] forms (a2) and (b) create_module: declaration-unavailable, exact pin enforcement, and clearPackagePin":
+      let a2Decl = engine.ModuleDeclaration(
+        record: pkgRecord(MeterModule, "logos.meter", "1.0.0"), persistentState: true
+      )
+      let cfg = hostedConfig(trustOnlyKey1, catMain, decls = @[a2Decl])
+      writeStorageObjects(
+        cfg.stateRoot.get,
+        "f",
+        catMain,
+        [
+          ("meter-1.0.0", pkgMeter100),
+          ("meter-2.0.0", pkgMeter200),
+          ("tuner-1.0.0", pkgTuner100),
+        ],
+      )
+      let e = openEngine(cfg).tryGet
+      defer:
+        e.shutdown()
+        check e.close()
+
+      check e.started(client(), "c").state == msReady
+      let rc = latestClientRc()
+      let rtId = e.runtimeInstanceId()
+
+      # Form (a2) before PM ready -> declaration-unavailable; nothing retained (D7).
+      let r1 = createViaRc(rc, MeterModule, "key-a2")
+      check r1.kind == LogosNSRuntimeControlCreateModuleResponseKind.Map_error
+      check r1.arm_Map_error.error.code.kind ==
+        LogosNSRuntimeControlErrorCodeKind.Declaration_unavailable
+
+      # Start fake + PM; before install -> still declaration-unavailable.
+      check e.started(fakeRecord(), "hf").state == msReady
+      check e.started(pmRecord(), "pm").state == msReady
+      var driver = openRoute(rc, fakeRoot, fakeSchema)
+      var pm = openRoute(rc, pmRoot, pmSchema)
+      defer:
+        driver.release()
+        pm.release()
+      check invoke(
+        addr driver,
+        FetchFakeSetReadinessRequest(
+          readiness: FetchFakeSetReadinessRequestReadinessChoice(
+            kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+          )
+        ),
+      ).isOk
+      waitPmReady(e, pm, "logos.meter", "1.0.0")
+
+      # Install ONLY 2.0.0: pin for 1.0.0 must NEVER substitute 2.0.0 (RUN-1023..1025)!
+      installPkg(pm, "logos.meter", "2.0.0")
+      let r2 = createViaRc(rc, MeterModule, "key-a2")
+      check r2.kind == LogosNSRuntimeControlCreateModuleResponseKind.Map_error
+      check r2.arm_Map_error.error.code.kind ==
+        LogosNSRuntimeControlErrorCodeKind.Declaration_unavailable
+
+      # Now install 1.0.0: replay of same key-a2 succeeds!
+      installPkg(pm, "logos.meter", "1.0.0")
+      let r3 = createViaRc(rc, MeterModule, "key-a2")
+      check r3.kind == LogosNSRuntimeControlCreateModuleResponseKind.Map_instance_module
+      let instA2 = r3.arm_Map_instance_module.instance
+      check e.start(instA2).isOk
+      let sumA2 = summaryOf(rc, rtId, instA2)
+      check sumA2.selection.get.package.get.version == "1.0.0"
+
+      # Form (b): runtime pin on a fresh engine without configured declarations.
+      let cfg2 = hostedConfig(trustOnlyKey1, catMain)
+      writeStorageObjects(
+        cfg2.stateRoot.get,
+        "f",
+        catMain,
+        [("meter-1.0.0", pkgMeter100), ("meter-2.0.0", pkgMeter200)],
+      )
+      let e2 = openEngine(cfg2).tryGet
+      defer:
+        e2.shutdown()
+        check e2.close()
+      check e2.started(client(), "c2").state == msReady
+      let rc2 = latestClientRc()
+      let rtId2 = e2.runtimeInstanceId()
+      check e2.started(fakeRecord(), "hf").state == msReady
+      check e2.started(pmRecord(), "pm").state == msReady
+      var driver2 = openRoute(rc2, fakeRoot, fakeSchema)
+      var pm2 = openRoute(rc2, pmRoot, pmSchema)
+      defer:
+        driver2.release()
+        pm2.release()
+      check invoke(
+        addr driver2,
+        FetchFakeSetReadinessRequest(
+          readiness: FetchFakeSetReadinessRequestReadinessChoice(
+            kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+          )
+        ),
+      ).isOk
+      waitPmReady(e2, pm2, "logos.meter", "1.0.0")
+      installPkg(pm2, "logos.meter", "1.0.0")
+      installPkg(pm2, "logos.meter", "2.0.0")
+
+      # Before setPackagePin -> declaration-unavailable.
+      let noPin = createViaRc(rc2, MeterModule, "k-b1")
+      check noPin.kind == LogosNSRuntimeControlCreateModuleResponseKind.Map_error
+      check noPin.arm_Map_error.error.code.kind ==
+        LogosNSRuntimeControlErrorCodeKind.Declaration_unavailable
+
+      # Pin to 2.0.0 -> creates 2.0.0 instance; clearPackagePin leaves existing instance intact (R l.3490).
+      check e2.setPackagePin(
+        MeterModule, "logos.meter", "2.0.0", persistentState = true
+      ).isOk
+      let createdB = createViaRc(rc2, MeterModule, "k-b1")
+      check createdB.kind ==
+        LogosNSRuntimeControlCreateModuleResponseKind.Map_instance_module
+      let instB = createdB.arm_Map_instance_module.instance
+      check e2.clearPackagePin(MeterModule).isOk
+      # Subsequent create_module sees no pin.
+      let afterClear = createViaRc(rc2, MeterModule, "k-b2")
+      check afterClear.kind == LogosNSRuntimeControlCreateModuleResponseKind.Map_error
+      check afterClear.arm_Map_error.error.code.kind ==
+        LogosNSRuntimeControlErrorCodeKind.Declaration_unavailable
+      # Existing instance still starts cleanly from its retained 2.0.0 pin!
+      check e2.start(instB).isOk
+      let sumB = summaryOf(rc2, rtId2, instB)
+      check sumB.selection.get.package.get.version == "2.0.0"
+
+    test "[PKG-0354] [PKG-0627] [RUN-0995] restart and recovery D2: unchanged, signer rotation retaining original signer, removed package, differing commitment, revoked signer":
+      let baseDir = work / "d2-restart"
+      let storeDir = baseDir / "store"
+      let stateDir = baseDir / "state"
+      let rtId = "11111111-2222-4333-8444-555555555555"
+
+      # Run 1: install with key1 and start m1 to ready, then clean shutdown.
+      block run1:
+        let cfg = hostedConfig(
+          trustBoth,
+          catMain,
+          storeDir = Opt.some(storeDir),
+          stateRoot = Opt.some(stateDir),
+          runtimeId = rtId,
+        )
+        writeStorageObjects(
+          cfg.stateRoot.get, "f", catMain, [("meter-1.0.0", pkgMeter100)]
+        )
+        let e = openEngine(cfg).tryGet
+        defer:
+          e.shutdown()
+          check e.close()
+        check e.bootstrap(
+          @[
+            BootstrapInstance(instance: "c", record: client()),
+            BootstrapInstance(instance: "hf", record: fakeRecord()),
+            BootstrapInstance(instance: "pm", record: pmRecord()),
+            BootstrapInstance(
+              instance: "m1",
+              record: pkgRecord(MeterModule, "logos.meter", "1.0.0", Opt.some("m1")),
+            ),
+          ],
+          "c",
+        ).isOk
+        let rc = latestClientRc()
+        check e.start("hf").isOk
+        check e.start("pm").isOk
+        var driver = openRoute(rc, fakeRoot, fakeSchema)
+        var pm = openRoute(rc, pmRoot, pmSchema)
+        defer:
+          driver.release()
+          pm.release()
+        check invoke(
+          addr driver,
+          FetchFakeSetReadinessRequest(
+            readiness: FetchFakeSetReadinessRequestReadinessChoice(
+              kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+            )
+          ),
+        ).isOk
+        waitPmReady(e, pm, "logos.meter", "1.0.0")
+        installPkg(pm, "logos.meter", "1.0.0")
+        check e.start("m1").isOk
+
+      # Run 2: restart with unchanged package -> succeeds, then test remove + signer rotation + alt commitment.
+      block run2:
+        let cfg = hostedConfig(
+          trustBoth,
+          catKey2,
+          storeDir = Opt.some(storeDir),
+          stateRoot = Opt.some(stateDir),
+          runtimeId = rtId,
+        )
+        writeStorageObjects(
+          cfg.stateRoot.get, "f", catKey2, [("meter-1.0.0-key2", pkgMeter100Key2)]
+        )
+        let e = openEngine(cfg).tryGet
+        defer:
+          e.shutdown()
+          check e.close()
+        check e.bootstrap(
+          @[
+            BootstrapInstance(instance: "c", record: client()),
+            BootstrapInstance(instance: "hf", record: fakeRecord()),
+            BootstrapInstance(instance: "pm", record: pmRecord()),
+            BootstrapInstance(
+              instance: "m1",
+              record: pkgRecord(MeterModule, "logos.meter", "1.0.0", Opt.some("m1")),
+            ),
+          ],
+          "c",
+        ).isOk
+        let rc = latestClientRc()
+        check e.start("hf").isOk
+        check e.start("pm").isOk
+        var driver = openRoute(rc, fakeRoot, fakeSchema)
+        var pm = openRoute(rc, pmRoot, pmSchema)
+        defer:
+          driver.release()
+          pm.release()
+        check invoke(
+          addr driver,
+          FetchFakeSetReadinessRequest(
+            readiness: FetchFakeSetReadinessRequestReadinessChoice(
+              kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+            )
+          ),
+        ).isOk
+        waitPmReady(e, pm, "logos.meter", "1.0.0")
+
+        # 2a. Unchanged package -> recover/start succeeds!
+        let rOk = e.recover("m1", e.view("m1").tryGet.execution.revision)
+        check rOk.isOk and rOk.get.state == msReady
+        check e.stop("m1").isOk
+
+        # 2b. Remove package -> start fails prerequisite-unavailable, intent stays requested.
+        removePkg(pm, "logos.meter", "1.0.0")
+        let rRemoved = e.start("m1")
+        check rRemoved.isErr and rRemoved.error.code == ecNotReady
+        let vRem = e.view("m1").tryGet
+        check vRem.execution.intent == inRequested
+        check vRem.failure.isSome and vRem.failure.get.kind == fkPrerequisiteUnavailable
+        check "package-not-installed" in vRem.failure.get.reason
+
+        # 2c. Re-install same manifest signed by rotated key2 (equal manifest_commitment):
+        # succeeds and RETAINS original signer orgPub1 (owner row 38, R l.3384-3386)!
+        installPkg(pm, "logos.meter", "1.0.0")
+        let rRot = e.recover("m1", e.view("m1").tryGet.execution.revision)
+        check rRot.isOk and rRot.get.state == msReady
+        let sumRot = summaryOf(rc, rtId, "m1")
+        check sumRot.selection.get.signer.get.public_key == @orgPub1
+        check e.stop("m1").isOk
+        removePkg(pm, "logos.meter", "1.0.0")
+
+      # Run 3: install alt archive with differing manifest_commitment -> start fails prerequisite-unavailable!
+      block run3:
+        let cfg = hostedConfig(
+          trustBoth,
+          catAltCommit,
+          storeDir = Opt.some(storeDir),
+          stateRoot = Opt.some(stateDir),
+          runtimeId = rtId,
+        )
+        writeStorageObjects(
+          cfg.stateRoot.get,
+          "f",
+          catAltCommit,
+          [("meter-1.0.0-alt", pkgMeter100AltCommit)],
+        )
+        let e = openEngine(cfg).tryGet
+        defer:
+          e.shutdown()
+          check e.close()
+        check e.bootstrap(
+          @[
+            BootstrapInstance(instance: "c", record: client()),
+            BootstrapInstance(instance: "hf", record: fakeRecord()),
+            BootstrapInstance(instance: "pm", record: pmRecord()),
+            BootstrapInstance(
+              instance: "m1",
+              record: pkgRecord(MeterModule, "logos.meter", "1.0.0", Opt.some("m1")),
+            ),
+          ],
+          "c",
+        ).isOk
+        let rc = latestClientRc()
+        check e.start("hf").isOk
+        check e.start("pm").isOk
+        var driver = openRoute(rc, fakeRoot, fakeSchema)
+        var pm = openRoute(rc, pmRoot, pmSchema)
+        defer:
+          driver.release()
+          pm.release()
+        check invoke(
+          addr driver,
+          FetchFakeSetReadinessRequest(
+            readiness: FetchFakeSetReadinessRequestReadinessChoice(
+              kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+            )
+          ),
+        ).isOk
+        waitPmReady(e, pm, "logos.meter", "1.0.0")
+        installPkg(pm, "logos.meter", "1.0.0")
+        let rDiff = e.start("m1")
+        check rDiff.isErr and rDiff.error.code == ecNotReady
+        let vDiff = e.view("m1").tryGet
+        check vDiff.execution.intent == inRequested
+        check vDiff.failure.isSome and
+          vDiff.failure.get.kind == fkPrerequisiteUnavailable
+        check "manifest_commitment" in vDiff.failure.get.reason
+        # Restore original key1 package before Run 4 tests revoked signer.
+        removePkg(pm, "logos.meter", "1.0.0")
+
+      # Run 4: reinstall key1 package under trustBoth, then restart with key1 revoked!
+      block run4a:
+        let cfg = hostedConfig(
+          trustBoth,
+          catMain4,
+          storeDir = Opt.some(storeDir),
+          stateRoot = Opt.some(stateDir),
+          runtimeId = rtId,
+        )
+        writeStorageObjects(
+          cfg.stateRoot.get, "f", catMain4, [("meter-1.0.0", pkgMeter100)]
+        )
+        let e = openEngine(cfg).tryGet
+        defer:
+          e.shutdown()
+          check e.close()
+        check e.bootstrap(
+          @[
+            BootstrapInstance(instance: "c", record: client()),
+            BootstrapInstance(instance: "hf", record: fakeRecord()),
+            BootstrapInstance(instance: "pm", record: pmRecord()),
+            BootstrapInstance(
+              instance: "m1",
+              record: pkgRecord(MeterModule, "logos.meter", "1.0.0", Opt.some("m1")),
+            ),
+          ],
+          "c",
+        ).isOk
+        let rc = latestClientRc()
+        check e.start("hf").isOk
+        check e.start("pm").isOk
+        var driver = openRoute(rc, fakeRoot, fakeSchema)
+        var pm = openRoute(rc, pmRoot, pmSchema)
+        defer:
+          driver.release()
+          pm.release()
+        check invoke(
+          addr driver,
+          FetchFakeSetReadinessRequest(
+            readiness: FetchFakeSetReadinessRequestReadinessChoice(
+              kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+            )
+          ),
+        ).isOk
+        waitPmReady(e, pm, "logos.meter", "1.0.0")
+        installPkg(pm, "logos.meter", "1.0.0")
+
+      block run4b:
+        # Trust file no longer accepts orgKey1 -> PM refuses handoff with signature-verification-failed.
+        let cfg = hostedConfig(
+          trustRevoked,
+          catMain4,
+          storeDir = Opt.some(storeDir),
+          stateRoot = Opt.some(stateDir),
+          runtimeId = rtId,
+        )
+        let e = openEngine(cfg).tryGet
+        defer:
+          e.shutdown()
+          check e.close()
+        check e.bootstrap(
+          @[
+            BootstrapInstance(instance: "c", record: client()),
+            BootstrapInstance(instance: "hf", record: fakeRecord()),
+            BootstrapInstance(instance: "pm", record: pmRecord()),
+            BootstrapInstance(
+              instance: "m1",
+              record: pkgRecord(MeterModule, "logos.meter", "1.0.0", Opt.some("m1")),
+            ),
+          ],
+          "c",
+        ).isOk
+        let rc = latestClientRc()
+        check e.start("hf").isOk
+        check e.start("pm").isOk
+        var driver = openRoute(rc, fakeRoot, fakeSchema)
+        var pm = openRoute(rc, pmRoot, pmSchema)
+        defer:
+          driver.release()
+          pm.release()
+        check invoke(
+          addr driver,
+          FetchFakeSetReadinessRequest(
+            readiness: FetchFakeSetReadinessRequestReadinessChoice(
+              kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+            )
+          ),
+        ).isOk
+        doAssert waitUntil(
+          proc(): bool =
+            e.systemBindingForTests().state == "bsReady",
+          Answer,
+        )
+        let rRev = e.start("m1")
+        check rRev.isErr and rRev.error.code == ecNotReady
+        let vRev = e.view("m1").tryGet
+        check vRev.execution.intent == inRequested
+        check vRev.failure.isSome and vRev.failure.get.kind == fkPrerequisiteUnavailable
+        check "signature-verification-failed" in vRev.failure.get.reason
+
+    test "[PKG-0289] [PKG-0349] [PKG-0350] [PKG-0351] contract mismatch (primary_contract and extends) refused at bind":
+      let cfg = hostedConfig(trustOnlyKey1, catMain)
+      writeStorageObjects(
+        cfg.stateRoot.get,
+        "f",
+        catMain,
+        [("wrong-1.0.0", pkgWrongContract), ("badext-1.0.0", pkgWrongExtends)],
+      )
+      let e = openEngine(cfg).tryGet
+      defer:
+        e.shutdown()
+        check e.close()
+      check e.started(client(), "c").state == msReady
+      let rc = latestClientRc()
+      check e.started(fakeRecord(), "hf").state == msReady
+      check e.started(pmRecord(), "pm").state == msReady
+      var driver = openRoute(rc, fakeRoot, fakeSchema)
+      var pm = openRoute(rc, pmRoot, pmSchema)
+      defer:
+        driver.release()
+        pm.release()
+      check invoke(
+        addr driver,
+        FetchFakeSetReadinessRequest(
+          readiness: FetchFakeSetReadinessRequestReadinessChoice(
+            kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+          )
+        ),
+      ).isOk
+      waitPmReady(e, pm, "logos.wrong", "1.0.0")
+      installPkg(pm, "logos.wrong", "1.0.0")
+      installPkg(pm, "logos.badext", "1.0.0")
+
+      check e.create(pkgRecord(MeterModule, "logos.wrong", "1.0.0"), "bad-primary").isOk
+      let r1 = e.start("bad-primary")
+      check r1.isErr or r1.get.state == msError
+      check e.view("bad-primary").tryGet.state == msError
+
+      check e.create(pkgRecord(MeterModule, "logos.badext", "1.0.0"), "bad-ext").isOk
+      let r2 = e.start("bad-ext")
+      check r2.isErr or r2.get.state == msError
+      check e.view("bad-ext").tryGet.state == msError
+
+    test "[RUN-0997] [RUN-1000] upgrade under package pins: installing v2 leaves v1 intact; pin change refused; replacement + state_transfers succeeds":
+      let baseDir = work / "pkg-upgrade"
+      let storeDir = baseDir / "store"
+      let stateDir = baseDir / "state"
+      let sharedWork = baseDir / "work"
+      let rtId = "22222222-3333-4444-8555-666666666666"
+
+      # Run 1: install v1 and v2; m_v1 pinned to 1.0.0 writes state marker and stays on 1.0.0.
+      block run1:
+        let cfg = hostedConfig(
+          trustOnlyKey1,
+          catMain,
+          storeDir = Opt.some(storeDir),
+          stateRoot = Opt.some(stateDir),
+          workDirOverride = Opt.some(sharedWork),
+          runtimeId = rtId,
+        )
+        writeStorageObjects(
+          cfg.stateRoot.get,
+          "f",
+          catMain,
+          [("meter-1.0.0", pkgMeter100), ("meter-2.0.0", pkgMeter200)],
+        )
+        let e = openEngine(cfg).tryGet
+        defer:
+          e.shutdown()
+          check e.close()
+        check e.bootstrap(
+          @[
+            BootstrapInstance(instance: "c", record: client()),
+            BootstrapInstance(instance: "hf", record: fakeRecord()),
+            BootstrapInstance(instance: "pm", record: pmRecord()),
+            BootstrapInstance(
+              instance: "m_v1",
+              record: pkgRecord(MeterModule, "logos.meter", "1.0.0", Opt.some("st_v1")),
+            ),
+          ],
+          "c",
+        ).isOk
+        let rc = latestClientRc()
+        check e.start("hf").isOk
+        check e.start("pm").isOk
+        var driver = openRoute(rc, fakeRoot, fakeSchema)
+        var pm = openRoute(rc, pmRoot, pmSchema)
+        defer:
+          driver.release()
+          pm.release()
+        check invoke(
+          addr driver,
+          FetchFakeSetReadinessRequest(
+            readiness: FetchFakeSetReadinessRequestReadinessChoice(
+              kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+            )
+          ),
+        ).isOk
+        waitPmReady(e, pm, "logos.meter", "1.0.0")
+        installPkg(pm, "logos.meter", "1.0.0")
+        check e.start("m_v1").isOk
+        writeFile(stateDir / "st_v1" / "marker.txt", "kept-state")
+        # Installing v2.0.0 never alters m_v1.
+        installPkg(pm, "logos.meter", "2.0.0")
+        check summaryOf(rc, rtId, "m_v1").selection.get.package.get.version == "1.0.0"
+
+      # Run 2: changing m_v1's pin in-place to 2.0.0 is REFUSED by reconcile.
+      block run2Refused:
+        let cfg = hostedConfig(
+          trustOnlyKey1,
+          catMain,
+          storeDir = Opt.some(storeDir),
+          stateRoot = Opt.some(stateDir),
+          workDirOverride = Opt.some(sharedWork),
+          runtimeId = rtId,
+        )
+        let e = openEngine(cfg).tryGet
+        defer:
+          e.shutdown()
+          check e.close()
+        let b = e.bootstrap(
+          @[
+            BootstrapInstance(instance: "c", record: client()),
+            BootstrapInstance(instance: "hf", record: fakeRecord()),
+            BootstrapInstance(instance: "pm", record: pmRecord()),
+            BootstrapInstance(
+              instance: "m_v1",
+              record: pkgRecord(MeterModule, "logos.meter", "2.0.0", Opt.some("st_v1")),
+            ),
+          ],
+          "c",
+        )
+        check b.isErr and b.error.code == ecInvalidParams
+
+      # Run 3: replacement instance m_v2 pinned to 2.0.0 + state_transfers move from m_v1 -> m_v2 succeeds!
+      block run3Replacement:
+        let cfg = hostedConfig(
+          trustOnlyKey1,
+          catMain,
+          storeDir = Opt.some(storeDir),
+          stateRoot = Opt.some(stateDir),
+          workDirOverride = Opt.some(sharedWork),
+          runtimeId = rtId,
+        )
+        let e = openEngine(cfg).tryGet
+        defer:
+          e.shutdown()
+          check e.close()
+        let b = e.bootstrap(
+          @[
+            BootstrapInstance(instance: "c", record: client()),
+            BootstrapInstance(instance: "hf", record: fakeRecord()),
+            BootstrapInstance(instance: "pm", record: pmRecord()),
+            BootstrapInstance(
+              instance: "m_v2",
+              record: pkgRecord(MeterModule, "logos.meter", "2.0.0", Opt.some("st_v2")),
+            ),
+          ],
+          "c",
+          transfers = @[StateTransfer(source: "m_v1", target: "m_v2", mode: tmMove)],
+        )
+        check b.isOk
+        check e.view("m_v1").isErr # retired!
+        check fileExists(stateDir / "st_v2" / "marker.txt")
+        check readFile(stateDir / "st_v2" / "marker.txt") == "kept-state"
+        let rc = latestClientRc()
+        check e.start("hf").isOk
+        check e.start("pm").isOk
+        var driver = openRoute(rc, fakeRoot, fakeSchema)
+        var pm = openRoute(rc, pmRoot, pmSchema)
+        defer:
+          driver.release()
+          pm.release()
+        check invoke(
+          addr driver,
+          FetchFakeSetReadinessRequest(
+            readiness: FetchFakeSetReadinessRequestReadinessChoice(
+              kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+            )
+          ),
+        ).isOk
+        waitPmReady(e, pm, "logos.meter", "2.0.0")
+        let s2 = e.start("m_v2")
+        check s2.isOk and s2.get.state == msReady
+        check summaryOf(rc, rtId, "m_v2").selection.get.package.get.version == "2.0.0"
+
+    test "[PKG-0346] [PKG-0424] [PKG-0512] CA policy packages rule, signers limit (D8), ModuleExecutionScope package/version/artifact, default_package_permissions, retire hook & protected grants":
+      let baseDir = work / "pkg-ca"
+      let storeDir = baseDir / "store"
+      let stateDir = baseDir / "state"
+      let workDir = baseDir / "work"
+      let rtId = "33333333-4444-4555-8666-777777777777"
+      createDir(baseDir)
+      writeStorageObjects(
+        stateDir,
+        "f",
+        catMain,
+        [("meter-1.0.0", pkgMeter100), ("meter-2.0.0", pkgMeter200)],
+      )
+
+      let policyBytesRaw = policyBytes(
+        @[
+          allowRule(
+            subject(modules = @["client_module"]),
+            sorted(
+              @[
+                rcPattern(),
+                mePattern(
+                  subject(modules = @["fetch_fake_module"]),
+                  @[
+                    LcnApModuleExecutionActionsLIChoiceKind.Start,
+                    LcnApModuleExecutionActionsLIChoiceKind.Stop,
+                  ],
+                ),
+                mePattern(
+                  subject(modules = @[PmModule]),
+                  @[
+                    LcnApModuleExecutionActionsLIChoiceKind.Start,
+                    LcnApModuleExecutionActionsLIChoiceKind.Stop,
+                  ],
+                ),
+                # D8 check: a rule targeting signers: [orgPub1] MUST NOT match
+                # because signer facts are not populated in Tier 5.
+                mePattern(
+                  subject(signers = @[@orgPub1]),
+                  @[LcnApModuleExecutionActionsLIChoiceKind.Start],
+                ),
+                paPattern(
+                  @[
+                    LcnApActionKind.Establish_route, LcnApActionKind.Renew_route,
+                    LcnApActionKind.Call,
+                  ],
+                  exact = SchemaCommitment(schema_root: @fakeRoot),
+                ),
+                paPattern(
+                  @[
+                    LcnApActionKind.Establish_route, LcnApActionKind.Renew_route,
+                    LcnApActionKind.Call,
+                  ],
+                  exact = SchemaCommitment(schema_root: @pmRoot),
+                ),
+                # R l.3390: a rule targeting providers by packages: ["logos.meter"]
+                # MUST match via InstanceFacts.selection.package!
+                paPattern(
+                  @[LcnApActionKind.Establish_route, LcnApActionKind.Call],
+                  exact = SchemaCommitment(schema_root: @meterRoot),
+                  providers = Opt.some(subject(packages = @["logos.meter"])),
+                ),
+                permPattern(HostAmbient),
+              ]
+            ),
+          ),
+          allowRule(
+            subject(modules = @[PmModule]),
+            sorted(
+              @[
+                rcPattern(),
+                paPattern(
+                  @[
+                    LcnApActionKind.Establish_route, LcnApActionKind.Renew_route,
+                    LcnApActionKind.Call,
+                  ],
+                  exact = SchemaCommitment(schema_root: @LcnStorageFetchRoot),
+                ),
+                permPattern(HostAmbient),
+              ]
+            ),
+          ),
+        ]
+      )
+      let policyObj = host_config_types.LcnAuthorityPolicy.fromCbor(
+        decodeCbor(policyBytesRaw).tryGet
+      ).tryGet
+
+      let ambient = LcnAppPermissionSetting(
+        permission: HostAmbient, constraints: encodeCbor(cborMap())
+      )
+      let appCfg = LcnAppConfig(
+        runtime: LcnAppRuntime(
+          work_dir: workDir,
+          state_root: Opt.some(stateDir),
+          store_dir: Opt.some(storeDir),
+          runtime_instance_id: Opt.some(rtId),
+          module_host: Opt.some(hostProgram),
+          module_host_env: Opt.some(@SanitizerEnv),
+          endpoint_dir: Opt.some(shortBase / "eca"),
+        ),
+        policy: LcnAppPolicy(
+          kind: LcnAppPolicyKind.Capability_authority,
+          arm_Capability_authority: LcnAppPolicyARCapabilityAuthorityMap(
+            authority: "ca",
+            policy: policyObj,
+            evaluation_deadline_ms: Opt.some(60_000'u32),
+          ),
+        ),
+        orchestration: "c",
+        package_manager: Opt.some("pm"),
+        permissions: Opt.some(
+          LcnAppPermissions(
+            initial: Opt.some(
+              @[
+                LcnAppInitialSettings(module: "client_module", permissions: @[ambient]),
+                LcnAppInitialSettings(
+                  module: "logos_capability_authority", permissions: @[ambient]
+                ),
+                LcnAppInitialSettings(
+                  module: "fetch_fake_module", permissions: @[ambient]
+                ),
+                LcnAppInitialSettings(module: PmModule, permissions: @[ambient]),
+              ]
+            ),
+            default_package_permissions: Opt.some(@[ambient]),
+          )
+        ),
+        protected_inputs: Opt.some(
+          @[
+            LcnAppProtectedInput(instance: "pm", input: pmInput(trustOnlyKey1, catMain))
+          ]
+        ),
+        modules: @[
+          LcnAppModule(
+            instance: "c",
+            module: "client_module",
+            implementation: LcnAppImplementation(
+              kind: LcnAppImplementationKind.Direct_static,
+              arm_Direct_static:
+                LcnAppImplementationARDirectStaticMap(binding: "client"),
+            ),
+          ),
+          LcnAppModule(
+            instance: "ca",
+            module: "logos_capability_authority",
+            state_assignment: Opt.some("ca-st"),
+            implementation: LcnAppImplementation(
+              kind: LcnAppImplementationKind.Direct_static,
+              arm_Direct_static: LcnAppImplementationARDirectStaticMap(
+                binding: "logos_capability_authority"
+              ),
+            ),
+          ),
+          LcnAppModule(
+            instance: "hf",
+            module: "fetch_fake_module",
+            state_assignment: Opt.some("f"),
+            primary_contract: Opt.some(SchemaCommitment(schema_root: @fakeRoot)),
+            implements: Opt.some(@[SchemaCommitment(schema_root: @LcnStorageFetchRoot)]),
+            implementation: LcnAppImplementation(
+              kind: LcnAppImplementationKind.Process_hosted_dynamic,
+              arm_Process_hosted_dynamic: LcnAppImplementationARProcessHostedDynamicMap(
+                artifact: LcnAppArtifact(
+                  id: "fetchfake",
+                  local_path: fakeLib,
+                  hash: @fakeDigest,
+                  hash_suite: HashSuiteId,
+                )
+              ),
+            ),
+          ),
+          LcnAppModule(
+            instance: "pm",
+            module: PmModule,
+            state_assignment: Opt.some("p"),
+            primary_contract: Opt.some(SchemaCommitment(schema_root: @pmRoot)),
+            implementation: LcnAppImplementation(
+              kind: LcnAppImplementationKind.Process_hosted_dynamic,
+              arm_Process_hosted_dynamic: LcnAppImplementationARProcessHostedDynamicMap(
+                artifact: LcnAppArtifact(
+                  id: PmModule,
+                  local_path: pmLib,
+                  hash: @pmDigest,
+                  hash_suite: HashSuiteId,
+                )
+              ),
+            ),
+          ),
+        ],
+      )
+
+      let cfgBytes = appCfg.encode.tryGet
+      var rCfg = LogosRuntimeConfig(
+        abiVersion: RuntimeHostAbiVersion,
+        structSize: csize_t(sizeof(LogosRuntimeConfig)),
+        configurationFormat: cstring(AppConfigFormat),
+        configuration: cast[ptr UncheckedArray[uint8]](unsafeAddr cfgBytes[0]),
+        configurationLen: csize_t(cfgBytes.len),
+      )
+      var rt: ptr LogosRuntimeHandle
+      check ErrorCode(runtimeCreate(addr rCfg, addr rt).code) == ecOk
+
+      # Register client static binding.
+      let syms = clientTable()
+      var symNames: seq[string]
+      for (n, _) in syms:
+        symNames.add(n)
+      var cSyms = newSeq[LogosRuntimeNativeSymbol](syms.len)
+      for i in 0 ..< syms.len:
+        cSyms[i] = LogosRuntimeNativeSymbol(
+          name: cstring(symNames[i]),
+          address: cast[LogosRuntimeSymbolAddress](syms[i][1]),
+        )
+      var bnd = LogosRuntimeNativeBinding(
+        abiVersion: RuntimeHostAbiVersion,
+        structSize: csize_t(sizeof(LogosRuntimeNativeBinding)),
+        binding: cstring("client"),
+        symbols: cast[ptr UncheckedArray[LogosRuntimeNativeSymbol]](addr cSyms[0]),
+        symbolCount: csize_t(cSyms.len),
+      )
+      check ErrorCode(runtimeRegisterBinding(rt, addr bnd).code) == ecOk
+
+      # Track retire hook invocations.
+      var retiredCount: Atomic[int]
+      check ErrorCode(runtimeSetOnRetire(rt, onRetireCb, addr retiredCount).code) == ecOk
+      check ErrorCode(runtimeStart(rt).code) == ecOk
+      defer:
+        discard runtimeRequestShutdown(rt)
+        discard runtimeWaitForShutdown(rt)
+        discard runtimeDestroy(rt)
+
+      let e = engineOf(rt)
+      let rc = latestClientRc()
+
+      # Start CA, hf, pm via Runtime Control.
+      for (inst, modName) in [
+        ("ca", "logos_capability_authority"),
+        ("hf", "fetch_fake_module"),
+        ("pm", PmModule),
+      ]:
+        let sr = rc.rcCall(
+          "start_module",
+          encode(
+            LogosNSRuntimeControlStartModuleRequest(
+              module: modName, instance: Opt.some(inst)
+            )
+          ).tryGet,
+        )
+        check sr.code == ecOk
+
+      var driver = openRoute(rc, fakeRoot, fakeSchema)
+      var pm = openRoute(rc, pmRoot, pmSchema)
+      defer:
+        driver.release()
+        pm.release()
+      check invoke(
+        addr driver,
+        FetchFakeSetReadinessRequest(
+          readiness: FetchFakeSetReadinessRequestReadinessChoice(
+            kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+          )
+        ),
+      ).isOk
+      waitPmReady(e, pm, "logos.meter", "1.0.0")
+      installPkg(pm, "logos.meter", "1.0.0")
+
+      # Set runtime pin via host hook & create_module!
+      check ErrorCode(
+        runtimeSetPackagePin(rt, MeterModule, "logos.meter", "1.0.0").code
+      ) == ecOk
+      let created = createViaRc(rc, MeterModule, "ca-k1")
+      check created.kind ==
+        LogosNSRuntimeControlCreateModuleResponseKind.Map_instance_module
+      let instId = created.arm_Map_instance_module.instance
+
+      # Verify runtimeInstanceHandoff returns verified facts (for logosd Option 2).
+      let hInfo = runtimeInstanceHandoff(rt, instId).tryGet
+      check hInfo.resolved
+      check hInfo.package == "logos.meter"
+      check hInfo.version == "1.0.0"
+      check hInfo.signerPublicKey == @orgPub1
+      check hInfo.primaryContract == Opt.some(meterRoot)
+      check hInfo.providerId.len > 0
+
+      # Verify facts table populated selection.package (R l.3390) and kept signer = none (D8).
+      let startReq = encode(
+        LogosNSRuntimeControlStartModuleRequest(
+          module: MeterModule, instance: Opt.some(instId)
+        )
+      ).tryGet
+
+      # Without execution grant, starting instId is NOT_AUTHORISED (even with signers rule!).
+      let deniedStart = rc.rcCall("start_module", startReq)
+      check deniedStart.code == ecNotAuthorised
+
+      # Issue a protected grant whose ModuleExecutionScope pins EXACT package, version, AND artifact
+      # (plus host-ambient permission). Succeeding proves Runtime passed all three into
+      # ModuleExecutionScope (PKG-0346, PKG-0512) AND default_package_permissions provisioned
+      # host-ambient (D4)!
+      let execScope = toScope(
+        ModuleExecutionScope(
+          runtime: rtId,
+          module: MeterModule,
+          instance: Opt.some(instId),
+          actions:
+            @[MeAction(kind: MeActionKind.Start), MeAction(kind: MeActionKind.Stop)],
+          modes: Opt.some(@[ExecMode(kind: ExecModeKind.Local_transport)]),
+          placements: Opt.some(@[Placement(kind: PlacementKind.Process)]),
+          package: Opt.some("logos.meter"),
+          version: Opt.some("1.0.0"),
+          artifact: Opt.some("meter"),
+        )
+      )
+      let permScope = toScope(
+        PermissionScope(permission: HostAmbient, constraints: encodeCbor(cborMap()))
+      )
+      let cAddr = Address(runtime_instance_id: rtId, module_instance_id: "c")
+      var scopes = @[execScope, permScope]
+      canonicalOrder(scopes)
+      let granted = runtimeIssueProtectedGrant(rt, "test.host", cAddr, scopes).tryGet
+      check granted.grant_id.len > 0
+
+      # Now start_module succeeds!
+      let allowedStart = rc.rcCall("start_module", startReq)
+      checkpoint allowedStart.message
+      check allowedStart.code == ecOk
+
+      # Verify policy rule naming `packages: ["logos.meter"]` (R l.3390) admits
+      # establishing a route and calling the package-backed provider!
+      var mh = openRoute(rc, meterRoot, meterSchema)
+      let ping = invoke(addr mh, MeterReadRequest(channel: 2'u32))
+      check ping.isOk
+      mh.release()
+
+      # Stop instId, revoke the protected grant, and verify start_module is denied again!
+      let stopRes = rc.rcCall(
+        "stop_module",
+        encode(
+          LogosNSRuntimeControlStopModuleRequest(
+            module: MeterModule, instance: Opt.some(instId)
+          )
+        ).tryGet,
+      )
+      check stopRes.code == ecOk
+      check waitUntil(
+        proc(): bool =
+          e.view(instId).tryGet.state == msUnloaded,
+        Answer,
+      )
+      check runtimeRevokeProtectedGrant(rt, "test.host", granted.grant_id).isOk
+      let afterRevoke = rc.rcCall("start_module", startReq)
+      check afterRevoke.code == ecNotAuthorised
+
+      # Stop again to clear intent=requested left by the denied start (retire requires no requested intent).
+      check e.stop(instId).isOk
+      check waitUntil(
+        proc(): bool =
+          e.view(instId).tryGet.state == msUnloaded,
+        Answer,
+      )
+      # Retire instId and verify runtimeSetOnRetire callback fired!
+      let rev = e.view(instId).tryGet.execution.revision
+      let retRes = rc.rcCall(
+        "retire_module",
+        encode(
+          LogosNSRuntimeControlRetireModuleRequest(
+            expected_execution_revision: rev,
+            target: LogosNSRuntimeModuleInstanceAddress(
+              runtime_instance_id: rtId, module_instance_id: instId
+            ),
+          )
+        ).tryGet,
+      )
+      check retRes.code == ecOk
+      let retResp =
+        LogosNSRuntimeControlRetireModuleResponse.decode(retRes.response).tryGet
+      check retResp.kind == LogosNSRuntimeControlRetireModuleResponseKind.Map
+      check retiredCount.load == 1
+else:
+  suite "run.pkg-selection: POSIX only":
+    test "hosted package-backed selection requires POSIX local transport":
+      skip()

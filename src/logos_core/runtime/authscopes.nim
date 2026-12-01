@@ -136,32 +136,36 @@ proc executionScope(
 ): Result[Scope, string] =
   if q.module.len == 0 or q.instance.len == 0:
     return err("an execution request names no module instance")
-  ok(
-    toScope(
-      ModuleExecutionScope(
-        runtime: runtimeId,
-        module: q.module,
-        instance: Opt.some(q.instance),
-        actions: @[MeAction(kind: action)],
-        modes: Opt.some(
-          @[
-            ExecMode(
-              kind:
-                (if q.hosted: ExecModeKind.Local_transport else: ExecModeKind.Direct)
-            )
-          ]
-        ),
-        # [SPEC CA l.320-321; plan §2.11; G272] A hosted execution names its
-        # placement, which needs `local-transport`.
-        placements: (
-          if q.hosted:
-            Opt.some(@[Placement(kind: PlacementKind.Process)])
-          else:
-            Opt.none(seq[Placement])
-        ),
-      )
-    )
+  var me = ModuleExecutionScope(
+    runtime: runtimeId,
+    module: q.module,
+    instance: Opt.some(q.instance),
+    actions: @[MeAction(kind: action)],
+    modes: Opt.some(
+      @[
+        ExecMode(
+          kind: (if q.hosted: ExecModeKind.Local_transport else: ExecModeKind.Direct)
+        )
+      ]
+    ),
+    # [SPEC CA l.320-321; plan §2.11; G272] A hosted execution names its
+    # placement, which needs `local-transport`.
+    placements: (
+      if q.hosted:
+        Opt.some(@[Placement(kind: PlacementKind.Process)])
+      else:
+        Opt.none(seq[Placement])
+    ),
   )
+  # [5-8; PKG-0346, PKG-0512] Package-backed execution carries verified package,
+  # version, and artifact id into ModuleExecutionScope.
+  if q.package.len > 0:
+    me.package = Opt.some(q.package)
+    if q.version.len > 0:
+      me.version = Opt.some(q.version)
+    if q.artifact.len > 0:
+      me.artifact = Opt.some(q.artifact)
+  ok(toScope(me))
 
 proc accessScope(q: AuthzRequest, runtimeId: string): Result[Scope, string] =
   if q.contract.len != 32:

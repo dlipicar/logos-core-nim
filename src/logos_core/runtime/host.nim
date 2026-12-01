@@ -41,14 +41,20 @@ from ./remoterecords import addressKey, addressText, isQuic, tlsTcp
 from ../crypto/cose import MaxCoseKidBytes
 from ../authority/facts import SharedFacts, newSharedFacts, freeSharedFacts
 from ../authority/provider import
-  AuthorityWiring, caStaticRegistration, unwireAuthority, wireAuthority
+  Address, AuthorityWiring, CaCode, CaError, CommitmentRequirements, Grant, Scope,
+  caError, caStaticRegistration, issueProtectedFor, revokeProtectedFor, unwireAuthority,
+  wireAuthority
 from ./authscopes import AuthorityModule
 import logos_sdk_common/base/testhooks
 
-export host, outcome.ErrorCode, plumbing.TerminationHook, CallRecordSink, Diagnostic
+export
+  host, outcome.ErrorCode, plumbing.TerminationHook, plumbing.RetireHook,
+  plumbing.InstanceHandoffInfo, CallRecordSink, Diagnostic, PackagePin,
+  RetainedPackageSelection
 export
   remotesup.RemoteHooks, RemoteSign, RemoteNote, remoteLockDir, lockFileName,
   plumbing.RemotePersist, plumbing.ExposureField
+export Address, CaCode, CaError, CommitmentRequirements, Grant, Scope
 
 testHooksMarker("host")
 
@@ -109,6 +115,9 @@ type
     recordSink: CallRecordSink
       ## [G304; G301] the in-process host's receiver of call records; nil: none
     recordSinkData: pointer
+    retireHook: RetireHook
+      ## [5-8] the in-process host's notice when an instance is retired; nil: none
+    retireData: pointer
     remoteHooks: RemoteHooks
       ## [G410, G411] the in-process host's TLS certificate and signer
     remoteHooked: bool
@@ -310,6 +319,26 @@ proc runtimeSetCallRecordSink*(
       return answer(ecNotReady, "start was already attempted")
     h.recordSink = sink
     h.recordSinkData = data
+  answer(ecOk)
+
+proc runtimeSetOnRetire*(
+    rt: ptr LogosRuntimeHandle, hook: RetireHook, data: pointer
+): LogosResult =
+  ## [5-8] In-process hosts only (no C export): the procedure called on the
+  ## Runtime thread right after an instance is retired (`retireCommitted`).
+  ## Must return promptly and never call into the Runtime or Capability
+  ## Authority synchronously. Set before `start`; nil hook is INVALID_PARAMS.
+  entry()
+  if rt == nil:
+    return answer(ecInvalidParams, "runtime is null")
+  if hook == nil:
+    return answer(ecInvalidParams, "the retire hook is null")
+  let h = hostOf(rt)
+  withLock h.lock:
+    if h.startAttempted:
+      return answer(ecNotReady, "start was already attempted")
+    h.retireHook = hook
+    h.retireData = data
   answer(ecOk)
 
 proc runtimeSetRemoteHooks*(
@@ -542,6 +571,7 @@ proc launch(h: ptr HostRuntime): LogosResult =
     moduleHostEnv: c.moduleHostEnv,
     permissions: c.permissions,
     initialSettings: c.initialSettings,
+    defaultPackagePermissions: c.defaultPackagePermissions,
     protectedInputs: c.protectedInputs.mapIt((it.instance, it.input)),
     packageManager: c.packageManager,
     artifactAdoption: c.artifactAdoption,
@@ -549,6 +579,8 @@ proc launch(h: ptr HostRuntime): LogosResult =
     terminationData: h.terminationData,
     callRecordSink: h.recordSink,
     callRecordSinkData: h.recordSinkData,
+    onRetire: h.retireHook,
+    retireData: h.retireData,
   )
   var sup: RemoteSupervisor = nil
   if c.remote.isSome:
@@ -588,11 +620,11 @@ proc launch(h: ptr HostRuntime): LogosResult =
     cfg.facts = h.facts
   var instances: seq[BootstrapInstance]
   for m in c.modules:
-    instances.add(
-      BootstrapInstance(
-        instance: m.instance, record: m.record, configuration: m.configuration
-      )
+    var bi = BootstrapInstance(
+      instance: m.instance, record: m.record, configuration: m.configuration
     )
+    bi.pendingProvisioned = m.pendingProvisioned
+    instances.add(bi)
   var e: Engine
   var failed = Opt.none(EngineError)
   withLock h.lock:
@@ -840,3 +872,83 @@ proc exportCallEvidence*(
     return err(error)
   result = signer.exportRecord(bytes)
   clear(signer)
+
+# Package-backed selection & protected grants (in-process hosts) -------------------------
+
+proc runtimeSetPackagePin*(
+    rt: ptr LogosRuntimeHandle, module, package, version: string, persistentState = true
+): LogosResult =
+  ## [5-8 D1(b); RUNTIME l.3490] In-process hosts only: pins `module` to exact
+  ## `package@version` for subsequent `create_module` calls.
+  entry()
+  if rt == nil:
+    return answer(ecInvalidParams, "runtime is null")
+  let e = engineOf(rt)
+  if e == nil:
+    return answer(ecNotReady, "the Runtime has not started")
+  e.setPackagePin(module, package, version, persistentState).isOkOr:
+    return answer(error.code, error.message)
+  answer(ecOk)
+
+proc runtimeClearPackagePin*(rt: ptr LogosRuntimeHandle, module: string): LogosResult =
+  ## [5-8 D1(b); RUNTIME l.3490] In-process hosts only: clears the runtime pin
+  ## for `module`. Never alters existing instances.
+  entry()
+  if rt == nil:
+    return answer(ecInvalidParams, "runtime is null")
+  let e = engineOf(rt)
+  if e == nil:
+    return answer(ecNotReady, "the Runtime has not started")
+  e.clearPackagePin(module).isOkOr:
+    return answer(error.code, error.message)
+  answer(ecOk)
+
+proc runtimeInstanceHandoff*(
+    rt: ptr LogosRuntimeHandle, instance: string
+): Result[InstanceHandoffInfo, EngineError] =
+  ## [5-8; logosd Option 2] In-process hosts only: returns verified
+  ## package-backed handoff facts (package, version, signer, manifest
+  ## commitment, contracts, providerId) for `instance`.
+  if rt == nil:
+    return err(engineError(ecInvalidParams, "runtime is null"))
+  let e = engineOf(rt)
+  if e == nil:
+    return err(engineError(ecNotReady, "the Runtime has not started"))
+  e.instanceHandoff(instance)
+
+proc runtimeIssueProtectedGrant*(
+    rt: ptr LogosRuntimeHandle,
+    source: string,
+    target: Address,
+    scopes: seq[Scope],
+    expiresAt: Opt[uint64] = Opt.none(uint64),
+    commitment: Opt[CommitmentRequirements] = Opt.none(CommitmentRequirements),
+): Result[Grant, CaError] =
+  ## [SPEC CA l.688; 5-8] In-process hosts only: issues a protected grant via
+  ## the Runtime's wired Capability Authority (`Authority.issueProtected`).
+  if rt == nil:
+    return err(caError(CaCode.Invalid_request))
+  let h = hostOf(rt)
+  var dir = ""
+  withLock h.lock:
+    if h.wired != nil:
+      dir = $h.wired
+  if dir.len == 0:
+    return err(caError(CaCode.Authority_unavailable))
+  issueProtectedFor(dir, source, target, scopes, expiresAt, commitment)
+
+proc runtimeRevokeProtectedGrant*(
+    rt: ptr LogosRuntimeHandle, source, grantId: string, reason = Opt.none(string)
+): Result[Grant, CaError] =
+  ## [SPEC CA l.688; 5-8] In-process hosts only: revokes a protected grant via
+  ## the Runtime's wired Capability Authority (`Authority.revokeProtected`).
+  if rt == nil:
+    return err(caError(CaCode.Invalid_request))
+  let h = hostOf(rt)
+  var dir = ""
+  withLock h.lock:
+    if h.wired != nil:
+      dir = $h.wired
+  if dir.len == 0:
+    return err(caError(CaCode.Authority_unavailable))
+  revokeProtectedFor(dir, source, grantId, reason)
