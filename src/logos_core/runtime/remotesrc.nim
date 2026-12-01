@@ -2635,6 +2635,29 @@ proc resolveOneFacade(
             code: ecNotReady, message: Opt.some("continuation route contract mismatch")
           )
         )
+      let surf = r.fetchRemoteSurface(
+        hopBid, nextRt, rec.target_provider.provider, rec.module, work.contract,
+        refreshTimeoutMs,
+      )
+      if surf.mismatch:
+        commitFacadeRefresh(
+          r.engine,
+          FacadeRefreshCommit(
+            providerId: t.providerId,
+            configGen: t.configGen,
+            ready: false,
+            failureCode: "contract-mismatch",
+            reason:
+              Opt.some("remote provider surface does not satisfy selected contract"),
+          ),
+        )
+        return err(
+          InvocationFailure(
+            code: ecNotReady,
+            message:
+              Opt.some("remote provider surface does not satisfy selected contract"),
+          )
+        )
       # [TXT-0186, TXT-0187] Retain with `facadeProvider = ""` and `targetKey = ""`
       # so stopping or removing any traversed intermediate facade never ends it!
       ?r.retainResolved(
@@ -2647,6 +2670,8 @@ proc resolveOneFacade(
           configGen: t.configGen,
           ready: true,
           remoteProvider: Opt.some(cont.provider.provider),
+          surface: surf.surface,
+          surfaceContracts: surf.contracts,
         ),
       )
       return ok(rec)
