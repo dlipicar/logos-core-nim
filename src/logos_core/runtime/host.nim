@@ -608,7 +608,14 @@ proc launch(h: ptr HostRuntime): LogosResult =
               ": remote transport is not supported by this Runtime",
           )
     cfg.remote = Opt.some(
-      RemoteSetup(listeners: rc.listeners, exports: rc.exports, driver: sup.driver)
+      RemoteSetup(
+        listeners: rc.listeners,
+        exports: rc.exports,
+        facades: rc.facades,
+        facadeFreshnessMs: rc.facadeFreshnessMs,
+        maxContinuationHops: rc.maxContinuationHops,
+        driver: sup.driver,
+      )
     )
     withLock h.lock:
       h.remote = sup

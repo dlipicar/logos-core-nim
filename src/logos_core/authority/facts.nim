@@ -66,11 +66,14 @@ type
     closed: bool
     instances: Table[string, InstanceFacts]
     providers: Table[string, string]
+    facades: Table[string, string] ## [5-7b] facade providerId -> module name
 
 # The encoded table ------------------------------------------------------------------
 
 proc encodeTable(
-    instances: Table[string, InstanceFacts], providers: Table[string, string]
+    instances: Table[string, InstanceFacts],
+    providers: Table[string, string],
+    facades: Table[string, string],
 ): Result[seq[byte], string] =
   var inst: seq[CborEntry]
   for id, f in instances:
@@ -82,15 +85,23 @@ proc encodeTable(
   var prov: seq[CborEntry]
   for p, i in providers:
     prov.add((cbor(p), cbor(i)))
-  ok(encodeCbor(cborMap((cbor("i"), cborMap(inst)), (cbor("p"), cborMap(prov)))))
+  var top = @[(cbor("i"), cborMap(inst)), (cbor("p"), cborMap(prov))]
+  if facades.len > 0:
+    var fac: seq[CborEntry]
+    for p, m in facades:
+      fac.add((cbor(p), cbor(m)))
+    top.add((cbor("f"), cborMap(fac)))
+  ok(encodeCbor(cborMap(top)))
 
 proc decodeTable(
     data: openArray[byte],
     instances: var Table[string, InstanceFacts],
     providers: var Table[string, string],
+    facades: var Table[string, string],
 ): Result[void, string] =
   instances.clear()
   providers.clear()
+  facades.clear()
   if data.len == 0:
     return ok()
   let v = decodeCbor(data).valueOr:
@@ -113,6 +124,14 @@ proc decodeTable(
     if k.kind != ckText or e.kind != ckText:
       return err("facts: malformed provider")
     providers[k.text] = e.text
+  let fac = v.lookup("f")
+  if fac.isSome:
+    if fac.get.kind != ckMap:
+      return err("facts: malformed facades")
+    for (k, e) in fac.get.entries:
+      if k.kind != ckText or e.kind != ckText:
+        return err("facts: malformed facade")
+      facades[k.text] = e.text
   ok()
 
 proc selectionBytes(f: InstanceFacts): Result[seq[byte], string] =
@@ -166,20 +185,22 @@ proc writeBlob(f: SharedFacts, data: seq[byte]) =
   inc f.version
 
 template update(f: SharedFacts, body: untyped) =
-  ## Runs `body` with `instances` and `providers` bound to the current table,
-  ## and stores the result, all under the lock: writers are serialized.
+  ## Runs `body` with `instances`, `providers`, and `facades` bound to the
+  ## current table, and stores the result, all under the lock: writers are
+  ## serialized.
   withLock f.lock:
     if f.closed:
       return err("the attribute source is closed")
     var instances {.inject.}: Table[string, InstanceFacts]
     var providers {.inject.}: Table[string, string]
+    var facades {.inject.}: Table[string, string]
     var current: seq[byte]
     if f.blobLen > 0:
       current = newSeq[byte](f.blobLen)
       copyMem(addr current[0], f.blob, f.blobLen)
-    ?decodeTable(current, instances, providers)
+    ?decodeTable(current, instances, providers, facades)
     body
-    f.writeBlob(?encodeTable(instances, providers))
+    f.writeBlob(?encodeTable(instances, providers, facades))
   return ok()
 
 proc putInstance*(
@@ -211,6 +232,8 @@ proc putProvider*(
   f.update:
     if instanceId notin instances:
       return err("unknown instance " & instanceId)
+    if providerId in facades:
+      return err("provider " & providerId & " is a remote-module facade")
     if providerId in providers and providers.getOrDefault(providerId) != instanceId:
       return err("provider " & providerId & " is bound to another instance")
     providers[providerId] = instanceId
@@ -219,6 +242,21 @@ proc removeProvider*(f: SharedFacts, providerId: string): Result[void, string] =
   ## At its instance's retirement.
   f.update:
     providers.del(providerId)
+
+proc putFacade*(f: SharedFacts, providerId, moduleName: string): Result[void, string] =
+  ## [5-7b] Registers a remote-module facade provider's module fact without any
+  ## local module instance (B4; RUN-0286, RUN-0992).
+  f.update:
+    if providerId in providers:
+      return err("provider " & providerId & " is bound to a local instance")
+    if providerId in facades and facades.getOrDefault(providerId) != moduleName:
+      return err("facade " & providerId & " is bound to another module")
+    facades[providerId] = moduleName
+
+proc removeFacade*(f: SharedFacts, providerId: string): Result[void, string] =
+  ## [5-7b] Removes a remote-module facade provider fact.
+  f.update:
+    facades.del(providerId)
 
 proc close*(f: SharedFacts) =
   ## Source loss: every later lookup is unavailable.
@@ -243,7 +281,7 @@ proc refresh*(v: var FactsView, f: SharedFacts) =
   v.version = version
   v.loaded = true
   v.closed = closed
-  if not closed and decodeTable(data, v.instances, v.providers).isErr:
+  if not closed and decodeTable(data, v.instances, v.providers, v.facades).isErr:
     v.closed = true
 
 func lookup*(v: FactsView, id: string): FactsLookup =
@@ -255,11 +293,19 @@ func lookup*(v: FactsView, id: string): FactsLookup =
     FactsLookup(kind: flUnknown)
 
 func backing*(v: FactsView, providerId: string): FactsLookup =
-  ## The instance that backs a local provider.
+  ## The instance that backs a local provider, or the module fact of a
+  ## remote-module facade provider (with empty `instance`, matching `{}` and
+  ## `modules: [...]`, never `instances: [...]`).
   if v.closed or not v.loaded:
     FactsLookup(kind: flUnavailable)
   elif providerId in v.providers:
     v.lookup(v.providers.getOrDefault(providerId))
+  elif providerId in v.facades:
+    FactsLookup(
+      kind: flFound,
+      instance: "",
+      facts: InstanceFacts(module: v.facades.getOrDefault(providerId)),
+    )
   else:
     FactsLookup(kind: flUnknown)
 

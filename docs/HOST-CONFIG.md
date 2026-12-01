@@ -172,6 +172,30 @@ lcn.app_remote = {
   snapshot: bstr .size (1..16842752),
   ? listeners: [* lcn.rc_remote_listener_record],
   ? exports: [* lcn.rc_provider_export_record],
+  ? facades: [* lcn.app_remote_facade],
+  ? facade_freshness_ms: uint32,
+  ? max_continuation_hops: uint8,
+}
+
+; [5-7b; RUN-0286, RUN-0529, RUN-0530, RUN-0603, RUN-0604, RUN-1175]
+; One remote-module facade provider record, from protected configuration:
+; routing state, never a local module instance, and carries no instance,
+; implementation, artifact, state_assignment or configuration.
+lcn.app_remote_facade = {
+  provider: tstr .size (1..128),
+  module: tstr .size (1..64),
+  primary_contract: logos.schema_commitment,
+  ? implements: [* logos.schema_commitment],
+  ? extends: [* logos.schema_commitment],
+  target: lcn.app_remote_facade_target,
+  ? started: bool,
+}
+
+lcn.app_remote_facade_target = {
+  runtime_instance_id: tstr .size 36,
+  address: lcn.rc_remote_listener_address,
+  ? provider: tstr .size (1..128),
+  ? module: tstr .size (1..64),
 }
 
 ; The permission profile (RUNTIME l.1511, l.2450-2532; DECISIONS G110, G279,

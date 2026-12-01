@@ -24,7 +24,8 @@ import ../transport/io/api
 from ../transport/io/sock import unixStream
 from ../transport/framing import MinFrameLimit
 from ../authority/policy import
-  loadPolicy, narrowedRemoteControlReport, runtimeRefs, unenrolledReport
+  isRuntimeIdV4, loadPolicy, narrowedRemoteControlReport, runtimeRefs, unenrolledReport
+from logos_sdk_common/iface/names import checkModuleName
 from ./authscopes import AuthorityModule, caRoots
 import ../permissions
 from ../remote/carrier import snapshotOf
@@ -133,14 +134,17 @@ type
       ## fact equal; empty when the field is absent
 
   RemoteConfig* = object
-    ## [G408, G412, G415; Tier 5 step 5-7a-2] `remote`, checked: the trust
+    ## [G408, G412, G415; Tier 5 step 5-7a-2, 5-7b] `remote`, checked: the trust
     ## snapshot as the remote processes take it, the Runtimes it actively
-    ## enrolls, and the deployment's listener and export records as Runtime
-    ## Control holds them, in configuration order.
+    ## enrolls, the deployment's listener and export records as Runtime Control
+    ## holds them, and the configured remote-module facade provider records.
     snapshot*: seq[byte] ## the `lcn.rch_snapshot` body
     enrolled*: seq[string] ## ascending
     listeners*: seq[LogosNSRuntimeControlRemoteListenerRecord]
     exports*: seq[LogosNSRuntimeControlProviderExportRecord]
+    facades*: seq[RemoteFacadeConfig]
+    facadeFreshnessMs*: uint32
+    maxContinuationHops*: uint8
 
   ProtectedInput* = object
     ## [IMPL-DECISION G400] One instance's protected realization input: the
@@ -877,7 +881,31 @@ proc checkRemote(
     return err(configError("remote.snapshot is not a trust snapshot"))
   let t = snapshotOf(m.arm_lcn_Rch_snapshot).valueOr:
     return err(configError("remote.snapshot: " & error))
-  var rc = RemoteConfig(snapshot: x.snapshot)
+  var rc = RemoteConfig(
+    snapshot: x.snapshot,
+    facadeFreshnessMs: DefaultFacadeFreshnessMs,
+    maxContinuationHops: DefaultMaxContinuationHops,
+  )
+  if x.facade_freshness_ms.isSome:
+    let ms = x.facade_freshness_ms.get
+    if ms < MinFacadeFreshnessMs or ms > MaxFacadeFreshnessMs:
+      return err(
+        configError(
+          "remote.facade_freshness_ms must be " & $MinFacadeFreshnessMs & " to " &
+            $MaxFacadeFreshnessMs & " milliseconds"
+        )
+      )
+    rc.facadeFreshnessMs = ms
+  if x.max_continuation_hops.isSome:
+    let hops = x.max_continuation_hops.get
+    if hops < MinContinuationHops or hops > MaxContinuationHops:
+      return err(
+        configError(
+          "remote.max_continuation_hops must be " & $MinContinuationHops & " to " &
+            $MaxContinuationHops
+        )
+      )
+    rc.maxContinuationHops = hops
   for id in t.runtimes:
     let e = t.record(id)
     if e.isSome and e.get.status == rsActive:
@@ -924,6 +952,93 @@ proc checkRemote(
       return err(configError("remote.exports: an export is given twice"))
     exported.incl(pair)
     rc.exports.add(v)
+  if x.facades.isSome:
+    let facades = x.facades.get
+    if facades.len == 0:
+      return err(configError("remote.facades is present but empty"))
+    var seenFacades = initHashSet[string]()
+    var instanceIds = initHashSet[string]()
+    for m in c.modules:
+      instanceIds.incl(m.instance)
+    for f in facades:
+      let what = "remote.facades (" & f.provider & ")"
+      if f.provider.startsWith("logos_"):
+        return err(configError(what & ": provider id uses reserved logos_ prefix"))
+      if isRuntimeForm(f.provider):
+        return
+          err(configError(what & ": provider id uses a Runtime-assigned name form"))
+      if f.provider in seenFacades:
+        return err(configError(what & ": duplicate facade provider id"))
+      if f.provider in instanceIds or f.provider == LoaderInstanceId:
+        return err(configError(what & ": provider id collides with a local instance"))
+      seenFacades.incl(f.provider)
+      checkModuleName(f.module, system = false).isOkOr:
+        return err(configError(what & ": " & error))
+      if not isRuntimeIdV4(f.target.runtime_instance_id):
+        return err(
+          configError(
+            what & ": target.runtime_instance_id must be a canonical lowercase UUIDv4"
+          )
+        )
+      if c.runtimeInstanceId.len > 0 and
+          f.target.runtime_instance_id == c.runtimeInstanceId:
+        return err(
+          configError(what & ": target.runtime_instance_id must not be this Runtime")
+        )
+      let tAddr = ?asRc(f.target.address, LogosNSRuntimeControlRemoteListenerAddress)
+      if tAddr.mismatching:
+        return err(
+          configError(what & ": target.address profile does not match its transport")
+        )
+      if f.target.module.isSome:
+        checkModuleName(f.target.module.get, system = false).isOkOr:
+          return err(configError(what & ": target.module: " & error))
+      let primary = rootOf(f.primary_contract)
+      var impls: seq[Digest]
+      var exts: seq[Digest]
+      if f.implements.isSome:
+        if f.implements.get.len == 0:
+          return err(configError(what & ": implements is present but empty"))
+        for cmt in f.implements.get:
+          impls.add(rootOf(cmt))
+      if f.extends.isSome:
+        if f.extends.get.len == 0:
+          return err(configError(what & ": extends is present but empty"))
+        for cmt in f.extends.get:
+          exts.add(rootOf(cmt))
+      var seenContracts = initHashSet[Digest]()
+      for d in impls & exts:
+        if d in seenContracts:
+          return err(
+            configError(what & ": an implemented or extended schema commitment repeats")
+          )
+        seenContracts.incl(d)
+      let started = f.started.get(false)
+      if started and c.remoteProgram.isNone:
+        return
+          err(configError(what & ": a started facade needs runtime.remote_program"))
+      if started and tAddr.isQuic:
+        return err(
+          configError(
+            what & ": remote transport is not supported by this Runtime for quic"
+          )
+        )
+      rc.facades.add(
+        RemoteFacadeConfig(
+          provider: f.provider,
+          module: f.module,
+          primaryContract: primary,
+          implements: impls,
+          extends: exts,
+          target: RemoteFacadeTarget(
+            runtimeInstanceId: f.target.runtime_instance_id,
+            address: tAddr,
+            provider: f.target.provider,
+            module: f.target.module,
+          ),
+          started: started,
+        )
+      )
   c.remote = Opt.some(rc)
   ok()
 

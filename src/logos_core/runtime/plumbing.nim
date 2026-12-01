@@ -537,12 +537,48 @@ type
       nimcall, gcsafe, raises: []
     .}
 
+const
+  DefaultFacadeFreshnessMs* = 30_000'u32
+    ## [5-7b; RUN-1061, RUN-1062, RUN-1190] Default freshness window for
+    ## reflected remote facade state; older observations report
+    ## `remote-state-unknown`.
+  MinFacadeFreshnessMs* = 1'u32
+  MaxFacadeFreshnessMs* = 3_600_000'u32
+  DefaultMaxContinuationHops* = 4'u8
+    ## [5-7b; RUN-0562] Default maximum continuation hops followed for a local
+    ## consumer during `establish_route`.
+  MinContinuationHops* = 1'u8
+  MaxContinuationHops* = 16'u8
+
+type
+  RemoteFacadeTarget* = object
+    ## [5-7b; RUN-0286, RUN-0529, RUN-0530, RUN-1175] The remote target of a
+    ## configured facade provider record.
+    runtimeInstanceId*: string
+    address*: LogosNSRuntimeControlRemoteListenerAddress
+    provider*: Opt[string]
+    module*: Opt[string]
+
+  RemoteFacadeConfig* = object
+    ## [5-7b; B4; RUN-0286, RUN-0603, RUN-0604] Protected configuration of one
+    ## remote-module facade provider record. Never a module instance.
+    provider*: string
+    module*: string
+    primaryContract*: Digest
+    implements*: seq[Digest]
+    extends*: seq[Digest]
+    target*: RemoteFacadeTarget
+    started*: bool
+
   RemoteSetup* = object
-    ## [G412] The deployment configuration's listener and export records,
-    ## checked as Runtime Control checks them (`host_config.checkRemote`), with
-    ## the retained disables applied (Q4), and the driver.
+    ## [G412, 5-7b] The deployment configuration's listener, export, and facade
+    ## records, checked as Runtime Control checks them (`host_config.checkRemote`),
+    ## with the retained disables applied (Q4), and the driver.
     listeners*: seq[LogosNSRuntimeControlRemoteListenerRecord]
     exports*: seq[LogosNSRuntimeControlProviderExportRecord]
+    facades*: seq[RemoteFacadeConfig]
+    facadeFreshnessMs*: uint32
+    maxContinuationHops*: uint8
     driver*: RemoteDriver
 
   RemoteWork* = object
