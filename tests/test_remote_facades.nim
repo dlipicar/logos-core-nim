@@ -739,6 +739,7 @@ when defined(posix):
       defer:
         stopScriptedTarget(stMismatch)
       let deadPort = freePort()
+      let freshnessMs = uint32(500 * Slow)
 
       let p = newRemotePair(
         w,
@@ -749,7 +750,7 @@ when defined(posix):
         PairOpts(
           dstPort: dstPort,
           dstAllowVault: true,
-          srcFacadeFreshnessMs: 500,
+          srcFacadeFreshnessMs: freshnessMs,
           srcFacades: @[
             mkFacadeCfg("fac-honest", partyB.id, dstPort, root, started = true),
             mkFacadeCfg("fac-unresp", partyB.id, stUnresp.port, root, started = true),
@@ -828,7 +829,7 @@ when defined(posix):
       check rReady.resp.failure.isNone
 
       # [RUN-1061, RUN-1062, RUN-1190] Freshness TTL expiry -> error + remote-state-unknown
-      sleep(600)
+      sleep(int(freshnessMs) + 150)
       let rStale = getReadinessByProvider(p.c1Rc, MeterModule, "fac-honest")
       require rStale.code == ecOk
       check rStale.resp.state.kind == LogosNSRuntimeControlStateKind.Error

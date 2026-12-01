@@ -53,8 +53,30 @@ when defined(posix):
       contProvider*: string ## for smContinuation
       contFacadeProvider*: string ## for smContinuation
 
+    WireConfig = object
+      ## Value-only copy sent across `cfgChan` so no `P256Key` ref crosses
+      ## threads (prevents ORC refcount data races when multiple scripted
+      ## targets share a fixture `Party`).
+      serverId: string
+      serverKeyPkcs8: seq[byte]
+      serverCert: seq[byte]
+      clientId: string
+      clientSpki: seq[byte]
+      mode: ScriptMode
+      wrongRuntimeId: string
+      providerName: string
+      providerRoot: Digest
+      providerAccess: LogosNSRuntimeControlRouteAccess
+      routeId: string
+      moduleState: LogosNSRuntimeControlStateKind
+      moduleReason: string
+      contRuntimeId: string
+      contPort: uint16
+      contProvider: string
+      contFacadeProvider: string
+
     ScriptedTargetObj = object
-      cfgChan: Channel[ScriptConfig]
+      cfgChan: Channel[WireConfig]
       port*: uint16
       stopping: Atomic[bool]
       ready: Atomic[bool]
@@ -88,10 +110,10 @@ when defined(posix):
     boundary(set, set.primary.root).expect("RC boundary")
 
   proc buildScriptedEstablishResp(
-      t: ScriptedTarget, cfg: ScriptConfig, routeId: string
+      t: ScriptedTarget, cfg: WireConfig, routeId: string
   ): seq[byte] =
     let descRuntime =
-      if cfg.mode == smBadDescWrongRuntime: cfg.wrongRuntimeId else: cfg.server.id
+      if cfg.mode == smBadDescWrongRuntime: cfg.wrongRuntimeId else: cfg.serverId
     let endpoint =
       if cfg.mode == smBadDescQuic:
         LogosNSRuntimeControlRemoteListenerAddress(
@@ -121,10 +143,10 @@ when defined(posix):
       route: routeId,
       module: cfg.providerName,
       consumer: LogosNSRuntimeModuleInstanceAddress(
-        runtime_instance_id: cfg.client.id, module_instance_id: "c1"
+        runtime_instance_id: cfg.clientId, module_instance_id: "c1"
       ),
       target_provider: LogosNSRuntimeModuleProviderAddress(
-        runtime_instance_id: Opt.some(cfg.server.id), provider: "p-scripted"
+        runtime_instance_id: Opt.some(cfg.serverId), provider: "p-scripted"
       ),
       state:
         LogosNSRuntimeControlRouteState(kind: LogosNSRuntimeControlRouteStateKind.Ready),
@@ -159,7 +181,7 @@ when defined(posix):
     discard await s.writeFrame(msg)
 
   proc handleConn(
-      t: ScriptedTarget, cfg: ScriptConfig, s: TlsStream, rcB: Boundary
+      t: ScriptedTarget, cfg: WireConfig, s: TlsStream, rcB: Boundary
   ): Future[void] {.async.} =
     discard t.activeConns.fetchAdd(1)
     defer:
@@ -236,7 +258,7 @@ when defined(posix):
         let resp = encode(
           LogosNSRuntimeControlGetSelfResponse(
             consumer: LogosNSRuntimeModuleInstanceAddress(
-              runtime_instance_id: cfg.client.id, module_instance_id: "c1"
+              runtime_instance_id: cfg.clientId, module_instance_id: "c1"
             )
           )
         ).valueOr:
@@ -270,7 +292,7 @@ when defined(posix):
             if cfg.contFacadeProvider.len > 0: cfg.contFacadeProvider else: "fac-hop"
           let cont = LogosNSRuntimeControlRouteContinuation(
             provider: LogosNSRuntimeModuleProviderAddress(
-              runtime_instance_id: Opt.some(cfg.server.id), provider: fp
+              runtime_instance_id: Opt.some(cfg.serverId), provider: fp
             ),
             target: LogosNSRuntimeControlRemoteProviderTarget(
               runtime: LogosNSRuntimeControlRuntimeEndpoint(
@@ -300,7 +322,7 @@ when defined(posix):
           module: (if cfg.providerName.len > 0: cfg.providerName else: "meter_module"),
           provider: Opt.some(
             LogosNSRuntimeModuleProviderAddress(
-              runtime_instance_id: Opt.some(cfg.server.id), provider: "p-scripted"
+              runtime_instance_id: Opt.some(cfg.serverId), provider: "p-scripted"
             )
           ),
           state: LogosNSRuntimeControlState(kind: cfg.moduleState),
@@ -327,15 +349,20 @@ when defined(posix):
         )
         discard await s.writeFrame(errResp)
 
-  proc runServer(t: ScriptedTarget, cfg: ScriptConfig) {.async.} =
-    let ctx = newTlsContext(tlsServer, cfg.server.cert).valueOr:
+  proc runServer(t: ScriptedTarget, cfg: WireConfig) {.async.} =
+    let serverKey = fromPkcs8(cfg.serverKeyPkcs8).valueOr:
+      t.ready.store(true)
+      return
+    defer:
+      serverKey.free()
+    let ctx = newTlsContext(tlsServer, cfg.serverCert).valueOr:
       t.ready.store(true)
       return
     defer:
       ctx.free()
     let reg = newStreamRegistry()
-    let signer = keySigner(cfg.server.key, tlsServer)
-    let peer = pinnedCheck([cfg.client])
+    let signer = keySigner(serverKey, tlsServer)
+    let peer = pinnedCheck([Party(id: cfg.clientId, spki: cfg.clientSpki)])
     let rcB = rcBoundaryForTarget()
     let handler: StreamHandler = proc(
         s: TlsStream
@@ -371,9 +398,28 @@ when defined(posix):
     setThreadDispatcher(nil)
 
   proc startScriptedTarget*(cfg: ScriptConfig): ScriptedTarget =
+    let wire = WireConfig(
+      serverId: cfg.server.id,
+      serverKeyPkcs8: cfg.server.key.toPkcs8().get,
+      serverCert: cfg.server.cert,
+      clientId: cfg.client.id,
+      clientSpki: cfg.client.spki,
+      mode: cfg.mode,
+      wrongRuntimeId: cfg.wrongRuntimeId,
+      providerName: cfg.providerName,
+      providerRoot: cfg.providerRoot,
+      providerAccess: cfg.providerAccess,
+      routeId: cfg.routeId,
+      moduleState: cfg.moduleState,
+      moduleReason: cfg.moduleReason,
+      contRuntimeId: cfg.contRuntimeId,
+      contPort: cfg.contPort,
+      contProvider: cfg.contProvider,
+      contFacadeProvider: cfg.contFacadeProvider,
+    )
     let t = createShared(ScriptedTargetObj)
     t.cfgChan.open()
-    t.cfgChan.send(cfg)
+    t.cfgChan.send(wire)
     t.port = freePort()
     try:
       createThread(t.thread, serverThread, t)
