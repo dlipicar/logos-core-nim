@@ -1035,7 +1035,7 @@ proc doEvaluate(
     if r.kind != rkDeny or not r.subject.matches(consumerFacts):
       continue
     for s in req.scopes:
-      if r.deny.containsAny(s, ca.view, ca.profile, ca.runtimeId):
+      if r.deny.containsAny(s, ca.view, ca.profile, ca.runtimeId, deny = true):
         if r.code == DenialKind.Consumer_denied:
           deny(DenialKind.Consumer_denied)
         explicit = Opt.some(r.code)

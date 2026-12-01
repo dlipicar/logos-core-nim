@@ -1168,6 +1168,132 @@ suite "cap.evaluate: decisions":
     check e.evaluate("m-a", @[naming("m-a")]).decisionOf.allowed
     e.close()
 
+  test "[IMPL-DECISION G161] a method-only Runtime Control deny does not block RC events, an event-only deny does not block RC methods, and wildcard or empty-methods denies keep their scope":
+    let stopM = rcContractInfo().methods["stop_module"]
+    let listM = rcContractInfo().methods["list_modules"]
+    let mscEv = rcContractInfo().events["module_state_changed"]
+    let invEv = rcContractInfo().events["inventory_changed"]
+    let reqMethod = proc(m: seq[byte], emptyEvents = false): Scope =
+      toScope(
+        RuntimeControlScope(
+          runtime: Rt,
+          contract: rcContract(),
+          methods: Opt.some(@[m]),
+          events:
+            if emptyEvents:
+              Opt.some(newSeq[seq[byte]]())
+            else:
+              Opt.none(seq[seq[byte]]),
+        )
+      )
+    let reqEvent = proc(ev: seq[byte]): Scope =
+      toScope(
+        RuntimeControlScope(
+          runtime: Rt,
+          contract: rcContract(),
+          methods: Opt.some(newSeq[seq[byte]]()),
+          events: Opt.some(@[ev]),
+        )
+      )
+
+    # 1. Method-only deny (`methods: ["stop_module"]`, `events` omitted) blocks
+    #    stop_module only — NOT list_modules and NOT subscribe events!
+    var e = open(
+      policyBytes(
+        @[
+          allowRule(subject(modules = @["alpha"]), @[rcPattern()]),
+          denyRule(
+            subject(modules = @["alpha"]),
+            @[rcPattern(methods = decls(@[declName("stop_module")]))],
+          ),
+        ]
+      )
+    )
+    check e.evaluate("m-a", @[reqMethod(stopM)]).decisionOf.denialOf ==
+      DenialKind.Consumer_denied
+    check e.evaluate("m-a", @[reqMethod(listM)]).decisionOf.allowed
+    check e.evaluate("m-a", @[reqEvent(mscEv)]).decisionOf.allowed
+    check e.evaluate("m-a", @[reqEvent(invEv)]).decisionOf.allowed
+    e.close()
+
+    # 2. Event-only deny (`events: ["module_state_changed"]`, `methods` omitted)
+    #    blocks module_state_changed only — NOT inventory_changed and NOT methods
+    #    (whether the method request omits `events` or carries `events: []`).
+    e = open(
+      policyBytes(
+        @[
+          allowRule(subject(modules = @["alpha"]), @[rcPattern()]),
+          denyRule(
+            subject(modules = @["alpha"]),
+            @[rcPattern(events = decls(@[declName("module_state_changed")]))],
+          ),
+        ]
+      )
+    )
+    check e.evaluate("m-a", @[reqEvent(mscEv)]).decisionOf.denialOf ==
+      DenialKind.Consumer_denied
+    check e.evaluate("m-a", @[reqEvent(invEv)]).decisionOf.allowed
+    check e.evaluate("m-a", @[reqMethod(listM)]).decisionOf.allowed
+    check e.evaluate("m-a", @[reqMethod(listM, emptyEvents = true)]).decisionOf.allowed
+    e.close()
+
+    # 3. Wildcard deny `{}` (both omitted) still blocks BOTH methods and events.
+    e = open(
+      policyBytes(
+        @[
+          allowRule(subject(modules = @["alpha"]), @[rcPattern()]),
+          denyRule(subject(modules = @["alpha"]), @[rcPattern()]),
+        ]
+      )
+    )
+    check e.evaluate("m-a", @[reqMethod(listM)]).decisionOf.denialOf ==
+      DenialKind.Consumer_denied
+    check e.evaluate("m-a", @[reqEvent(mscEv)]).decisionOf.denialOf ==
+      DenialKind.Consumer_denied
+    e.close()
+
+    # 4. S2/S6 allow (`methods: ["list_modules"]`, `events` omitted) + S3/S7
+    #    event denies (`methods: []`, `events` omitted or listed) keep working.
+    e = open(
+      policyBytes(
+        @[
+          allowRule(
+            subject(modules = @["alpha"]),
+            @[rcPattern(methods = decls(@[declName("list_modules")]))],
+          ),
+          denyRule(
+            subject(modules = @["alpha"]),
+            @[
+              rcPattern(
+                methods = decls(@[]), events = decls(@[declName("inventory_changed")])
+              )
+            ],
+          ),
+        ]
+      )
+    )
+    check e.evaluate("m-a", @[reqMethod(listM)]).decisionOf.allowed
+    check e.evaluate("m-a", @[reqEvent(mscEv)]).decisionOf.allowed
+    check e.evaluate("m-a", @[reqEvent(invEv)]).decisionOf.denialOf ==
+      DenialKind.Consumer_denied
+    e.close()
+
+    e = open(
+      policyBytes(
+        @[
+          allowRule(
+            subject(modules = @["alpha"]),
+            @[rcPattern(methods = decls(@[declName("list_modules")]))],
+          ),
+          denyRule(subject(modules = @["alpha"]), @[rcPattern(methods = decls(@[]))]),
+        ]
+      )
+    )
+    check e.evaluate("m-a", @[reqMethod(listM)]).decisionOf.allowed
+    check e.evaluate("m-a", @[reqEvent(mscEv)]).decisionOf.denialOf ==
+      DenialKind.Consumer_denied
+    e.close()
+
 # cap.permissions --------------------------------------------------------------------------
 
 proc startA(action = MeActionKind.Start): Scope =

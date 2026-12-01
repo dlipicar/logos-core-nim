@@ -113,10 +113,35 @@ let
         meta.mainProgram = "lcn-pkg";
       };
 
+      # The Host Embedding C library (RUNTIME §13; TIER5-PLAN.md §8; DECISIONS G340,
+      # G701): mirrors logos_core.nimble's `build_runtime_lib` in release mode and is
+      # scanned automatically by `no-test-hooks` via `deployedOf packages apps`.
+      liblogosRuntime =
+        let
+          libExt = pkgs.stdenv.hostPlatform.extensions.sharedLibrary;
+          libName = "liblogos_runtime${libExt}";
+          installName = lib.optionalString pkgs.stdenv.hostPlatform.isDarwin " --passL:-Wl,-install_name,@rpath/${libName}";
+        in
+        nimDerivation {
+          pname = "liblogos-runtime";
+          version = coreVersion;
+          src = tree.nimSources;
+          buildPhase = ''
+            runHook preBuild
+            mkdir -p build/lib
+            nim c --mm:orc --app:lib --nimMainPrefix:liblogos_runtime -d:noSignalHandler -d:release${installName} -o:build/lib/${libName} ${tree.src}/liblogos_runtime.nim
+            runHook postBuild
+          '';
+          installPhase = ''
+            install -Dm755 build/lib/${libName} $out/lib/${libName}
+          '';
+        };
+
       # [stepW2-X-plan §3.2] lcn-gen re-exported from the SDK, so `nix run .#lcn-gen` keeps
       # working in core's repository.
       packages = {
         lcn-pkg = lcnPkg;
+        liblogos-runtime = liblogosRuntime;
         logos-module-host = logosModuleHost;
         logos-remote = logosRemote;
         inherit (sdk.packages.${system}) lcn-common lcn-gen;

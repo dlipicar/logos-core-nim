@@ -1227,6 +1227,16 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   Claimed (core): `PKG-0559` (the last mandatory deferred unit in Tier 5; Core PKG gate: **473/473**, 103 optional
   deferred for 5-10/5-11).
 
+- 2026-12-01, Tier 5 pre-close mandatory items `G161` and `no-test-hooks` C library scan (I176; G161 resolved,
+  G701; `TIER5-PLAN.md` §8):
+  - `authority/policy.nim` (`patternContains`, `containsAny`) and `authority/core.nim`: fixed `pkControl` containment
+    so a method-only deny (`methods` non-empty, `events` omitted) does not block Runtime Control event requests and
+    an event-only pattern (`events` non-empty, `methods` omitted) does not block method requests, while preserving
+    wildcard `{}`, S2/S6 allow rules, and S3/S7/S9 event denies; verified in `tests/test_authority.nim`.
+  - `nix/core.nix`: added `packages.liblogos-runtime` (`liblogos_runtime.{so,dylib}` built in release mode with
+    `--mm:orc --app:lib --nimMainPrefix:liblogos_runtime -d:noSignalHandler -d:release`), automatically scanned by
+    `checks.no-test-hooks` via `deployedOf packages apps`.
+
 ## Tiers at f4f83471 (the original plan)
 
 | Tier | Area | Verdict |

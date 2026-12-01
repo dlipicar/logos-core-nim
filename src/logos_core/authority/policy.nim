@@ -577,13 +577,20 @@ func providerEntryMatches(s: Subject, p: ProviderAddress, view: FactsView): bool
   b.kind == flFound and s.matches(snapshot(b.instance, b.facts))
 
 proc patternContains*(
-    p: Pattern, r: Scope, view: FactsView, profile = NoProfile, localRuntime = ""
+    p: Pattern,
+    r: Scope,
+    view: FactsView,
+    profile = NoProfile,
+    localRuntime = "",
+    deny = false,
 ): bool =
   ## Whether the rule pattern `p` contains the requested scope `r` (§2.7).
   ## Every address in `r` is local and resolved before this runs. A
   ## permission pattern contains a permission scope of the same name whose
   ## constraints conform and, when the pattern has constraints, are contained
-  ## in them (CA l.132; I93).
+  ## in them (CA l.132; I93). When `deny` is true, a `runtime-control`
+  ## method-only deny (`methods` non-empty, `events` omitted) does not match
+  ## a Runtime Control event request (`methods: []`, non-empty `events`; G161).
   case p.kind
   of pkProvider:
     if r.kind != skProvider:
@@ -625,6 +632,20 @@ proc patternContains*(
       if x.runtime notin p.runtimes.get:
         return false
     if not listCovers(p.methods, x.methods) or not listCovers(p.events, x.events):
+      return false
+    # [G161] Runtime Control event requests carry `methods: []` (empty) and
+    # non-empty `events`, while method requests carry non-empty `methods` and
+    # omitted (or empty) `events`. Keep method-only denies scoped to methods
+    # and event-only patterns scoped to events, while preserving wildcard `{}`
+    # (both omitted) covering both, S2/S6 allow rules (`methods` non-empty,
+    # `events` omitted) covering events, and S3/S7/S9 event denies (`methods: []`).
+    let reqHasMethods = x.methods.isSome and x.methods.get.len > 0
+    let reqHasEvents = x.events.isSome and x.events.get.len > 0
+    let patHasMethods = p.methods.isSome and p.methods.get.len > 0
+    let patHasEvents = p.events.isSome and p.events.get.len > 0
+    if patHasEvents and not patHasMethods and reqHasMethods and not reqHasEvents:
+      return false
+    if deny and patHasMethods and not patHasEvents and reqHasEvents and not reqHasMethods:
       return false
     if p.targets.isSome:
       let t = p.targets.get
@@ -724,9 +745,10 @@ proc containsAny*(
     view: FactsView,
     profile = NoProfile,
     localRuntime = "",
+    deny = false,
 ): bool =
   for p in ps:
-    if p.patternContains(r, view, profile, localRuntime):
+    if p.patternContains(r, view, profile, localRuntime, deny):
       return true
   false
 
