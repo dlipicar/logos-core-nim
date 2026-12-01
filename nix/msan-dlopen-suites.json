@@ -18,6 +18,8 @@
   "test_pm_queries",
   "test_protected_input",
   "test_realizer",
+  "test_remote_continuations",
+  "test_remote_facades",
   "test_remote_routes",
   "test_standin_runtime",
   "test_storage_fetch",

@@ -985,6 +985,16 @@ proc hookBindingTarget(
   else:
     $st.targetRuntime
 
+proc hookEndFacadeRoutes(
+    src: pointer, provider: string
+) {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteSrc](src).endFacadeRoutes(provider)
+
+proc hookResolveFacades(
+    src: pointer, work: FacadeEstablishWork
+): FacadeResolveResult {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteSrc](src).resolveFacades(work)
+
 proc makeRemoteSrcHooks*(): RemoteSrcHooks =
   RemoteSrcHooks(
     onBeginStop: hookBeginStop,
@@ -995,6 +1005,8 @@ proc makeRemoteSrcHooks*(): RemoteSrcHooks =
     materializeLocal: hookMaterializeLocal,
     materializeHosted: hookMaterializeHosted,
     bindingTarget: hookBindingTarget,
+    endFacadeRoutes: hookEndFacadeRoutes,
+    resolveFacades: hookResolveFacades,
   )
 
 # What the engine uses ----------------------------------------------------------------

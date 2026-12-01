@@ -6055,6 +6055,8 @@ proc selectLifecycle(
         return err(refused.get)
       if module != fac.module:
         return err(engineError(ecInvalidParams, "the module name does not match"))
+      if expected.isSome:
+        return err(engineError(ecInvalidParams, "a facade has no execution revision"))
       return ok(LifecycleTarget(kind: ltFacade, facade: fac))
     var owner: Inst
     for y in st.instances.values:
@@ -6829,12 +6831,68 @@ proc issueRemoteTicket(
   let t = ?st.tickets.issue(b, st.monoNow, until)
   ok((address: l.get.record.address, ticket: t))
 
+type
+  RouteCandidateKind = enum
+    rcInst
+    rcFacade
+
+  RouteCandidate = object
+    kind: RouteCandidateKind
+    inst: Inst
+    facade: Facade
+    providerId: string
+    module: string
+    routable: bool
+
+proc parseFacadeFailure(code: string): Opt[FacadeFailure] =
+  for f in FacadeFailure:
+    if $f == code:
+      return Opt.some(f)
+  Opt.none(FacadeFailure)
+
+proc facadeRefreshCommit(st: State, q: Request) =
+  ## [5-7b; RUN-0609, RUN-0610, RUN-1045..1049, RUN-1059, RUN-1174..1176]
+  ## Commits a consumer-attributed facade refresh result ONLY when the facade
+  ## record still exists, is locally started, and its `configGen` matches the
+  ## generation under which the refresh began.
+  let c = q.facadeRefresh
+  let f = st.facades.getOrDefault(c.providerId)
+  if f.isNil or not f.localStarted or f.procFailed or f.configGen != c.configGen:
+    q.reply.answer(Reply())
+    return
+  let prevRemoteProv = f.reflected.remoteProvider
+  f.reflected = ReflectedState(
+    valid: true,
+    ready: c.ready,
+    failure:
+      (if c.ready: Opt.none(FacadeFailure) else: parseFacadeFailure(c.failureCode)),
+    reason: c.reason,
+    refreshedAtNs: st.monoNow,
+    remoteProvider: (if c.remoteProvider.isSome: c.remoteProvider else: prevRemoteProv),
+    surface: c.surface,
+    surfaceContracts: c.surfaceContracts,
+  )
+  if not c.ready and st.shared.remoteSrc != nil and
+      st.shared.remoteSrcHooks.endFacadeRoutes != nil:
+    # [RUN-0610, RUN-1176] Terminate existing directly-backed routes when fresh
+    # reflection shows the target became unusable.
+    st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, f.providerId)
+  st.emitFacadeState(f)
+  q.reply.answer(Reply())
+
+proc facadeEstablishRetain(st: State, q: Request) =
+  ## [5-7b] Retains the redacted `establish_route` response for `request_key`
+  ## replay after off-Runtime-thread facade/continuation resolution completes.
+  st.keys.retain(q.origin.instance, q.bare, "establish_route", q.payload, q.hello)
+  q.reply.answer(Reply())
+
 proc establish(st: State, q: Request, x: Inst) =
-  ## [SPEC RUNTIME §4.2, §9.3 l.2986-3089] Local direct routes for consumer `x`.
-  ## [SPEC RUNTIME l.2755-2766, l.2879-2904, l.2939; G414] For a forwarded
-  ## consumer, remote-transport routes: only to a provider with an enabled
-  ## export through an enabled listener, refused before readiness when the
-  ## narrowed scope permits a marked method, each with a remote ticket.
+  ## [SPEC RUNTIME §4.2, §9.3 l.2986-3089; 5-7b] Local direct/transported
+  ## routes and remote-module facades for consumer `x`.
+  ## [SPEC RUNTIME l.2755-2766, l.2879-2904, l.2939; G414, 5-7b] For a
+  ## forwarded consumer, remote-transport routes to exported local providers
+  ## and continuations (`RUN-0554`, `RUN-0560`, `RUN-0561`) for exported
+  ## remote-module facades.
   const op = "establish_route"
   let req = q.rc.establish
   let remote = x.id.isForwarded
@@ -6894,10 +6952,9 @@ proc establish(st: State, q: Request, x: Inst) =
       # [SPEC CA l.249; CAP-0041] A discover allow may disclose fewer
       # providers; the others are not candidates.
       shown = providersOf(d[0], st.requestBytes(discover), st.runtimeId)
-  # [SPEC RUNTIME §9.3 l.2988-3008] Candidates: the provider records whose
-  # module record expects the contract, in creation order; readiness is
-  # applied after the route decision.
-  var candidates: seq[Inst]
+  # [SPEC RUNTIME §9.3 l.2988-3008; 5-7b] Candidates: local provider records
+  # and remote-module facades expecting `root`, in creation/config order.
+  var candidates: seq[RouteCandidate]
   var unexported = 0
   for y in st.instances.values:
     if y.providerId.len == 0 or not y.expects(root) or st.isLoader(y):
@@ -6911,7 +6968,41 @@ proc establish(st: State, q: Request, x: Inst) =
       # a forwarded consumer: not disclosed, and no decision is asked for it.
       inc unexported
       continue
-    candidates.add(y)
+    candidates.add(
+      RouteCandidate(
+        kind: rcInst,
+        inst: y,
+        providerId: y.providerId,
+        module: y.record.module,
+        routable: y.routable,
+      )
+    )
+  for f in st.facades.values:
+    if not facadeExpects(f, root):
+      continue
+    if req.provider.isSome and f.providerId != req.provider.get.provider:
+      continue
+    if shown.isSome and f.providerId notin shown.get:
+      continue
+    if remote and st.remote.routeListener(f.providerId).isNone:
+      # [RUN-0560] An unexported facade is never disclosed to a forwarded consumer.
+      inc unexported
+      continue
+    let fRoutable =
+      if remote:
+        f.localStarted and not f.procFailed and
+          facadeContinuation(f, st.runtimeId).isSome
+      else:
+        f.localStarted and not f.procFailed
+    candidates.add(
+      RouteCandidate(
+        kind: rcFacade,
+        facade: f,
+        providerId: f.providerId,
+        module: f.module,
+        routable: fRoutable,
+      )
+    )
   if remote and candidates.len == 0 and unexported > 0:
     # [SPEC RUNTIME l.3140-3145; G570] Kept for this Runtime's observation
     # only: the answer below discloses nothing.
@@ -6920,39 +7011,35 @@ proc establish(st: State, q: Request, x: Inst) =
         " provider(s) of the contract have no enabled export through an enabled listener"
     )
   if not all and candidates.len > 1:
-    # [SPEC RUNTIME l.1423-1424; re-pin P4c M7, RG-11] `single` never selects
-    # a provider that the consumer's route decision hides. Every candidate is
-    # decided in one batch, so no pass limit hides an allowed one. The order
-    # is creation order with the ready ones first, and the first allowed one
-    # is selected. The others' route identifiers are never used again.
-    var ordered: seq[Inst]
-    for y in candidates:
-      if y.routable:
-        ordered.add(y)
-    for y in candidates:
-      if not y.routable:
-        ordered.add(y)
+    # [SPEC RUNTIME l.1423-1424; re-pin P4c M7, RG-11] Ready/routable first.
+    var ordered: seq[RouteCandidate]
+    for c in candidates:
+      if c.routable:
+        ordered.add(c)
+    for c in candidates:
+      if not c.routable:
+        ordered.add(c)
     candidates = ordered
   var reqs: seq[AuthzRequest]
-  for y in candidates:
+  for c in candidates:
     # [SPEC RUNTIME l.3067] The identifier is allocated before evaluation,
     # once per operation whatever its passes (I85).
     var id = ""
     if st.op != nil:
-      id = st.op.reserved.getOrDefault(y.providerId)
+      id = st.op.reserved.getOrDefault(c.providerId)
     if id.len == 0:
       id = st.newRouteId()
       if st.op != nil:
-        st.op.reserved[y.providerId] = id
+        st.op.reserved[c.providerId] = id
     reqs.add(
       AuthzRequest(
         action: aaRoute,
         operation: op,
         consumer: x.id,
-        target: y.providerId,
-        provider: y.providerId,
+        target: c.providerId,
+        provider: c.providerId,
         route: id,
-        module: y.record.module,
+        module: c.module,
         contract: contract,
         access: access,
       )
@@ -6960,23 +7047,20 @@ proc establish(st: State, q: Request, x: Inst) =
   let answers = st.decide(reqs).valueOr:
     return
   var
-    allowed: seq[(Inst, AuthzRequest, AuthzAnswer)]
+    allowed: seq[(RouteCandidate, AuthzRequest, AuthzAnswer)]
     omitted = false
     made: seq[(Route, AuthzAnswer)]
-  for i, y in candidates:
+    continuations: seq[LogosNSRuntimeControlRouteContinuation]
+    facadeTargets: seq[FacadeEstablishTarget]
+  for i, c in candidates:
     if answers[i].allows:
-      allowed.add((y, reqs[i], answers[i]))
+      allowed.add((c, reqs[i], answers[i]))
       if not all:
-        # [M7] The first allowed candidate. A failed evaluation is skipped
-        # like a deny, and the response names no skipped candidate.
+        # [M7] The first allowed candidate.
         break
     else:
       omitted = true
   if allowed.len == 0:
-    # [SPEC RUNTIME l.3060-3063; G169] Nothing the caller may route to:
-    # NOT_AUTHORISED with a non-revealing diagnostic, unless a `discover`
-    # allow covers the contract and no provider offers it, which the caller
-    # may learn (NOT_READY below).
     var discoverable = candidates.len == 0
     if discoverable and not all:
       let d = st.decide([discover]).valueOr:
@@ -6986,14 +7070,10 @@ proc establish(st: State, q: Request, x: Inst) =
       q.reply.answerError(ecNotAuthorised, "not authorised")
       return
   if remote:
-    # [SPEC RUNTIME l.1808, l.2939; TRANSPORT l.1188; G171 row 3] After the
-    # decisions narrowed the scope and before readiness: a scope permitting a
-    # method whose payload is marked is refused before any ticket, without
-    # detail. A provider not ready has no realization to read it from; it
-    # answers NOT_READY below.
-    for (y, rq, ans) in allowed:
-      if not y.routable:
+    for (c, rq, ans) in allowed:
+      if c.kind != rcInst or not c.inst.routable:
         continue
+      let y = c.inst
       let sel = selectContract(y.realization.contracts, root, st.ctx)
       let l = st.remote.routeListener(y.providerId)
       if sel.isNone or l.isNone:
@@ -7007,7 +7087,45 @@ proc establish(st: State, q: Request, x: Inst) =
         q.reply.answerError(ecInvalidParams, MarkedRemote)
         return
   st.requireReady(q)
-  for (y, rq, ans) in allowed:
+  for (c, rq, ans) in allowed:
+    if c.kind == rcFacade:
+      let f = c.facade
+      if not f.localStarted or f.procFailed:
+        omitted = true
+        continue
+      if remote:
+        # [RUN-0554, RUN-0560, RUN-0561] Emit continuation for exported facade.
+        if st.remote.routeListener(f.providerId).isNone:
+          omitted = true
+          continue
+        let cont = facadeContinuation(f, st.runtimeId)
+        if cont.isNone:
+          omitted = true
+          continue
+        continuations.add(cont.get)
+        continue
+      var routeAccess = req.access
+      if ans.source == psAuthority:
+        let narrowed = routeAccessOf(ans, st.requestBytes(rq), st.runtimeId)
+        if narrowed.isSome:
+          routeAccess = narrowed.get
+      facadeTargets.add(
+        FacadeEstablishTarget(
+          providerId: f.providerId,
+          configGen: f.configGen,
+          module: f.module,
+          targetRuntime: f.target.runtimeInstanceId,
+          targetAddress: f.target.address,
+          targetProvider: facadeRemoteProvider(f),
+          targetModule: f.target.module,
+          primaryContract: f.primaryContract,
+          implements: f.implements,
+          extends: f.extends,
+          narrowedAccess: routeAccess,
+        )
+      )
+      continue
+    let y = c.inst
     let sel =
       if y.routable:
         selectContract(y.realization.contracts, root, st.ctx)
@@ -7018,9 +7136,6 @@ proc establish(st: State, q: Request, x: Inst) =
       continue
     var answer: seq[byte]
     if y.realization.contracts.isEarlier(root):
-      # [SPEC INTERFACE §5.1 l.3243-3244; synthesis §3] An earlier contract's
-      # answer is built when a route selects it and held by that route; one
-      # over 8 MiB is never exposed through a ready route.
       let input = earlierInput(y.realization.contracts, root).valueOr:
         st.diagnose("no route to " & y.providerId & " was made: " & error)
         omitted = true
@@ -7029,8 +7144,6 @@ proc establish(st: State, q: Request, x: Inst) =
     checkAccessRoots(req.access, sel.get).isOkOr:
       q.reply.answerError(ecInvalidParams, error)
       return
-    # [IMPL-DECISION G254; I90] The mode, once per selected provider. [G414] A
-    # forwarded consumer's is remote-transport, whatever the rules.
     let ends = RouteEnds(
       consumerModule: x.record.module,
       providerModule: y.record.module,
@@ -7050,25 +7163,15 @@ proc establish(st: State, q: Request, x: Inst) =
         continue
       listener = l.get.key
     if not remote and sel.get.sensitive.len > 0 and not st.erases(mode):
-      # [SPEC INTERFACE l.368; DECISIONS G277, re-deciding G244] A contract
-      # that marks a payload is routed only on a path kind whose participants
-      # the Runtime controls erase it (l.361-366): every local kind does in
-      # this build, and each module answers for its own copies (l.380-381).
-      # On any other kind no route is made ready and no handle is returned
-      # (RUNTIME l.3102). The request is valid and authorized: the
-      # internal-capability failure (l.3300, by analogy).
       q.reply.answerError(ecModule, MarkedUnsupported)
       return
     var routeAccess = req.access
     if ans.source == psAuthority:
-      # [SPEC RUNTIME l.3068-3070; RUN-0567, CAP-0051] A narrowed allow's
-      # access becomes the route's.
       let narrowed = routeAccessOf(ans, st.requestBytes(rq), st.runtimeId)
       if narrowed.isSome:
         routeAccess = narrowed.get
     let conflict = (if remote: Opt.none(string) else: hostedConflict(mode, ends))
     if conflict.isSome:
-      # [Rev R10; IMPL] A direct rule meeting a Module Host.
       st.diagnose("no route to " & y.providerId & " was made: " & conflict.get)
       if all:
         omitted = true
@@ -7077,11 +7180,8 @@ proc establish(st: State, q: Request, x: Inst) =
       return
     var endpoint = Opt.none(uint64)
     if mode in {rmLocalTransport, rmRemoteTransport}:
-      # [LDR §5.4; G414] A remote route's local leg reaches the provider's
-      # served endpoint.
       let ep = st.servedEndpoint(y)
       if ep.isErr:
-        # [IMPL; plan §2.5] An internal processing failure: no route.
         st.diagnose(
           "no transported route to " & y.providerId & " was made: " & ep.error
         )
@@ -7110,16 +7210,12 @@ proc establish(st: State, q: Request, x: Inst) =
         ans,
       )
     )
-  if made.len == 0:
-    # [SPEC RUNTIME l.3063; G169] The caller holds a route allow for a
-    # provider and none it may route to is ready (with M7's order, a `single`
-    # request's first allowed candidate is not), or a `discover` allow and no
-    # provider offers the contract.
+  if made.len == 0 and continuations.len == 0 and facadeTargets.len == 0:
     q.reply.answerError(ecNotReady, "no selected provider is ready")
     return
-  # [plan §2.4] The live answer carries each transported route's ticket; the
-  # redacted one, retained for replay (G255), carries none.
-  var response = LogosNSRuntimeControlEstablishRouteResponse(partial: all and omitted)
+  var response = LogosNSRuntimeControlEstablishRouteResponse(
+    partial: all and omitted, continuations: continuations
+  )
   var redacted = response
   var issueFailed = false
   for (r, ans) in made:
@@ -7135,11 +7231,8 @@ proc establish(st: State, q: Request, x: Inst) =
       else:
         response.routes.add(rec.live(t.get.path, t.get.ticket))
         if not x.hosted:
-          # [plan §2.8; RUN-0174] A hosted consumer's host retains it.
           st.keepMaterial(r, t.get.path, t.get.ticket)
     elif r.mode == rmRemoteTransport:
-      # [G414] Only the answer carries the ticket; nothing here keeps it (the
-      # consumer's Runtime does, RUNTIME l.2918).
       let t = st.issueRemoteTicket(r)
       if t.isErr:
         st.diagnose("no ticket was issued for route " & r.id & ": " & t.error)
@@ -7148,11 +7241,39 @@ proc establish(st: State, q: Request, x: Inst) =
         response.routes.add(rec.liveRemote(t.get.address, st.runtimeId, t.get.ticket))
     else:
       response.routes.add(rec)
-    st.hintRc(InvKind.Routes, recordSubject(r)) # [SPEC RUNTIME l.3275]
+    st.hintRc(InvKind.Routes, recordSubject(r))
   if issueFailed:
     for (r, _) in made:
       st.endRoute(r, rtFailed, Opt.some(rfOther))
     q.reply.answerError(ecModule, "a route ticket cannot be issued")
+    return
+  if facadeTargets.len > 0:
+    # [5-7b] Hand off consumer-attributed facade refresh & continuation
+    # resolution off the Runtime thread (`invoke.nim` -> `remotesrc.resolveFacades`).
+    var existingLocal: seq[string]
+    for r in st.routes.values:
+      if not r.dropped and r.consumer == x.id:
+        existingLocal.add(r.id)
+    q.reply.answer(
+      Reply(
+        facadeEstablish: FacadeEstablishWork(
+          active: true,
+          consumer: x.id,
+          attempt: q.attempt,
+          contract: root,
+          all: all,
+          omitted: omitted,
+          requestKey: req.request_key,
+          reqBytes: q.rc.request,
+          maxHops: st.maxContinuationHops,
+          freshnessMs: st.facadeFreshnessMs,
+          localRoutes: response.routes,
+          localRedacted: redacted.routes,
+          existingLocalRoutes: existingLocal,
+          targets: facadeTargets,
+        )
+      )
+    )
     return
   let bytes = encode(response).valueOr:
     q.reply.answerError(ecModule, "the response cannot be encoded")
@@ -8468,7 +8589,13 @@ proc describeProvider(st: State, q: Request, x: Inst) =
         ecNotReady, "the facade provider has no fresh validated surface"
       )
       return
-    q.reply.answer(Reply(bytes: fac.reflected.surface))
+    q.reply.answerEncoded(
+      encode(
+        LogosNSRuntimeControlDescribeProviderResponse(
+          provider: st.providerOf(p.provider), surface: fac.reflected.surface
+        )
+      )
+    )
     return
   # Before any bind, the contracts its record expects (the surface it can be
   # bound with); after, the exact contracts of the validated surface.
@@ -12621,6 +12748,40 @@ when defined(lcnTestHooks):
       for x in live:
         r.bytes.add(x[1])
       q.reply.answer(r)
+    of "facade-gen":
+      # [5-7b] `facadeConfigGenForTests`: current configGen of facade `q.instance`.
+      let f = st.facades.getOrDefault(q.instance)
+      q.reply.answer(Reply(generation: (if f.isNil: 0'u64 else: f.configGen)))
+    of "facade-reconfig":
+      # [5-7b; RUN-1046, RUN-1047, RUN-0936] `reconfigureFacadeForTests`: bumps
+      # `configGen`, updates target runtime/port, and clears reflected state.
+      let f = st.facades.getOrDefault(q.instance)
+      if not f.isNil:
+        inc f.configGen
+        f.target.runtimeInstanceId = q.route
+        if q.generation > 0:
+          f.target.address = LogosNSRuntimeControlRemoteListenerAddress(
+            kind:
+              LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
+            arm_logos_NS_runtime_control_Tls_tcp_runtime_address: LogosNSRuntimeControlTlsTcpRuntimeAddress(
+              host: "127.0.0.1", port: uint16(q.generation)
+            ),
+          )
+        f.reflected = ReflectedState()
+        st.emitFacadeState(f)
+      q.reply.answer(Reply())
+    of "facade-remove":
+      # [5-7b; RUN-1047] `removeFacadeForTests`: removes facade record and ends
+      # directly-backed routes (never continuation-resolved routes).
+      let f = st.facades.getOrDefault(q.instance)
+      if not f.isNil:
+        st.facades.del(q.instance)
+        if not st.cfg.facts.isNil:
+          discard st.cfg.facts.removeFacade(q.instance)
+        if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
+          st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, q.instance)
+        st.hintRc(InvKind.Modules, instanceSubject(f.module, "", f.providerId))
+      q.reply.answer(Reply())
     else:
       q.reply.answerError(ecInvalidParams, "unknown transport hook")
 
@@ -12882,6 +13043,10 @@ proc handle(st: State, q: Request) {.gcsafe.} =
     st.remoteRcSubscribe(q)
   of rqRemoteRcUnsubscribe:
     st.remoteRcUnsubscribe(q)
+  of rqFacadeRefreshCommit:
+    st.facadeRefreshCommit(q)
+  of rqFacadeEstablishRetain:
+    st.facadeEstablishRetain(q)
   of rqDiagnostics:
     # [I95 amended 2026-11-16] Those after the cursor, and how many after it
     # the ring dropped.
@@ -15687,6 +15852,32 @@ when defined(lcnTestHooks):
       let a = i * ChannelBindingBytes
       if a + ChannelBindingBytes <= r.bytes.len:
         result.add(r.bytes[a ..< a + ChannelBindingBytes])
+
+  proc facadeConfigGenForTests*(e: Engine, provider: string): uint64 =
+    ## A test hook (5-7b): current `configGen` of facade `provider` (0 if absent).
+    e.call(Request(kind: rqTransportHook, reason: "facade-gen", instance: provider)).generation
+
+  proc reconfigureFacadeForTests*(
+      e: Engine, provider, newTargetRuntime: string, newPort: uint16 = 0
+  ) =
+    ## A test hook (5-7b; RUN-1046, RUN-1047, RUN-0936): reconfigures a facade's
+    ## target runtime/port, bumps `configGen`, and clears reflected state.
+    discard e.call(
+      Request(
+        kind: rqTransportHook,
+        reason: "facade-reconfig",
+        instance: provider,
+        route: newTargetRuntime,
+        generation: uint64(newPort),
+      )
+    )
+
+  proc removeFacadeForTests*(e: Engine, provider: string) =
+    ## A test hook (5-7b; RUN-1047): removes a facade record and ends directly-
+    ## backed routes (leaving continuation-resolved routes untouched).
+    discard e.call(
+      Request(kind: rqTransportHook, reason: "facade-remove", instance: provider)
+    )
 
   proc setWipeAuditForTests*(e: Engine, patterns: openArray[seq[byte]]) =
     ## A test hook (4b-3b plan §4.1; DECISIONS I92): every Module Host spawned

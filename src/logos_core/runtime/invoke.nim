@@ -1031,6 +1031,42 @@ proc rcInvoke*(
     acquire(e.remoteLock)
     reply = e.facadeLifecycleWork(instance, attempt, rc, reply)
     release(e.remoteLock)
+  elif reply.error.isNone and reply.facadeEstablish.active:
+    if e.remoteSrc == nil or e.remoteSrcHooks.resolveFacades == nil:
+      e.record(reply.capture, trail)
+      return err(failure(ecModule, NoRemoteTransport))
+    let resolved = e.remoteSrcHooks.resolveFacades(e.remoteSrc, reply.facadeEstablish)
+    if not resolved.ok:
+      e.record(reply.capture, trail)
+      return err(resolved.failure)
+    var resp = LogosNSRuntimeControlEstablishRouteResponse(
+      partial: resolved.partial, routes: reply.facadeEstablish.localRoutes
+    )
+    var redacted = LogosNSRuntimeControlEstablishRouteResponse(
+      partial: resolved.partial, routes: reply.facadeEstablish.localRedacted
+    )
+    for rec in resolved.routes:
+      resp.routes.add(rec)
+      var red = rec
+      red.invocation = Opt.none(LogosNSRuntimeControlInvocationDescriptor)
+      redacted.routes.add(red)
+    let liveBytes = encode(resp).valueOr:
+      e.record(reply.capture, trail)
+      return err(failure(ecModule, "the response cannot be encoded"))
+    let keptBytes = encode(redacted).valueOr:
+      e.record(reply.capture, trail)
+      return err(failure(ecModule, "the response cannot be encoded"))
+    discard e.call(
+      Request(
+        kind: rqFacadeEstablishRetain,
+        origin: moduleOrigin(instance),
+        attempt: attempt,
+        bare: reply.facadeEstablish.requestKey,
+        payload: reply.facadeEstablish.reqBytes,
+        hello: keptBytes,
+      )
+    )
+    reply.bytes = liveBytes
   var held = reply.config # [I87] references this thread releases
   defer:
     held.release()

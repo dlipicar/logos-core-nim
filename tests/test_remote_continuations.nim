@@ -1,0 +1,1149 @@
+## Remote-module continuations, 3-Runtime chains, cycle/hop/enrollment checks,
+## route-ID collision handling, and `connect_remote` pass-through
+## (Tier 5 step 5-7b; DECISIONS G356, B7; RUNTIME §9.3.13, §9.3.14).
+
+when defined(posix):
+  import std/[monotimes, os, strutils, times]
+  import unittest2
+  import results
+  import logos_sdk_common/abi/types
+  import logos_sdk_common/cbor
+  import logos_sdk_common/contracts/rc_types
+  import logos_sdk_common/crypto/blake3
+  import logos_sdk_common/hash/hashinput
+  import logos_sdk_common/iface/[accept, outcome, surface]
+  import logos_sdk_common/pins
+  import logos_sdk_common/testing/specdata
+  import logos_sdk/testing/fixtures/meter_impl
+  import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
+  import logos_sdk/testing/kitbuild
+  import ../src/logos_core/authority/[facts, policy_types, provider]
+  import ../src/logos_core/remote/carrier
+  import
+    ../src/logos_core/runtime/
+      [authscopes, authz, bindings, engine, plumbing, remoterc, remotesrc, remotesup]
+  from ../src/logos_core/runtime/remoterecords import addressKey
+  from ../src/logos_core/transport/io/api import defaultTransportConfig
+  import
+    ../src/logos_core/testing/
+      [modulehostbuild, remotebuild, sanitizerenv, shortdir, slowdown, tls_fixtures]
+  import ./support/[remotepair, scriptedtarget]
+
+  let
+    repo = currentSourcePath().parentDir.parentDir
+    work = repo / "build" / "remote-continuations"
+  removeDir(work)
+  createDir(work)
+
+  let
+    shortBase = makeShortBase("lcnrc", "/c999/rtb/logos_remote_12345678.sock")
+    partyA = newParty(IdA)
+    partyB = newParty(IdB)
+    partyC = newParty(IdC)
+    probeLib = buildKitLibrary("probe_impl.nim", "rcprobe")
+
+  proc digestOf(path: string): array[32, byte] =
+    var h: Blake3Hasher
+    h.init()
+    let bytes = readFile(path)
+    h.update(bytes.toOpenArrayByte(0, bytes.high))
+    h.finish()
+
+  let probeDigest = digestOf(probeLib)
+
+  var caseNum = 0
+
+  proc nextCaseDir(): (string, string) =
+    inc caseNum
+    let w = work / ("c" & $caseNum)
+    let s = shortBase / ("c" & $caseNum)
+    createDir(w)
+    createDir(s)
+    (w, s)
+
+  proc chainSignHook(
+      data: pointer, process: uint64, role: TlsRole, alg: uint16, input: seq[byte]
+  ): SignResult {.nimcall, gcsafe, raises: [].} =
+    if role notin {tlsServer, tlsClient} or checkSignInput(role, alg, input).isErr:
+      return refused()
+    let key {.cursor.} = cast[P256Key](data)
+    let sig = signP256(key, input)
+    if sig.isErr:
+      unavailable()
+    else:
+      signed(sig.get)
+
+  proc chainNoteHook(data: pointer, text: string) {.nimcall, gcsafe, raises: [].} =
+    discard
+
+  proc rcCall(
+      rc: ptr LogosRuntimeControlBinding, meth: string, params: seq[byte]
+  ): tuple[code: ErrorCode, bytes: seq[byte], msg: string] =
+    var outBuf: ptr UncheckedArray[uint8]
+    var outLen: csize_t
+    let p =
+      if params.len == 0:
+        nil
+      else:
+        cast[ptr UncheckedArray[uint8]](unsafeAddr params[0])
+    let r = rc.vtable.call(
+      rc, cstring(meth), p, csize_t(params.len), addr outBuf, addr outLen
+    )
+    result.code = ErrorCode(r.code)
+    if r.message != nil:
+      result.msg = $r.message
+    if result.code == ecOk and outBuf != nil and outLen > 0:
+      result.bytes = newSeq[byte](int(outLen))
+      copyMem(addr result.bytes[0], outBuf, int(outLen))
+      rc.vtable.releaseResponse(rc, outBuf, outLen)
+
+  proc connectRem(
+      rc: ptr LogosRuntimeControlBinding,
+      runtimeId: string,
+      port: uint16,
+      rcRoot: Digest,
+      outB: var LogosRuntimeControlBinding,
+  ): tuple[code: ErrorCode, msg: string] =
+    let ep = endpointBytes(runtimeId, port)
+    var root = ContractRoot(rcRoot)
+    let r = rc.vtable.connectRemote(
+      rc,
+      cast[ptr UncheckedArray[uint8]](unsafeAddr ep[0]),
+      csize_t(ep.len),
+      addr root,
+      addr outB,
+    )
+    (ErrorCode(r.code), (if r.message == nil: "" else: $r.message))
+
+  proc establishReq(
+      rb: ptr LogosRuntimeControlBinding,
+      key: string,
+      root: Digest,
+      provider = Opt.none(string),
+      allRuntime = false,
+  ): tuple[
+    code: ErrorCode, resp: LogosNSRuntimeControlEstablishRouteResponse, msg: string
+  ] =
+    var req = LogosNSRuntimeControlEstablishRouteRequest(
+      request_key: key,
+      contract: SchemaCommitment(schema_root: @root),
+      cardinality: LogosNSRuntimeControlProviderRequirementCardinality(
+        kind:
+          if allRuntime:
+            LogosNSRuntimeControlProviderRequirementCardinalityKind.All_runtime_visible
+          else:
+            LogosNSRuntimeControlProviderRequirementCardinalityKind.Single
+      ),
+      access: LogosNSRuntimeControlRouteAccess(),
+    )
+    if provider.isSome:
+      req.provider =
+        Opt.some(rc_types.LogosNSRuntimeModuleProviderAddress(provider: provider.get))
+    let r = rcCall(rb, "establish_route", encode(req).tryGet)
+    if r.code != ecOk:
+      return (r.code, LogosNSRuntimeControlEstablishRouteResponse(), r.msg)
+    (ecOk, LogosNSRuntimeControlEstablishRouteResponse.decode(r.bytes).tryGet, "")
+
+  proc materializeOn(
+      rb: ptr LogosRuntimeControlBinding,
+      routeId: string,
+      root: Digest,
+      schema: seq[byte],
+      outH: var LogosRouteHandle,
+  ): tuple[code: ErrorCode, msg: string] =
+    var cr = ContractRoot(root)
+    let r = rb.vtable.materializeRoute(
+      rb,
+      cstring(routeId),
+      addr cr,
+      cast[ptr UncheckedArray[uint8]](unsafeAddr schema[0]),
+      csize_t(schema.len),
+      addr outH,
+    )
+    (ErrorCode(r.code), (if r.message == nil: "" else: $r.message))
+
+  proc callRoute(
+      h: ptr LogosRouteHandle, meth: string, params: seq[byte]
+  ): tuple[code: ErrorCode, bytes: seq[byte], msg: string] =
+    var outBuf: ptr UncheckedArray[uint8]
+    var outLen: csize_t
+    let p =
+      if params.len == 0:
+        nil
+      else:
+        cast[ptr UncheckedArray[uint8]](unsafeAddr params[0])
+    let r =
+      h.vtable.call(h, cstring(meth), p, csize_t(params.len), addr outBuf, addr outLen)
+    result.code = ErrorCode(r.code)
+    if r.message != nil:
+      result.msg = $r.message
+    if result.code == ecOk and outBuf != nil and outLen > 0:
+      result.bytes = newSeq[byte](int(outLen))
+      copyMem(addr result.bytes[0], outBuf, int(outLen))
+      h.vtable.releaseResponse(h, outBuf, outLen)
+
+  proc waitUntil(cond: proc(): bool {.gcsafe.}, ms = 5_000 * Slow): bool =
+    let dl = getMonoTime() + initDuration(milliseconds = ms)
+    while getMonoTime() < dl:
+      if cond():
+        return true
+      sleep(10)
+    cond()
+
+  proc hexOf(bytes: openArray[byte]): string =
+    const Hex = "0123456789abcdef"
+    result = newString(bytes.len * 2)
+    for i, b in bytes:
+      result[i * 2] = Hex[int(b shr 4)]
+      result[i * 2 + 1] = Hex[int(b and 0x0f)]
+
+  proc unhexOf(s: string): seq[byte] =
+    doAssert s.len mod 2 == 0
+    result = newSeq[byte](s.len div 2)
+    for i in 0 ..< result.len:
+      result[i] = byte(parseHexInt(s[i * 2 .. i * 2 + 1]))
+
+  type ProbeClient = object
+    dir: string
+    seqNo: int
+
+  proc run(pc: var ProbeClient, cmd: string): string =
+    inc pc.seqNo
+    let c = pc.dir / ("cmd-" & $pc.seqNo)
+    let tmp = c & ".tmp"
+    let r = pc.dir / ("out-" & $pc.seqNo)
+    writeFile(tmp, cmd & "\n")
+    moveFile(tmp, c)
+    doAssert waitUntil(
+      proc(): bool =
+        fileExists(r),
+      30_000 * Slow,
+    ), "probe timed out on: " & cmd
+    readFile(r).strip()
+
+  proc probeCode(line: string): ErrorCode =
+    let parts = line.splitWhitespace()
+    if parts.len >= 1:
+      try:
+        return ErrorCode(parseInt(parts[0]))
+      except ValueError:
+        discard
+    ecModule
+
+  proc probeValue(line: string): string =
+    let parts = line.splitWhitespace()
+    if parts.len >= 2:
+      return parts[1]
+    ""
+
+  proc meterContract(): tuple[root: Digest, schema: seq[byte]] =
+    let set = acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet
+    (set.primary.root, encodeCbor(schemaResponse(set, set.primary.root).tryGet))
+
+  proc rcContractRoot(): Digest =
+    let docs = rcDocuments()
+    acceptContractSet(docs[0], docs[1], docs[2], AcceptOptions(system: true)).tryGet.primary.root
+
+  proc mkFacadeCfg(
+      provider: string,
+      targetRt: string,
+      port: uint16,
+      root: Digest,
+      targetProvider = Opt.none(string),
+      started = true,
+  ): RemoteFacadeConfig =
+    RemoteFacadeConfig(
+      provider: provider,
+      module: MeterModule,
+      primaryContract: root,
+      target: RemoteFacadeTarget(
+        runtimeInstanceId: targetRt, address: tlsAt(port), provider: targetProvider
+      ),
+      started: started,
+    )
+
+  # Direct static client for 3-Runtime chain (separate slot array from remotepair)
+  type ChainClient = object
+    rc: ptr LogosRuntimeControlBinding
+
+  var
+    chainClients: array[8, ChainClient]
+    chainClientCount: int
+
+  proc chName(): cstring {.cdecl, gcsafe, raises: [].} =
+    ClientModule
+
+  proc chInit(
+      input: ptr LogosModuleInitInput, outCtx: ptr ptr LogosModuleContext
+  ): LogosResult {.cdecl, gcsafe, raises: [].} =
+    let idx = chainClientCount
+    inc chainClientCount
+    chainClients[idx].rc = input.runtimeControl
+    outCtx[] = cast[ptr LogosModuleContext](addr chainClients[idx])
+    LogosResult()
+
+  proc chDestroy(ctx: ptr LogosModuleContext) {.cdecl, gcsafe, raises: [].} =
+    discard
+
+  proc chStaticReg(): StaticRegistration =
+    checkStaticRegistration(
+      "chclient",
+      @[
+        ("logos_client_module_MODULE_name", cast[pointer](chName)),
+        ("logos_client_module_MODULE_init", cast[pointer](chInit)),
+        ("logos_client_module_MODULE_destroy", cast[pointer](chDestroy)),
+      ],
+    ).tryGet
+
+  # Honest 3-Runtime chain: A -> B (exported facade) -> C (real meter provider)
+  type Chain3 = ref object
+    rtA, rtB, rtC: plumbing.Engine
+    supA, supB, supC: RemoteSupervisor
+    rrcB, rrcC: RemoteRc
+    rsrcA, rsrcB: RemoteSrc
+    factsB, factsC: SharedFacts
+    caDirB, caDirC: string
+    portB, portC: uint16
+    meterPC: string
+    aRc, bAdminRc: ptr LogosRuntimeControlBinding
+    meterRoot, rcRoot: Digest
+    meterSchema: seq[byte]
+
+  proc buildMultiRuntimePolicy(
+      allowedRuntimes: seq[string], meterRoot: Digest
+  ): seq[byte] =
+    func bytesLess(a, b: seq[byte]): bool =
+      for i in 0 ..< min(a.len, b.len):
+        if a[i] != b[i]:
+          return a[i] < b[i]
+      a.len < b.len
+
+    proc sortS(scopes: var seq[LcnApScope]) =
+      var ord: seq[(seq[byte], int)]
+      for i, s in scopes:
+        ord.add((encode(s).tryGet, i))
+      for i in 0 ..< ord.len:
+        for j in i + 1 ..< ord.len:
+          if bytesLess(ord[j][0], ord[i][0]):
+            swap(ord[i], ord[j])
+      var outS: seq[LcnApScope]
+      for (_, idx) in ord:
+        outS.add(scopes[idx])
+      scopes = outS
+
+    proc sortR(rules: var seq[LcnApRule]) =
+      var ord: seq[(seq[byte], int)]
+      for i, r in rules:
+        ord.add((encode(r).tryGet, i))
+      for i in 0 ..< ord.len:
+        for j in i + 1 ..< ord.len:
+          if bytesLess(ord[j][0], ord[i][0]):
+            swap(ord[i], ord[j])
+      var outR: seq[LcnApRule]
+      for (_, idx) in ord:
+        outR.add(rules[idx])
+      rules = outR
+
+    let actions = @[
+      LcnApAction(kind: LcnApActionKind.Call),
+      LcnApAction(kind: LcnApActionKind.Discover),
+      LcnApAction(kind: LcnApActionKind.Renew_route),
+      LcnApAction(kind: LcnApActionKind.Publish_event),
+      LcnApAction(kind: LcnApActionKind.Establish_route),
+      LcnApAction(kind: LcnApActionKind.Subscribe_event),
+    ]
+    var fwdScopes = @[
+      LcnApScope(
+        kind: LcnApScopeKind.lcn_Ap_runtime_control,
+        arm_lcn_Ap_runtime_control: LcnApRuntimeControl(),
+      ),
+      LcnApScope(
+        kind: LcnApScopeKind.lcn_Ap_provider_access,
+        arm_lcn_Ap_provider_access: LcnApProviderAccess(
+          contract: LcnApProviderAccessContractChoice(
+            kind: LcnApProviderAccessContractChoiceKind.logos_Schema_commitment,
+            arm_logos_Schema_commitment: SchemaCommitment(schema_root: @meterRoot),
+          ),
+          actions: actions,
+        ),
+      ),
+    ]
+    sortS(fwdScopes)
+    var localScopes = @[
+      LcnApScope(
+        kind: LcnApScopeKind.lcn_Ap_runtime_control,
+        arm_lcn_Ap_runtime_control: LcnApRuntimeControl(),
+      ),
+      LcnApScope(
+        kind: LcnApScopeKind.lcn_Ap_module_execution,
+        arm_lcn_Ap_module_execution: LcnApModuleExecution(
+          targets: LcnApSelector(),
+          actions: @[
+            LcnApModuleExecutionActionsLIChoice(
+              kind: LcnApModuleExecutionActionsLIChoiceKind.Stop
+            ),
+            LcnApModuleExecutionActionsLIChoice(
+              kind: LcnApModuleExecutionActionsLIChoiceKind.Start
+            ),
+          ],
+        ),
+      ),
+      LcnApScope(
+        kind: LcnApScopeKind.lcn_Ap_provider_access,
+        arm_lcn_Ap_provider_access: LcnApProviderAccess(
+          contract: LcnApProviderAccessContractChoice(
+            kind: LcnApProviderAccessContractChoiceKind.logos_Schema_commitment,
+            arm_logos_Schema_commitment: SchemaCommitment(schema_root: @meterRoot),
+          ),
+          actions: actions,
+        ),
+      ),
+    ]
+    sortS(localScopes)
+    var rules = @[
+      LcnApRule(
+        kind: LcnApRuleKind.lcn_Ap_allow,
+        arm_lcn_Ap_allow: LcnApAllow(subject: LcnApSubject(), scopes: localScopes),
+      )
+    ]
+    for rt in allowedRuntimes:
+      rules.add(
+        LcnApRule(
+          kind: LcnApRuleKind.lcn_Ap_allow,
+          arm_lcn_Ap_allow: LcnApAllow(
+            subject: LcnApSubject(runtimes: Opt.some(@[rt])), scopes: fwdScopes
+          ),
+        )
+      )
+    sortR(rules)
+    encode(
+      LcnAuthorityPolicy(
+        source: "chain3-test", decision_validity_ms: Opt.some(600_000'u64), rules: rules
+      )
+    ).tryGet
+
+  proc newChain3(w, s: string, withModuleHost = false): Chain3 =
+    chainClientCount = 0
+    let rExe = remoteProgram()
+    let (mRoot, mSchema) = meterContract()
+    let rcRoot = rcContractRoot()
+    let meterStatic =
+      checkStaticRegistration("meter", meterModuleStaticSymbols()).tryGet
+    let clStatic = chStaticReg()
+    let caRec = ModuleRecord(
+      module: AuthorityModule,
+      strategy: stDirectStatic,
+      binding: AuthorityModule,
+      primaryContract: Opt.some(toDigest(caRoots().contract).tryGet),
+      stateAssignment: Opt.some("ca"),
+    )
+
+    # --- Runtime C (owns real meter_module) ---
+    let portC = freePort()
+    let dirC = w / "rtC"
+    createDir(dirC / "state" / "ca")
+    let snapC = snapshotMessage(enrolled([partyA, partyB])).encode.get
+    let supC = newRemoteSupervisor(
+      rExe,
+      dirC,
+      snapC,
+      RemoteHooks(
+        certificate: partyC.cert,
+        sign: chainSignHook,
+        signData: cast[pointer](partyC.key),
+        note: chainNoteHook,
+      ),
+      endpointDir = s / "rtc",
+    )
+    let factsC = newSharedFacts(partyC.id)
+    wireAuthority(
+      dirC / "state" / "ca",
+      AuthorityWiring(
+        policy: buildMultiRuntimePolicy(@[partyA.id, partyB.id], mRoot),
+        runtimeId: partyC.id,
+        facts: factsC,
+        enrolled: @[partyA.id, partyB.id],
+      ),
+    ).tryGet
+    var cfgC = defaultConfig(dirC)
+    cfgC.runtimeInstanceId = partyC.id
+    cfgC.stateRoot = Opt.some(dirC / "state")
+    cfgC.endpointDir = s / "rtc"
+    cfgC.stopDeadline = initDuration(seconds = 10 * Slow)
+    cfgC.statics = @[meterStatic, clStatic, caStaticRegistration()]
+    cfgC.authority = Opt.some(
+      AuthorityPolicy(
+        instance: CaInstance, evaluationDeadline: initDuration(seconds = 60)
+      )
+    )
+    cfgC.facts = factsC
+    cfgC.remote = Opt.some(
+      RemoteSetup(
+        listeners: @[
+          LogosNSRuntimeControlRemoteListenerRecord(
+            address: tlsAt(portC), enabled: true, runtime_control_enabled: true
+          )
+        ],
+        driver: supC.driver,
+      )
+    )
+    let rtC = newEngine(cfgC)
+    let rrcC = newRemoteRc(rtC, supC, snapC)
+    supC.startListener(addressKey(tlsAt(portC)), "127.0.0.1", portC).tryGet
+    discard rtC.create(caRec, CaInstance).tryGet
+    doAssert rtC.start(CaInstance).tryGet.state == msReady
+    let meterPC = rtC.create(
+      ModuleRecord(
+        module: MeterModule,
+        strategy: stDirectStatic,
+        binding: "meter",
+        primaryContract: Opt.some(mRoot),
+      ),
+      MeterId,
+    ).tryGet.providerId
+    doAssert rtC.start(MeterId).tryGet.state == msReady
+    let cAdminSlot = chainClientCount
+    discard rtC.create(
+      ModuleRecord(module: ClientModule, strategy: stDirectStatic, binding: "chclient"),
+      "c-admin",
+    ).tryGet
+    doAssert rtC.start("c-admin").tryGet.state == msReady
+    let cAdminRc = chainClients[cAdminSlot].rc
+    let expC = encode(
+      LogosNSRuntimeControlSetProviderExportRequest(
+        `export`: LogosNSRuntimeControlProviderExportRecord(
+          listener: tlsAt(portC),
+          provider: rc_types.LogosNSRuntimeModuleProviderAddress(provider: meterPC),
+          enabled: true,
+        )
+      )
+    ).tryGet
+    doAssert rcCall(cAdminRc, "set_provider_export", expC).code == ecOk
+
+    # --- Runtime B (intermediary with exported, unexported, and stopped facades to C) ---
+    let portB = freePort()
+    let dirB = w / "rtB"
+    createDir(dirB / "state" / "ca")
+    let snapB = snapshotMessage(enrolled([partyA, partyC])).encode.get
+    let supB = newRemoteSupervisor(
+      rExe,
+      dirB,
+      snapB,
+      RemoteHooks(
+        certificate: partyB.cert,
+        sign: chainSignHook,
+        signData: cast[pointer](partyB.key),
+        note: chainNoteHook,
+      ),
+      endpointDir = s / "rtb",
+    )
+    let factsB = newSharedFacts(partyB.id)
+    wireAuthority(
+      dirB / "state" / "ca",
+      AuthorityWiring(
+        policy: buildMultiRuntimePolicy(@[partyA.id], mRoot),
+        runtimeId: partyB.id,
+        facts: factsB,
+        enrolled: @[partyA.id, partyC.id],
+      ),
+    ).tryGet
+    let bFacades = @[
+      mkFacadeCfg(
+        "fac-to-c", partyC.id, portC, mRoot, Opt.some(meterPC), started = true
+      ),
+      mkFacadeCfg(
+        "fac-unexp", partyC.id, portC, mRoot, Opt.some(meterPC), started = true
+      ),
+      mkFacadeCfg(
+        "fac-stopped", partyC.id, portC, mRoot, Opt.some(meterPC), started = false
+      ),
+    ]
+    var cfgB = defaultConfig(dirB)
+    cfgB.runtimeInstanceId = partyB.id
+    cfgB.stateRoot = Opt.some(dirB / "state")
+    cfgB.endpointDir = s / "rtb"
+    cfgB.stopDeadline = initDuration(seconds = 10 * Slow)
+    cfgB.statics = @[clStatic, caStaticRegistration()]
+    cfgB.authority = Opt.some(
+      AuthorityPolicy(
+        instance: CaInstance, evaluationDeadline: initDuration(seconds = 60)
+      )
+    )
+    cfgB.facts = factsB
+    cfgB.remote = Opt.some(
+      RemoteSetup(
+        listeners: @[
+          LogosNSRuntimeControlRemoteListenerRecord(
+            address: tlsAt(portB), enabled: true, runtime_control_enabled: true
+          )
+        ],
+        driver: supB.driver,
+        facades: bFacades,
+      )
+    )
+    let rtB = newEngine(cfgB)
+    let rsrcB = newRemoteSrc(rtB, supB, partyB.id, @[partyA.id, partyC.id])
+    rtB.remoteSrc = rsrcB
+    rtB.remoteSrcHooks = makeRemoteSrcHooks()
+    let rrcB = newRemoteRc(rtB, supB, snapB)
+    supB.startListener(addressKey(tlsAt(portB)), "127.0.0.1", portB).tryGet
+    for fc in bFacades:
+      if fc.started:
+        let runRes = supB.startFacadeProc(fc.provider, fc.target.runtimeInstanceId)
+        doAssert runRes.isOk
+        discard rtB.activateConfiguredFacade(fc.provider, runRes.get)
+    discard rtB.create(caRec, CaInstance).tryGet
+    doAssert rtB.start(CaInstance).tryGet.state == msReady
+    let bAdminSlot = chainClientCount
+    discard rtB.create(
+      ModuleRecord(module: ClientModule, strategy: stDirectStatic, binding: "chclient"),
+      "b-admin",
+    ).tryGet
+    doAssert rtB.start("b-admin").tryGet.state == msReady
+    let bAdminRc = chainClients[bAdminSlot].rc
+    for fp in ["fac-to-c", "fac-stopped"]:
+      let expB = encode(
+        LogosNSRuntimeControlSetProviderExportRequest(
+          `export`: LogosNSRuntimeControlProviderExportRecord(
+            listener: tlsAt(portB),
+            provider: rc_types.LogosNSRuntimeModuleProviderAddress(provider: fp),
+            enabled: true,
+          )
+        )
+      ).tryGet
+      doAssert rcCall(bAdminRc, "set_provider_export", expB).code == ecOk
+
+    # --- Runtime A (consumer Runtime, enrolls B and C, facade pointing to B's fac-to-c) ---
+    let dirA = w / "rtA"
+    createDir(dirA / "state")
+    let snapA = snapshotMessage(enrolled([partyB, partyC])).encode.get
+    let supA = newRemoteSupervisor(
+      rExe,
+      dirA,
+      snapA,
+      RemoteHooks(
+        certificate: partyA.cert,
+        sign: chainSignHook,
+        signData: cast[pointer](partyA.key),
+        note: chainNoteHook,
+      ),
+      endpointDir = s / "rta",
+    )
+    let aFac = mkFacadeCfg(
+      "fac-via-b", partyB.id, portB, mRoot, Opt.some("fac-to-c"), started = true
+    )
+    var cfgA = defaultConfig(dirA)
+    cfgA.runtimeInstanceId = partyA.id
+    cfgA.stateRoot = Opt.some(dirA / "state")
+    cfgA.endpointDir = s / "rta"
+    cfgA.transport = Opt.some(defaultTransportConfig())
+    cfgA.stopDeadline = initDuration(seconds = 10 * Slow)
+    cfgA.statics = @[clStatic]
+    if withModuleHost:
+      cfgA.moduleHost = Opt.some(moduleHostProgram())
+      cfgA.moduleHostEnv = @SanitizerEnv
+    cfgA.remote = Opt.some(RemoteSetup(driver: supA.driver, facades: @[aFac]))
+    let rtA = newEngine(cfgA)
+    let rsrcA = newRemoteSrc(rtA, supA, partyA.id, @[partyB.id, partyC.id])
+    rtA.remoteSrc = rsrcA
+    rtA.remoteSrcHooks = makeRemoteSrcHooks()
+    let aRun = supA.startFacadeProc(aFac.provider, aFac.target.runtimeInstanceId).tryGet
+    discard rtA.activateConfiguredFacade(aFac.provider, aRun)
+    let aSlot = chainClientCount
+    discard rtA.create(
+      ModuleRecord(module: ClientModule, strategy: stDirectStatic, binding: "chclient"),
+      "c1",
+    ).tryGet
+    doAssert rtA.start("c1").tryGet.state == msReady
+
+    Chain3(
+      rtA: rtA,
+      rtB: rtB,
+      rtC: rtC,
+      supA: supA,
+      supB: supB,
+      supC: supC,
+      rrcB: rrcB,
+      rrcC: rrcC,
+      rsrcA: rsrcA,
+      rsrcB: rsrcB,
+      factsB: factsB,
+      factsC: factsC,
+      caDirB: dirB / "state" / "ca",
+      caDirC: dirC / "state" / "ca",
+      portB: portB,
+      portC: portC,
+      meterPC: meterPC,
+      aRc: chainClients[aSlot].rc,
+      bAdminRc: bAdminRc,
+      meterRoot: mRoot,
+      rcRoot: rcRoot,
+      meterSchema: mSchema,
+    )
+
+  proc finish(c: Chain3) =
+    if c == nil:
+      return
+    c.rtA.shutdown()
+    closeRemoteSupervisor(c.supA)
+    closeRemoteSrc(c.rsrcA)
+    discard c.rtA.close(initDuration(seconds = 10 * Slow))
+    c.rtB.shutdown()
+    closeRemoteSupervisor(c.supB)
+    closeRemoteRc(c.rrcB)
+    closeRemoteSrc(c.rsrcB)
+    discard c.rtB.close(initDuration(seconds = 10 * Slow))
+    unwireAuthority(c.caDirB)
+    freeSharedFacts(c.factsB)
+    c.rtC.shutdown()
+    closeRemoteSupervisor(c.supC)
+    closeRemoteRc(c.rrcC)
+    discard c.rtC.close(initDuration(seconds = 10 * Slow))
+    unwireAuthority(c.caDirC)
+    freeSharedFacts(c.factsC)
+
+  suite "run.remote_continuations: honest 3-Runtime chain (G356, TXT-0182..0188)":
+    test "[RUN-0554] [RUN-0560] [RUN-0561] [RUN-0941] [TXT-0182] [TXT-0183] [TXT-0184] [TXT-0185] [TXT-0186] [TXT-0187] [TXT-0188] [IMPL-DECISION G356] transparent continuation resolution, final-provider independence, hosted materialization, and connect_remote pass-through":
+      let (w, s) = nextCaseDir()
+      let ch = newChain3(w, s, withModuleHost = true)
+      defer:
+        ch.finish()
+
+      # 1) [RUN-0560, RUN-0561, TXT-0188] connect_remote to B returns continuation for exported
+      #    started facade ONLY (never unexported or stopped), and module can follow it to C!
+      var rbB: LogosRuntimeControlBinding
+      require connectRem(ch.aRc, partyB.id, ch.portB, ch.rcRoot, rbB).code == ecOk
+      defer:
+        rbB.vtable.release(addr rbB)
+
+      # Unexported facade is hidden (RUN-0560)
+      check establishReq(addr rbB, "b-unexp", ch.meterRoot, Opt.some("fac-unexp")).code !=
+        ecOk
+      # Stopped exported facade is not ready / returns no continuation (RUN-0560)
+      check establishReq(addr rbB, "b-stop", ch.meterRoot, Opt.some("fac-stopped")).code !=
+        ecOk
+
+      # Exported started facade returns exact continuation (RUN-0560, RUN-0561, TXT-0188)
+      let bCont = establishReq(addr rbB, "b-exp", ch.meterRoot, Opt.some("fac-to-c"))
+      require bCont.code == ecOk
+      check bCont.resp.routes.len == 0
+      require bCont.resp.continuations.len == 1
+      let cont = bCont.resp.continuations[0]
+      check cont.provider.runtime_instance_id == Opt.some(partyB.id)
+      check cont.provider.provider == "fac-to-c"
+      check cont.target.runtime.runtime_instance_id == Opt.some(partyC.id)
+      check cont.target.provider == Opt.some(ch.meterPC)
+
+      # [TXT-0188] Module follows continuation manually through connect_remote to C!
+      var rbC: LogosRuntimeControlBinding
+      require connectRem(ch.aRc, partyC.id, ch.portC, ch.rcRoot, rbC).code == ecOk
+      defer:
+        rbC.vtable.release(addr rbC)
+      let cMan = establishReq(addr rbC, "c-man", ch.meterRoot, cont.target.provider)
+      require cMan.code == ecOk
+      require cMan.resp.routes.len == 1
+      var hMan: LogosRouteHandle
+      require materializeOn(
+        addr rbC, cMan.resp.routes[0].route, ch.meterRoot, ch.meterSchema, hMan
+      ).code == ecOk
+      let rMan =
+        callRoute(addr hMan, "read", encode(MeterReadRequest(channel: 5)).tryGet)
+      require rMan.code == ecOk
+      check MeterReadResponse.decode(rMan.bytes).tryGet.reading.value == 50
+      hMan.vtable.release(addr hMan)
+
+      # 2) [RUN-0554, RUN-0941, TXT-0182..0185] Transparent resolution on A's LOCAL RC binding!
+      let estA = establishReq(ch.aRc, "a-cont-1", ch.meterRoot, Opt.some("fac-via-b"))
+      require estA.code == ecOk
+      check estA.resp.continuations.len == 0
+      require estA.resp.routes.len == 1
+      let rec = estA.resp.routes[0]
+      check rec.target_provider.runtime_instance_id == Opt.some(partyC.id)
+      check rec.target_provider.provider == ch.meterPC
+      check rec.invocation.isSome
+
+      # Materialize on A's LOCAL RC binding and invoke C directly (TXT-0185)
+      var hDirect: LogosRouteHandle
+      require materializeOn(ch.aRc, rec.route, ch.meterRoot, ch.meterSchema, hDirect).code ==
+        ecOk
+      defer:
+        hDirect.vtable.release(addr hDirect)
+      let r6 =
+        callRoute(addr hDirect, "read", encode(MeterReadRequest(channel: 6)).tryGet)
+      require r6.code == ecOk
+      check MeterReadResponse.decode(r6.bytes).tryGet.reading.value == 60
+
+      # 3) Hosted consumer on A resolves continuation and materializes on its LOCAL RC binding!
+      let stateDir = w / "rtA" / "state" / "hc"
+      createDir(stateDir)
+      writeFile(stateDir / "probe.cmd", "serve\n")
+      let probeRec = ModuleRecord(
+        module: "probe_module",
+        strategy: stHostedDynamic,
+        placement: "process",
+        artifact: ArtifactRecord(
+          id: "probe", localPath: probeLib, hash: probeDigest, hashSuite: HashSuiteId
+        ),
+        stateAssignment: Opt.some("hc"),
+      )
+      discard ch.rtA.create(probeRec, "hc").tryGet
+      require ch.rtA.start("hc").tryGet.state == msReady
+      var pc = ProbeClient(dir: stateDir)
+      let hcEstReq = encode(
+        LogosNSRuntimeControlEstablishRouteRequest(
+          request_key: "hc-cont-1",
+          contract: SchemaCommitment(schema_root: @(ch.meterRoot)),
+          cardinality: LogosNSRuntimeControlProviderRequirementCardinality(
+            kind: LogosNSRuntimeControlProviderRequirementCardinalityKind.Single
+          ),
+          provider: Opt.some(
+            rc_types.LogosNSRuntimeModuleProviderAddress(provider: "fac-via-b")
+          ),
+          access: LogosNSRuntimeControlRouteAccess(),
+        )
+      ).tryGet
+      let hcEstOut = pc.run("rc establish_route " & hexOf(hcEstReq))
+      require probeCode(hcEstOut) == ecOk
+      let hcResp = LogosNSRuntimeControlEstablishRouteResponse.decode(
+        unhexOf(probeValue(hcEstOut))
+      ).tryGet
+      require hcResp.routes.len == 1
+      check hcResp.routes[0].target_provider.runtime_instance_id == Opt.some(partyC.id)
+      require probeCode(
+        pc.run(
+          "materialize 0 " & hcResp.routes[0].route & " " & hexOf(ch.meterRoot) & " " &
+            hexOf(ch.meterSchema)
+        )
+      ) == ecOk
+      let hcCall =
+        pc.run("call 0 read " & hexOf(encode(MeterReadRequest(channel: 8)).tryGet))
+      require probeCode(hcCall) == ecOk
+      check MeterReadResponse.decode(unhexOf(probeValue(hcCall))).tryGet.reading.value ==
+        80
+      check probeCode(pc.run("release 0")) == ecOk
+      check ch.rtA.stop("hc").tryGet.state == msUnloaded
+
+      # 4) [TXT-0186, TXT-0187] Stopping/withdrawing intermediate facades on BOTH B and A
+      #    MUST NOT terminate the already-established continuation route A -> C!
+      let stopFacB = encode(
+        LogosNSRuntimeControlStopModuleRequest(
+          module: MeterModule,
+          provider:
+            Opt.some(rc_types.LogosNSRuntimeModuleProviderAddress(provider: "fac-to-c")),
+        )
+      ).tryGet
+      require rcCall(ch.bAdminRc, "stop_module", stopFacB).code == ecOk
+      let stopFacA = encode(
+        LogosNSRuntimeControlStopModuleRequest(
+          module: MeterModule,
+          provider: Opt.some(
+            rc_types.LogosNSRuntimeModuleProviderAddress(provider: "fac-via-b")
+          ),
+        )
+      ).tryGet
+      require rcCall(ch.aRc, "stop_module", stopFacA).code == ecOk
+
+      # Route to C STILL works, renews, and closes directly with C!
+      let r11 =
+        callRoute(addr hDirect, "read", encode(MeterReadRequest(channel: 11)).tryGet)
+      require r11.code == ecOk
+      check MeterReadResponse.decode(r11.bytes).tryGet.reading.value == 110
+      let renC = rcCall(
+        ch.aRc,
+        "renew_route",
+        encode(
+          LogosNSRuntimeControlRenewRouteRequest(
+            route: rec.route, request_key: "ren-c1"
+          )
+        ).tryGet,
+      )
+      check renC.code == ecOk
+      let clsC = rcCall(
+        ch.aRc,
+        "close_route",
+        encode(LogosNSRuntimeControlCloseRouteRequest(route: rec.route)).tryGet,
+      )
+      check clsC.code == ecOk
+
+  suite "run.remote_continuations: cycles, hop bounds, enrollment and route-ID collisions":
+    test "[RUN-0562] continuation cycle and max_continuation_hops exhaustion fail resolution":
+      let (w, s) = nextCaseDir()
+      let (mRoot, _) = meterContract()
+      let portCycB = freePort()
+      let portCycC = freePort()
+      # Wait: scripted targets allocate their own port, so use 2-hop chain + self-cycle:
+      # Self/1-hop cycle: B returns continuation back to (B, "fac-cyc-b") which is already visited!
+      var tB: ScriptedTarget
+      let tC = startScriptedTarget(
+        ScriptConfig(
+          server: partyC,
+          client: partyA,
+          mode: smContinuation,
+          providerName: MeterModule,
+          providerRoot: mRoot,
+          contRuntimeId: partyB.id,
+          contPort: portCycB,
+          contProvider: "fac-cyc-b",
+          contFacadeProvider: "fac-cyc-c",
+        )
+      )
+      defer:
+        stopScriptedTarget(tC)
+      # T1 (partyB) -> T2 (partyC, "fac-cyc-c") -> partyB ("fac-cyc-b", already in visited!)
+      tB = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smContinuation,
+          providerName: MeterModule,
+          providerRoot: mRoot,
+          contRuntimeId: partyC.id,
+          contPort: tC.port,
+          contProvider: "fac-cyc-c",
+          contFacadeProvider: "fac-cyc-b",
+        )
+      )
+      defer:
+        stopScriptedTarget(tB)
+
+      # Hop-bound exhaustion: maxContinuationHops = 2; T_hop1 -> T_hop2 -> T_hop3 -> T_hop4 (needs 3 hops!)
+      let tHop3 = startScriptedTarget(
+        ScriptConfig(
+          server: partyC,
+          client: partyA,
+          mode: smContinuation,
+          providerName: MeterModule,
+          providerRoot: mRoot,
+          contRuntimeId: partyC.id,
+          contPort: portCycC,
+          contProvider: "fac-hop4",
+          contFacadeProvider: "fac-hop3",
+        )
+      )
+      defer:
+        stopScriptedTarget(tHop3)
+      let tHop2 = startScriptedTarget(
+        ScriptConfig(
+          server: partyC,
+          client: partyA,
+          mode: smContinuation,
+          providerName: MeterModule,
+          providerRoot: mRoot,
+          contRuntimeId: partyC.id,
+          contPort: tHop3.port,
+          contProvider: "fac-hop3",
+          contFacadeProvider: "fac-hop2",
+        )
+      )
+      defer:
+        stopScriptedTarget(tHop2)
+      let tHop1 = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smContinuation,
+          providerName: MeterModule,
+          providerRoot: mRoot,
+          contRuntimeId: partyC.id,
+          contPort: tHop2.port,
+          contProvider: "fac-hop2",
+          contFacadeProvider: "fac-hop1",
+        )
+      )
+      defer:
+        stopScriptedTarget(tHop1)
+
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          srcEnrolled: @[partyB, partyC],
+          srcMaxContinuationHops: 2,
+          srcFacades: @[
+            mkFacadeCfg(
+              "fac-cycle",
+              partyB.id,
+              tB.port,
+              mRoot,
+              Opt.some("fac-cyc-b"),
+              started = true,
+            ),
+            mkFacadeCfg(
+              "fac-hops",
+              partyB.id,
+              tHop1.port,
+              mRoot,
+              Opt.some("fac-hop1"),
+              started = true,
+            ),
+          ],
+        ),
+      )
+      defer:
+        p.finish()
+
+      # Cycle detected -> NOT_READY (RUN-0562)
+      let cycRes = establishReq(p.c1Rc, "k-cyc", mRoot, Opt.some("fac-cycle"))
+      check cycRes.code == ecNotReady
+      check "cycle" in cycRes.msg
+
+      # Hop limit (1) exceeded -> NOT_READY (RUN-0562)
+      let hopRes = establishReq(p.c1Rc, "k-hop", mRoot, Opt.some("fac-hops"))
+      check hopRes.code == ecNotReady
+      check "hop limit" in hopRes.msg
+
+    test "[RUN-0868] [RUN-0936] [RUN-0937] unenrolled continuation target is refused and routing updates never retarget established routes":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let (mRoot, _) = meterContract()
+      let tUnenrolled = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smContinuation,
+          providerName: MeterModule,
+          providerRoot: mRoot,
+          contRuntimeId: partyC.id, # NOT enrolled in src!
+          contPort: dstPort,
+          contProvider: "p-untrusted",
+        )
+      )
+      defer:
+        stopScriptedTarget(tUnenrolled)
+
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          srcEnrolled: @[partyB], # partyC is NOT enrolled!
+          srcFacades: @[
+            mkFacadeCfg(
+              "fac-untrusted", partyB.id, tUnenrolled.port, mRoot, started = true
+            ),
+            mkFacadeCfg("fac-retarget", partyB.id, dstPort, mRoot, started = true),
+          ],
+        ),
+      )
+      defer:
+        p.finish()
+
+      # [RUN-0868, RUN-0937] Continuation to unenrolled Runtime C refused with NOT_AUTHORISED
+      let unRes = establishReq(p.c1Rc, "k-unenr", mRoot, Opt.some("fac-untrusted"))
+      check unRes.code == ecNotAuthorised
+
+      # Establish a valid route through fac-retarget to B
+      let est = establishReq(p.c1Rc, "k-rt1", mRoot, Opt.some("fac-retarget"))
+      require est.code == ecOk
+      var h: LogosRouteHandle
+      require materializeOn(p.c1Rc, est.resp.routes[0].route, mRoot, p.meterSchema, h).code ==
+        ecOk
+      defer:
+        h.vtable.release(addr h)
+      let r1 = callRoute(addr h, "read", encode(MeterReadRequest(channel: 3)).tryGet)
+      require r1.code == ecOk
+      check MeterReadResponse.decode(r1.bytes).tryGet.reading.value == 30
+
+      # [RUN-0868, RUN-0936, RUN-0937] Reconfigure fac-retarget to unenrolled partyC:
+      # 1) Already-established route to B is NOT retargeted!
+      # 2) Subsequent acquisition authenticates the new target and fails NOT_AUTHORISED!
+      p.src.reconfigureFacadeForTests("fac-retarget", partyC.id, dstPort)
+      let r2 = callRoute(addr h, "read", encode(MeterReadRequest(channel: 4)).tryGet)
+      require r2.code == ecOk
+      check MeterReadResponse.decode(r2.bytes).tryGet.reading.value == 40
+      let estAfter = establishReq(p.c1Rc, "k-rt2", mRoot, Opt.some("fac-retarget"))
+      check estAfter.code == ecNotAuthorised
+
+    test "[RUN-1167] route-ID collision with an existing local or remote route fails resolution with TRANSPORT_ERROR":
+      let (w, s) = nextCaseDir()
+      let (mRoot, _) = meterContract()
+
+      # First establish a local route on src to learn its exact route id (route-1),
+      # or pre-pick a deterministic remote route id returned by scriptedtarget!
+      let t1 = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smOkRc,
+          providerName: MeterModule,
+          providerRoot: mRoot,
+          routeId: "route-colliding-42",
+        )
+      )
+      defer:
+        stopScriptedTarget(t1)
+      let t2 = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smOkRc,
+          providerName: MeterModule,
+          providerRoot: mRoot,
+          routeId: "route-colliding-42",
+        )
+      )
+      defer:
+        stopScriptedTarget(t2)
+
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          srcWithLocalMeter: true,
+          srcFacades: @[
+            mkFacadeCfg("fac-r1", partyB.id, t1.port, mRoot, started = true),
+            mkFacadeCfg("fac-r2", partyB.id, t2.port, mRoot, started = true),
+          ],
+        ),
+      )
+      defer:
+        p.finish()
+
+      # 1) Establish route-colliding-42 through fac-r1
+      let first = establishReq(p.c1Rc, "k-col-1", mRoot, Opt.some("fac-r1"))
+      require first.code == ecOk
+      require first.resp.routes.len == 1
+      check first.resp.routes[0].route == "route-colliding-42"
+
+      # 2) [RUN-1167] Single resolution through fac-r2 returning the SAME route id -> TRANSPORT_ERROR
+      let dupSingle = establishReq(p.c1Rc, "k-col-2", mRoot, Opt.some("fac-r2"))
+      check dupSingle.code == ecTransport
+      check dupSingle.resp.routes.len == 0
+
+      # 3) [RUN-1167] all-runtime-visible resolution hitting the colliding route id -> TRANSPORT_ERROR
+      let dupAll = establishReq(p.c1Rc, "k-col-3", mRoot, allRuntime = true)
+      check dupAll.code == ecTransport
+      check dupAll.resp.routes.len == 0
+
+      # 4) Collision with a LOCAL route id held by c1 -> TRANSPORT_ERROR
+      let loc = establishReq(p.c1Rc, "k-loc-1", mRoot, Opt.some(p.localMeterP))
+      require loc.code == ecOk
+      require loc.resp.routes.len == 1
+      let localRouteId = loc.resp.routes[0].route
+
+      let tLocDup = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smOkRc,
+          providerName: MeterModule,
+          providerRoot: mRoot,
+          routeId: localRouteId,
+        )
+      )
+      defer:
+        stopScriptedTarget(tLocDup)
+      # Point fac-r2 to tLocDup via reconfigureFacadeForTests and verify local route-ID collision!
+      p.src.reconfigureFacadeForTests("fac-r2", partyB.id, tLocDup.port)
+      let dupLocal = establishReq(p.c1Rc, "k-col-4", mRoot, Opt.some("fac-r2"))
+      check dupLocal.code == ecTransport
+      check dupLocal.resp.routes.len == 0

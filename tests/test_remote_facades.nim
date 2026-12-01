@@ -1,0 +1,1066 @@
+## Remote-module facades and remote Runtime Control event subscriptions
+## (Tier 5 step 5-7b; DECISIONS G355, G413, B1, B4, B6; RUNTIME §8 l.1450,
+## §9.3.10, §9.3.14, §9.3.17-§9.3.19).
+
+when defined(posix):
+  import std/[atomics, monotimes, os, strutils, times]
+  import unittest2
+  import results
+  import logos_sdk_common/abi/[host, types]
+  import logos_sdk_common/cbor
+  import logos_sdk_common/contracts/rc_types
+  import logos_sdk_common/crypto/blake3
+  import logos_sdk_common/hash/hashinput
+  import logos_sdk_common/iface/[accept, outcome]
+  import logos_sdk_common/pins
+  import logos_sdk_common/testing/specdata
+  import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
+  import logos_sdk/testing/kitbuild
+  import ../src/logos_core/remote/carrier
+  import
+    ../src/logos_core/runtime/
+      [authz, engine, host_config, host_config_types, plumbing, remotesup]
+  import ../src/logos_core/testing/[remotebuild, shortdir, slowdown, tls_fixtures]
+  import ./support/[remotepair, scriptedtarget]
+
+  let
+    repo = currentSourcePath().parentDir.parentDir
+    work = repo / "build" / "remote-facades"
+  removeDir(work)
+  createDir(work)
+
+  let
+    shortBase = makeShortBase("lcnrf", "/c999/src/logos_remote_12345678.sock")
+    partyA = newParty(IdA)
+    partyB = newParty(IdB)
+    partyC = newParty(IdC)
+    probeLib = buildKitLibrary("probe_impl.nim", "rfprobe")
+
+  proc digestOf(path: string): array[32, byte] =
+    var h: Blake3Hasher
+    h.init()
+    let bytes = readFile(path)
+    h.update(bytes.toOpenArrayByte(0, bytes.high))
+    h.finish()
+
+  let probeDigest = digestOf(probeLib)
+
+  var caseNum = 0
+
+  proc nextCaseDir(): (string, string) =
+    inc caseNum
+    let w = work / ("c" & $caseNum)
+    let s = shortBase / ("c" & $caseNum)
+    createDir(w)
+    createDir(s)
+    (w, s)
+
+  proc rcCall(
+      rc: ptr LogosRuntimeControlBinding, meth: string, params: seq[byte]
+  ): tuple[code: ErrorCode, bytes: seq[byte], msg: string] =
+    var outBuf: ptr UncheckedArray[uint8]
+    var outLen: csize_t
+    let p =
+      if params.len == 0:
+        nil
+      else:
+        cast[ptr UncheckedArray[uint8]](unsafeAddr params[0])
+    let r = rc.vtable.call(
+      rc, cstring(meth), p, csize_t(params.len), addr outBuf, addr outLen
+    )
+    result.code = ErrorCode(r.code)
+    if r.message != nil:
+      result.msg = $r.message
+    if result.code == ecOk and outBuf != nil and outLen > 0:
+      result.bytes = newSeq[byte](int(outLen))
+      copyMem(addr result.bytes[0], outBuf, int(outLen))
+      rc.vtable.releaseResponse(rc, outBuf, outLen)
+
+  proc connectRem(
+      rc: ptr LogosRuntimeControlBinding,
+      runtimeId: string,
+      port: uint16,
+      rcRoot: Digest,
+      outB: var LogosRuntimeControlBinding,
+  ): tuple[code: ErrorCode, msg: string] =
+    let ep = endpointBytes(runtimeId, port)
+    var root = ContractRoot(rcRoot)
+    let r = rc.vtable.connectRemote(
+      rc,
+      cast[ptr UncheckedArray[uint8]](unsafeAddr ep[0]),
+      csize_t(ep.len),
+      addr root,
+      addr outB,
+    )
+    (ErrorCode(r.code), (if r.message == nil: "" else: $r.message))
+
+  proc establishFacade(
+      rb: ptr LogosRuntimeControlBinding,
+      key: string,
+      root: Digest,
+      provider = Opt.none(string),
+      allRuntime = false,
+  ): tuple[
+    code: ErrorCode, resp: LogosNSRuntimeControlEstablishRouteResponse, msg: string
+  ] =
+    var req = LogosNSRuntimeControlEstablishRouteRequest(
+      request_key: key,
+      contract: SchemaCommitment(schema_root: @root),
+      cardinality: LogosNSRuntimeControlProviderRequirementCardinality(
+        kind:
+          if allRuntime:
+            LogosNSRuntimeControlProviderRequirementCardinalityKind.All_runtime_visible
+          else:
+            LogosNSRuntimeControlProviderRequirementCardinalityKind.Single
+      ),
+      access: LogosNSRuntimeControlRouteAccess(),
+    )
+    if provider.isSome:
+      req.provider =
+        Opt.some(LogosNSRuntimeModuleProviderAddress(provider: provider.get))
+    let r = rcCall(rb, "establish_route", encode(req).tryGet)
+    if r.code != ecOk:
+      return (r.code, LogosNSRuntimeControlEstablishRouteResponse(), r.msg)
+    (ecOk, LogosNSRuntimeControlEstablishRouteResponse.decode(r.bytes).tryGet, "")
+
+  proc materializeOn(
+      rb: ptr LogosRuntimeControlBinding,
+      routeId: string,
+      root: Digest,
+      schema: seq[byte],
+      outH: var LogosRouteHandle,
+  ): tuple[code: ErrorCode, msg: string] =
+    var cr = ContractRoot(root)
+    let r = rb.vtable.materializeRoute(
+      rb,
+      cstring(routeId),
+      addr cr,
+      cast[ptr UncheckedArray[uint8]](unsafeAddr schema[0]),
+      csize_t(schema.len),
+      addr outH,
+    )
+    (ErrorCode(r.code), (if r.message == nil: "" else: $r.message))
+
+  proc callRoute(
+      h: ptr LogosRouteHandle, meth: string, params: seq[byte]
+  ): tuple[code: ErrorCode, bytes: seq[byte], msg: string] =
+    var outBuf: ptr UncheckedArray[uint8]
+    var outLen: csize_t
+    let p =
+      if params.len == 0:
+        nil
+      else:
+        cast[ptr UncheckedArray[uint8]](unsafeAddr params[0])
+    let r =
+      h.vtable.call(h, cstring(meth), p, csize_t(params.len), addr outBuf, addr outLen)
+    result.code = ErrorCode(r.code)
+    if r.message != nil:
+      result.msg = $r.message
+    if result.code == ecOk and outBuf != nil and outLen > 0:
+      result.bytes = newSeq[byte](int(outLen))
+      copyMem(addr result.bytes[0], outBuf, int(outLen))
+      h.vtable.releaseResponse(h, outBuf, outLen)
+
+  proc getReadinessByProvider(
+      rc: ptr LogosRuntimeControlBinding, module, provider: string
+  ): tuple[
+    code: ErrorCode, resp: LogosNSRuntimeControlGetReadinessResponse, msg: string
+  ] =
+    let req = encode(
+      LogosNSRuntimeControlGetReadinessRequest(
+        module: module,
+        provider: Opt.some(LogosNSRuntimeModuleProviderAddress(provider: provider)),
+      )
+    ).tryGet
+    let r = rcCall(rc, "get_readiness", req)
+    if r.code != ecOk:
+      return (r.code, LogosNSRuntimeControlGetReadinessResponse(), r.msg)
+    (ecOk, LogosNSRuntimeControlGetReadinessResponse.decode(r.bytes).tryGet, "")
+
+  proc listModulesFor(
+      rc: ptr LogosRuntimeControlBinding,
+      module = Opt.none(string),
+      instance = Opt.none(string),
+  ): tuple[code: ErrorCode, resp: LogosNSRuntimeControlListModulesResponse, msg: string] =
+    let req = encode(
+      LogosNSRuntimeControlListModulesRequest(module: module, instance: instance)
+    ).tryGet
+    let r = rcCall(rc, "list_modules", req)
+    if r.code != ecOk:
+      return (r.code, LogosNSRuntimeControlListModulesResponse(), r.msg)
+    (ecOk, LogosNSRuntimeControlListModulesResponse.decode(r.bytes).tryGet, "")
+
+  proc startFacadeRc(
+      rc: ptr LogosRuntimeControlBinding,
+      module: string,
+      provider = Opt.none(string),
+      expectedRev = Opt.none(uint64),
+  ): tuple[code: ErrorCode, bytes: seq[byte], msg: string] =
+    var req = LogosNSRuntimeControlStartModuleRequest(module: module)
+    if provider.isSome:
+      req.provider =
+        Opt.some(LogosNSRuntimeModuleProviderAddress(provider: provider.get))
+    req.expected_execution_revision = expectedRev
+    rcCall(rc, "start_module", encode(req).tryGet)
+
+  proc stopFacadeRc(
+      rc: ptr LogosRuntimeControlBinding,
+      module: string,
+      provider = Opt.none(string),
+      expectedRev = Opt.none(uint64),
+  ): tuple[code: ErrorCode, bytes: seq[byte], msg: string] =
+    var req = LogosNSRuntimeControlStopModuleRequest(module: module)
+    if provider.isSome:
+      req.provider =
+        Opt.some(LogosNSRuntimeModuleProviderAddress(provider: provider.get))
+    req.expected_execution_revision = expectedRev
+    rcCall(rc, "stop_module", encode(req).tryGet)
+
+  proc waitUntil(cond: proc(): bool {.gcsafe.}, ms = 5_000 * Slow): bool =
+    let dl = getMonoTime() + initDuration(milliseconds = ms)
+    while getMonoTime() < dl:
+      if cond():
+        return true
+      sleep(10)
+    cond()
+
+  proc meterContractRoot(): Digest =
+    acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet.primary.root
+
+  proc mkFacadeCfg(
+      provider: string,
+      targetRt: string,
+      port: uint16,
+      root: Digest,
+      targetProvider = Opt.none(string),
+      targetModule = Opt.none(string),
+      started = true,
+  ): RemoteFacadeConfig =
+    RemoteFacadeConfig(
+      provider: provider,
+      module: MeterModule,
+      primaryContract: root,
+      target: RemoteFacadeTarget(
+        runtimeInstanceId: targetRt,
+        address: tlsAt(port),
+        provider: targetProvider,
+        module: targetModule,
+      ),
+      started: started,
+    )
+
+  proc hexOf(bytes: openArray[byte]): string =
+    const Hex = "0123456789abcdef"
+    result = newString(bytes.len * 2)
+    for i, b in bytes:
+      result[i * 2] = Hex[int(b shr 4)]
+      result[i * 2 + 1] = Hex[int(b and 0x0f)]
+
+  proc unhexOf(s: string): seq[byte] =
+    doAssert s.len mod 2 == 0
+    result = newSeq[byte](s.len div 2)
+    for i in 0 ..< result.len:
+      result[i] = byte(parseHexInt(s[i * 2 .. i * 2 + 1]))
+
+  type ProbeClient = object
+    dir: string
+    seqNo: int
+
+  proc run(pc: var ProbeClient, cmd: string): string =
+    inc pc.seqNo
+    let c = pc.dir / ("cmd-" & $pc.seqNo)
+    let tmp = c & ".tmp"
+    let r = pc.dir / ("out-" & $pc.seqNo)
+    writeFile(tmp, cmd & "\n")
+    moveFile(tmp, c)
+    doAssert waitUntil(
+      proc(): bool =
+        fileExists(r),
+      30_000 * Slow,
+    ), "probe timed out on: " & cmd
+    readFile(r).strip()
+
+  proc probeCode(line: string): ErrorCode =
+    let parts = line.splitWhitespace()
+    if parts.len >= 1:
+      try:
+        return ErrorCode(parseInt(parts[0]))
+      except ValueError:
+        discard
+    ecModule
+
+  proc probeValue(line: string): string =
+    let parts = line.splitWhitespace()
+    if parts.len >= 2:
+      return parts[1]
+    ""
+
+  # RC event subscription watcher (atomic counters for cross-thread safety)
+  type RcEventWatch = object
+    count: Atomic[int]
+    meterEvents: Atomic[int]
+    vaultEvents: Atomic[int]
+    facadeEvents: Atomic[int]
+
+  proc onRcEvent(
+      name: cstring, data: ptr UncheckedArray[uint8], len: csize_t, userData: pointer
+  ) {.cdecl, gcsafe, raises: [].} =
+    let w = cast[ptr RcEventWatch](userData)
+    discard w.count.fetchAdd(1)
+    if data != nil and len > 0:
+      var bytes = newSeq[byte](int(len))
+      copyMem(addr bytes[0], data, int(len))
+      let ev = LogosNSRuntimeControlModuleStateChangedEvent.decode(bytes)
+      if ev.isOk:
+        if ev.get.module == MeterModule:
+          discard w.meterEvents.fetchAdd(1)
+          if ev.get.instance.isNone and ev.get.provider.isSome:
+            discard w.facadeEvents.fetchAdd(1)
+        elif ev.get.module == VaultModule:
+          discard w.vaultEvents.fetchAdd(1)
+
+  proc toCborFacadeApp(
+      root: Digest,
+      rtId = IdA,
+      targetRt = IdB,
+      provider = "fac-meter",
+      extraField = "",
+      freshness: Opt[uint32] = Opt.none(uint32),
+      maxHops: Opt[uint8] = Opt.none(uint8),
+  ): seq[byte] =
+    var fac = LcnAppRemoteFacade(
+      provider: provider,
+      module: MeterModule,
+      primary_contract: host_config_types.SchemaCommitment(schema_root: @root),
+      target: LcnAppRemoteFacadeTarget(
+        runtime_instance_id: targetRt,
+        address: LcnRcRemoteListenerAddress(
+          kind: LcnRcRemoteListenerAddressKind.lcn_Rc_tls_tcp_runtime_address,
+          arm_lcn_Rc_tls_tcp_runtime_address:
+            LcnRcTlsTcpRuntimeAddress(host: "127.0.0.1", port: 4433),
+        ),
+        provider: Opt.some("p-remote"),
+      ),
+      started: Opt.some(true),
+    )
+    let cfg = LcnAppConfig(
+      runtime: LcnAppRuntime(
+        work_dir: work / "cfg-w",
+        store_dir: Opt.some(work / "cfg-store"),
+        runtime_instance_id: Opt.some(rtId),
+        remote_program: Opt.some(remoteProgram()),
+      ),
+      policy: LcnAppPolicy(),
+      orchestration: "orch",
+      modules: @[
+        LcnAppModule(
+          instance: "orch",
+          module: "test_orchestrator",
+          implementation: LcnAppImplementation(
+            kind: LcnAppImplementationKind.Direct_static,
+            arm_Direct_static:
+              LcnAppImplementationARDirectStaticMap(binding: "orchestrator"),
+          ),
+        )
+      ],
+      remote: Opt.some(
+        LcnAppRemote(
+          snapshot: snapshotMessage(enrolled([partyB])).encode.get,
+          facades: Opt.some(@[fac]),
+          facade_freshness_ms: freshness,
+          max_continuation_hops: maxHops,
+        )
+      ),
+    )
+    let raw = encodeCbor(toCbor(cfg))
+    if extraField.len == 0:
+      return raw
+    # Inject a forbidden local-realization key into the facade map (RUN-0286)
+    var v = decodeCbor(raw).tryGet
+    for i in 0 ..< v.entries.len:
+      if v.entries[i].key.kind == ckText and v.entries[i].key.text == "remote":
+        var rem = v.entries[i].value
+        for j in 0 ..< rem.entries.len:
+          if rem.entries[j].key.kind == ckText and rem.entries[j].key.text == "facades":
+            var arr = rem.entries[j].value
+            arr.items[0].entries.add(
+              (
+                CborValue(kind: ckText, text: extraField),
+                CborValue(kind: ckText, text: "forbidden"),
+              )
+            )
+            rem.entries[j].value = arr
+        v.entries[i].value = rem
+    encodeCbor(v)
+
+  suite "run.remote_facades: configuration and record validation (RUN-0286)":
+    test "[RUN-0286] facade host configuration accepts remote target only and rejects local realization fields and invalid bounds":
+      let root = meterContractRoot()
+      let okRes = parseHostConfig(AppConfigFormat, toCborFacadeApp(root))
+      require okRes.isOk
+      check okRes.get.remote.isSome
+      check okRes.get.remote.get.facades.len == 1
+      check okRes.get.remote.get.facades[0].provider == "fac-meter"
+      check okRes.get.remote.get.facades[0].started
+      check okRes.get.remote.get.facadeFreshnessMs == DefaultFacadeFreshnessMs
+      check okRes.get.remote.get.maxContinuationHops == DefaultMaxContinuationHops
+
+      # Forbidden local-realization fields rejected (RUN-0286)
+      for forbidden in [
+        "instance", "artifact", "binding", "state_assignment", "configuration",
+        "implementation",
+      ]:
+        check parseHostConfig(
+          AppConfigFormat, toCborFacadeApp(root, extraField = forbidden)
+        ).isErr
+
+      # Reserved provider id rejected
+      check parseHostConfig(
+        AppConfigFormat, toCborFacadeApp(root, provider = "logos_bad")
+      ).isErr
+      # Self runtime id rejected
+      check parseHostConfig(
+        AppConfigFormat, toCborFacadeApp(root, rtId = IdA, targetRt = IdA)
+      ).isErr
+      # Invalid UUIDv4 target rejected
+      check parseHostConfig(
+        AppConfigFormat, toCborFacadeApp(root, targetRt = "not-a-uuid")
+      ).isErr
+      # Out-of-range freshness and hop limits rejected
+      check parseHostConfig(
+        AppConfigFormat, toCborFacadeApp(root, freshness = Opt.some(0'u32))
+      ).isErr
+      check parseHostConfig(
+        AppConfigFormat, toCborFacadeApp(root, maxHops = Opt.some(0'u8))
+      ).isErr
+      check parseHostConfig(
+        AppConfigFormat, toCborFacadeApp(root, maxHops = Opt.some(17'u8))
+      ).isErr
+
+  suite "run.remote_facades: lifecycle, observation, refresh and hosted calls (G355)":
+    test "[RUN-0529] [RUN-0530] [RUN-0603] [RUN-0604] [RUN-0628] [RUN-0935] [RUN-0992] [RUN-1175] [RUN-1043] [RUN-1044] [RUN-1048] [RUN-1050] facade record shape, lifecycle guards, and no execution intent":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let fCfg = mkFacadeCfg(
+        "fac-meter",
+        partyB.id,
+        dstPort,
+        root,
+        targetModule = Opt.some(MeterModule),
+        started = false,
+      )
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFacades: @[fCfg],
+          srcWithLocalMeter: true,
+          srcCaPolicy: Opt.some(
+            buildSourcePolicy(
+              partyB.id, allowRemoteRc = false, allowProviderRoots = @[root]
+            )
+          ),
+        ),
+      )
+      defer:
+        p.finish()
+
+      # Initially stopped: msUnloaded, failure = none, omits instance/execution/state_assignment
+      let r0 = getReadinessByProvider(p.c1Rc, MeterModule, "fac-meter")
+      require r0.code == ecOk
+      check r0.resp.state.kind == LogosNSRuntimeControlStateKind.Unloaded
+      check r0.resp.failure.isNone
+      check r0.resp.instance.isNone
+      check r0.resp.provider.isSome
+      check r0.resp.provider.get.runtime_instance_id == Opt.some(partyA.id)
+      check r0.resp.provider.get.provider == "fac-meter"
+
+      # list_modules includes facade when instance filter is absent, omits when instance filter is set
+      let lmAll = listModulesFor(p.c1Rc, module = Opt.some(MeterModule))
+      require lmAll.code == ecOk
+      var foundFac = false
+      for rec in lmAll.resp.modules:
+        if rec.provider.isSome and rec.provider.get.provider == "fac-meter":
+          foundFac = true
+          check rec.provider.get.runtime_instance_id == Opt.some(partyA.id)
+          check rec.instance.isNone
+          check rec.execution.isNone
+          check rec.state_assignment.isNone
+          check rec.mode.kind == LogosNSRuntimeControlModeKind.Remote_transport
+          check rec.remote.isSome
+          check rec.remote.get.runtime.runtime_instance_id == Opt.some(partyB.id)
+          check rec.remote.get.module == Opt.some(MeterModule)
+          check rec.state.kind == LogosNSRuntimeControlStateKind.Unloaded
+          check rec.failure.isNone
+      check foundFac
+
+      let lmInst = listModulesFor(
+        p.c1Rc, module = Opt.some(MeterModule), instance = Opt.some("local-meter")
+      )
+      require lmInst.code == ecOk
+      for rec in lmInst.resp.modules:
+        check rec.provider.isNone or rec.provider.get.provider != "fac-meter"
+
+      # [RUN-1044] Name-only start_module counts BOTH local instance AND facade -> ambiguous INVALID_PARAMS
+      let ambig = startFacadeRc(p.c1Rc, MeterModule)
+      check ambig.code == ecInvalidParams
+
+      # [RUN-1043] expected_execution_revision on facade selected by provider -> INVALID_PARAMS
+      let badRev =
+        startFacadeRc(p.c1Rc, MeterModule, Opt.some("fac-meter"), Opt.some(1'u64))
+      check badRev.code == ecInvalidParams
+
+      # Start facade by provider selector
+      let instCountBefore = p.src.list().len
+      let stRes = startFacadeRc(p.c1Rc, MeterModule, Opt.some("fac-meter"))
+      require stRes.code == ecOk
+
+      # [RUN-1050] Starting/stopping a facade creates NO local execution intent / instance
+      check p.src.list().len == instCountBefore
+      for inst in p.src.list():
+        check inst.instance != "fac-meter"
+        check inst.providerId != "fac-meter"
+
+      # describe_provider before refresh -> NOT_READY
+      let descReq = encode(
+        LogosNSRuntimeControlDescribeProviderRequest(
+          provider: LogosNSRuntimeModuleProviderAddress(
+            runtime_instance_id: Opt.some(partyA.id), provider: "fac-meter"
+          )
+        )
+      ).tryGet
+      check rcCall(p.c1Rc, "describe_provider", descReq).code == ecNotReady
+
+      # Establish route through facade (note: c1 has NO connect_remote grant, only local provider_access!)
+      let est = establishFacade(p.c1Rc, "fac-k1", root, Opt.some("fac-meter"))
+      require est.code == ecOk
+      require est.resp.routes.len == 1
+      let routeId = est.resp.routes[0].route
+      check est.resp.continuations.len == 0
+
+      # [RUN-0529, RUN-0935, RUN-1175] Refresh populated remote.provider and preserved local provider id
+      let lmAfter = listModulesFor(p.c1Rc, module = Opt.some(MeterModule))
+      require lmAfter.code == ecOk
+      var checkedAfter = false
+      for rec in lmAfter.resp.modules:
+        if rec.provider.isSome and rec.provider.get.provider == "fac-meter":
+          checkedAfter = true
+          check rec.state.kind == LogosNSRuntimeControlStateKind.Ready
+          check rec.failure.isNone
+          check rec.remote.isSome
+          check rec.remote.get.provider == Opt.some(p.meterP)
+          check rec.provider.get.runtime_instance_id == Opt.some(partyA.id)
+      check checkedAfter
+
+      # describe_provider after refresh returns valid call surface
+      let dp = rcCall(p.c1Rc, "describe_provider", descReq)
+      require dp.code == ecOk
+      let dpr = LogosNSRuntimeControlDescribeProviderResponse.decode(dp.bytes).tryGet
+      check dpr.surface.len > 0
+
+      # Materialize on LOCAL RC binding and invoke meter.read + renew_route + close_route
+      var h: LogosRouteHandle
+      require materializeOn(p.c1Rc, routeId, root, p.meterSchema, h).code == ecOk
+      defer:
+        h.vtable.release(addr h)
+      let readReq = encode(MeterReadRequest(channel: 7)).tryGet
+      let readRes = callRoute(addr h, "read", readReq)
+      require readRes.code == ecOk
+      let reading = MeterReadResponse.decode(readRes.bytes).tryGet
+      check reading.reading.value == 70
+
+      let renRes = rcCall(
+        p.c1Rc,
+        "renew_route",
+        encode(
+          LogosNSRuntimeControlRenewRouteRequest(route: routeId, request_key: "ren-1")
+        ).tryGet,
+      )
+      check renRes.code == ecOk
+      let clsRes = rcCall(
+        p.c1Rc,
+        "close_route",
+        encode(LogosNSRuntimeControlCloseRouteRequest(route: routeId)).tryGet,
+      )
+      check clsRes.code == ecOk
+
+      # Stop facade -> msUnloaded, failure = none (RUN-1048)
+      require stopFacadeRc(p.c1Rc, MeterModule, Opt.some("fac-meter")).code == ecOk
+      let rStop = getReadinessByProvider(p.c1Rc, MeterModule, "fac-meter")
+      require rStop.code == ecOk
+      check rStop.resp.state.kind == LogosNSRuntimeControlStateKind.Unloaded
+      check rStop.resp.failure.isNone
+
+    test "[RUN-1043] [RUN-1044] [RUN-1045] [RUN-1046] [RUN-1047] [RUN-1048] [RUN-1049] name-only facade selection with expected_execution_revision and stale refresh guards":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let fCfg = mkFacadeCfg("fac-only", partyB.id, dstPort, root, started = true)
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(dstPort: dstPort, dstAllowVault: true, srcFacades: @[fCfg]),
+      )
+      defer:
+        p.finish()
+
+      # [RUN-1043] Name-only selection of a single facade with expected_execution_revision -> INVALID_PARAMS
+      check startFacadeRc(p.c1Rc, MeterModule, expectedRev = Opt.some(0'u64)).code ==
+        ecInvalidParams
+      check stopFacadeRc(p.c1Rc, MeterModule, expectedRev = Opt.some(0'u64)).code ==
+        ecInvalidParams
+
+      # Establish route so facade is ready and capture its configGen
+      let est = establishFacade(p.c1Rc, "gen-k1", root, Opt.some("fac-only"))
+      require est.code == ecOk
+      let gen1 = p.src.facadeConfigGenForTests("fac-only")
+      check gen1 > 0
+
+      # [RUN-1045, RUN-1048, RUN-1049] Stop facade -> stale refresh from gen1 MUST NOT revive it
+      require stopFacadeRc(p.c1Rc, MeterModule).code == ecOk
+      discard p.src.call(
+        plumbing.Request(
+          kind: rqFacadeRefreshCommit,
+          facadeRefresh:
+            FacadeRefreshCommit(providerId: "fac-only", configGen: gen1, ready: true),
+        )
+      )
+      let rStopped = getReadinessByProvider(p.c1Rc, MeterModule, "fac-only")
+      require rStopped.code == ecOk
+      check rStopped.resp.state.kind == LogosNSRuntimeControlStateKind.Unloaded
+      check rStopped.resp.failure.isNone
+
+      # Restart facade (bumps configGen) -> stale refresh from gen1 MUST be discarded (RUN-1045, RUN-1046)
+      require startFacadeRc(p.c1Rc, MeterModule).code == ecOk
+      let gen2 = p.src.facadeConfigGenForTests("fac-only")
+      check gen2 > gen1
+      discard p.src.call(
+        plumbing.Request(
+          kind: rqFacadeRefreshCommit,
+          facadeRefresh:
+            FacadeRefreshCommit(providerId: "fac-only", configGen: gen1, ready: true),
+        )
+      )
+      let rStaleGen = getReadinessByProvider(p.c1Rc, MeterModule, "fac-only")
+      require rStaleGen.code == ecOk
+      check rStaleGen.resp.state.kind == LogosNSRuntimeControlStateKind.Error
+      check rStaleGen.resp.failure == Opt.some("remote-state-unknown")
+
+      # [RUN-1046, RUN-1047] Reconfigure target -> stale refresh from gen2 discarded
+      p.src.reconfigureFacadeForTests("fac-only", partyC.id, dstPort)
+      let gen3 = p.src.facadeConfigGenForTests("fac-only")
+      check gen3 > gen2
+      discard p.src.call(
+        plumbing.Request(
+          kind: rqFacadeRefreshCommit,
+          facadeRefresh:
+            FacadeRefreshCommit(providerId: "fac-only", configGen: gen2, ready: true),
+        )
+      )
+      let rReconf = getReadinessByProvider(p.c1Rc, MeterModule, "fac-only")
+      require rReconf.code == ecOk
+      check rReconf.resp.state.kind == LogosNSRuntimeControlStateKind.Error
+
+      # [RUN-1047] Remove facade -> stale refresh from gen3 MUST NOT recreate it
+      p.src.removeFacadeForTests("fac-only")
+      discard p.src.call(
+        plumbing.Request(
+          kind: rqFacadeRefreshCommit,
+          facadeRefresh:
+            FacadeRefreshCommit(providerId: "fac-only", configGen: gen3, ready: true),
+        )
+      )
+      check getReadinessByProvider(p.c1Rc, MeterModule, "fac-only").code != ecOk
+
+    test "[RUN-0600] [RUN-0601] [RUN-0605] [RUN-0607] [RUN-0608] [RUN-0609] [RUN-0610] [RUN-0611] [RUN-1054] [RUN-1058] [RUN-1059] [RUN-1061] [RUN-1062] [RUN-1174] [RUN-1176] [RUN-1190] [TXT-0205] [TXT-0206] [IMPL-DECISION G355] consumer-attributed refresh, no background polling, NL-07 failure matrix, freshness expiry, and crash recovery":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+
+      # 1) Scripted targets for no-polling, consumer-attribution, timeout, loaded, error, mismatch
+      let stUnresp = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smUnresponsiveRc,
+          providerName: MeterModule,
+          providerRoot: root,
+        )
+      )
+      defer:
+        stopScriptedTarget(stUnresp)
+      let stLoaded = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smNotReadyState,
+          providerName: MeterModule,
+          providerRoot: root,
+          moduleState: LogosNSRuntimeControlStateKind.Loaded,
+          moduleReason: "warming up",
+        )
+      )
+      defer:
+        stopScriptedTarget(stLoaded)
+      let stFailed = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smNotReadyState,
+          providerName: MeterModule,
+          providerRoot: root,
+          moduleState: LogosNSRuntimeControlStateKind.Error,
+          moduleReason: "crashed remotely",
+        )
+      )
+      defer:
+        stopScriptedTarget(stFailed)
+      var wrongRoot: Digest
+      wrongRoot[0] = 0x55'u8
+      let stMismatch = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smNotReadyState,
+          providerName: MeterModule,
+          providerRoot: wrongRoot,
+          moduleState: LogosNSRuntimeControlStateKind.Ready,
+        )
+      )
+      defer:
+        stopScriptedTarget(stMismatch)
+      let deadPort = freePort()
+
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFacadeFreshnessMs: 500,
+          srcFacades: @[
+            mkFacadeCfg("fac-honest", partyB.id, dstPort, root, started = true),
+            mkFacadeCfg("fac-unresp", partyB.id, stUnresp.port, root, started = true),
+            mkFacadeCfg("fac-loaded", partyB.id, stLoaded.port, root, started = true),
+            mkFacadeCfg("fac-failed", partyB.id, stFailed.port, root, started = true),
+            mkFacadeCfg(
+              "fac-mismatch", partyB.id, stMismatch.port, root, started = true
+            ),
+            mkFacadeCfg("fac-dead", partyB.id, deadPort, root, started = true),
+          ],
+        ),
+      )
+      defer:
+        p.finish()
+
+      # [RUN-0601] No background polling: zero connections opened before any consumer request!
+      sleep(100)
+      check stLoaded.accepts.load == 0
+      check stUnresp.accepts.load == 0
+
+      # [RUN-0611, RUN-1190, TXT-0206] Started before first refresh -> error + remote-state-unknown
+      let rInit = getReadinessByProvider(p.c1Rc, MeterModule, "fac-honest")
+      require rInit.code == ecOk
+      check rInit.resp.state.kind == LogosNSRuntimeControlStateKind.Error
+      check rInit.resp.failure == Opt.some("remote-state-unknown")
+
+      # [RUN-0608, TXT-0205] remote-not-ready -> msLoaded + "remote-not-ready"
+      check establishFacade(p.c1Rc, "k-loaded", root, Opt.some("fac-loaded")).code ==
+        ecNotReady
+      # [RUN-0600] Refresh carried the consumer's real non-empty Hello token!
+      check stLoaded.lastHelloTokenLen.load > 0
+      let rLoaded = getReadinessByProvider(p.c1Rc, MeterModule, "fac-loaded")
+      require rLoaded.code == ecOk
+      check rLoaded.resp.state.kind == LogosNSRuntimeControlStateKind.Loaded
+      check rLoaded.resp.failure == Opt.some("remote-not-ready")
+
+      # [RUN-0608, TXT-0205] remote-failed -> msError + "remote-failed"
+      check establishFacade(p.c1Rc, "k-failed", root, Opt.some("fac-failed")).code ==
+        ecNotReady
+      let rFailed = getReadinessByProvider(p.c1Rc, MeterModule, "fac-failed")
+      require rFailed.code == ecOk
+      check rFailed.resp.state.kind == LogosNSRuntimeControlStateKind.Error
+      check rFailed.resp.failure == Opt.some("remote-failed")
+
+      # [RUN-0608, RUN-1174, RUN-1176, TXT-0205] contract-mismatch -> msError + "contract-mismatch"
+      check establishFacade(p.c1Rc, "k-mis", root, Opt.some("fac-mismatch")).code ==
+        ecNotReady
+      let rMis = getReadinessByProvider(p.c1Rc, MeterModule, "fac-mismatch")
+      require rMis.code == ecOk
+      check rMis.resp.state.kind == LogosNSRuntimeControlStateKind.Error
+      check rMis.resp.failure == Opt.some("contract-mismatch")
+
+      # [RUN-1054, RUN-1058, RUN-1062] Unresponsive timeout -> msError + "remote-state-unknown" (NOT remote-failed!)
+      check establishFacade(p.c1Rc, "k-unresp", root, Opt.some("fac-unresp")).code ==
+        ecNotReady
+      let rUnresp = getReadinessByProvider(p.c1Rc, MeterModule, "fac-unresp")
+      require rUnresp.code == ecOk
+      check rUnresp.resp.state.kind == LogosNSRuntimeControlStateKind.Error
+      check rUnresp.resp.failure == Opt.some("remote-state-unknown")
+
+      # [RUN-0608, RUN-1176, TXT-0205] Unreachable remote -> msError + "remote-unreachable"
+      check establishFacade(p.c1Rc, "k-dead", root, Opt.some("fac-dead")).code ==
+        ecNotReady
+      let rDead = getReadinessByProvider(p.c1Rc, MeterModule, "fac-dead")
+      require rDead.code == ecOk
+      check rDead.resp.state.kind == LogosNSRuntimeControlStateKind.Error
+      check rDead.resp.failure == Opt.some("remote-unreachable")
+
+      # Honest facade succeeds -> msReady, failure = none (RUN-1174)
+      let estOk = establishFacade(p.c1Rc, "k-honest-1", root, Opt.some("fac-honest"))
+      require estOk.code == ecOk
+      let liveRouteId = estOk.resp.routes[0].route
+      let rReady = getReadinessByProvider(p.c1Rc, MeterModule, "fac-honest")
+      require rReady.code == ecOk
+      check rReady.resp.state.kind == LogosNSRuntimeControlStateKind.Ready
+      check rReady.resp.failure.isNone
+
+      # [RUN-1061, RUN-1062, RUN-1190] Freshness TTL expiry -> error + remote-state-unknown
+      sleep(600)
+      let rStale = getReadinessByProvider(p.c1Rc, MeterModule, "fac-honest")
+      require rStale.code == ecOk
+      check rStale.resp.state.kind == LogosNSRuntimeControlStateKind.Error
+      check rStale.resp.failure == Opt.some("remote-state-unknown")
+
+      # [RUN-0608, RUN-0609, RUN-0610, RUN-1176, TXT-0205] Stop remote meter -> msLoaded + remote-stopped, revokes existing route!
+      require p.dst.stop(MeterId).tryGet.state == msUnloaded
+      check establishFacade(p.c1Rc, "k-honest-stopped", root, Opt.some("fac-honest")).code ==
+        ecNotReady
+      let rRemStop = getReadinessByProvider(p.c1Rc, MeterModule, "fac-honest")
+      require rRemStop.code == ecOk
+      check rRemStop.resp.state.kind == LogosNSRuntimeControlStateKind.Loaded
+      check rRemStop.resp.failure == Opt.some("remote-stopped")
+      # Existing directly-backed route was terminated by refresh noticing unusable target!
+      var hRevoked: LogosRouteHandle
+      check materializeOn(p.c1Rc, liveRouteId, root, p.meterSchema, hRevoked).code !=
+        ecOk
+
+      # [RUN-1059] Restart remote meter -> fresh refresh restores msReady and clears failure!
+      require p.dst.start(MeterId).tryGet.state == msReady
+      let estRec = establishFacade(p.c1Rc, "k-honest-rec", root, Opt.some("fac-honest"))
+      require estRec.code == ecOk
+      let recRouteId = estRec.resp.routes[0].route
+      let rRec = getReadinessByProvider(p.c1Rc, MeterModule, "fac-honest")
+      require rRec.code == ecOk
+      check rRec.resp.state.kind == LogosNSRuntimeControlStateKind.Ready
+      check rRec.resp.failure.isNone
+
+      # [RUN-0607, RUN-0608, RUN-0610] Unexpected facade target process crash -> msError + facade-failed, emits state event, revokes route!
+      var watch: RcEventWatch
+      var subId: LogosSubscriptionId
+      require ErrorCode(
+        p.c1Rc.vtable.subscribe(
+          p.c1Rc,
+          "logos.runtime_control.module_state_changed_event",
+          onRcEvent,
+          addr watch,
+          addr subId,
+        ).code
+      ) == ecOk
+      p.srcSup.killFacadeForTest("fac-honest")
+      check waitUntil(
+        proc(): bool =
+          let r = getReadinessByProvider(p.c1Rc, MeterModule, "fac-honest")
+          r.code == ecOk and r.resp.state.kind == LogosNSRuntimeControlStateKind.Error and
+            r.resp.failure == Opt.some("facade-failed")
+      )
+      check waitUntil(
+        proc(): bool =
+          watch.facadeEvents.load >= 1
+      )
+      var hAfterCrash: LogosRouteHandle
+      check materializeOn(p.c1Rc, recRouteId, root, p.meterSchema, hAfterCrash).code !=
+        ecOk
+      discard p.c1Rc.vtable.unsubscribe(p.c1Rc, subId)
+
+      # Restart crashed facade -> recovers cleanly!
+      require startFacadeRc(p.c1Rc, MeterModule, Opt.some("fac-honest")).code == ecOk
+      check establishFacade(
+        p.c1Rc, "k-honest-after-crash", root, Opt.some("fac-honest")
+      ).code == ecOk
+
+    test "[RUN-0608] remote authority denial classifies as authority-denied":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstDenyMeter: true,
+          dstAllowVault: true,
+          srcFacades:
+            @[mkFacadeCfg("fac-denied", partyB.id, dstPort, root, started = true)],
+        ),
+      )
+      defer:
+        p.finish()
+      check establishFacade(p.c1Rc, "k-deny", root, Opt.some("fac-denied")).code ==
+        ecNotAuthorised
+      let rd = getReadinessByProvider(p.c1Rc, MeterModule, "fac-denied")
+      require rd.code == ecOk
+      check rd.resp.state.kind == LogosNSRuntimeControlStateKind.Error
+      check rd.resp.failure == Opt.some("authority-denied")
+
+    test "hosted consumer materializes and invokes a facade route through its local Runtime Control binding":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          withModuleHost: true,
+          srcFacades:
+            @[mkFacadeCfg("fac-hosted", partyB.id, dstPort, root, started = true)],
+        ),
+      )
+      defer:
+        p.finish()
+      let stateDir = w / "src" / "state" / "hf"
+      createDir(stateDir)
+      writeFile(stateDir / "probe.cmd", "serve\n")
+      let probeRec = ModuleRecord(
+        module: "probe_module",
+        strategy: stHostedDynamic,
+        placement: "process",
+        artifact: ArtifactRecord(
+          id: "probe", localPath: probeLib, hash: probeDigest, hashSuite: HashSuiteId
+        ),
+        stateAssignment: Opt.some("hf"),
+      )
+      discard p.src.create(probeRec, "hf").tryGet
+      require p.src.start("hf").tryGet.state == msReady
+
+      var pc = ProbeClient(dir: stateDir)
+      # Hosted consumer calls establish_route and materialize_route on its LOCAL RC binding
+      let estReq = encode(
+        LogosNSRuntimeControlEstablishRouteRequest(
+          request_key: "hf-k1",
+          contract: SchemaCommitment(schema_root: @root),
+          cardinality: LogosNSRuntimeControlProviderRequirementCardinality(
+            kind: LogosNSRuntimeControlProviderRequirementCardinalityKind.Single
+          ),
+          provider:
+            Opt.some(LogosNSRuntimeModuleProviderAddress(provider: "fac-hosted")),
+          access: LogosNSRuntimeControlRouteAccess(),
+        )
+      ).tryGet
+      let estOut = pc.run("rc establish_route " & hexOf(estReq))
+      require probeCode(estOut) == ecOk
+      let estResp = LogosNSRuntimeControlEstablishRouteResponse.decode(
+        unhexOf(probeValue(estOut))
+      ).tryGet
+      require estResp.routes.len == 1
+      let routeId = estResp.routes[0].route
+
+      let matOut = pc.run(
+        "materialize 0 " & routeId & " " & hexOf(root) & " " & hexOf(p.meterSchema)
+      )
+      require probeCode(matOut) == ecOk
+
+      let readReq = encode(MeterReadRequest(channel: 9)).tryGet
+      let callOut = pc.run("call 0 read " & hexOf(readReq))
+      require probeCode(callOut) == ecOk
+      let reading = MeterReadResponse.decode(unhexOf(probeValue(callOut))).tryGet
+      check reading.reading.value == 90
+
+      check probeCode(pc.run("release 0")) == ecOk
+      check p.src.stop("hf").tryGet.state == msUnloaded
+
+  suite "run.remote_facades: remote Runtime Control event subscriptions (RUN-0676, RUN-0677; G413 lifted)":
+    test "[RUN-0676] [RUN-0677] [IMPL-DECISION G413] remote subscriber receives exported provider events, never sees unexported providers, and loses delivery when export is revoked":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstAllowVault: true,
+          dstCustomExports: true,
+          dstExportMeter: true,
+          dstExportVault: false,
+        ),
+      )
+      defer:
+        p.finish()
+
+      var rb: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecOk
+      defer:
+        rb.vtable.release(addr rb)
+
+      var watch: RcEventWatch
+      var subId: LogosSubscriptionId
+      require ErrorCode(
+        rb.vtable.subscribe(
+          addr rb,
+          "logos.runtime_control.module_state_changed_event",
+          onRcEvent,
+          addr watch,
+          addr subId,
+        ).code
+      ) == ecOk
+
+      # [RUN-0677] Stopping/starting UNEXPORTED vault_module MUST NOT deliver any event
+      require p.dst.stop(VaultId).tryGet.state == msUnloaded
+      require p.dst.start(VaultId).tryGet.state == msReady
+      sleep(150)
+      check watch.vaultEvents.load == 0
+
+      # [RUN-0676, RUN-0677] Stopping/starting EXPORTED meter_module delivers events!
+      require p.dst.stop(MeterId).tryGet.state == msUnloaded
+      check waitUntil(
+        proc(): bool =
+          watch.meterEvents.load >= 1
+      )
+      require p.dst.start(MeterId).tryGet.state == msReady
+      check waitUntil(
+        proc(): bool =
+          watch.meterEvents.load >= 2
+      )
+      check watch.vaultEvents.load == 0
+
+      # Disable export on meter_module -> subsequent state changes are hidden (RUN-0677)
+      let disReq = encode(
+        LogosNSRuntimeControlSetProviderExportRequest(
+          `export`: LogosNSRuntimeControlProviderExportRecord(
+            listener: tlsAt(p.dstPort),
+            provider: LogosNSRuntimeModuleProviderAddress(provider: p.meterP),
+            enabled: false,
+          )
+        )
+      ).tryGet
+      require rcCall(p.dstAdminRc, "set_provider_export", disReq).code == ecOk
+      sleep(100)
+      let countBefore = watch.meterEvents.load
+      require p.dst.stop(MeterId).tryGet.state == msUnloaded
+      require p.dst.start(MeterId).tryGet.state == msReady
+      sleep(150)
+      check watch.meterEvents.load == countBefore
+
+      # Clean unsubscribe works
+      check ErrorCode(rb.vtable.unsubscribe(addr rb, subId).code) == ecOk

@@ -33,6 +33,9 @@ when defined(posix):
       smBadDescMarked ## establish_route returns descriptor with marked method in scope
       smGoodDescRejectSession
         ## valid descriptor; rejects session Hello (counts ticket offers)
+      smNotReadyState ## establish_route -> NOT_READY; list_modules returns `moduleState`
+      smContinuation
+        ## establish_route returns a route_continuation to `contRuntimeId`/`contPort`
 
     ScriptConfig* = object
       server*: Party ## identity presented in TLS handshake
@@ -43,6 +46,12 @@ when defined(posix):
       providerRoot*: Digest ## expected_contract root in scripted descriptor
       providerAccess*: LogosNSRuntimeControlRouteAccess
       routeId*: string
+      moduleState*: LogosNSRuntimeControlStateKind ## for smNotReadyState
+      moduleReason*: string ## for smNotReadyState
+      contRuntimeId*: string ## for smContinuation
+      contPort*: uint16 ## for smContinuation
+      contProvider*: string ## for smContinuation
+      contFacadeProvider*: string ## for smContinuation
 
     ScriptedTargetObj = object
       cfgChan: Channel[ScriptConfig]
@@ -54,6 +63,7 @@ when defined(posix):
       rcRequests*: Atomic[int]
       ticketOffers*: Atomic[int]
       activeConns*: Atomic[int]
+      lastHelloTokenLen*: Atomic[int]
       thread: Thread[ptr ScriptedTargetObj]
       started: bool
 
@@ -161,6 +171,7 @@ when defined(posix):
     discard t.hellos.fetchAdd(1)
     let (h, _) = readHello(f.get.get.body).valueOr:
       return
+    t.lastHelloTokenLen.store(h.token.len)
     if h.module != "logos_runtime_control":
       # Provider session Hello: count every ticket offer even when refused!
       discard t.ticketOffers.fetchAdd(1)
@@ -232,9 +243,77 @@ when defined(posix):
           return
         await sendOkResponse(s, rcB, req.id, "get_self", resp)
       elif req.methodName == "establish_route":
-        let rid = (if cfg.routeId.len > 0: cfg.routeId else: "route-scripted-1")
-        let resp = buildScriptedEstablishResp(t, cfg, rid)
-        await sendOkResponse(s, rcB, req.id, "establish_route", resp)
+        if cfg.mode == smNotReadyState:
+          let errResp = encodeCbor(
+            toCbor(
+              Message(
+                kind: mkResponse,
+                response: Response(
+                  id: req.id,
+                  ok: false,
+                  failure: InvocationFailure(
+                    code: ecNotReady,
+                    message: Opt.some(
+                      if cfg.moduleReason.len > 0:
+                        cfg.moduleReason
+                      else:
+                        "scripted not ready"
+                    ),
+                  ),
+                ),
+              )
+            )
+          )
+          discard await s.writeFrame(errResp)
+        elif cfg.mode == smContinuation:
+          let fp =
+            if cfg.contFacadeProvider.len > 0: cfg.contFacadeProvider else: "fac-hop"
+          let cont = LogosNSRuntimeControlRouteContinuation(
+            provider: LogosNSRuntimeModuleProviderAddress(
+              runtime_instance_id: Opt.some(cfg.server.id), provider: fp
+            ),
+            target: LogosNSRuntimeControlRemoteProviderTarget(
+              runtime: LogosNSRuntimeControlRuntimeEndpoint(
+                runtime_instance_id: Opt.some(cfg.contRuntimeId),
+                address: LogosNSRuntimeControlRuntimeAddress(
+                  kind:
+                    LogosNSRuntimeControlRuntimeAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
+                  arm_logos_NS_runtime_control_Tls_tcp_runtime_address: LogosNSRuntimeControlTlsTcpRuntimeAddress(
+                    host: "127.0.0.1", port: cfg.contPort
+                  ),
+                ),
+              ),
+              provider: Opt.some(cfg.contProvider),
+            ),
+          )
+          let resp = encode(
+              LogosNSRuntimeControlEstablishRouteResponse(continuations: @[cont])
+            )
+            .get(@[])
+          await sendOkResponse(s, rcB, req.id, "establish_route", resp)
+        else:
+          let rid = (if cfg.routeId.len > 0: cfg.routeId else: "route-scripted-1")
+          let resp = buildScriptedEstablishResp(t, cfg, rid)
+          await sendOkResponse(s, rcB, req.id, "establish_route", resp)
+      elif req.methodName == "list_modules" and cfg.mode == smNotReadyState:
+        let rec = LogosNSRuntimeControlModuleRecord(
+          module: (if cfg.providerName.len > 0: cfg.providerName else: "meter_module"),
+          provider: Opt.some(
+            LogosNSRuntimeModuleProviderAddress(
+              runtime_instance_id: Opt.some(cfg.server.id), provider: "p-scripted"
+            )
+          ),
+          state: LogosNSRuntimeControlState(kind: cfg.moduleState),
+          mode: LogosNSRuntimeControlMode(kind: LogosNSRuntimeControlModeKind.Direct),
+          primary_contract: Opt.some(SchemaCommitment(schema_root: @(cfg.providerRoot))),
+          reason: (
+            if cfg.moduleReason.len > 0: Opt.some(cfg.moduleReason)
+            else: Opt.none(string)
+          ),
+        )
+        let resp =
+          encode(LogosNSRuntimeControlListModulesResponse(modules: @[rec])).get(@[])
+        await sendOkResponse(s, rcB, req.id, "list_modules", resp)
       else:
         let errResp = encodeCbor(
           toCbor(

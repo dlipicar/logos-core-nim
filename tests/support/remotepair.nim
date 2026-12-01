@@ -264,6 +264,7 @@ when defined(posix):
       allowRemoteRc = true,
       denyProviderRoot = Opt.none(Digest),
       narrowRemoteRc = false,
+      allowProviderRoots: seq[Digest] = @[],
   ): seq[byte] =
     var localScopes: seq[LcnApScope] = @[
       LcnApScope(
@@ -285,6 +286,15 @@ when defined(posix):
         arm_lcn_Ap_runtime_control: LcnApRuntimeControl(),
       ),
     ]
+    for pr in allowProviderRoots:
+      localScopes.add(
+        LcnApScope(
+          kind: LcnApScopeKind.lcn_Ap_provider_access,
+          arm_lcn_Ap_provider_access: LcnApProviderAccess(
+            contract: contractComm(pr), actions: allProviderActions()
+          ),
+        )
+      )
     if allowRemoteRc:
       var rrc = LcnApRuntimeControl(runtimes: Opt.some(@[targetRuntimeId]))
       if narrowRemoteRc:
@@ -337,8 +347,16 @@ when defined(posix):
       srcCaPolicy*: Opt[seq[byte]]
       srcEnrolled*: seq[Party] ## default: @[dst]
       srcStopDeadlineMs*: int
+      srcFacades*: seq[RemoteFacadeConfig]
+      srcFacadeFreshnessMs*: uint32
+      srcMaxContinuationHops*: uint8
+      srcWithLocalMeter*: bool
+      dstPort*: uint16
       dstDenyMeter*: bool
       dstAllowVault*: bool
+      dstExportVault*: bool
+      dstExportMeter*: bool
+      dstCustomExports*: bool
       withSecondConsumer*: bool
       withModuleHost*: bool
 
@@ -351,8 +369,8 @@ when defined(posix):
       srcCaDir*, dstCaDir*: string
       srcParty*, dstParty*, extraParty*: Party
       dstPort*: uint16
-      meterP*, vaultP*: string
-      c1Rc*, c2Rc*: ptr LogosRuntimeControlBinding
+      meterP*, vaultP*, localMeterP*: string
+      c1Rc*, c2Rc*, dstAdminRc*: ptr LogosRuntimeControlBinding
       meterRoot*, vaultRoot*, rcRoot*: Digest
       meterSchema*, vaultSchema*: seq[byte]
 
@@ -411,7 +429,11 @@ when defined(posix):
     let clientStatic = clientStaticReg()
 
     # --- Target Runtime (IdB) ---
-    let dstPort = freePort()
+    let dstPort =
+      if opts.dstPort > 0:
+        opts.dstPort
+      else:
+        freePort()
     let dstDir = workDir / "dst"
     createDir(dstDir / "state" / "ca")
     let dstSnap = snapshotMessage(enrolled([srcParty])).encode.get
@@ -498,7 +520,15 @@ when defined(posix):
     ).tryGet
     doAssert dst.start("dst-admin").tryGet.state == msReady
     let dstAdminRc = clientSlots[0].rc
-    for prov in [meterP, vaultP]:
+    var exportProvs: seq[string]
+    if opts.dstCustomExports:
+      if opts.dstExportMeter:
+        exportProvs.add(meterP)
+      if opts.dstExportVault:
+        exportProvs.add(vaultP)
+    else:
+      exportProvs = @[meterP, vaultP]
+    for prov in exportProvs:
       let expReq = encode(
         LogosNSRuntimeControlSetProviderExportRequest(
           `export`: LogosNSRuntimeControlProviderExportRecord(
@@ -549,7 +579,14 @@ when defined(posix):
     srcCfg.stateRoot = Opt.some(srcDir / "state")
     srcCfg.endpointDir = shortBase / "src"
     srcCfg.transport = Opt.some(defaultTransportConfig())
-    srcCfg.remote = Opt.some(RemoteSetup(driver: srcSup.driver))
+    srcCfg.remote = Opt.some(
+      RemoteSetup(
+        driver: srcSup.driver,
+        facades: opts.srcFacades,
+        facadeFreshnessMs: opts.srcFacadeFreshnessMs,
+        maxContinuationHops: opts.srcMaxContinuationHops,
+      )
+    )
     srcCfg.policy = opts.srcPolicy
     srcCfg.stopDeadline = initDuration(
       milliseconds =
@@ -557,6 +594,8 @@ when defined(posix):
         else: 10_000 * Slow)
     )
     srcCfg.statics = @[clientStatic]
+    if opts.srcWithLocalMeter:
+      srcCfg.statics.add(meterStatic)
     if opts.withModuleHost:
       srcCfg.moduleHost = Opt.some(moduleHostProgram())
       srcCfg.moduleHostEnv = @SanitizerEnv
@@ -585,9 +624,26 @@ when defined(posix):
     let srcRsrc = newRemoteSrc(src, srcSup, srcParty.id, srcEnrolledIds)
     src.remoteSrc = srcRsrc
     src.remoteSrcHooks = makeRemoteSrcHooks()
+    for fc in opts.srcFacades:
+      if fc.started:
+        let runRes = srcSup.startFacadeProc(fc.provider, fc.target.runtimeInstanceId)
+        if runRes.isOk:
+          discard src.activateConfiguredFacade(fc.provider, runRes.get)
     if opts.srcCaPolicy.isSome:
       discard src.create(caRecord(), CaInstance).tryGet
       doAssert src.start(CaInstance).tryGet.state == msReady
+    var localMeterP = ""
+    if opts.srcWithLocalMeter:
+      localMeterP = src.create(
+        ModuleRecord(
+          module: MeterModule,
+          strategy: stDirectStatic,
+          binding: "meter",
+          primaryContract: Opt.some(meterRoot),
+        ),
+        "local-meter",
+      ).tryGet.providerId
+      doAssert src.start("local-meter").tryGet.state == msReady
     let c1Slot = clientCount.load
     discard src.create(
       ModuleRecord(module: ClientModule, strategy: stDirectStatic, binding: "client"),
@@ -622,8 +678,10 @@ when defined(posix):
       dstPort: dstPort,
       meterP: meterP,
       vaultP: vaultP,
+      localMeterP: localMeterP,
       c1Rc: c1Rc,
       c2Rc: c2Rc,
+      dstAdminRc: dstAdminRc,
       meterRoot: meterRoot,
       vaultRoot: vaultRoot,
       rcRoot: rcRoot,

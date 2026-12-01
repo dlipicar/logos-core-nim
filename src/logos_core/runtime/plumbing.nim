@@ -525,8 +525,59 @@ type
     path*: string
     ticket*: seq[byte]
 
+  FacadeEstablishTarget* = object
+    ## [5-7b] One authorized local facade candidate to refresh and resolve off
+    ## the Runtime thread during `establish_route`.
+    providerId*: string
+    configGen*: uint64
+    module*: string
+    targetRuntime*: string
+    targetAddress*: LogosNSRuntimeControlRemoteListenerAddress
+    targetProvider*: Opt[string]
+    targetModule*: Opt[string]
+    primaryContract*: Digest
+    implements*: seq[Digest]
+    extends*: seq[Digest]
+    narrowedAccess*: LogosNSRuntimeControlRouteAccess
+
+  FacadeEstablishWork* = object
+    ## [5-7b] Off-Runtime-thread work for local-consumer `establish_route` when
+    ## one or more selected candidates are remote-module facades.
+    active*: bool
+    consumer*: string
+    attempt*: string
+    contract*: Digest
+    all*: bool
+    omitted*: bool
+    requestKey*: string
+    reqBytes*: seq[byte]
+    maxHops*: uint8
+    freshnessMs*: uint32
+    localRoutes*: seq[LogosNSRuntimeControlRouteRecord]
+    localRedacted*: seq[LogosNSRuntimeControlRouteRecord]
+    existingLocalRoutes*: seq[string]
+    targets*: seq[FacadeEstablishTarget]
+
+  FacadeRefreshCommit* = object
+    ## [5-7b; RUN-1045..1049, RUN-1059, RUN-1174..1176] Result of one
+    ## consumer-attributed facade refresh, guarded by `(providerId, configGen)`.
+    providerId*: string
+    configGen*: uint64
+    ready*: bool
+    failureCode*: string ## empty when `ready`; exact NL-07 spelling otherwise
+    reason*: Opt[string]
+    remoteProvider*: Opt[string]
+    surface*: seq[byte]
+    surfaceContracts*: seq[Digest]
+
+  FacadeResolveResult* = object ## [5-7b] Result of `RemoteSrcHooks.resolveFacades`.
+    ok*: bool
+    failure*: InvocationFailure
+    routes*: seq[LogosNSRuntimeControlRouteRecord]
+    partial*: bool
+
   RemoteSrcHooks* = object
-    ## [G416, G572, G573, G575] Engine/binding/hostsup hooks into `remotesrc`.
+    ## [G416, G572, G573, G575, 5-7b] Engine/binding/hostsup hooks into `remotesrc`.
     onBeginStop*: proc(src: pointer, consumer, attempt: string, deadline: MonoTime) {.
       nimcall, gcsafe, raises: []
     .}
@@ -567,6 +618,12 @@ type
       proc(src: pointer, provider: string) {.nimcall, gcsafe, raises: [].}
       ## [5-7b; RUN-0610, TXT-0187] Terminates remote routes directly backed by
       ## facade `provider` (never continuation-resolved routes).
+    resolveFacades*: proc(src: pointer, work: FacadeEstablishWork): FacadeResolveResult {.
+      nimcall, gcsafe, raises: []
+    .}
+      ## [5-7b; RUN-0554, RUN-0562, RUN-0600, RUN-1167] Performs
+      ## consumer-attributed facade refresh and continuation resolution off the
+      ## Runtime thread.
 
 const
   DefaultFacadeFreshnessMs* = 30_000'u32
@@ -923,6 +980,12 @@ type
       ## [5-7b; G413 lifted] remote forwarded consumer `subscribe` on RC
     rqRemoteRcUnsubscribe
       ## [5-7b; G413 lifted] remote forwarded consumer `unsubscribe` on RC
+    rqFacadeRefreshCommit
+      ## [5-7b; RUN-1045..1049] commits a consumer-attributed facade refresh
+      ## guarded by `(providerId, configGen)`
+    rqFacadeEstablishRetain
+      ## [5-7b] retains redacted `establish_route` replay bytes after off-thread
+      ## facade/continuation resolution
 
   RcMethod* = enum
     ## The Runtime Control methods this Runtime performs (RUNTIME §9.3).
@@ -1148,6 +1211,8 @@ type
       ## to; `bytes` is the leg's Hello and `id` the session's token
     handoff*: Opt[InstanceHandoffInfo]
       ## [5-8] rqInstanceHandoff: verified handoff info of a package-backed instance
+    facadeEstablish*: FacadeEstablishWork
+      ## [5-7b] rqRc (`establish_route`): off-Runtime-thread facade/continuation work
 
   PublishTarget* = object
     ## [I90; plan §2.7] One transported subscriber connection of an ordinary
@@ -1224,6 +1289,7 @@ type
     packagePin*: PackagePin ## [5-8 D1(b)] rqSetPackagePin: exact package pin
     persistentState*: bool ## [5-8 D1(b)] rqSetPackagePin: fresh state assignment
     facadeRun*: uint64 ## [5-7b] facade target process run id
+    facadeRefresh*: FacadeRefreshCommit ## [5-7b] rqFacadeRefreshCommit
     reply*: ReplyChannel
 
   JobKind* = enum
