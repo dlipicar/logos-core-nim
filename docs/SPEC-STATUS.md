@@ -142,10 +142,10 @@ The plan's §6, with the owner's decisions so far. *Open* names the decision tha
 | 5-7b | NL-07 (G355) | the `route_failure` spellings and the state table | decided (B6) |
 | 5-7b | NR-04 (G356) | resolve or fail | decided (B7) |
 | 5-7b | Runtime Control events to a consumer of another Runtime (G413's interim) | a Subscribe over remote Runtime Control is SubscriptionResult MODULE_ERROR; 5-7b, with reflected state, delivers them (R l.3184, in RUN-0600's paragraph) and extends the claimed RUN-0676 and RUN-0677 to such a subscriber | decided 2026-11-22 (planning) |
-| 5-8 | TF-44 (G351); a D9 stop | the plan's §6 wording | open (D2) |
-| 5-8 | how a package-backed instance comes to exist | configured entries with pins written offline (recommended) | open (D1) |
-| 5-8 | TF-04, TS-06, TP-07 | `requires` stays advisory; a pin is protected input; `create_module` carries none | open (D3) |
-| 5-8 | TF-30 point 2 (G195) | G195's answer; a Package Manager not ready is a transient failure | open (D7); G195's answer settled by spec text at 6cac8335 (re-pin P4a): `declaration-unavailable` |
+| 5-8 | TF-44 (G351); a D9 stop | fresh handoff on every start/restart/recovery; `local_path` and equal-commitment `signer` (retaining original signer) alone may differ | decided (D2, owner row 38); built in 5-8 Phase A (G692, I173) |
+| 5-8 | how a package-backed instance comes to exist | configured entries `(a)`/`(a2)` and in-process protected pins `(b)` (`runtimeSetPackagePin`) | decided (D1); built in 5-8 Phase A (G691, I173) |
+| 5-8 | TF-04, TS-06, TP-07 | `requires` stays advisory; a pin is protected input; `create_module` carries none | decided (D3); built in 5-8 Phase A (G693, I173) |
+| 5-8 | TF-30 point 2 (G195) | `declaration-unavailable` at `create_module`; `prerequisite-unavailable` with cause in `reason` at start/restart/recovery (PM not ready is transient) | decided (D7); G195 settled at 6cac8335 (re-pin P4a); built in 5-8 Phase A (G695, I173) |
 | 5-4, 5-9 | the Windows readings: logosd's own user; the build key | one user is not a security boundary (G58's non-claim); keyed on the OS and `afunix.sys` builds (5-4's G332, G333) | decided 2026-11-17 (owner) |
 | 5-11 | NP-13 | provenance attests the assembled archive | open (E3) |
 | 5-13 | TF-43 (G310); the units still deferred | the member set of E1; E2's relabels | open (E1, E2, E3) |
@@ -1144,6 +1144,37 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
     11/11 core commit 1, 20/20 core commit 2, 20/20 daemon).
 
   No unit changes status: the claimed units stay 3,903.
+
+- 2026-12-01, Tier 5 step 5-8 Phase A (core) (I173; G351, G92, G691-G696; owner Batch D1-D4, D7, D8), package-backed
+  selection and Runtime handoff:
+  - Schemas and persistence: `host_config.cddl` gains `lcn.app_package_pin`, a `strategy: "package"` arm on
+    `lcn.app_implementation` (supporting forms `(a)` in `modules` and `(a2)` in `declarations`, realized strictly as
+    `hosted_dynamic` `process`), and `permissions.default_package_permissions` (Batch D4); `store.cddl` persists
+    `package_pin`, `package_selection` (manifest commitment + accepted signer) and pending placeholders, backwards-compatible
+    with v2 stores and refused in v1.
+  - Handoff verification (`runtime/handoffcheck.nim`): independently verifies pin identity, non-system module, manifest
+    commitment, signer, artifact hash/suite/local_path (`PKG-0354`), `configuration` roots & default (`PKG-0345`),
+    advisory `requires` (D3), explanatory `requested_permissions.reason` (`PKG-0335`), and exact D2 retention match
+    (`matchesRetainedHandoff`: only `local_path` and equal-commitment `signer`, keeping original signer per owner row 38,
+    may differ).
+  - Engine lifecycle and authority (`runtime/engine.nim`, `authz.nim`, `authscopes.nim`, `authority/provider.nim`,
+    `runtime/host.nim`): fresh handoff before every start, restart and recovery (D2 / TF-44); `declaration-unavailable`
+    at `create_module` and `prerequisite-unavailable` with cause in `reason` at start/restart/recovery (D7); exact
+    `primary_contract`/`implements`/`extends` matching against `call_surface` (`PKG-0289`, `PKG-0349` to `PKG-0351`,
+    `TXT-0545`); `package`/`version`/`artifact` on `ModuleExecutionScope` (`PKG-0512`); `selection.package` and
+    `selection.signer` on `get_execution_summary`; `InstanceFacts.selection.package` populated for CA `packages: [...]`
+    rules while `selection.signer` stays `none` (Tier 5 limit, Batch D8); pin changes on existing instances and
+    `artifact_adoption` refused (upgrades use replacement + `state_transfers`, G92); in-process host hooks
+    (`runtimeSetPackagePin`, `runtimeClearPackagePin`, `runtimeInstanceHandoff`, `runtimeSetOnRetire`,
+    `runtimeIssueProtectedGrant`, `runtimeRevokeProtectedGrant`).
+  - Suite `tests/test_package_selection.nim` (8 suites/cases) and extended `test_store.nim` and `test_host.nim`.
+
+  Claimed (core): 15 PKG units (`PKG-0287`, `PKG-0289`, `PKG-0335`, `PKG-0338`, `PKG-0345`, `PKG-0347`, `PKG-0349` to
+  `PKG-0351`, `PKG-0354`, `PKG-0423` [inspection, D8], `PKG-0424`, `PKG-0512`, `PKG-0626`, `PKG-0627`, closing PKG §12)
+  and 7 RUN units (`RUN-0995`, `RUN-0996` [inspection, D8], `RUN-0997`, `RUN-1000`, `RUN-1023` to `RUN-1025`), plus
+  positive evidence on `RUN-0258`, `RUN-0637`, `RUN-0994`, re-read inspection items `RUN-0638`, `RUN-0844`, `RUN-0865`,
+  and `PKG-0338`, `PKG-0347`, `PKG-0351`, `PKG-0626`, `PKG-0627` and `TXT-0545` cleared from `spec/repin-pending.toml`.
+  Core gate: PKG 472/472 (104 deferred), RUN 849/849 (41 deferred). Phase B (`logosd-nim`) follows separately.
 
 ## Tiers at f4f83471 (the original plan)
 

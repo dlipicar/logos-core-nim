@@ -4007,3 +4007,12 @@ test = "tests/test_pm_install.nim"
 id = "TXT-0495"
 step = "P7"
 test = "tests/test_pm_install.nim"
+
+# Tier 5 step 5-8: deferred entry that leaves with its unit (PACKAGE MANAGER §12; G391, G692, I173) ----------------
+# PKG-0351 is claimed by 5-8 (with §12), and TXT-0545 leaves [deferred] with it: test_package_selection's [PKG-0351]
+# test carries [TXT-0545]. Its [[deferred]] record above stays; step is the entry's step in the frozen list.
+
+[[text]]
+id = "TXT-0545"
+step = "P8"
+test = "tests/test_package_selection.nim"

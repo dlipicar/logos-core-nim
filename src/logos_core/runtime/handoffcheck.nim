@@ -149,16 +149,19 @@ proc verifyHandoff*(
     checkModuleName(h.module, system = false).isOkOr:
       return err(fail(hfInvalid, "handoff module name is invalid: " & error))
 
+    let schemaRoot =
+      ?digest32(h.manifest_commitment.schema_root, "manifest_commitment.schema_root")
+    let schemaSubtreeRoot = ?digest32(
+      h.manifest_commitment.schema_subtree_root,
+      "manifest_commitment.schema_subtree_root",
+    )
+    let valueRoot =
+      ?digest32(h.manifest_commitment.value_root, "manifest_commitment.value_root")
     let mc = ManifestCommitment(
       commitmentModel: h.manifest_commitment.commitment_model,
-      schemaRoot:
-        ?digest32(h.manifest_commitment.schema_root, "manifest_commitment.schema_root"),
-      schemaSubtreeRoot: ?digest32(
-        h.manifest_commitment.schema_subtree_root,
-        "manifest_commitment.schema_subtree_root",
-      ),
-      valueRoot:
-        ?digest32(h.manifest_commitment.value_root, "manifest_commitment.value_root"),
+      schemaRoot: schemaRoot,
+      schemaSubtreeRoot: schemaSubtreeRoot,
+      valueRoot: valueRoot,
       hashProfile: h.manifest_commitment.hash_profile,
       hashSuite: h.manifest_commitment.hash_suite,
     )

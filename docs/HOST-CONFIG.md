@@ -186,6 +186,9 @@ lcn.app_remote = {
 lcn.app_permissions = {
   profile: "logos-core-nim.permission-profile.v1",
   ? initial: [* lcn.app_initial_settings],
+  ; [5-8] Protected fallback initial settings for package-backed instances that
+  ; have no instance or module entry in `initial` (R l.2468-2470; Batch D4/D1).
+  ? default_package_permissions: [* lcn.app_permission_setting],
 }
 
 lcn.app_initial_settings = {
@@ -242,11 +245,19 @@ lcn.app_module = {
 lcn.app_configuration = bstr .size (1..16777216)
 
 ; logos.module_loader.direct_static, direct_dynamic and hosted_dynamic with
-; the process placement (LOADER §3)
+; the process placement (LOADER §3), or package-backed hosted_dynamic selection
+; pinned to an exact installed package identity (RUNTIME l.3483, PM §12; 5-8).
 lcn.app_implementation =
   { strategy: "direct_static", binding: tstr .size (1..128) } /
   { strategy: "direct_dynamic", artifact: lcn.app_artifact } /
-  { strategy: "hosted_dynamic", placement: "process", artifact: lcn.app_artifact }
+  { strategy: "hosted_dynamic", placement: "process", artifact: lcn.app_artifact } /
+  { strategy: "package", placement: "process", package: lcn.app_package_pin }
+
+; Exact package pin (PM §5, §12): package name and exact SemVer 2.0.0 version.
+lcn.app_package_pin = {
+  package: tstr .size (1..128),
+  version: tstr .size (1..128),
+}
 
 ; logos.module_loader.artifact (LOADER §3)
 lcn.app_artifact = {
@@ -382,7 +393,8 @@ G229). Present:
 | Field | Meaning |
 |---|---|
 | `profile` | The profile this library ships, `logos-core-nim.permission-profile.v1`: one permission, `logos-core-nim.host-ambient`, which every realization must hold. Under `capability-authority` the authority gets the same profile, so a policy can name permissions (`docs/AUTHORITY-POLICY.md`). |
-| `initial` | The settings a new instance is created with (RUNTIME l.2470): the entry naming its `instance`, else the entry for its `module` without `instance`, else revision 1 with no permission (l.2468). Never its `requested_permissions` or a declaration (RUNTIME l.2470). Each entry's `permissions` is ascending by permission name, names only permissions the profile defines and the Runtime enforces, with constraints the definition admits, and may be empty, so an instance entry can withdraw what its module's entry gives. |
+| `initial` | The settings a new instance is created with (RUNTIME l.2470): the entry naming its `instance`, else the entry for its `module` without `instance`, else `default_package_permissions` (for a package-backed instance when set), else revision 1 with no permission (l.2468). Never its `requested_permissions` or a declaration (RUNTIME l.2470). Each entry's `permissions` is ascending by permission name, names only permissions the profile defines and the Runtime enforces, with constraints the definition admits, and may be empty, so an instance entry can withdraw what its module's entry gives. |
+| `default_package_permissions` | Optional protected fallback initial settings applied to any package-backed instance that has neither an instance entry nor a module entry in `initial` (Batch D4/D1; DECISIONS G694). Checked with the same ordering, definition and constraint rules as `initial[*].permissions`. |
 
 Checked at `create`, each failure `LOGOS_ERR_INVALID_PARAMS` naming the entry: entries are unique by
 module and instance; an `instance` names a listed instance of that `module`; no entry names the Module
@@ -416,13 +428,13 @@ holds is not created again: it keeps its state and intent (below).
 |---|---|
 | `instance` | The instance's protected `module_instance_id`, unique in the configuration. Names of the form the Runtime gives what it creates (`m-`, `s-` or `p-`, 32 lowercase hexadecimal digits, `-`, a decimal number) are refused, here and as `state_assignment`. |
 | `module` | The flat runtime module name (RUNTIME §1.3). |
-| `implementation` | `direct_static` with a `binding` identifier the host registers with `logos_runtime_register_binding` before `start`; `direct_dynamic` with an `artifact` (`id`, absolute `local_path`, BLAKE3-256 `hash`), verified against the exact bytes before mapping; or `hosted_dynamic` with `placement: "process"` and an `artifact`, verified the same way and mapped in a Module Host process of its own (needs `runtime.module_host`; below, "Module Hosts"). A static binding no entry names is kept until `destroy`; one a new instance names but never registered makes `start` fail with `LOGOS_ERR_INVALID_PARAMS` before anything runs, and a retained instance whose binding is no longer registered starts up mismatched (below, *Instances and the configuration*). A hosted implementation never names a static binding (RUNTIME l.1440-1441), and `sandbox` and `container` placements are not offered. |
+| `implementation` | `direct_static` with a `binding` identifier the host registers with `logos_runtime_register_binding` before `start`; `direct_dynamic` with an `artifact` (`id`, absolute `local_path`, BLAKE3-256 `hash`), verified against the exact bytes before mapping; `hosted_dynamic` with `placement: "process"` and an `artifact`, verified the same way and mapped in a Module Host process of its own (needs `runtime.module_host`; below, "Module Hosts"); or `package` with `placement: "process"` and an exact `package` pin (`{ package, version }`, validated as a package name and SemVer 2.0.0 version; needs `package_manager` and `runtime.module_host`, DECISIONS G691). A package-backed entry supplies no `primary_contract`, `implements`, `extends`, `requires`, `requested_permissions` or `configuration` — those come exclusively from an authenticated Package Manager `get_runtime_handoff` before every start, restart and recovery (G351, G692) — may not name a reserved `logos_*` module, the orchestration instance or an `artifact_adoption` target, and may still carry `state_assignment` and `provisioned_configuration` (validated against the handoff's configuration schema on first resolution). A static binding no entry names is kept until `destroy`; one a new instance names but never registered makes `start` fail with `LOGOS_ERR_INVALID_PARAMS` before anything runs, and a retained instance whose binding is no longer registered starts up mismatched (below, *Instances and the configuration*). A hosted implementation never names a static binding (RUNTIME l.1440-1441), and `sandbox` and `container` placements are not offered. |
 | `primary_contract`, `implements`, `extends` | Expected contract commitments: the primary concrete contract, the implemented interfaces, and the earlier contracts that the module's contracts extend (COMMITMENT §9.1). They are checked against the call-surface descriptor the implementation reports at binding and prove nothing on their own (RUNTIME §8 l.1340-1343). Once one is stated, an omitted `primary_contract` means none and an omitted `implements` or `extends` means empty, and all three must equal the descriptor's exactly, so a module that implements an interface or extends a contract needs every one listed (INTERFACE l.1717; DECISIONS G393). With neither `primary_contract` nor `implements` the instance declares no contract and has no provider record. Implemented and extended commitments are unique over both arrays, and `extends` needs `primary_contract` or `implements` (DECISIONS G394). |
 | `requires` | Provider requirements: a contract and a cardinality, each entry naming a distinct contract. They select and grant nothing. |
 | `requested_permissions` | Module-declared policy inputs, as in a package manifest (PM §4): names unique, `constraints` one deterministic-CBOR value. They grant nothing. |
 | `state_assignment` | The instance's state assignment id, `[A-Za-z0-9._-]`; no two instances share one (RUNTIME §8 l.1383). |
 | `configuration` | The module's configuration declaration (CONFIG §2): one deterministic-CBOR `logos.module_configuration.configuration_declaration`, its schema binding and an optional package default. See *Module configuration* below. |
-| `provisioned_configuration` | This instance's protected configuration value (CONFIG l.142; DECISIONS G141): one complete value of the binding's root, at most 8 MiB. It needs `configuration`. |
+| `provisioned_configuration` | This instance's protected configuration value (CONFIG l.142; DECISIONS G141): one complete value of the binding's root, at most 8 MiB. It needs `configuration`, except on a `strategy: "package"` entry, where it is validated and staged once the first Package Manager handoff supplies the configuration declaration. |
 
 
 ### `ordering`
@@ -449,8 +461,7 @@ build drops its binding, while a retained instance on that binding starts up mis
 G243 as changed). With `persistent_state: true` each created instance gets a fresh state
 assignment of its own (`s-…`), which needs `state_root`.
 
-- `create_module` for a module with no declaration is refused exactly as a denied request is
-  (`LOGOS_ERR_NOT_AUTHORISED`), and creates nothing (DECISIONS G195, interim).
+- `create_module` for a module with no declaration (and no in-process runtime pin set via `runtimeSetPackagePin`) is refused with `declaration-unavailable` to a caller authorized to create the module and `LOGOS_ERR_NOT_AUTHORISED` to any other, and creates nothing (RUNTIME l.3480-3490; DECISIONS I108). For a package-backed declaration (form `(a2)`) or an in-process runtime pin (form `(b)`, `runtimeSetPackagePin` / `runtimeClearPackagePin`, affecting only subsequent creations; DECISIONS G691, G693), `create_module` requests an authenticated Package Manager handoff first; if the Package Manager is not ready, the pinned package is not installed, or the handoff is refused or invalid, `create_module` answers `declaration-unavailable` without creating or retaining any instance (DECISIONS G695).
 - A created instance is new each time: a fresh id (`m-…`), `unloaded`, intent `uninitialized`. It
   keeps the declaration it was created from. Changing a declaration in a later configuration changes
   later creations only (RUNTIME l.3490).
@@ -1488,16 +1499,22 @@ Runtime's life: a host that cycles many distinct artifacts through one Runtime s
   and over local transport alike; its handle reports the end with `LOGOS_ERR_NOT_AUTHORISED` through
   `observe_subscription_end`, and its `unsubscribe` returns `LOGOS_OK` once. An idle subscription
   learns that its authority ended at its next event, not when the policy changes (DECISIONS G175).
-- **Grants.** A grant comes from a module that a policy `issue` rule allows, or from the embedding
-  host through the authority's protected path. An in-process host reaches the authority with
-  `authorityFor(state_root/<state_assignment>)` and calls `issueProtected` and `revokeProtected`
-  (`docs/AUTHORITY-POLICY.md`, "Grants"); there is no C export.
-- **The attribute source** (BCP l.373). The authority matches policy subjects against facts the
-  Runtime keeps for each instance: its id and module name. No instance has a signer or package
-  fact, direct or hosted: the Runtime records the module name and no selection for every
-  instance, whatever its strategy (DECISIONS I97), so rules naming those match none of them. A
-  host does not supply the facts. logosd's deployment document states it
-  ([DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md) §11).
+- **Grants and in-process host hooks.** A grant comes from a module that a policy `issue` rule allows, or from the embedding
+  host through the authority's protected path. An in-process host reaches the authority either directly via
+  `authorityFor(state_root/<state_assignment>)` (`issueProtected` and `revokeProtected`, `docs/AUTHORITY-POLICY.md`, "Grants") or through the Runtime host hooks in `logos_core/runtime/host.nim`:
+  - `runtimeIssueProtectedGrant` / `runtimeRevokeProtectedGrant`: issue or revoke a protected grant on the bound Capability Authority instance.
+  - `runtimeSetPackagePin` / `runtimeClearPackagePin`: register or clear a protected in-process package pin (form `(b)`) for subsequent `create_module` calls (DECISIONS G691, G693).
+  - `runtimeInstanceHandoff`: read the verified retained package selection (`package`, `version`, `manifestCommitment`, `signerProfile`, `signerPublicKey`, contracts, `providerId`) of an instance.
+  - `runtimeSetOnRetire`: set before `start`; invoked on the Runtime thread immediately after an instance is retired so the host can enqueue cleanup (such as revoking auto-issued protected grants) on a background thread. The callback must return promptly and must not call back into the Runtime or the Capability Authority synchronously.
+
+  None of these hooks has a C export (DECISIONS G304, G696).
+- **The attribute source** (BCP l.373; DECISIONS G696). The authority matches policy subjects against facts the
+  Runtime keeps for each instance: its id, module name, and — for a package-backed instance — its accepted
+  `selection.package` (`package` and `version`, immutable for the instance's life), so policy rules naming
+  `packages: [...]` match package-backed instances (`docs/AUTHORITY-POLICY.md`). Signer facts for policy are not
+  built in Tier 5 (Batch D8): `selection.signer` stays absent (`none`) for every instance, so policy rules naming
+  `signers: [...]` match none of them (`docs/CONFORMANCE.md`, "Properties not claimed"). A host does not supply
+  the facts. logosd's deployment document states it ([DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md) §11).
 - **What the Runtime retains about decisions** (RUNTIME l.1661-1663, RUN-0330). The last 4096
   authorization answers, in memory: for each, the consumer, operation, target, decision id, source,
   outcome and the grants it used. They are lost at exit; the authority's own audit is what persists.
@@ -1531,7 +1548,7 @@ identity, and every configured instance is new.
   another, under a host-chosen `runtime_instance_id` needs a new `runtime_instance_id`: addresses and
   revisions under the old one may already be known elsewhere (DECISIONS G192).
 - **What survives a restart.** For each instance: its id, its provider id, the record it was created
-  from, its lifecycle state, its failure classification and reason, its execution intent, the
+  from (including its `package_pin` and retained `package_selection` — package identity, manifest commitment and accepted signer — for package-backed instances; DECISIONS G351, G692), its lifecycle state, its failure classification and reason, its execution intent, the
   intent's revision and its origin; for a configurable instance, its configuration binding, state
   revision, current and staged values and their provenance; with a profile selected, its permission
   settings, revision and status kept. Settings that were `pending` when the Runtime ended settle as
@@ -1568,6 +1585,17 @@ identity, and every configured instance is new.
     give the changed module a new instance id, and retire the old one once it is no longer configured.
     The one exception is an instance the host lists in `artifact_adoption` whose facts differ only
     in the artifact's hash: its record takes the new hash (DECISIONS G505; above).
+  - For a package-backed instance (`strategy: "package"`), its exact pin is immutable for the instance's
+    life: changing the configured pin (or switching between package-backed and non-package) on an
+    existing instance id makes `start` return `LOGOS_ERR_INVALID_PARAMS` (DECISIONS G92, G692); upgrade
+    by configuring a replacement instance with its own id and `state_transfers`. `artifact_adoption` is
+    refused for package-backed instances. Before every start, restart and recovery, the Runtime requests
+    a fresh authenticated Package Manager handoff (G351, G692): if the Package Manager is not ready,
+    refuses the handoff, or returns a differing package, version, manifest commitment, artifact id/hash/suite
+    or declaration facts, the start fails with `LOGOS_ERR_NOT_READY`, records `prerequisite-unavailable`
+    with the cause in `reason`, and keeps `requested` intent (G695). Only `artifact.local_path` (adopted
+    on match) and `signer` when `manifest_commitment` is equal (retaining the original accepted signer)
+    may differ.
   - An id that was retired cannot be configured again, and a state assignment a retired instance
     keeps cannot be given to another instance (`LOGOS_ERR_INVALID_PARAMS`).
   - An instance dropped from the configuration stays known, with its state, until it is retired.
@@ -1769,10 +1797,12 @@ them to be documented).
   restart). Past an `observe_end` limit the registration is `LOGOS_ERR_MODULE` and changes nothing
   (INTERFACE l.1451-1452). Nothing here is persisted.
 - **Execution summary.** `get_execution_summary` reports `selection.implementation` as the
-  strategy the Module Loader realizes the instance with, `direct_static` or `direct_dynamic`. The
-  Loader instance itself, which the Runtime's bootstrap mechanism realizes, reports
-  `implementation-specific` (RUNTIME l.203, l.3388-3393; DECISIONS G57, I89). No selection carries
-  `package` or `signer` yet.
+  strategy the Module Loader realizes the instance with (`direct_static`, `direct_dynamic`, or
+  `hosted_dynamic`). The Loader instance itself, which the Runtime's bootstrap mechanism realizes,
+  reports `implementation-specific` (RUNTIME l.203, l.3388-3393; DECISIONS G57, I89). For a resolved
+  package-backed instance, `selection` also carries `package` (`package`, `version`) and `signer`
+  (`profile`, `public_key`) from the authenticated Package Manager handoff retained for that instance
+  (DECISIONS G351, G692); non-package instances and unresolved configured package placeholders omit both.
   `realization` is `current` while the Runtime owns a realization for the instance, a cleanup still
   within its deadline included; `unknown` while a `realize` has not been answered, a bind,
   initialization or cleanup has outlived its deadline (DECISIONS G180), or the Loader's answer about

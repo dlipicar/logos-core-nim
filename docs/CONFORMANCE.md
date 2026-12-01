@@ -918,14 +918,48 @@ The Package Manager's watch and progress (DECISIONS I144; G501, G502, G504; the 
     restarting longer than that ends the watch with the last failure. Each loss writes a notice on stderr.
   - **S14 includes the operations** (Q14 (a)): every process of logosd's user can install and remove packages.
 
+### What Tier 5 step 5-8 (core) changes
+
+Package-backed selection and Runtime handoff in `logos-core-nim` (DECISIONS I173; G351, G92, G691 to G696;
+owner Batch D1–D4, D7, D8; `docs/HOST-CONFIG.md`).
+
+- **Claimed (15 PKG units, 7 RUN units):**
+  - **PACKAGE MANAGER** (PKG 472/472, 104 deferred): `PKG-0287` and `PKG-0289` (§9), `PKG-0335` (§11,
+    `requested_permissions.reason` explanatory only), §12 as a whole (`PKG-0338`, `PKG-0345`, `PKG-0347`,
+    `PKG-0349` to `PKG-0351` with `TXT-0545`, `PKG-0512`), `PKG-0354` (§13, local resolved artifacts),
+    `PKG-0423` (by inspection, D8) and `PKG-0424` (§4.1, fresh handoff checks current trust before every
+    start/restart/recovery), and App A copies `PKG-0626` and `PKG-0627`.
+  - **RUNTIME** (RUN 849/849, 41 deferred): `RUN-0995` (persisted manifest & implementation binding across
+    restarts), `RUN-0996` (by inspection, D8), `RUN-0997` (install/update never replaces an existing instance's
+    retained selection), `RUN-1000` (replacement package-backed instance with `state_transfers`), and
+    `RUN-1023` to `RUN-1025` (exact protected package/version pins in forms `(a)`, `(a2)` and `(b)`, refusal
+    without substitution). Positive package-backed evidence is also added to `RUN-0258`, `RUN-0637` and
+    `RUN-0994`, and inspection items `RUN-0638`, `RUN-0844` and `RUN-0865` are re-read.
+  - `PKG-0338`, `PKG-0347`, `PKG-0351`, `PKG-0626`, `PKG-0627` and `TXT-0545` leave `spec/repin-pending.toml`.
+- **Limits of the claim:**
+  - **Signer attributes for policy are not built in Tier 5 (Batch D8; DECISIONS G696; `PKG-0423`, `RUN-0996`):**
+    `putFacts` populates `InstanceFacts.selection.package` (`package`, `version`) from creation so Capability
+    Authority policy rules naming `packages: [...]` match package-backed instances, while
+    `InstanceFacts.selection.signer` stays absent (`none`). No execution or route policy rule naming
+    `signers: [...]` can match an instance in Tier 5, and live signer-trust revocation does not invalidate
+    already-running executions (`PKG-0422` stays "no"). `get_execution_summary` still reports both
+    `selection.package` and `selection.signer` from the retained authenticated handoff, and every new start,
+    restart or recovery re-checks active signing trust through a fresh Package Manager handoff (`PKG-0424`).
+  - **Hosted process placement only:** package-backed selection realizes modules strictly as `hosted_dynamic`
+    with `placement: "process"` (never `direct_static`, never `direct_dynamic`), so it requires `package_manager`
+    and `runtime.module_host` (POSIX local transport; not available on Windows until step 5-9).
+
 ## Properties not claimed
 
-- A complete Logos module system (BCP §5.1; owner decision 10 (a), K18; DECISIONS G310, I97): there
-  is a packaged Package Manager since step 5-6a-1, which installs packages, but nothing selects an
-  installed package for execution (package-backed creation is 5-8), so no package is selected or trusted
-  for running, and BCP's units that bind the whole are
-  claimed only where `logosd` meets them on its own. `daemon/docs/DEPLOYMENT.md` answers each
-  missing facility "None" or "Not supported", with the tier that changes it where one is planned.
+- A complete Logos module system (BCP §5.1; owner decision 10 (a), K18; DECISIONS G310, I97): core now
+  supports package-backed selection and Runtime handoff (step 5-8 Phase A), while daemon-level packaging
+  composition (`logosd-nim` Phase B) and the close of Tier 5 (step 5-13, decision E1) remain open, so BCP's
+  units that bind the whole are claimed only where `logosd` meets them on its own. `daemon/docs/DEPLOYMENT.md`
+  answers each missing facility "None" or "Not supported", with the tier that changes it where one is planned.
+- Signer-based Capability Authority policy (PM §4.1 l.408, RUNTIME §9.3.17 l.3384; owner Batch D8; DECISIONS
+  G696; inspection items `PKG-0423`, `RUN-0996`): `InstanceFacts.selection.signer` is not populated in Tier 5
+  (it remains `none` while `InstanceFacts.selection.package` is populated), so policy rules naming
+  `signers: [...]` match no instance and continued execution does not depend on live signer acceptance.
 - The Credential Store (BCP l.287-289; owner row 38, 2026-11-18; DECISIONS G159): optional to
   implement and deploy, and not claimed. Its provider would have to answer `NOT_AUTHORISED`, which
   provider code may not return (TF-53). logosd deploys none (`daemon/docs/DEPLOYMENT.md` row 24, §25), and the

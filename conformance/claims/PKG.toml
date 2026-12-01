@@ -40,6 +40,7 @@ default = "deferred:tier-5"
 "§9" = "claimed"
 "§10" = "deferred:tier-5"
 "§11" = "claimed"
+"§12" = "claimed"
 "§13" = "claimed"
 "§14" = "deferred:tier-5"
 "§16" = "claimed"
@@ -122,10 +123,11 @@ default = "deferred:tier-5"
 "PKG-0620" = "claimed"
 "PKG-0624" = "claimed"
 "PKG-0628" = "claimed"
-# Copies of rules that 5-8 (the Runtime handoff) builds; deferred by name with their twins. 5-6b's (the
-# lists, the watch and the events) are claimed with its parts below.
-"PKG-0626" = "deferred:tier-5"
-"PKG-0627" = "deferred:tier-5"
+# Copies of §12's runtime_artifact and runtime_handoff, claimed by step 5-8 with §12
+# (DECISIONS G692, I173; tests/test_package_selection.nim). 5-6b's (the lists, the watch and the
+# events) are claimed with its parts below.
+"PKG-0626" = "claimed"
+"PKG-0627" = "claimed"
 # Step 5-6a-2, the system-service binding (DECISIONS G492, G493; I141): `get_runtime_handoff` answers the
 # Runtime's own binding, its response `{handoff}` or `{error}` (PKG-0380 and its copy PKG-0650), and
 # `package-not-installed` for an identity not installed (PKG-0388); tests/test_system_binding.nim.
@@ -309,10 +311,10 @@ default = "deferred:tier-5"
 # logosd's accepted start (5-3b's condition, plan Q10). PKG-0422, whether
 # continued execution depends on that trust, is a documentation duty this
 # deployment meets with a true "no" (daemon/docs/DEPLOYMENT.md §1; DECISIONS G137 as
-# amended 2026-11-16, I97): claimed through "§4.1". PKG-0423 and PKG-0424 are
-# step 5-8's.
-"PKG-0423" = "deferred:tier-5"
-"PKG-0424" = "deferred:tier-5"
+# amended 2026-11-16, I97): claimed through "§4.1". Step 5-8 claims PKG-0423 (by
+# inspection: signer policy facts are not built in Tier 5, Batch D8; DECISIONS G696)
+# and PKG-0424 (fresh handoff checks current trust before every start, restart and
+# recovery; tests/test_package_selection.nim; DECISIONS G351, G692, I173) through "§4.1".
 # §4.5, deferred to 5-11 as a section: two units bind without a provenance
 # profile and are claimed by step 5-3a-2 (DECISIONS G398, I114). PKG-0169: a file
 # that selects a provenance profile is refused before continuity, in
@@ -374,11 +376,10 @@ default = "deferred:tier-5"
 "PKG-0499" = "claimed"
 "PKG-0500" = "claimed"
 # §9: checking `implements` against a contract's own commitments (PKG-0287) and what the
-# Package Manager may treat as proof of a call surface (PKG-0289) belong to its inspection
-# and handoff (Tier 5, area 7). PKG-0288, the Runtime validating a selected provider
-# before a ready invocation path, is claimed with §9: tests [PKG-0288] (DECISIONS I97).
-"PKG-0287" = "deferred:tier-5"
-"PKG-0289" = "deferred:tier-5"
+# Package Manager may treat as proof of a call surface (PKG-0289) are claimed through "§9" by
+# step 5-8 (DECISIONS G692, G693, I173; tests/test_package_selection.nim). PKG-0288, the Runtime
+# validating a selected provider before a ready invocation path, is claimed with §9: tests [PKG-0288]
+# (DECISIONS I97).
 # §6: the catalog document, its acquisition and refresh and catalog policy (PKG-0472,
 # PKG-0473) are claimed through "§6" by step 5-3b-1 (DECISIONS G401; docs/PACKAGE-MANAGER.md
 # §3); the bindings' retrieval API and locator encodings (PKG-0474) by step 5-3b-2 (G402;
@@ -396,33 +397,23 @@ default = "deferred:tier-5"
 "PKG-0594" = "out-of-scope:a requirement on package producers"
 "PKG-0595" = "out-of-scope:a requirement on package producers"
 # §13: retrieval from Logos Storage (PKG-0353) is claimed through "§13" by step 5-3b-1 (DECISIONS
-# G402). Local resolved artifacts for the Runtime and Module Loader (PKG-0354) are step 5-8's. The
-# initial Package Manager's module facts and artifact from protected deployment input, with the
-# Runtime's acceptance of its digest (PKG-0513, PKG-0514), are claimed by step 5-6a-1 (DECISIONS G491:
-# logosd's own composition from the compiled hash or package_manager.artifact; daemon/tests/test_logosd_pm.nim,
+# G402). Local resolved artifacts for the Runtime and Module Loader (PKG-0354) are claimed through
+# "§13" by step 5-8 (DECISIONS G692, I173; tests/test_package_selection.nim). The initial Package
+# Manager's module facts and artifact from protected deployment input, with the Runtime's acceptance
+# of its digest (PKG-0513, PKG-0514), are claimed by step 5-6a-1 (DECISIONS G491: logosd's own
+# composition from the compiled hash or package_manager.artifact; daemon/tests/test_logosd_pm.nim,
 # daemon/tests/test_daemon_config.nim).
-"PKG-0354" = "deferred:tier-5"
 "PKG-0513" = "claimed"
 "PKG-0514" = "claimed"
 "PKG-0596" = "out-of-scope:a permission for package producers"
-"PKG-0335" = "deferred:tier-5"
-# §12: the handoff's construction is step 5-5-1's (planning's ruling Q-P1 (a), 2026-11-22; DECISIONS
-# G451; tests/test_pm_records.nim): the runtime artifact, the record's facts, the signed hash and active
-# trust, the configuration declaration, and the flat module name. The Runtime-side units, PKG-0345,
-# PKG-0346, PKG-0349 and PKG-0350, are 5-8's, with §12.
-"PKG-0337" = "claimed"
-"PKG-0339" = "claimed"
-"PKG-0340" = "claimed"
-"PKG-0341" = "claimed"
-"PKG-0342" = "claimed"
-"PKG-0343" = "claimed"
-"PKG-0344" = "claimed"
-"PKG-0348" = "claimed"
-# §12 l.1401, l.1434-1435, l.1441: the handoff's `extends`, which 5-5 constructs and 5-8 checks
-# (re-pin P8b, G391).
-"PKG-0338" = "deferred:tier-5"
-"PKG-0347" = "deferred:tier-5"
-"PKG-0351" = "deferred:tier-5"
+# §11: `reason` on requested_permissions (PKG-0335) is explanatory metadata only and never alters
+# requested or granted scopes; claimed through "§11" by step 5-8 (DECISIONS G692, I173;
+# tests/test_package_selection.nim).
+# §12: claimed as a section ("§12" = "claimed") — handoff construction (PKG-0337, PKG-0339 to
+# PKG-0344, PKG-0348) by step 5-5-1 (DECISIONS G451; tests/test_pm_records.nim), and Runtime-side
+# consumption, configuration verification, policy authorization, exact contract/extends matching
+# and schema rules (PKG-0338, PKG-0345, PKG-0347, PKG-0349 to PKG-0351 with TXT-0545, PKG-0512)
+# by step 5-8 (DECISIONS G391, G691 to G696, I173; tests/test_package_selection.nim).
 # §14: the error codes are built (PKG-0358). Step 5-5-1 builds the method results (DECISIONS G450;
 # tests/test_pm_records.nim): success and error variants, the package error, invalid-request,
 # messages, and package errors kept apart from authorization and from invocation failures.

@@ -787,7 +787,7 @@ when defined(posix):
     LogosNSRuntimeControlCreateModuleResponse.decode(r.response).tryGet
 
   suite "run.pkg-selection: end-to-end package-backed selection, handoff, restart, upgrades, CA":
-    test "[PKG-0287] [PKG-0335] [PKG-0338] [PKG-0345] [PKG-0347] [PKG-0354] [PKG-0626] [PKG-0627] [RUN-0637] [RUN-0994] [RUN-0995] form (a) configured entry: PM not ready -> not installed -> installed -> ready -> summary & config":
+    test "[PKG-0287] [PKG-0335] [PKG-0338] [PKG-0345] [PKG-0347] [PKG-0354] [PKG-0626] [PKG-0627] [RUN-0258] [RUN-0637] [RUN-0994] [RUN-0995] form (a) configured entry: PM not ready -> not installed -> installed -> ready -> summary & config":
       let cfg = hostedConfig(trustOnlyKey1, catMain)
       writeStorageObjects(
         cfg.stateRoot.get,
@@ -1323,7 +1323,7 @@ when defined(posix):
         check vRev.failure.isSome and vRev.failure.get.kind == fkPrerequisiteUnavailable
         check "signature-verification-failed" in vRev.failure.get.reason
 
-    test "[PKG-0289] [PKG-0349] [PKG-0350] [PKG-0351] contract mismatch (primary_contract and extends) refused at bind":
+    test "[PKG-0289] [PKG-0349] [PKG-0350] [PKG-0351] [TXT-0545] contract mismatch (primary_contract and extends) refused at bind":
       let cfg = hostedConfig(trustOnlyKey1, catMain)
       writeStorageObjects(
         cfg.stateRoot.get,
@@ -1509,7 +1509,7 @@ when defined(posix):
         check s2.isOk and s2.get.state == msReady
         check summaryOf(rc, rtId, "m_v2").selection.get.package.get.version == "2.0.0"
 
-    test "[PKG-0346] [PKG-0424] [PKG-0512] CA policy packages rule, signers limit (D8), ModuleExecutionScope package/version/artifact, default_package_permissions, retire hook & protected grants":
+    test "[PKG-0424] [PKG-0512] CA policy packages rule, signers limit (D8), ModuleExecutionScope package/version/artifact, default_package_permissions, retire hook & protected grants":
       let baseDir = work / "pkg-ca"
       let storeDir = baseDir / "store"
       let stateDir = baseDir / "state"
@@ -1583,8 +1583,20 @@ when defined(posix):
                 paPattern(
                   @[
                     LcnApActionKind.Establish_route, LcnApActionKind.Renew_route,
-                    LcnApActionKind.Call,
+                    LcnApActionKind.Call, LcnApActionKind.Subscribe_event,
                   ],
+                  exact = SchemaCommitment(schema_root: @LcnStorageFetchRoot),
+                ),
+                permPattern(HostAmbient),
+              ]
+            ),
+          ),
+          allowRule(
+            subject(modules = @["fetch_fake_module"]),
+            sorted(
+              @[
+                paPattern(
+                  @[LcnApActionKind.Publish_event],
                   exact = SchemaCommitment(schema_root: @LcnStorageFetchRoot),
                 ),
                 permPattern(HostAmbient),
@@ -1807,7 +1819,7 @@ when defined(posix):
 
       # Issue a protected grant whose ModuleExecutionScope pins EXACT package, version, AND artifact
       # (plus host-ambient permission). Succeeding proves Runtime passed all three into
-      # ModuleExecutionScope (PKG-0346, PKG-0512) AND default_package_permissions provisioned
+      # ModuleExecutionScope (PKG-0512) AND default_package_permissions provisioned
       # host-ambient (D4)!
       let execScope = toScope(
         ModuleExecutionScope(

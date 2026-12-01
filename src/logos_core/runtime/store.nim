@@ -440,18 +440,22 @@ func packageSelectionOf(
     s: LcnRsPackageSelection
 ): Result[RetainedPackageSelection, string] =
   let c = s.manifest_commitment
+  let schemaRoot = ?digestBytes(c.schema_root, "manifest_commitment.schema_root")
+  let schemaSubtreeRoot =
+    ?digestBytes(c.schema_subtree_root, "manifest_commitment.schema_subtree_root")
+  let valueRoot = ?digestBytes(c.value_root, "manifest_commitment.value_root")
+  let mc = ManifestCommitment(
+    commitmentModel: c.commitment_model,
+    schemaRoot: schemaRoot,
+    schemaSubtreeRoot: schemaSubtreeRoot,
+    valueRoot: valueRoot,
+    hashProfile: c.hash_profile,
+    hashSuite: c.hash_suite,
+  )
   let sel = RetainedPackageSelection(
     package: s.package,
     version: s.version,
-    manifestCommitment: ManifestCommitment(
-      commitmentModel: c.commitment_model,
-      schemaRoot: ?digestBytes(c.schema_root, "manifest_commitment.schema_root"),
-      schemaSubtreeRoot:
-        ?digestBytes(c.schema_subtree_root, "manifest_commitment.schema_subtree_root"),
-      valueRoot: ?digestBytes(c.value_root, "manifest_commitment.value_root"),
-      hashProfile: c.hash_profile,
-      hashSuite: c.hash_suite,
-    ),
+    manifestCommitment: mc,
     signerProfile: s.signer.profile,
     signerPublicKey: s.signer.public_key,
   )
