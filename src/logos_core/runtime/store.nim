@@ -59,6 +59,11 @@ type
     enforced*: Opt[Failure]
       ## [G357] when `state` is `stopping`: the classification an enforcement
       ## stop leaves when it completes (RUNTIME l.3613)
+    packagePin*: Opt[PackagePin]
+      ## [5-8 D2] Exact package pin when this instance is package-backed
+    packageSelection*: Opt[RetainedPackageSelection]
+      ## [5-8 D2] Retained handoff selection facts once resolved; none before
+      ## first handoff for a configured package-backed instance
 
   RetiredId* = object
     ## A tombstone: a retired host-assigned instance id, or a retired
@@ -125,6 +130,15 @@ func artifactOf(a: LcnRsArtifact): Result[ArtifactRecord, string] =
 func toRs*(r: ModuleRecord): LcnRsRecord =
   ## The persisted form of a record: `lcn.rs_record`.
   result = LcnRsRecord(module: r.module, state_assignment: r.stateAssignment)
+  if r.pendingPackage.isSome:
+    let pin = r.pendingPackage.get
+    result.implementation = LcnRsImplementation(
+      kind: LcnRsImplementationKind.Process_package,
+      arm_Process_package: LcnRsImplementationARProcessPackageMap(
+        package: LcnRsPackagePin(package: pin.package, version: pin.version)
+      ),
+    )
+    return
   case r.strategy
   of stDirectStatic:
     result.implementation = LcnRsImplementation(
@@ -202,6 +216,11 @@ func fromRs*(r: LcnRsRecord): Result[ModuleRecord, string] =
     m.strategy = stHostedDynamic
     m.placement = "process"
     m.artifact = ?artifactOf(r.implementation.arm_Process_hosted_dynamic.artifact)
+  of LcnRsImplementationKind.Process_package:
+    let pin = r.implementation.arm_Process_package.package
+    m.strategy = stHostedDynamic
+    m.placement = "process"
+    m.pendingPackage = Opt.some(PackagePin(package: pin.package, version: pin.version))
   if r.primary_contract.isSome:
     m.primaryContract = Opt.some(?digestOf(r.primary_contract.get))
   if r.implements.isSome:
@@ -385,6 +404,60 @@ func originArm(o: Origin): LcnRsOriginARInstanceMap =
   else:
     LcnRsOriginARInstanceMap(instance: o.instance)
 
+func rsPackagePin(p: PackagePin): LcnRsPackagePin =
+  LcnRsPackagePin(package: p.package, version: p.version)
+
+func packagePinOf(p: LcnRsPackagePin): Result[PackagePin, string] =
+  let pin = PackagePin(package: p.package, version: p.version)
+  ?checkPackagePin(pin)
+  ok(pin)
+
+func rsPackageSelection(s: RetainedPackageSelection): LcnRsPackageSelection =
+  let c = s.manifestCommitment
+  LcnRsPackageSelection(
+    package: s.package,
+    version: s.version,
+    manifest_commitment: LcnRsManifestCommitment(
+      commitment_model: c.commitmentModel,
+      schema_root: @(c.schemaRoot),
+      schema_subtree_root: @(c.schemaSubtreeRoot),
+      value_root: @(c.valueRoot),
+      hash_profile: c.hashProfile,
+      hash_suite: c.hashSuite,
+    ),
+    signer: LcnRsPackageSigner(profile: s.signerProfile, public_key: s.signerPublicKey),
+  )
+
+func digestBytes(b: seq[byte], what: string): Result[Digest, string] =
+  if b.len != 32:
+    return err(what & " is not 32 bytes")
+  var d: Digest
+  for i in 0 ..< 32:
+    d[i] = b[i]
+  ok(d)
+
+func packageSelectionOf(
+    s: LcnRsPackageSelection
+): Result[RetainedPackageSelection, string] =
+  let c = s.manifest_commitment
+  let sel = RetainedPackageSelection(
+    package: s.package,
+    version: s.version,
+    manifestCommitment: ManifestCommitment(
+      commitmentModel: c.commitment_model,
+      schemaRoot: ?digestBytes(c.schema_root, "manifest_commitment.schema_root"),
+      schemaSubtreeRoot:
+        ?digestBytes(c.schema_subtree_root, "manifest_commitment.schema_subtree_root"),
+      valueRoot: ?digestBytes(c.value_root, "manifest_commitment.value_root"),
+      hashProfile: c.hash_profile,
+      hashSuite: c.hash_suite,
+    ),
+    signerProfile: s.signer.profile,
+    signerPublicKey: s.signer.public_key,
+  )
+  ?checkPackageSelection(sel)
+  ok(sel)
+
 func toRs(x: StoredInstance): LcnRsInstance =
   result = LcnRsInstance(
     instance: x.instance,
@@ -419,6 +492,10 @@ func toRs(x: StoredInstance): LcnRsInstance =
     result.failure = Opt.some(rsFailure(x.failure.get))
   if x.enforced.isSome:
     result.enforced = Opt.some(rsFailure(x.enforced.get))
+  if x.packagePin.isSome:
+    result.package_pin = Opt.some(rsPackagePin(x.packagePin.get))
+  if x.packageSelection.isSome:
+    result.package_selection = Opt.some(rsPackageSelection(x.packageSelection.get))
   if x.intent == inRequested:
     result.intent_revision = Opt.some(x.intentRevision)
     result.origin = Opt.some(
@@ -490,6 +567,50 @@ func fromRs(x: LcnRsInstance): Result[StoredInstance, string] =
   if expects != (s.providerId.len > 0):
     return
       err("instance " & x.instance & ": its provider record does not match its record")
+  if x.package_pin.isSome:
+    let pin = packagePinOf(x.package_pin.get).valueOr:
+      return err("instance " & x.instance & ": " & error)
+    s.packagePin = Opt.some(pin)
+  if x.package_selection.isSome:
+    let sel = packageSelectionOf(x.package_selection.get).valueOr:
+      return err("instance " & x.instance & ": " & error)
+    s.packageSelection = Opt.some(sel)
+  if s.record.pendingPackage.isSome:
+    if s.packagePin != s.record.pendingPackage:
+      return err(
+        "instance " & x.instance & ": pending package record does not match package_pin"
+      )
+    if s.packageSelection.isSome:
+      return err(
+        "instance " & x.instance &
+          ": pending package record cannot carry package_selection"
+      )
+    if s.state != msUnloaded:
+      return err("instance " & x.instance & ": pending package record is not unloaded")
+  elif s.packageSelection.isSome:
+    if s.packagePin.isNone:
+      return err("instance " & x.instance & ": package_selection without package_pin")
+    let pin = s.packagePin.get
+    let sel = s.packageSelection.get
+    if pin.package != sel.package or pin.version != sel.version:
+      return err(
+        "instance " & x.instance &
+          ": package_selection identity differs from package_pin"
+      )
+    if s.record.strategy != stHostedDynamic or s.record.placement != "process":
+      return err(
+        "instance " & x.instance &
+          ": package-backed instance must use hosted_dynamic with placement process"
+      )
+    if s.record.module.startsWith("logos_"):
+      return err(
+        "instance " & x.instance & ": package-backed instance names a reserved module"
+      )
+  elif s.packagePin.isSome:
+    return err(
+      "instance " & x.instance &
+        ": resolved package-backed instance is missing package_selection"
+    )
   ok(s)
 
 proc encodeSnapshot*(snap: Snapshot): Result[seq[byte], string] =
@@ -583,6 +704,9 @@ proc decodeSnapshot*(data: openArray[byte]): Result[Snapshot, string] =
     for i in s.instances:
       if i.enforced.isSome:
         return err("a v1 state store carries an enforced classification")
+      if i.packagePin.isSome or i.packageSelection.isSome or
+          i.record.pendingPackage.isSome:
+        return err("a v1 state store carries package-backed selection state")
   for r in x.retired:
     s.retired.add(RetiredId(instance: r.instance, stateAssignment: r.state_assignment))
   for k in x.create_keys:

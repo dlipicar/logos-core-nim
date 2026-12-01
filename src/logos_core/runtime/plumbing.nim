@@ -318,6 +318,10 @@ type
     configuration*: Opt[AcceptedConfiguration]
       ## [SPEC CONFIG §2, §4] the accepted declaration, with this instance's
       ## provisioned value if any (G141); its digest is `record.configuration`
+    pendingProvisioned*: Opt[seq[byte]]
+      ## [5-8 D1(a)] For a package-backed instance, its configured
+      ## `provisioned_configuration` bytes validated once the handoff supplies
+      ## the module's configuration declaration (and used for reprovisioning).
 
   TransferMode* = enum
     ## [IMPL-DECISION I96; G305] How a transfer fills the replacement's fresh
@@ -663,6 +667,10 @@ type
     initialSettings*: seq[InitialSettings]
       ## [SPEC RUNTIME l.2470; I93] with `permissions`: the protected initial
       ## settings of new instances; unused without it
+    defaultPackagePermissions*: Opt[seq[PermissionSetting]]
+      ## [5-8 D4/D1] with `permissions`: protected fallback initial settings for
+      ## package-backed instances without an explicit instance or module entry
+      ## in `initialSettings`
     remote*: Opt[RemoteSetup]
       ## [G411, G412] the remote listener and export records and the driver;
       ## none: no record at start and no remote transport

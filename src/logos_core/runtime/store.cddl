@@ -36,6 +36,11 @@ lcn.rs_instance = {
   ? intent_revision: uint64,
   ? origin: lcn.rs_origin,
   ? enforced: lcn.rs_failure,
+  ; [5-8; D2] Package-backed selection: package_pin is the exact pin for a
+  ; package-backed instance; package_selection holds the retained handoff facts
+  ; once the first handoff has resolved. Both absent for non-package instances.
+  ? package_pin: lcn.rs_package_pin,
+  ? package_selection: lcn.rs_package_selection,
 }
 
 ; a classification as RUNTIME l.3605 spells it, loader-<code> included (l.3607).
@@ -86,12 +91,41 @@ lcn.rs_record = {
 
 lcn.rs_path = tstr .size (1..4096)
 
-; hosted_dynamic: Tier 4b step 4b-3; a store holding it is refused by older
-; builds. Nothing about a Module Host (pid, path, descriptor) is stored.
+; hosted_dynamic: Tier 4b step 4b-3; package: Tier 5 step 5-8 pending placeholder
+; before the first authenticated Package Manager handoff resolves. A store
+; holding either is refused by older builds. Nothing about a Module Host (pid,
+; path, descriptor) is stored.
 lcn.rs_implementation =
   { strategy: "direct_static", binding: tstr .size (1..128) } /
   { strategy: "direct_dynamic", artifact: lcn.rs_artifact } /
-  { strategy: "hosted_dynamic", placement: "process", artifact: lcn.rs_artifact }
+  { strategy: "hosted_dynamic", placement: "process", artifact: lcn.rs_artifact } /
+  { strategy: "package", placement: "process", package: lcn.rs_package_pin }
+
+lcn.rs_package_pin = {
+  package: tstr .size (1..128),
+  version: tstr .size (1..128),
+}
+
+lcn.rs_manifest_commitment = {
+  commitment_model: tstr .size (1..128),
+  schema_root: bstr .size 32,
+  schema_subtree_root: bstr .size 32,
+  value_root: bstr .size 32,
+  hash_profile: tstr .size (1..128),
+  hash_suite: tstr .size (1..128),
+}
+
+lcn.rs_package_signer = {
+  profile: tstr .size (1..128),
+  public_key: bstr .size (1..4096),
+}
+
+lcn.rs_package_selection = {
+  package: tstr .size (1..128),
+  version: tstr .size (1..128),
+  manifest_commitment: lcn.rs_manifest_commitment,
+  signer: lcn.rs_package_signer,
+}
 
 lcn.rs_artifact = {
   id: tstr .size (1..128),

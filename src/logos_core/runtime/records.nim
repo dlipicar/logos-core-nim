@@ -22,18 +22,41 @@ import logos_sdk_common/cbor
 import logos_sdk_common/cbor/utf8
 import logos_sdk_common/hash/hashinput
 import logos_sdk_common/iface/names
-import ../package/manifest
+import ../package/[manifest, semver]
 import logos_sdk_common/pins
 import ./realizer
 
-export hashinput.Digest, manifest.RequestedPermission, realizer.Strategy
+export
+  hashinput.Digest, manifest.RequestedPermission, manifest.ManifestCommitment,
+  realizer.Strategy
 
 const
   MaxPermissionNameBytes* = 128 ## [SPEC PM §4] `requested_permission.permission`
   MaxConstraintsBytes* = 1_048_576 ## [SPEC PM §4] `requested_permission.constraints`
   MaxReasonBytes* = 512 ## [SPEC PM §4] `requested_permission.reason`
+  MaxPackageNameBytes* = 128 ## [SPEC PM §4] `package_name`
+  MaxPackageVersionBytes* = 128 ## [SPEC PM §4] `package_version`
+  PackageSigningProfileId* = "logos.package-signing.cose-sign1-slh-dsa-sha2-192s"
+    ## [SPEC PM §4.3] `package_signing_profile`
+  PackageSignerKeyBytes* = 48 ## [SPEC PM §4.3] SLH-DSA-SHA2-192s public key size
 
 type
+  PackagePin* = object
+    ## [SPEC PM §5, §12; RUNTIME l.3483; 5-8] Exact package identity pin:
+    ## package name and exact SemVer 2.0.0 version (never a version range).
+    package*: string
+    version*: string
+
+  RetainedPackageSelection* = object
+    ## [SPEC RUNTIME §9.3 l.3384-3390; PM §12; 5-8 D2] The retained package-backed
+    ## selection from the authenticated Package Manager handoff that created or
+    ## first resolved the instance.
+    package*: string
+    version*: string
+    manifestCommitment*: ManifestCommitment
+    signerProfile*: string
+    signerPublicKey*: seq[byte]
+
   Cardinality* = enum
     ## [SPEC RUNTIME §9.2] `provider_requirement_cardinality`
     cardSingle = "single"
@@ -68,13 +91,59 @@ type
       ## binding's digest (`config.bindingDigest`, DECISIONS I87 C4), when the
       ## module declares configuration. Only an accepted declaration supplies
       ## it; the binding itself travels beside the record.
+    pendingPackage*: Opt[PackagePin]
+      ## [5-8 D1(a)] Set only for a configured package-backed instance before its
+      ## first authenticated Package Manager handoff resolves its artifact and
+      ## declaration facts; always none once resolved or for non-package records.
 
 func sized(s: string, lo, hi: int): bool =
   s.len >= lo and s.len <= hi and isValidUtf8(s)
 
+func checkPackagePin*(pin: PackagePin): Result[void, string] =
+  ## [SPEC PM §4, §5; 5-8] Validates an exact package pin (name and SemVer 2.0.0).
+  if not pin.package.sized(1, MaxPackageNameBytes):
+    return err("a package name must have 1 to 128 UTF-8 bytes")
+  if not pin.version.sized(1, MaxPackageVersionBytes):
+    return err("a package version must have 1 to 128 UTF-8 bytes")
+  discard parseSemVer(pin.version).valueOr:
+    return
+      err("package version " & pin.version & " is not valid SemVer 2.0.0: " & error)
+  ok()
+
+func checkPackageSelection*(s: RetainedPackageSelection): Result[void, string] =
+  ## [SPEC PM §4.3, §5, §12; 5-8 D2] Validates retained package selection facts.
+  ?checkPackagePin(PackagePin(package: s.package, version: s.version))
+  if s.manifestCommitment.commitmentModel != CommitmentModelId:
+    return err("unknown manifest commitment model")
+  if s.manifestCommitment.hashProfile != HashProfileId:
+    return err("unknown manifest commitment hash profile")
+  if s.manifestCommitment.hashSuite != HashSuiteId:
+    return err("unknown manifest commitment hash suite")
+  if s.signerProfile != PackageSigningProfileId:
+    return err("unknown package signing profile")
+  if s.signerPublicKey.len != PackageSignerKeyBytes:
+    return err("package signer public key must be 48 bytes")
+  ok()
+
 func checkRecord*(r: ModuleRecord): Result[void, string] =
   ## [SPEC RUNTIME §8] Rejects a malformed record instead of creating a
   ## partially trusted registry entry from it (l.1457).
+  if r.pendingPackage.isSome:
+    checkModuleName(r.module, system = false).isOkOr:
+      return err(error)
+    ?checkPackagePin(r.pendingPackage.get)
+    if r.strategy != stHostedDynamic or r.placement != "process":
+      return
+        err("a package-backed record must use hosted_dynamic with placement process")
+    if r.primaryContract.isSome or r.implements.len > 0 or r.extends.len > 0 or
+        r.requires.len > 0 or r.requestedPermissions.len > 0 or r.configuration.isSome:
+      return
+        err("a pending package-backed record cannot carry explicit declaration facts")
+    if r.stateAssignment.isSome:
+      let s = r.stateAssignment.get
+      if not s.sized(1, MaxAssignmentIdBytes) or not s.pathSafe:
+        return err("a state assignment must be 1 to 128 bytes of [A-Za-z0-9._-]")
+    return ok()
   checkModuleName(r.module, system = true).isOkOr:
     return err(error)
   case r.strategy

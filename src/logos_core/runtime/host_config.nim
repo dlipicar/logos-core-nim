@@ -48,6 +48,10 @@ type
     record*: ModuleRecord
     configuration*: Opt[AcceptedConfiguration]
       ## [SPEC CONFIG §2; G141] its accepted declaration and provisioned value
+    pendingProvisioned*: Opt[seq[byte]]
+      ## [5-8 D1(a)] for a package-backed module, its configured
+      ## `provisioned_configuration` bytes validated once handoff supplies the
+      ## configuration declaration (and used for reprovisioning)
 
   EvidenceKeySetting* = object
     ## [SPEC CA §9.1] The call-evidence signing key's configuration; `create`
@@ -98,6 +102,8 @@ type
       ## library ships; nil: none (G229)
     initialSettings*: seq[InitialSettings]
       ## [SPEC RUNTIME l.2470; I93] `permissions.initial`, checked
+    defaultPackagePermissions*: Opt[seq[PermissionSetting]]
+      ## [5-8 D4/D1] `permissions.default_package_permissions`, checked
     transfers*: seq[StateTransfer]
       ## [SPEC RUNTIME l.3411-3418; I96; G306] `state_transfers`, checked as
       ## far as the configuration alone allows; bootstrap checks the rest
@@ -233,6 +239,28 @@ func record(m: LcnAppModule | LcnAppDeclaration): Result[ModuleRecord, ConfigErr
     r.artifact = ArtifactRecord(
       id: a.id, localPath: a.local_path, hash: hash, hashSuite: a.hash_suite
     )
+  of LcnAppImplementationKind.Process_package:
+    # [5-8 D1(a), D1(a2)] Package-backed hosted_dynamic selection: artifact,
+    # contracts, requirements, requested_permissions and configuration come
+    # exclusively from the authenticated Package Manager handoff (PM §12).
+    if m.primary_contract.isSome or m.implements.isSome or m.extends.isSome or
+        m.requires.isSome or m.requested_permissions.isSome or m.configuration.isSome:
+      return err(
+        configError(
+          "a package-backed entry cannot set primary_contract, implements, extends, " &
+            "requires, requested_permissions or configuration"
+        )
+      )
+    let p = m.implementation.arm_Process_package.package
+    let pin = PackagePin(package: p.package, version: p.version)
+    checkPackagePin(pin).isOkOr:
+      return err(configError(error))
+    r.strategy = stHostedDynamic
+    r.placement = "process"
+    r.pendingPackage = Opt.some(pin)
+    checkRecord(r).isOkOr:
+      return err(configError(error))
+    return ok(r)
   if m.primary_contract.isSome:
     r.primaryContract = Opt.some(rootOf(m.primary_contract.get))
   # [SPEC RUNTIME §8 l.1357] A present array is non-empty.
@@ -438,6 +466,22 @@ func checkPackageManagerMark(
   ## nor the authority instance. Without it no hosted module may use the reserved
   ## prefix: its host refuses the name, and the Runtime the surface.
   if mark.isNone:
+    for m in c.modules:
+      if m.record.pendingPackage.isSome:
+        return err(
+          configError(
+            "module instance " & m.instance &
+              ": package-backed entries need package_manager"
+          )
+        )
+    for d in c.declarations:
+      if d.record.pendingPackage.isSome:
+        return err(
+          configError(
+            "declaration " & d.record.module &
+              ": package-backed entries need package_manager"
+          )
+        )
     return ok()
   let id = mark.get
   var found = false
@@ -501,6 +545,12 @@ func checkArtifactAdoption(
           "artifact_adoption names " & id & ", which is not a dynamic instance"
         )
       )
+    if r.pendingPackage.isSome:
+      return err(
+        configError(
+          "artifact_adoption names " & id & ", which is a package-backed instance (G505)"
+        )
+      )
   c.artifactAdoption = ids
   ok()
 
@@ -525,6 +575,30 @@ proc checkPermissions(
   checkProfile(profile).isOkOr:
     return err(configError("the permission profile is not valid: " & error))
   c.permissions = source
+  if p.get.default_package_permissions.isSome:
+    var xs: seq[PermissionSetting]
+    for s in p.get.default_package_permissions.get:
+      xs.add(PermissionSetting(permission: s.permission, constraints: s.constraints))
+    profile.checkSettings(xs).isOkOr:
+      return err(
+        configError(
+          "permissions.default_package_permissions" & (
+            case error
+            of peUnordered: " is not ascending by permission name"
+            of peUnknown: " names a permission the profile does not define"
+            of peInvalid: " has constraints the permission does not admit"
+          )
+        )
+      )
+    for s in xs:
+      if not profile.activeIn(s.permission):
+        return err(
+          configError(
+            "permissions.default_package_permissions names " & s.permission &
+              ", which is not enforced"
+          )
+        )
+    c.defaultPackagePermissions = Opt.some(xs)
   if p.get.initial.isNone:
     return ok()
   let initial = p.get.initial.get
@@ -1070,26 +1144,46 @@ proc decodeHostConfig*(
       if r.stateAssignment.get in assignments:
         return err(configError("two module instances share a state assignment"))
       assignments.incl(r.stateAssignment.get)
-    let accepted = ?configurationOf(
-      "module instance " & m.instance,
-      m.configuration,
-      m.provisioned_configuration,
-      c.maxPayloadDepth,
-    )
-    if accepted.isSome:
-      r.configuration = Opt.some(accepted.get.digest)
-    c.modules.add(HostModule(instance: m.instance, record: r, configuration: accepted))
+    if r.pendingPackage.isSome:
+      if m.provisioned_configuration.isSome:
+        decodeCbor(m.provisioned_configuration.get).isOkOr:
+          return err(
+            configError(
+              "module instance " & m.instance &
+                ": provisioned_configuration is not one deterministic-CBOR value: " &
+                $error
+            )
+          )
+      var hm = HostModule(instance: m.instance, record: r)
+      hm.pendingProvisioned = m.provisioned_configuration
+      c.modules.add(hm)
+    else:
+      let accepted = ?configurationOf(
+        "module instance " & m.instance,
+        m.configuration,
+        m.provisioned_configuration,
+        c.maxPayloadDepth,
+      )
+      if accepted.isSome:
+        r.configuration = Opt.some(accepted.get.digest)
+      c.modules.add(
+        HostModule(instance: m.instance, record: r, configuration: accepted)
+      )
   # [G53] The role is named explicitly, on a listed instance whose module name
   # is outside the reserved prefix; no name confers it (RUN-0784, RUN-0785).
   if c.orchestration == LoaderInstanceId:
     # [IMPL-DECISION G246]
     return err(configError("orchestration names the reserved Module Loader instance"))
   var orchestrationModule = ""
+  var orchestrationPackage = false
   for m in c.modules:
     if m.instance == c.orchestration:
       orchestrationModule = m.record.module
+      orchestrationPackage = m.record.pendingPackage.isSome
   if orchestrationModule.len == 0:
     return err(configError("orchestration names no instance in modules"))
+  if orchestrationPackage:
+    return err(configError("the orchestration instance cannot be package-backed"))
   if orchestrationModule.startsWith("logos_"):
     return err(
       configError(
