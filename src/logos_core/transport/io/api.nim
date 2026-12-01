@@ -27,17 +27,25 @@ const AcceptedConnBase* = 1'u64 shl 62
 
 type
   PeerIdentity* = object
-    ## [SPEC TRANSPORT §8.2] The operating-system identity a caller expects at
-    ## the endpoint, from its protected Runtime context, never from the
-    ## descriptor (TRN-0187).
+    ## [SPEC TRANSPORT §8.2, §8.2.1; DECISIONS G330] The operating-system
+    ## identity a caller expects at the endpoint, from its protected Runtime
+    ## context, never from the descriptor (TRN-0187, TRN-0360). On Windows,
+    ## `runtimeHandle` carries the independently held
+    ## `PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` HANDLE value and
+    ## `expectedSid` the expected Runtime token user SID.
     uid*: uint32
+    runtimeHandle*: uint64
+    expectedSid*: string
 
   PeerCred* = object
-    ## What `SO_PEERCRED` or `getpeereid` reports for a connected socket: the
-    ## identity of the process that created the listener (for a caller) or that
-    ## connected (for a callee). `pid` is for diagnostics only.
+    ## What `SO_PEERCRED` or `getpeereid` (POSIX) or `SIO_AF_UNIX_GETPEERPID`
+    ## with held-handle verification (Windows, G330) reports for a connected
+    ## socket: the identity of the process that created the listener (for a
+    ## caller) or that connected (for a callee). `pid` is for diagnostics on
+    ## POSIX and verified against the held handle on Windows.
     uid*, gid*: uint32
     pid*: Opt[int32]
+    sid*: string
 
   ContractInput* = object
     ## The construction input a thread rebuilds a contract from: the encoded

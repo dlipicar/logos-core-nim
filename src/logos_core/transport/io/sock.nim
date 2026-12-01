@@ -1,20 +1,25 @@
-## TRANSPORT §8.2: the system calls of `logos.local.unix-stream`, bound from
-## `sock.c` so that socket and stat structures have the platform's exact layout.
-## Every call returns a non-negative result or a negated errno. Windows has no
-## implementation: the profile is unsupported there until the G107 spike, so
-## every call fails and nothing is opened [SPEC TRANSPORT §8.2.1].
+## TRANSPORT §8.2, §8.2.1: the system calls of `logos.local.unix-stream`, bound
+## from `sock.c` (POSIX) or `sock_win.c` (Windows, DECISIONS G329-G333) so that
+## socket and filesystem structures have the platform's exact layout. Every call
+## returns a non-negative result or a negated errno.
+##
+## `unixStream` is true on every platform that compiles the unix-stream code;
+## `unixStreamSupported()` checks at runtime whether this OS build is qualified
+## (always true on POSIX; on Windows, G333's OS + `afunix.sys` allowlist).
 
-{.push raises: [].}
+{.push raises: [], gcsafe.}
 
+when defined(windows):
+  import std/[atomics, os]
 import results
+import ./winbuild
 
-export results
+export results, winbuild
 
-const unixStream* = not defined(windows)
-  ## Whether this platform builds the unix-stream profile.
+const unixStream* = true ## Whether this platform compiles the unix-stream profile.
 
 type
-  StatInfo* = object ## `struct stat`'s identity, type and owner
+  StatInfo* = object ## `struct stat`'s identity, type and owner (POSIX)
     dev*, ino*: uint64
     mode*, uid*: uint32
 
@@ -22,7 +27,7 @@ type
 
 func `==`*(a, b: OsError): bool {.borrow.}
 
-when unixStream:
+when defined(posix):
   {.compile: "sock.c".}
 
   proc sunPathMax*(): cint {.importc: "lcn_sun_path_max", cdecl.}
@@ -107,10 +112,6 @@ when unixStream:
     SIfdir = uint32(cIfdir())
     SIflnk = uint32(cIflnk())
 
-  proc wouldBlock*(r: SomeInteger): bool =
-    ## A negated EAGAIN or EWOULDBLOCK.
-    r < 0 and (cint(-r) == EAGAIN or cint(-r) == EWOULDBLOCK)
-
   proc isSocket*(s: StatInfo): bool =
     (s.mode and SIfmt) == SIfsock
 
@@ -123,47 +124,285 @@ when unixStream:
   func perm*(s: StatInfo): uint32 =
     s.mode and 0o7777'u32
 
-  proc sockName*(fd: cint): Result[string, cint] =
-    var buf: array[256, char]
-    let n = sockNameRaw(fd, addr buf[0], cint(buf.len))
-    if n < 0:
-      return err(-n)
-    var s = newString(n)
-    for i in 0 ..< n:
-      s[i] = buf[i]
-    ok(s)
+  proc unixStreamSupported*(): bool =
+    true
 
-  proc fitsSunPath*(path: string): bool =
-    ## [SPEC RUNTIME l.297; G58] The path and its NUL fit `sun_path`, the
-    ## host's limit. It only checks: an endpoint's socket name is cut to fit
-    ## before it is bound (`endpoint.fittedSocketName`, G58 amended).
-    path.len > 0 and path.len + 1 <= int(sunPathMax())
+elif defined(windows):
+  const winHeader = currentSourcePath().parentDir() / "sock_win.h"
 
-  proc errText*(code: cint): string =
-    ## `strerror` of a negated errno, for diagnostics.
-    proc strerror(e: cint): cstring {.importc, header: "<string.h>".}
-    $strerror(
-      if code < 0:
-        -code
-      else:
-        code
-    )
+  {.compile: "sock_win.c".}
+  {.passl: "-lws2_32 -ladvapi32 -lversion".}
 
-else:
-  proc sunPathMax*(): cint =
-    0
+  type WinFileInfo* {.importc: "lcn_win_file_info_t", header: winHeader, bycopy.} = object
+    vol_serial*: uint64
+    file_id*: array[16, byte]
+    attrs*: uint32
+    reparse_tag*: uint32
+    is_dir*: cint
+    is_reparse*: cint
+    is_af_unix*: cint
+    is_owner_self*: cint
+    dacl_protected_self_only*: cint
 
-  proc fdClose*(fd: cint): cint =
-    0
+  proc sunPathMax*(): cint {.importc: "lcn_win_sun_path_max", header: winHeader.}
+  proc setFlags*(fd: cint): cint {.importc: "lcn_win_set_flags", header: winHeader.}
+  proc unixSocket*(): cint {.importc: "lcn_win_unix_socket", header: winHeader.}
+  proc sockBind*(
+    fd: cint, path: cstring
+  ): cint {.importc: "lcn_win_bind", header: winHeader.}
 
-  proc dupFd*(fd: cint): cint =
-    -1
+  proc sockListen*(
+    fd, backlog: cint
+  ): cint {.importc: "lcn_win_listen", header: winHeader.}
+
+  proc sockConnect*(
+    fd: cint, path: cstring
+  ): cint {.importc: "lcn_win_connect", header: winHeader.}
+
+  proc connectResult*(
+    fd: cint
+  ): cint {.importc: "lcn_win_connect_result", header: winHeader.}
+
+  proc sockAccept*(fd: cint): cint {.importc: "lcn_win_accept", header: winHeader.}
+  proc sockSend*(
+    fd: cint, p: pointer, n: csize_t
+  ): clong {.importc: "lcn_win_send", header: winHeader.}
+
+  proc sockRecv*(
+    fd: cint, p: pointer, n: csize_t
+  ): clong {.importc: "lcn_win_recv", header: winHeader.}
+
+  proc shutdownWrite*(
+    fd: cint
+  ): cint {.importc: "lcn_win_shutdown_write", header: winHeader.}
+
+  proc fdClose*(fd: cint): cint {.importc: "lcn_win_close", header: winHeader.}
+  proc dupFd*(fd: cint): cint {.importc: "lcn_win_dup_socket", header: winHeader.}
+  proc sockInfo*(
+    fd: cint, typ, domain, listening: ptr cint
+  ): cint {.importc: "lcn_win_sock_info", header: winHeader.}
+
+  proc sockNameRaw(
+    fd: cint, buf: ptr char, cap: cint
+  ): cint {.importc: "lcn_win_sock_name", header: winHeader.}
+
+  proc setNonblock*(
+    fd: cint
+  ): cint {.importc: "lcn_win_set_nonblock", header: winHeader.}
+
+  proc fdOpen*(fd: cint): cint {.importc: "lcn_win_fd_open", header: winHeader.}
+  proc winFionread*(
+    fd: cint, avail: ptr uint32
+  ): cint {.importc: "lcn_win_fionread", header: winHeader.}
+
+  proc winCreateEvent*(): uint {.importc: "lcn_win_create_event", header: winHeader.}
+  proc winEventSelect*(
+    fd: cint, ev: uint, mask: cint
+  ): cint {.importc: "lcn_win_event_select", header: winHeader.}
+
+  proc winEnumEvents*(
+    fd: cint, ev: uint, errConnect, errRead, errWrite, errClose, errAccept: ptr cint
+  ): cint {.importc: "lcn_win_enum_events", header: winHeader.}
+
+  proc winPeerPid*(
+    fd: cint, pid: ptr uint32
+  ): cint {.importc: "lcn_win_peer_pid", header: winHeader.}
+
+  proc winSelfSidRaw*(
+    buf: ptr char, cap: cint
+  ): cint {.importc: "lcn_win_self_sid", header: winHeader.}
+
+  proc winDupRuntimeHandle*(
+    srcProc, dstProc: uint, inherit: cint, outHandle: ptr uint
+  ): cint {.importc: "lcn_win_dup_runtime_handle", header: winHeader.}
+
+  proc winCloseHandle*(
+    h: uint
+  ): cint {.importc: "lcn_win_close_handle", header: winHeader.}
+
+  proc winVerifyPeerHandle*(
+    fd: cint,
+    runtimeHandle: uint,
+    expectedSid: cstring,
+    outPeerPid: ptr uint32,
+    outSid: ptr char,
+    outSidCap: cint,
+    errbuf: ptr char,
+    errcap: cint,
+  ): cint {.importc: "lcn_win_verify_peer_handle", header: winHeader.}
+
+  proc winSocketPair*(
+    protectedDir: cstring, fds: ptr array[2, cint]
+  ): cint {.importc: "lcn_win_socket_pair", header: winHeader.}
+
+  proc winSetInherit*(
+    h: uint, inherit: cint
+  ): cint {.importc: "lcn_win_set_inherit", header: winHeader.}
+
+  proc winCreateJob*(
+    outJob: ptr uint
+  ): cint {.importc: "lcn_win_create_job", header: winHeader.}
+
+  proc winAssignJob*(
+    job, procHandle: uint
+  ): cint {.importc: "lcn_win_assign_job", header: winHeader.}
+
+  proc winTerminateJob*(
+    job: uint, exitCode: uint32
+  ): cint {.importc: "lcn_win_terminate_job", header: winHeader.}
+
+  proc winSpawnWithHandles*(
+    exe, cmdline: cstring,
+    handles: ptr uint,
+    nhandles: cint,
+    job: uint,
+    outProc, outThread: ptr uint,
+    outPid: ptr uint32,
+  ): cint {.importc: "lcn_win_spawn_with_handles", header: winHeader.}
+
+  proc winWaitProcess*(
+    procHandle: uint, timeoutMs: uint32, outExitCode: ptr uint32
+  ): cint {.importc: "lcn_win_wait_process", header: winHeader.}
+
+  proc winProtocolInfoSize*(): cint {.
+    importc: "lcn_win_protocol_info_size", header: winHeader
+  .}
+
+  proc winDuplicateSocketForHandle*(
+    sockFd: cint, targetProcHandle: uint, protoInfoOut: pointer, protoInfoCap: cint
+  ): cint {.importc: "lcn_win_duplicate_socket_for_handle", header: winHeader.}
+
+  proc winAdoptDuplicatedSocket*(
+    protoInfo: pointer, protoInfoLen: cint
+  ): cint {.importc: "lcn_win_adopt_duplicated_socket", header: winHeader.}
+
+  proc winDisableBackupPrivileges*(): cint {.
+    importc: "lcn_win_disable_backup_privileges", header: winHeader
+  .}
+
+  proc winCheckVolume*(
+    path: cstring, errbuf: ptr char, errcap: cint
+  ): cint {.importc: "lcn_win_check_volume", header: winHeader.}
+
+  proc winMkdirProtected*(
+    path: cstring, errbuf: ptr char, errcap: cint
+  ): cint {.importc: "lcn_win_mkdir_protected", header: winHeader.}
+
+  proc winProtectPath*(
+    path: cstring, isDir: cint, errbuf: ptr char, errcap: cint
+  ): cint {.importc: "lcn_win_protect_path", header: winHeader.}
+
+  proc winFileInfo*(
+    path: cstring, info: ptr WinFileInfo
+  ): cint {.importc: "lcn_win_file_info", header: winHeader.}
+
+  proc winFinalPathRaw*(
+    path: cstring, buf: ptr char, cap: cint
+  ): cint {.importc: "lcn_win_final_path", header: winHeader.}
+
+  proc winPathsEqual*(
+    a, b: cstring
+  ): cint {.importc: "lcn_win_paths_equal", header: winHeader.}
+
+  proc winCheckAncestors*(
+    path: cstring, checkLeafWrite: cint, errbuf: ptr char, errcap: cint
+  ): cint {.importc: "lcn_win_check_ancestors", header: winHeader.}
+
+  proc winDeleteFile*(
+    path: cstring
+  ): cint {.importc: "lcn_win_delete_file", header: winHeader.}
+
+  proc winRemoveDir*(
+    path: cstring
+  ): cint {.importc: "lcn_win_remove_dir", header: winHeader.}
+
+  proc winBuildInfoRaw*(
+    osMajor, osMinor, osBuild, afunixMajor, afunixMinor, afunixBuild, afunixRev:
+      ptr uint32
+  ): cint {.importc: "lcn_win_build_info", header: winHeader.}
+
+  proc cEagain(): cint {.importc: "lcn_win_c_eagain", header: winHeader.}
+  proc cEwouldblock(): cint {.importc: "lcn_win_c_ewouldblock", header: winHeader.}
+  proc cEinprogress(): cint {.importc: "lcn_win_c_einprogress", header: winHeader.}
+  proc cEaddrinuse(): cint {.importc: "lcn_win_c_eaddrinuse", header: winHeader.}
+  proc cEexist(): cint {.importc: "lcn_win_c_eexist", header: winHeader.}
+  proc cEnoent(): cint {.importc: "lcn_win_c_enoent", header: winHeader.}
+  proc cEnametoolong(): cint {.importc: "lcn_win_c_enametoolong", header: winHeader.}
+  proc cSockStream(): cint {.importc: "lcn_win_c_sock_stream", header: winHeader.}
+  proc cAfUnix(): cint {.importc: "lcn_win_c_af_unix", header: winHeader.}
+
+  let
+    EAGAIN* = cEagain()
+    EWOULDBLOCK* = cEwouldblock()
+    EINPROGRESS* = cEinprogress()
+    EADDRINUSE* = cEaddrinuse()
+    EEXIST* = cEexist()
+    ENOENT* = cEnoent()
+    ENAMETOOLONG* = cEnametoolong()
+    SockStream* = cSockStream()
+    AfUnix* = cAfUnix()
 
   proc geteuid*(): uint32 =
-    0
+    0'u32
 
-  proc fitsSunPath*(path: string): bool =
-    false
+  proc currentWindowsBuild*(): Result[WinBuildInfo, string] =
+    ## Queries OS build (`RtlGetVersion`) and `afunix.sys` driver version (G333).
+    var info: WinBuildInfo
+    let r = winBuildInfoRaw(
+      addr info.osMajor,
+      addr info.osMinor,
+      addr info.osBuild,
+      addr info.afunixMajor,
+      addr info.afunixMinor,
+      addr info.afunixBuild,
+      addr info.afunixRev,
+    )
+    if r < 0:
+      return err("cannot query Windows / afunix.sys build version")
+    ok(info)
 
-  proc errText*(code: cint): string =
-    "unsupported"
+  var cachedBuildState: Atomic[int] # 0 = unknown, 1 = unsupported, 2 = qualified
+
+  proc unixStreamSupported*(): bool =
+    ## [SPEC TRANSPORT §8.2.1; DECISIONS G333] True iff this Windows build and
+    ## `afunix.sys` build are in `QualifiedWindowsBuilds`.
+    when defined(lcnTestHooks):
+      if forceUnsupportedBuildForTests():
+        return false
+    let s = cachedBuildState.load(moAcquire)
+    if s != 0:
+      return s == 2
+    let info = currentWindowsBuild()
+    let qualified = info.isOk and isQualifiedBuild(info.get)
+    cachedBuildState.store(if qualified: 2 else: 1, moRelease)
+    qualified
+
+proc wouldBlock*(r: SomeInteger): bool =
+  ## A negated EAGAIN or EWOULDBLOCK.
+  r < 0 and (cint(-r) == EAGAIN or cint(-r) == EWOULDBLOCK)
+
+proc sockName*(fd: cint): Result[string, cint] =
+  var buf: array[256, char]
+  let n = sockNameRaw(fd, addr buf[0], cint(buf.len))
+  if n < 0:
+    return err(-n)
+  var s = newString(n)
+  for i in 0 ..< n:
+    s[i] = buf[i]
+  ok(s)
+
+proc fitsSunPath*(path: string): bool =
+  ## [SPEC RUNTIME l.297; G58] The path and its NUL fit `sun_path`, the
+  ## host's limit. It only checks: an endpoint's socket name is cut to fit
+  ## before it is bound (`endpoint.fittedSocketName`, G58 amended).
+  path.len > 0 and path.len + 1 <= int(sunPathMax())
+
+proc errText*(code: cint): string =
+  ## `strerror` of a negated errno, for diagnostics.
+  proc strerror(e: cint): cstring {.importc, header: "<string.h>".}
+  $strerror(
+    if code < 0:
+      -code
+    else:
+      code
+  )

@@ -25,6 +25,8 @@ import std/[exitprocs, os, sequtils, strutils]
 import ../transport/io/sock
 when defined(posix):
   import std/posix
+elif defined(windows):
+  import ../transport/io/endpoint
 
 type Bases = ref object
   ## All the state. The exit procedure reads it through its own captured
@@ -71,14 +73,18 @@ proc registry(): Bases =
   bases
 
 proc holdsSockets(dir: string): bool =
-  when unixStream:
-    let fd = unixSocket()
-    let path = dir / "probe.sock"
-    result = sockBind(fd, cstring(path)) == 0
-    discard fdClose(fd)
+  if not unixStreamSupported():
+    return false
+  let fd = unixSocket()
+  if fd < 0:
+    return false
+  let path = dir / "probe.sock"
+  result = sockBind(fd, cstring(path)) == 0
+  discard fdClose(fd)
+  when defined(posix):
     discard unlink(cstring(path))
-  else:
-    false
+  elif defined(windows):
+    discard winDeleteFile(cstring(path))
 
 proc makeShortBase*(
     prefix: string, deepest = "/12345678/logos_storage_module.sock", perCase = false
@@ -86,20 +92,30 @@ proc makeShortBase*(
   ## `<root>/<prefix>-<pid>`, made fresh. `deepest` is the longest path the
   ## caller puts under it. `perCase`: one of the current case's bases, else
   ## the suite's.
-  var root = getEnv("TMPDIR", "/tmp").strip(leading = false, chars = {'/'})
   let name = prefix & "-" & $getCurrentProcessId()
-  if root.len == 0 or root.len + 1 + name.len + deepest.len + 1 > int(sunPathMax()):
-    root = "/tmp"
-  result = root / name
-  removeDir(result)
-  createDir(result)
-  if not holdsSockets(result) and root != "/tmp":
-    removeDir(result)
-    result = "/tmp" / name
+  when defined(windows):
+    var root = getTempDir().strip(leading = false, chars = {'\\', '/'})
+    if root.len == 0 or root.len + 1 + name.len + deepest.len + 1 > int(sunPathMax()):
+      root =
+        getEnv("TEMP", "C:\\Windows\\Temp").strip(leading = false, chars = {'\\', '/'})
+    result = root / name
     removeDir(result)
     createDir(result)
-  when defined(posix):
-    doAssert chmod(cstring(result), 0o700) == 0
+    discard protectEndpointBase(result)
+  else:
+    var root = getEnv("TMPDIR", "/tmp").strip(leading = false, chars = {'/'})
+    if root.len == 0 or root.len + 1 + name.len + deepest.len + 1 > int(sunPathMax()):
+      root = "/tmp"
+    result = root / name
+    removeDir(result)
+    createDir(result)
+    if not holdsSockets(result) and root != "/tmp":
+      removeDir(result)
+      result = "/tmp" / name
+      removeDir(result)
+      createDir(result)
+    when defined(posix):
+      doAssert chmod(cstring(result), 0o700) == 0
   let r = registry()
   if perCase:
     if result notin r.ofCase:

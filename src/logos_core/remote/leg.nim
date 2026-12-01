@@ -42,7 +42,7 @@ const
     ## retried: the local caller's Hello deadline (G61)
   LegRetryMs = 10 ## [IMPL] between attempts at a full backlog, as the caller
 
-when unixStream:
+when defined(posix):
   proc waitConnected(
       fd: cint, until: Moment
   ): Future[bool] {.async: (raises: [CancelledError]).} =
@@ -69,7 +69,7 @@ proc openLeg*(
     path: string
 ): Future[Result[StreamTransport, string]] {.async: (raises: [CancelledError]).} =
   ## [G414] The leg's connection to the provider's endpoint at `path`.
-  when unixStream:
+  when defined(posix):
     if not fitsSunPath(path):
       return err("the leg's endpoint does not fit sun_path")
     let until = Moment.fromNow(milliseconds(LegConnectMs))

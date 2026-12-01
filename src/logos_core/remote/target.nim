@@ -483,7 +483,7 @@ proc serveLeg(r: Target, legConn: StreamTransport) {.async: (raises: []).} =
   r.finishConn(p.id)
 
 proc acceptLegs(r: Target) {.async: (raises: []).} =
-  when unixStream:
+  when defined(posix):
     let afd = AsyncFD(ListenFd)
     if register2(afd).isErr:
       lost("cannot register local-leg listener fd 4")
