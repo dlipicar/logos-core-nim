@@ -1,6 +1,6 @@
 # Package
 
-version = "0.2.3"
+version = "0.3.0"
 author = "Dario Gabriel Lipicar"
 description = "The Logos Core module specs in Nim"
 license = "MIT OR Apache-2.0"
