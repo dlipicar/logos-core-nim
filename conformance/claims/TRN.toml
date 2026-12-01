@@ -3,6 +3,7 @@
 #   claimed               every requirement unit in it needs a test tagged [TRN-NNNN]
 #   deferred:tier-N       not built yet; N is the tier in docs/SPEC-STATUS.md
 #   deferred:tier-4b      Tier 4b is closed (DECISIONS I97); no unit may carry this status
+#   deferred:tier-5       Tier 5 is closed (DECISIONS G702, I178); no unit may carry this status
 #   informative           no requirements to test
 #   out-of-scope:<why>    normative, but not this repository's to implement
 # A `[units]` entry gives one requirement unit its own status, overriding its section's.
@@ -46,7 +47,8 @@ default = "claimed"
 "§8.2" = "claimed"
 "§8.2.1" = "claimed"
 "§8.3" = "claimed"
-"§8.4" = "deferred:tier-5"
+"§8.4" = "claimed"
+"§8.4.2" = "out-of-scope:optional QUIC remote transport profile not implemented (tls-tcp implemented; DECISIONS G702)"
 # §8.5: the test hooks, by inspection (conformance/inspection/TRN.toml).
 "§8.5" = "claimed"
 # §8.6: per-connection and aggregate limits (DECISIONS I52, I83; docs/CONFORMANCE.md).
@@ -55,12 +57,13 @@ default = "claimed"
 "§10" = "claimed"
 
 [units]
-# Re-pin P3b (DECISIONS I107): QUIC (TRN-0401 to TRN-0403, §8.4.2) comes with step 5-12. The
-# invocation endpoint's profile (TRN-0397, P3b) and the marked-method rule (TRN-0398, kept deferred
-# past the re-pin to 6cac8335 for 5-7a) are claimed with step 5-7a-3, below.
-"TRN-0401" = "deferred:tier-5"
-"TRN-0402" = "deferred:tier-5"
-"TRN-0403" = "deferred:tier-5"
+# Re-pin P3b (DECISIONS I107) and Tier 5 close (DECISIONS G702, I178): the optional QUIC remote
+# transport profile (TRN-0401 to TRN-0403, §8.4.2; step 5-12 dropped under Wave 5 / Batch E) is
+# labelled `out-of-scope`, explicitly named here for `spectrace pending`. TRN-0206 (enable refusal)
+# remains claimed below.
+"TRN-0401" = "out-of-scope:optional QUIC remote transport profile not implemented (tls-tcp implemented; DECISIONS G702)"
+"TRN-0402" = "out-of-scope:optional QUIC remote transport profile not implemented (tls-tcp implemented; DECISIONS G702)"
+"TRN-0403" = "out-of-scope:optional QUIC remote transport profile not implemented (tls-tcp implemented; DECISIONS G702)"
 # Re-pin P3b (DECISIONS I107): the tls-tcp carrier refuses an address whose `profile` is not the one
 # `tls-tcp` selects (TRN-0396) and sends, negotiates and requires no ALPN (TRN-0399). TRN-0400 is an
 # inspection item: the direct-anchor case is supported, so its refusal never applies.

@@ -20,7 +20,7 @@ directory):
 The checks are each package's: the SDK's mirror, pins, check, owners and gate; core's mirror, pins,
 check, owners, gate, extract (the SDK's extract of core's ledgers, G671) and pending; the daemon's
 owners, gate, deploydoc, implementation and pending. `gate` and `implementation` take the closed
-tiers (1 to 4b). Each run's output is normalized: each tree's directory becomes `<sdk>`, `<core>`
+tiers (1 to 5). Each run's output is normalized: each tree's directory becomes `<sdk>`, `<core>`
 or `<daemon>`, the spec data `<spec>`, and a monorepo path that names one of a package's files or
 directories is spelled where the lift map puts it.
 A check fails when the two runs differ in exit status or in any line, and the tool exits 1, with a
@@ -52,7 +52,7 @@ sys.path.insert(0, HERE)
 import liftlib  # noqa: E402
 from liftlib import LiftError, norm  # noqa: E402
 
-CLOSED = ["--closed-tier", "1", "--closed-tier", "2", "--closed-tier", "3", "--closed-tier", "4", "--closed-tier", "4b"]
+CLOSED = ["--closed-tier", "1", "--closed-tier", "2", "--closed-tier", "3", "--closed-tier", "4", "--closed-tier", "4b", "--closed-tier", "5"]
 BASE = object()  # core's mirror and pins: `--base-spec <the SDK's spec data>`
 CHECKS = {
     "sdk": [("mirror", []), ("pins", []), ("check", []), ("owners", []), ("gate", CLOSED)],

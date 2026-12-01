@@ -922,7 +922,7 @@ from = "P3"
 to = "P5"
 reason = "As TXT-0168: RUNTIME l.2588 on not disclosing a generated id through the Host Embedding API goes with G192 in P5."
 
-# P3b: the remote profiles (DECISIONS I107) -------------------------------------------------------------------------
+# P3b: the remote profiles (DECISIONS I107; TRN-0401..0403 relabelled out-of-scope at Tier 5 close, G702) ----------
 
 [[units]]
 id = "TRN-0397"
@@ -930,15 +930,15 @@ decision = "I107"
 
 [[units]]
 id = "TRN-0401"
-decision = "I107"
+decision = "G702"
 
 [[units]]
 id = "TRN-0402"
-decision = "I107"
+decision = "G702"
 
 [[units]]
 id = "TRN-0403"
-decision = "I107"
+decision = "G702"
 
 [[text]]
 id = "TXT-0106"
@@ -2508,8 +2508,8 @@ compared = "PM §4.3 l.493 at 6cac8335: `_module = \"logos_package_manager\"` no
 
 [[units]]
 id = "PKG-0273"
-decision = "G362"
-compared = "PM l.1099 at 6cac8335 names only the realized output (the LGX half is PKG-0588). The Nix realization profile is 5-10's, so the unit is deferred there (G362)."
+decision = "G702"
+compared = "PM l.1099 at 6cac8335 names only the realized output (the LGX half is PKG-0588). Originally deferred to 5-10 (G362); the optional Nix realization profile was dropped at Tier 5 close and relabelled out-of-scope under Batch E2 (G702)."
 
 [[units]]
 id = "PKG-0274"

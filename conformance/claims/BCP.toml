@@ -3,15 +3,17 @@
 #   claimed               every requirement unit in it needs a test tagged [BCP-NNNN]
 #   deferred:tier-N       not built yet; N is the tier in docs/SPEC-STATUS.md
 #   deferred:tier-4b      Tier 4b is closed (DECISIONS I97); no unit may carry this status
+#   deferred:tier-5       Tier 5 is closed (DECISIONS G702, I178); no unit may carry this status
 #   informative           no requirements to test
 #   out-of-scope:<why>    normative, but not this repository's to implement
 
 # logosd follows §5.1's bootstrap and publishes the §5.4 deployment document (daemon/docs/DEPLOYMENT.md;
 # DECISIONS I97, G310). Every gated §5.4 unit is claimed under G309: by inspection where the
 # document answers its item truthfully, none included, with tests where the answer is checked
-# against the code (daemon/tests/test_deployment.nim); `spectrace deploydoc` keeps the two in step. No
-# complete Logos module system is claimed (owner decision 10 (a); docs/CONFORMANCE.md "Properties
-# not claimed"): a unit that is met is claimed whether or not the whole is (I97).
+# against the code (daemon/tests/test_deployment.nim); `spectrace deploydoc` keeps the two in step.
+# At the close of Tier 5 (DECISIONS G702, I178; Batch E1 & E3, TF-43 interim), a complete Logos
+# module system is claimed for `logosd` on Linux and macOS (member set: Runtime + `lcn_orchestrator`,
+# Module Loader, Capability Authority, and Package Manager; no Credential Store).
 default = "claimed"
 
 [sections]
@@ -35,11 +37,12 @@ default = "claimed"
 "BCP-0094" = "out-of-scope:daemon"
 "BCP-0095" = "out-of-scope:daemon"
 "BCP-0096" = "out-of-scope:daemon"
-# Tier 4b step 4b-8a (I97): a unit that is met is claimed whether or not the whole is (I97's rule),
-# so the §5.1 composition units logosd meets are claimed by its tests (BCP-0021 to BCP-0024: 4b-1's
-# engine tests and 4b-6's logosd tests) while no complete Logos module system is claimed (G310,
-# docs/CONFORMANCE.md "Properties not claimed"). The §5.2, §5.3 and §5.5 rules on fixed and
-# selected profiles, and the fail-closed rules of §5.4, are claimed by tags and inspection items.
+# Tier 4b step 4b-8a (I97) & Tier 5 close (G702, I178): the §5.1 composition units logosd meets
+# are claimed by core and daemon tests (BCP-0021 to BCP-0024), now under the E1 complete-system
+# claim for `logosd` on Linux and macOS (Runtime + `lcn_orchestrator`, Module Loader, Capability
+# Authority, Package Manager; no Credential Store; TF-43 interim confirmed under E3). The §5.2,
+# §5.3 and §5.5 rules on fixed and selected profiles, and the fail-closed rules of §5.4, are
+# claimed by tags and inspection items.
 "BCP-0021" = "claimed"
 "BCP-0022" = "claimed"
 "BCP-0023" = "claimed"
@@ -65,12 +68,13 @@ default = "claimed"
 "BCP-0058" = "out-of-scope:a requirement on specification authors"
 "BCP-0059" = "out-of-scope:a requirement on specification authors"
 "BCP-0060" = "out-of-scope:a requirement on specification authors"
-# §5.3: the QUIC remote transport and the nix realization profile are Tier 5. The lgx realization profile
-# (BCP-0033) and at least one profile (BCP-0035) are claimed by step 5-5-4, with the operations (DECISIONS
-# G449; tests/test_pm_install.nim).
-"BCP-0032" = "deferred:tier-5"
+# §5.3: the optional QUIC remote transport (BCP-0032) and nix realization profile (BCP-0034)
+# were dropped at Wave 5 / Batch E (DECISIONS G702, I178). The lgx realization profile
+# (BCP-0033) and at least one profile (BCP-0035) remain claimed by step 5-5-4 (DECISIONS G449;
+# tests/test_pm_install.nim).
+"BCP-0032" = "out-of-scope:optional QUIC remote transport profile not implemented (tls-tcp implemented; DECISIONS G702)"
 "BCP-0033" = "claimed"
-"BCP-0034" = "deferred:tier-5"
+"BCP-0034" = "out-of-scope:optional Nix realization profile not implemented (lgx implemented; DECISIONS G702)"
 "BCP-0035" = "claimed"
 
 # stepW2-X-plan §4.2, X0.4 (G461): claimed by the daemon, which implements it, in

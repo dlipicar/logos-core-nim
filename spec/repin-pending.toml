@@ -15,7 +15,3 @@
 # step (the work item) and test (the suite).
 
 [deferred]
-"PKG-0273" = "5-10"
-"TRN-0401" = "5-12"
-"TRN-0402" = "5-12"
-"TRN-0403" = "5-12"

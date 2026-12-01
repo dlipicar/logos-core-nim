@@ -3,13 +3,15 @@
 #   claimed               every requirement unit in it needs a test tagged [PKG-NNNN]
 #   deferred:tier-N       not built yet; N is the tier in docs/SPEC-STATUS.md
 #   deferred:tier-4b      Tier 4b is closed (DECISIONS I97); no unit may carry this status
+#   deferred:tier-5       Tier 5 is closed (DECISIONS G702, I178); no unit may carry this status
 #   informative           no requirements to test
 #   out-of-scope:<why>    normative, but not this repository's to implement
 # A `[units]` entry gives one requirement unit its own status, overriding its section's.
 
-# The Tier 5 area and step of each deferred unit: docs/SPEC-STATUS.md, "The Tier 5 plan"
-# (step 5-0's recount by work, DECISIONS I103).
-default = "deferred:tier-5"
+# Tier 5 is closed (DECISIONS G702, I178): dropped optional profiles (Nix realization §7.3,
+# SLSA provenance §4.5 and its §14 error codes) are labelled `out-of-scope` under decision E2
+# while keeping all baseline/refusal units claimed.
+default = "claimed"
 
 [sections]
 "References" = "informative"
@@ -19,12 +21,11 @@ default = "deferred:tier-5"
 # lcn-pkg producer tools. At 6a4dfa28 PM-06 replaced Ed25519 with SLH-DSA-SHA2-192s
 # (§4.3), built over the vendored slhdsa-c (DECISIONS R4, I68). Promoted from tier
 # 5 as sans-I/O: §6 catalog entries and inspection records, and §11 resolution
-# (I69, G167). Fetch, catalog documents, the storage role, installation, Runtime
-# handoffs and the methods are tier 5. Step 5-3b-1 (DECISIONS I116) claims §4.2 and §4.4 (the
-# baseline only, G404), §13's retrieval through lcn.storage_fetch (G402), and the catalog,
-# cache and trust-in-use units below (G401, G403). The Package Manager handoff to the Runtime (§17)
-# is Tier 5 too (owner decision 1 (a), 2026-11-13, area 7; DECISIONS I97); logosd built
-# the trust file's carrier in Tier 4b (G299).
+# (I69, G167). Tier 5 built trust continuity (5-3a), catalog/fetch/Storage role (5-3b),
+# LGX installation and operations (5-5), the hosted `logos_package_manager` service
+# and system-service binding (5-6a, 5-6b, PKG-0559), and Runtime handoff/selection (5-8).
+# Optional SLSA provenance (§4.5) and Nix realization (§7.3) were dropped at Wave 5 / Batch E
+# (DECISIONS G702, I178), keeping baseline/refusal units claimed.
 "§2" = "claimed"
 "§3" = "claimed"
 "§4" = "claimed"
@@ -32,19 +33,20 @@ default = "deferred:tier-5"
 "§4.2" = "claimed"
 "§4.3" = "claimed"
 "§4.4" = "claimed"
-"§4.5" = "deferred:tier-5"
+"§4.5" = "out-of-scope:optional SLSA provenance profile not implemented (baseline claimed; DECISIONS G702)"
 "§5" = "claimed"
 "§6" = "claimed"
 "§7.1" = "claimed"
+"§7.3" = "out-of-scope:optional Nix realization profile not implemented (lgx implemented; DECISIONS G702)"
 "§8" = "claimed"
 "§9" = "claimed"
-"§10" = "deferred:tier-5"
+"§10" = "claimed"
 "§11" = "claimed"
 "§12" = "claimed"
 "§13" = "claimed"
-"§14" = "deferred:tier-5"
+"§14" = "claimed"
 "§16" = "claimed"
-"§17" = "deferred:tier-5"
+"§17" = "claimed"
 
 [units]
 # §1: no installation script runs (PKG-0011) and the selected material is under the Package Manager's
@@ -271,10 +273,10 @@ default = "deferred:tier-5"
 # output pools full, ordinary reader handoffs queued behind them, and a Runtime system-service handoff answering
 # cleanly well below `writeStallTimeout`).
 "PKG-0559" = "claimed"
-# §2: the Nix profile comes with step 5-10. The catalog, Storage and backend metadata a
-# manifest must win over (PKG-0019, PKG-0021) are claimed through "§2" by step 5-3b-1:
-# tests/test_pm_driver.nim (DECISIONS G401, G405).
-"PKG-0017" = "deferred:tier-5"
+# §2: the optional Nix profile (step 5-10) is dropped (DECISIONS G702). The catalog, Storage and
+# backend metadata a manifest must win over (PKG-0019, PKG-0021) are claimed through "§2" by step
+# 5-3b-1: tests/test_pm_driver.nim (DECISIONS G401, G405).
+"PKG-0017" = "out-of-scope:optional Nix realization profile not implemented (lgx implemented; DECISIONS G702)"
 # §4: PKG-0060 (a package's configuration declaration that does not resolve is invalid-package) is
 # claimed through "§4" by step 5-5-1, at inspection (DECISIONS G451; tests/test_pm_vcache.nim).
 # §4: PKG-0069 (catalog entries, Storage metadata and archive names never override the
@@ -355,13 +357,13 @@ default = "deferred:tier-5"
 # written makes the archive unavailable, and its operation `package-unavailable` (G446; tests/test_pm_driver.nim).
 # An extraction write that fails is the store's `sfWrite` (5-5-2), answered by 5-5-4's operations.
 "PKG-0271" = "claimed"
-# §8: a missing artifact of the realized output is the Nix realization profile's (work
-# item 5-10). A resolved location outside the variant directory is checked when an
-# extracted path is installed (PM l.933, l.1503), so work item 5-5 owns PKG-0274 and
-# 5-10 extends it to the Nix output. In LGX a bad path is invalid-package first
-# (PKG-0587) and a missing file is PKG-0588 (DECISIONS G362). Step 5-5-2 claims PKG-0274 through "§8":
-# descriptor-relative extraction refuses a planted link (G446; tests/test_pm_store.nim).
-"PKG-0273" = "deferred:tier-5"
+# §8: a missing artifact of the realized output is the optional Nix realization profile's
+# (dropped at Wave 5 / Batch E; DECISIONS G702; explicitly named here for `spectrace pending`).
+# A resolved location outside the variant directory is checked when an extracted path is
+# installed (PM l.933, l.1503): step 5-5-2 claims PKG-0274 through "§8" (descriptor-relative
+# extraction refuses a planted link, G446; tests/test_pm_store.nim). In LGX a bad path is
+# invalid-package first (PKG-0587) and a missing file is PKG-0588 (DECISIONS G362).
+"PKG-0273" = "out-of-scope:optional Nix realization profile not implemented (lgx implemented; DECISIONS G702)"
 # §10: keeping an installed path bound to its verified bytes is installation's;
 # work item 5-5 owns it (DECISIONS G362, carrying TXT-0472). The installed artifact record
 # (PKG-0291) is claimed by step 5-5-1 (G445). Step 5-5-2 claims no code run from a remote Storage
@@ -417,6 +419,7 @@ default = "deferred:tier-5"
 # §14: the error codes are built (PKG-0358). Step 5-5-1 builds the method results (DECISIONS G450;
 # tests/test_pm_records.nim): success and error variants, the package error, invalid-request,
 # messages, and package errors kept apart from authorization and from invocation failures.
+# The four SLSA provenance error-code units (PKG-0515..PKG-0518) are out of scope with §4.5 (DECISIONS G702).
 "PKG-0356" = "claimed"
 "PKG-0357" = "claimed"
 "PKG-0358" = "claimed"
@@ -424,6 +427,10 @@ default = "deferred:tier-5"
 "PKG-0360" = "claimed"
 "PKG-0361" = "claimed"
 "PKG-0362" = "claimed"
+"PKG-0515" = "out-of-scope:optional SLSA provenance profile not implemented (DECISIONS G702)"
+"PKG-0516" = "out-of-scope:optional SLSA provenance profile not implemented (DECISIONS G702)"
+"PKG-0517" = "out-of-scope:optional SLSA provenance profile not implemented (DECISIONS G702)"
+"PKG-0518" = "out-of-scope:optional SLSA provenance profile not implemented (DECISIONS G702)"
 
 # stepW2-X-plan §4.2, X0.4 (G461): claimed by the daemon, which implements it, in
 # daemon/conformance/claims/PKG.toml.

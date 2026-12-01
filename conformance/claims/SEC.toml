@@ -3,15 +3,16 @@
 #   claimed               every requirement unit in it needs a test tagged [SEC-NNNN]
 #   deferred:tier-N       not built yet; N is the tier in docs/SPEC-STATUS.md
 #   deferred:tier-4b      Tier 4b is closed (DECISIONS I97); no unit may carry this status
+#   deferred:tier-5       Tier 5 is closed (DECISIONS G702, I178); no unit may carry this status
 #   informative           no requirements to test
 #   out-of-scope:<why>    normative, but not this repository's to implement
 
-# Security considerations are claimed through the specifications that state them; the units this
-# file adds come with the profiles they name: platform isolation and the iOS profile are Tier 5
-# (DECISIONS I88). At 6cac8335 the fail-closed rule (SEC l.240) and the value-derived identifiers
-# (SEC l.404) are descriptive: BCP-0049, BCP-0050, BCP-0081 and IFC-0575 to IFC-0581 state them,
-# and this file claims no unit (re-pin P6b, DECISIONS I111).
-default = "deferred:tier-5"
+# Security considerations are claimed through the specifications that state them. At 6cac8335 all
+# three formerly gated `kw` units (SEC-0021, SEC-0044, SEC-0057) are retired: the fail-closed rule
+# (SEC l.240) and value-derived identifiers (SEC l.404) are descriptive (carried by BCP-0049,
+# BCP-0050, BCP-0081 and IFC-0575 to IFC-0581; re-pin P6b, DECISIONS I111), and 0 live gated units
+# remain (DECISIONS G702, I178).
+default = "informative"
 
 [sections]
 "References" = "informative"

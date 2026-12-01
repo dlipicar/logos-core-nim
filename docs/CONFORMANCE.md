@@ -79,7 +79,7 @@ that names another orchestration module supplies an engine without this one, so 
 with the module it supplies, which carries the orchestration duties (`docs/HOST-CONFIG.md`,
 "Orchestration duties").
 
-The sections from here to "Properties not claimed" are dated records, except "What is claimed at the end of Tier 4b":
+The sections from here to "Properties not claimed" are dated records, except "What is claimed at the end of Tier 4b" and "What is claimed at the end of Tier 5":
 each keeps the ids and spec lines of the revision it was written at (4b-6's BCP-0093 is BCP-0103 at 6cac8335).
 
 ### What is claimed at the end of Tier 4
@@ -1004,13 +1004,35 @@ decisions 2026-11-17 items 6 and 7).
     `sock_win.c` exposes a helper to disable those privileges and real non-elevated standard-logon
     deployments run without them (`G332`).
 
+### What is claimed at the end of Tier 5
+
+Tier 5 is closed (step 5-13, DECISIONS G702, I178, 2026-12-01): `spectrace gate --closed-tier 1
+--closed-tier 2 --closed-tier 3 --closed-tier 4 --closed-tier 4b --closed-tier 5` passes with 0 findings and
+0 deferred units, and `spec/repin-pending.toml` is empty (`0 units and 0 text entries deferred; 0 findings`).
+
+- **Complete Logos module system (BCP §5.1; Batch E1 & E3; `TF-43` interim confirmed; DECISIONS G310, G702, I178):**
+  claimed for `logosd` on Linux and macOS, with member set:
+  - **Runtime**: `logos-core-nim` engine with the reference orchestration module `lcn_orchestrator` (BCP l.286; I94);
+  - **Module Loader**: `logos_module_loader` (`direct_static`, `direct_dynamic`, `hosted_dynamic` with placement `process`);
+  - **Capability Authority**: `logos_capability_authority` (local authority, `logos-core-nim.permission-profile.v1`, persistent call-evidence store and export);
+  - **Package Manager**: `logos_package_manager` (hosted under the system mark over `TRANSPORT §8.1.2` system-service sessions, `lgx` realization, trust continuity, `lcn.storage_fetch`, installation/queries/watch/progress, Runtime handoff and package-backed selection);
+  - **Credential Store**: optional and omitted (not claimed; owner row 38, G159).
+- **Encoding, Commitment, Hash, Interface** (`logos-sdk-common`, `logos-sdk-nim`, `logos-core-nim`):
+  - **CDE** (185/185), **HSH** (178/178), **CMT** (204/204), and **IFC** (826/826: common 544, sdk 127, core 155) claimed in full at `6cac8335`, including forward and reverse C mapping (`lcn-gen cddl`, 16 MiB header-set limit, G321), contract extension (`extends`), boundary invariance across direct, local-transport, hosted and remote routes, and marked-payload erasure for orc builds (subject to the non-claims below).
+- **RUNTIME** (1,026/1,026: common 123, sdk 1, core 890, daemon 12): claimed in full for direct, local-transport (hosted and Runtime-served), remote (`logos.remote.tls-tcp`, facades, transparent continuations, remote RC events), and package-backed selection with fresh Package Manager handoffs. Out of scope: §5.2.1 singleton mode (MAY not taken).
+- **LOADER** (159/159, core): claimed for `direct_static`, `direct_dynamic`, `hosted_dynamic {process}`, and §5.4 adapter handoff for remote provider sessions. Out of scope: `force_release` (LDR-0163, LDR-0164; K7).
+- **CONFIGURATION** (126/126: sdk 7, core 119): claimed in full for direct and hosted modules, live reconfiguration, and package-backed configuration declarations.
+- **CAPABILITY AUTHORITY** (451/451, core): claimed in full, with permission profile `logos-core-nim.permission-profile.v1` (`logos-core-nim.host-ambient` enforced by Runtime admission) and `selection.package` facts (signer policy attributes remain a non-claim under D8).
+- **TRANSPORT** (324/324: core 323, daemon 1): claimed for sans-I/O protocol, `logos.local.unix-stream` on POSIX (§8.2) and Windows (§8.2.1, core library scope; step 5-9, I177), §8.1.2 system-service sessions, and `logos.remote.tls-tcp` (§8.4, §8.4.1). Dropped optional profile relabelled `out-of-scope` under Batch E2: `logos.remote.quic` (§8.4.2, 7 units: `TRN-0236`..`TRN-0239`, `TRN-0401`..`TRN-0403`, G702; `TRN-0206` enable refusal remains claimed).
+- **PACKAGE MANAGER** (482/482: core 473, daemon 9): claimed for manifests, SLH-DSA-SHA2-192s signing, trust continuity, §4.2/§4.4 baseline, §4.5 baseline/refusal (`PKG-0166`, `PKG-0167`, `PKG-0169`), `lgx` realization (`PKG-0189`, `PKG-0190` nix refusal), catalog/fetch over `lcn.storage_fetch`, resolver, durable installation, `logos_package_manager` service (`PKG-0559` system-service isolation included), and Runtime handoff (§12). Dropped optional profiles relabelled `out-of-scope` under Batch E2: Nix realization (`§7.3`, `PKG-0017`, `PKG-0273` — 31 units, G702) and SLSA provenance (`§4.5` 68 units and `PKG-0515`..`PKG-0518` in `§14` — 72 units, G702).
+- **SYSTEM BCP** (53/53: common 1, core 20, daemon 32): claimed for §5.1 bootstrap & complete-system composition (E1), §5.2/§5.3/§5.5 profile rules (re-tested for Tier 5), and §5.4 deployment document (`daemon/docs/DEPLOYMENT.md`). Dropped optional profile rows relabelled `out-of-scope` under Batch E2: `BCP-0032` (`quic`) and `BCP-0034` (`nix`), keeping `BCP-0033` (`lgx`) and `BCP-0035` claimed.
+- **SECURITY CONSIDERATIONS** (0/0): 0 live gated units at `6cac8335` (`SEC.toml` `default = "informative"`); all rules are carried by their owning specs.
+
+The core gate at the close (`--closed-tier 1 --closed-tier 2 --closed-tier 3 --closed-tier 4 --closed-tier 4b --closed-tier 5`):
+**TRN 323/323** (17 out-of-scope), **IFC 155/155** (705 out-of-scope), **RUN 890/890** (3 informative, 159 out-of-scope), **CFG 119/119** (7 out-of-scope), **LDR 159/159** (2 out-of-scope), **PKG 473/473** (118 out-of-scope), **CAP 451/451**, **SEC 0/0**, **BCP 20/20** (46 out-of-scope) — **2,590/2,590** core claimed units tested (and **4,014/4,014** across `logos-sdk-common`, `logos-sdk-nim`, `logos-core-nim`, and `logosd-nim`), **0 deferred**, **0 findings**.
+
 ## Properties not claimed
 
-- A complete Logos module system (BCP §5.1; owner decision 10 (a), K18; DECISIONS G310, I97): core now
-  supports package-backed selection and Runtime handoff (step 5-8 Phase A), while daemon-level packaging
-  composition (`logosd-nim` Phase B) and the close of Tier 5 (step 5-13, decision E1) remain open, so BCP's
-  units that bind the whole are claimed only where `logosd` meets them on its own. `daemon/docs/DEPLOYMENT.md`
-  answers each missing facility "None" or "Not supported", with the tier that changes it where one is planned.
 - Signer-based Capability Authority policy (PM §4.1 l.408, RUNTIME §9.3.17 l.3384; owner Batch D8; DECISIONS
   G696; inspection items `PKG-0423`, `RUN-0996`): `InstanceFacts.selection.signer` is not populated in Tier 5
   (it remains `none` while `InstanceFacts.selection.package` is populated), so policy rules naming
