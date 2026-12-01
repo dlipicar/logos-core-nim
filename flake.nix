@@ -4,9 +4,9 @@
   inputs = {
     # [stepW2-X-plan §6] The SDK packages by address, never fetched before their push: every local
     # command overrides them. Their nixpkgs is the one core builds with.
-    logos-sdk-common.url = "github:dlipicar/logos-sdk-common";
+    logos-sdk-common.url = "github:logos-co/logos-sdk-common";
     logos-sdk-nim = {
-      url = "github:dlipicar/logos-sdk-nim";
+      url = "github:logos-co/logos-sdk-nim";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
     nixpkgs.follows = "logos-sdk-common/nixpkgs";
