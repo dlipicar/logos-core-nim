@@ -2085,14 +2085,16 @@ when defined(posix):
       r.close()
       f.finish()
 
-    test "[RUN-0502] [RUN-0503] [RUN-0984] [RUN-0986] [RUN-0987] [TRN-0206] [IMPL-DECISION G412] the records' errors: an address with path, or without host or port, is INVALID_PARAMS with its schema detail; server_name, and alpn for quic, are kept; an address contradicting its profile is INVALID_PARAMS without detail; a quic record is kept disabled, its enable MODULE_ERROR and nothing served in its place; a bind failure is TRANSPORT_ERROR; each failure leaves the records as they were":
+    test "[RUN-0502] [RUN-0503] [RUN-0984] [RUN-0986] [RUN-0987] [TRN-0206] [BCP-0028] [BCP-0036] [BCP-0063] [IMPL-DECISION G412] the records' errors: an address with path, or without host or port, is INVALID_PARAMS with its schema detail; server_name, and alpn for quic, are kept; an address contradicting or naming an unknown profile is INVALID_PARAMS without detail; a quic record is kept disabled, its enable MODULE_ERROR and nothing served in its place; a bind failure is TRANSPORT_ERROR; each failure leaves the records as they were":
       let f = newFx(exports = @[])
       var r = f.rcOpen()
       let before = r.listeners
-      # [RUN-0984, RUN-0986, TRN-0206] An address whose profile its transport
-      # does not select: INVALID_PARAMS, without detail.
+      # [RUN-0984, RUN-0986, TRN-0206, BCP-0063] An address whose profile its
+      # transport does not select or that names an unknown profile:
+      # INVALID_PARAMS, without detail.
       for address in [
         rcAddress(freePort(), profile = RemoteQuic),
+        rcAddress(freePort(), profile = "logos.remote.unknown"),
         quicAddress(freePort(), profile = RemoteTlsTcp),
         quicAddress(freePort(), alpn = "h3"),
       ]:

@@ -263,7 +263,7 @@ suite "pkg.trustdoc: the rules beyond the schema [IMPL-DECISION G396]":
     check without.authorize(bytesOf("org"), "logos.wallet").isOk
 
 suite "pkg.trustdoc: catalog and provenance selections [IMPL-DECISION G398]":
-  test "[C3] [PKG-0169] [PKG-0467] a selection is decoded, then refused naming it; both sections empty are accepted":
+  test "[C3] [PKG-0169] [PKG-0467] [BCP-0063] a selection is decoded, then refused naming it; both sections empty are accepted":
     var cat = full()
     cat.catalog.selected = Opt.some("logos.catalog.some-profile")
     let c = decodeTrust(cat.encode.get).get # decoded: `trust show` reads it
@@ -276,6 +276,13 @@ suite "pkg.trustdoc: catalog and provenance selections [IMPL-DECISION G398]":
     check refusal(p) ==
       "this implementation supports no provenance profile; the file selects \"logos.package-provenance.slsa-v1.2\""
     check acceptedSigning(p).error == refusal(p) # no conversion of a refused file
+    # [BCP-0063] An unknown provenance profile identifier is refused the same way.
+    var unk = full()
+    unk.provenance.selected = Opt.some("logos.package-provenance.unknown")
+    let u = decodeTrust(unk.encode.get).get
+    check refusal(u) ==
+      "this implementation supports no provenance profile; the file selects \"logos.package-provenance.unknown\""
+    check acceptedSigning(u).error == refusal(u)
     # [PM l.736] The absence of a selection is stated: the sections are required.
     let both = full()
     check both.catalog.selected.isNone and both.provenance.selected.isNone

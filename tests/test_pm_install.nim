@@ -1099,8 +1099,9 @@ when defined(posix):
         let live = s.w.e.snapshot
         check sameRecords(live, s.diskSnapshot(store, dir))
 
-    test "[PKG-0190] a nix source is unsupported-source":
+    test "[PKG-0190] [BCP-0028] [BCP-0036] [BCP-0063] a nix source is unsupported-source and never falls back to lgx; an lgx realization failure fails closed without fallback":
       var s = scene([(entryOf("lib", "1.0.0"), lib100)])
+      # [PKG-0190, BCP-0063] Unsupported `nix` source kind fails closed.
       s.submit(
         1,
         OperationRequest(
@@ -1113,6 +1114,32 @@ when defined(posix):
       )
       s.w.serve(s.objects, s.calls)
       check s.resultOf(1).errorCode == "unsupported-source"
+      # [BCP-0028, BCP-0036] Even when a valid lgx entry for `lib` is in the
+      # catalog, an explicit nix source selection is not overridden to lgx.
+      s.submit(
+        2,
+        OperationRequest(
+          kind: opInstall,
+          root: RootReference(
+            package: Opt.some("lib"),
+            source:
+              Opt.some(PackageSource(kind: skNix, flakeRef: "github:example/flake")),
+          ),
+        ),
+      )
+      s.w.serve(s.objects, s.calls)
+      check s.resultOf(2).errorCode == "unsupported-source"
+      # [BCP-0036] A failing lgx realization fails closed without fallback.
+      s.submit(
+        3,
+        OperationRequest(
+          kind: opInstall,
+          root: RootReference(source: Opt.some(lgxSource("main", "missing@1.0.0"))),
+        ),
+      )
+      s.w.serve(s.objects, s.calls)
+      check s.resultOf(3).errorCode == "package-unavailable"
+      check s.w.e.snapshot.identities.len == 0
 
     test "[PKG-0390] [PKG-0391] [PKG-0392] [PKG-0403] the request's root: neither package nor source, or a version without package, is invalid-request; a source whose manifest names another package is invalid-package; nothing changes":
       withStore(
