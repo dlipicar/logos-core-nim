@@ -643,6 +643,10 @@ suite "wipe: channel messages (W-12)":
     # - configuration commitments (CONFIG §6): a configuration is no method
     #   payload, and `_sensitive` marks method payloads only (INTERFACE
     #   §1.2.1);
+    # - signed package manifest commitments and contract roots on
+    #   `Reply.handoff` (Step 5-8) and `Reply.facadeEstablish.contract`
+    #   (Step 5-7b): signed package metadata and contract roots, not method
+    #   payloads;
     # - `IoCommand.ticket`: invocation material, not a payload.
     # The messages the modules keep private hold pointers or heap parts only
     # (`host/endpoint.Job`, `host/consumer.Job`, `hostsup.ProxyJob`), or no
@@ -675,6 +679,11 @@ suite "wipe: channel messages (W-12)":
         "Reply.config.attempted.vResultPrivate.commitment.schemaRoot",
         "Reply.config.attempted.vResultPrivate.commitment.subtreeRoot",
         "Reply.config.lastProvisioned.vResultPrivate",
+        "Reply.handoff.vResultPrivate.manifestCommitment.schemaRoot",
+        "Reply.handoff.vResultPrivate.manifestCommitment.schemaSubtreeRoot",
+        "Reply.handoff.vResultPrivate.manifestCommitment.valueRoot",
+        "Reply.handoff.vResultPrivate.primaryContract.vResultPrivate",
+        "Reply.facadeEstablish.contract",
       ]
     check inlineArrays(plumbing.Job) == @["Job.spec.artifact.hash"]
     check inlineArrays(plumbing.EvalJob).len == 0
