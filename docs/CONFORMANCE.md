@@ -973,6 +973,37 @@ Remote-module facades, transparent continuation resolution, and remote Runtime C
   - Daemon-level `logosd` facade configuration wiring and `lcn_call` continuation hop following (owner row 38 / Q3)
     belong to step 5-7b Phase B in `logosd-nim`.
 
+### What Tier 5 step 5-9 changes
+
+Windows local-transport profile (`TRANSPORT §8.2.1`, Profile G; DECISIONS G107, G329 to G333, I177; owner
+decisions 2026-11-17 items 6 and 7).
+
+- **Claimed (16 TRN units — `§8.2.1` claimed in full, all 17 units `TRN-0351` to `TRN-0367`):**
+  - **TRANSPORT** (`§8.2.1` = `"claimed"`): `TRN-0351` and `TRN-0353` to `TRN-0367` join `TRN-0352` (claimed
+    in step 5-4c), evidenced by `tests/test_windows_profile.nim` (suite `trn.windows`, with child helper
+    `tests/support/winpeer.nim`) running on Windows (`winvm.lan` and non-elevated `winvm-other`, under both
+    `orc` and `orc-release`; skipped on POSIX).
+  - Pre-claim cross-user DACL denial (Probe 3 across `winvm\dlipicar` and `winvm\other`) and real
+    non-elevated standard-logon qualification (Probe 4 under `winvm-other`, recorded in
+    `tools/winprobe/facts/26200.9974-winvm-other-standard.txt`) confirmed all G329–G333 invariants before
+    claiming.
+- **What is built:**
+  - Winsock2 `AF_UNIX` transport layer (`src/logos_core/transport/io/sock_win.{h,c}`, `sock.nim`), G329
+    `WSAEventSelect` + chronos 4.4.1 `registerWaitable` readiness backend (`watch.nim`, no chronos fork),
+    G330 held-handle peer verification (`peercred.nim`, `SIO_AF_UNIX_GETPEERPID` + `WaitForSingleObject` +
+    token-user SID comparison with `PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` and zero `OpenProcess`
+    calls in `transport/io/`), G331 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` + targeted `WSADuplicateSocketW` +
+    Job Object + Q12 carrier pair (`winhandoff.nim`), G332 protected `D:P` DACLs, volume checks,
+    `IO_REPARSE_TAG_AF_UNIX` (`0x80000023`), 128-bit `FileIdInfo`, normalized final path, and Q10 ancestor
+    walk (`endpoint.nim`), and G333 OS + `afunix.sys` build allowlist (`winbuild.nim`: builds 26200/26100,
+    26100/26100, 20348/20348; unknown builds fail closed with zero files/sockets).
+- **Limits of the claim:**
+  - Scope is the Windows local-transport profile (`TRANSPORT §8.2.1`) in `logos-core-nim` only; `logosd`,
+    `logosctl`, Module Host, `copy`, and `logos_remote` on Windows remain outside Tier 5 (M12).
+  - Elevated administrative tokens holding `SeBackupPrivilege` / `SeRestorePrivilege` bypass NTFS DACLs;
+    `sock_win.c` exposes a helper to disable those privileges and real non-elevated standard-logon
+    deployments run without them (`G332`).
+
 ## Properties not claimed
 
 - A complete Logos module system (BCP §5.1; owner decision 10 (a), K18; DECISIONS G310, I97): core now
@@ -997,9 +1028,9 @@ Remote-module facades, transparent continuation resolution, and remote Runtime C
   run as the daemon's user, so a process running as that user can replace a socket pathname or
   impersonate an endpoint. Deployments that need that protection must run hosts under distinct OS
   identities, which this implementation does not set up (DECISIONS G58). The same holds on Windows
-  once the profile is built there (step 5-9): a consumer of the Runtime's own user can delete,
-  rename or re-secure the endpoint, and TRANSPORT l.1137 is read as not reaching it (DECISIONS G332,
-  the owner's reading, 2026-11-17).
+  under the built §8.2.1 profile (step 5-9, DECISIONS I177): a consumer of the Runtime's own user can
+  delete, rename or re-secure the endpoint, and TRANSPORT l.1156 is read as not reaching it (DECISIONS
+  G332, the owner's reading (i), 2026-11-17).
 - Containment of what a hosted module starts: a Module Host's process group is killed after every
   end of the host, but a process the module moved into another group or session outlives it
   (DECISIONS G265). Placement `process` is a separate address space, not a sandbox.
@@ -2012,6 +2043,11 @@ The hooks so far (markers `host`, `engine`, `plumbing`, `sidetable`, `loader`, `
   configuration's `module_host_env` names it, so the Runtime's host still selects it (rule 4). Only
   `test_pm_module` does, to stop an instance inside a long extraction. A packaged build of the module
   has no hook code, so the variable does nothing there.
+
+- The Windows build allowlist (5-9; DECISIONS G333, I177): `winbuild.setForceUnsupportedBuildForTests`
+  forces `isQualifiedBuild` / `unixStreamSupported()` to report an unqualified Windows build so
+  `tests/test_windows_profile.nim` can verify fail-closed refusal (`TRN-0352`, `TRN-0366`) on a
+  qualified Windows host.
 
 No deployment binary contains them.
 

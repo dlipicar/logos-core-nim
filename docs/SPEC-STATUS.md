@@ -68,7 +68,7 @@ table (each unit with its reason: the workspace's `tier5-plans/step5-0-pkg-recou
 | E1 | `logos.remote.tls-tcp` (TRANSPORT §8.4, §8.4.1) | TRN 36 | 5-2 |
 | E2 | `logos.remote.quic` (TRANSPORT §8.4.2), droppable | TRN 5; BCP-0032; RUN-0503 (counted in F) | 5-12 |
 | F | Remote Runtimes (RUNTIME §9, §9.3; INTERFACE §5.2) | RUN 126; IFC 20 | 5-7a, 5-7b |
-| G | Windows local transport (TRANSPORT §8.2.1) | TRN 17 | 5-4 (the spike: go on three builds, no chronos fork, G329-G333; TRN-0352, claimed), 5-9 |
+| G | Windows local transport (TRANSPORT §8.2.1) | TRN 17; **claimed by 5-4 (TRN-0352) and 5-9 (TRN-0351, TRN-0353..0367; I177)** | 5-4 (spike, G329-G333), 5-9 |
 | H | The reverse mapper (INTERFACE §3) | IFC 152, and IFC-0887, IFC-0904 to re-evidence; **claimed by 5-1 (I98)** | 5-1 |
 | K | iOS baseline (SEC-0044); sandbox and container placements and OS-enforced permissions have no gated unit | SEC 1 | outside Tier 5: M12 |
 | | **Total** | **676**: PKG 308, RUN 133, IFC 172, TRN 58, BCP 4, SEC 1 | |
@@ -146,7 +146,7 @@ The plan's §6, with the owner's decisions so far. *Open* names the decision tha
 | 5-8 | how a package-backed instance comes to exist | configured entries `(a)`/`(a2)` and in-process protected pins `(b)` (`runtimeSetPackagePin`) | decided (D1); built in 5-8 Phase A (G691, I173) |
 | 5-8 | TF-04, TS-06, TP-07 | `requires` stays advisory; a pin is protected input; `create_module` carries none | decided (D3); built in 5-8 Phase A (G693, I173) |
 | 5-8 | TF-30 point 2 (G195) | `declaration-unavailable` at `create_module`; `prerequisite-unavailable` with cause in `reason` at start/restart/recovery (PM not ready is transient) | decided (D7); G195 settled at 6cac8335 (re-pin P4a); built in 5-8 Phase A (G695, I173) |
-| 5-4, 5-9 | the Windows readings: logosd's own user; the build key | one user is not a security boundary (G58's non-claim); keyed on the OS and `afunix.sys` builds (5-4's G332, G333) | decided 2026-11-17 (owner) |
+| 5-4, 5-9 | the Windows readings: logosd's own user; the build key | one user is not a security boundary (G58's non-claim); keyed on the OS and `afunix.sys` builds (5-4's G332, G333) | decided 2026-11-17 (owner); built and claimed in 5-9 (I177) |
 | 5-11 | NP-13 | provenance attests the assembled archive | open (E3) |
 | 5-13 | TF-43 (G310); the units still deferred | the member set of E1; E2's relabels | open (E1, E2, E3) |
 | N-2 | marked methods through the CLI | local targets only (INTERFACE l.368-369, l.373): a marked request from files or stdin, a marked response to stdout, every copy erased; non-local targets refused | decided 2026-11-17 (owner); built in N-2d (G349, I102) |
@@ -1236,6 +1236,26 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   - `nix/core.nix`: added `packages.liblogos-runtime` (`liblogos_runtime.{so,dylib}` built in release mode with
     `--mm:orc --app:lib --nimMainPrefix:liblogos_runtime -d:noSignalHandler -d:release`), automatically scanned by
     `checks.no-test-hooks` via `deployedOf packages apps`.
+
+- 2026-12-01, Tier 5 step 5-9 (I177; G107, G329–G333; owner 2026-11-17 items 6 & 7), Windows local-transport
+  profile G (`TRANSPORT §8.2.1`):
+  - Pre-claim `winvm-other` probes: Probe 3 verified cross-user DACL denial (`WSAEACCES (10013)` /
+    `ERROR_ACCESS_DENIED (5)` on every connect/write/delete/rename/sibling operation) and reverse G330
+    rejection before Hello; Probe 4 verified real non-elevated standard logon (`TokenIsElevated=0`, Medium
+    integrity `0x2000`, no `SeBackup`/`SeRestore`) matching committed `26200.9974-winvm-winprobe.txt` and
+    `loopprobe` (0 diffs), recorded in `tools/winprobe/facts/26200.9974-winvm-other-standard.txt`.
+  - Built Winsock2 `AF_UNIX` layer (`sock_win.{h,c}`, `sock.nim`), G329 `WSAEventSelect` + chronos 4.4.1
+    `registerWaitable` readiness backend (`watch.nim`, no chronos fork), G330 held-handle peer verification
+    (`peercred.nim`, `0x00101000` minimal rights, zero `OpenProcess` calls in `transport/io/`), G331
+    `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` + targeted `WSADuplicateSocketW` + Job Object + Q12 carrier pair
+    (`winhandoff.nim`), G332 protected `D:P` DACLs + volume/`IO_REPARSE_TAG_AF_UNIX`/`FileIdInfo`/final-path/
+    Q10 ancestor walk (`endpoint.nim`), and G333 OS + `afunix.sys` build allowlist (`winbuild.nim`).
+  - Comprehensive Windows suite `tests/test_windows_profile.nim` + `tests/support/winpeer.nim` covering all 17
+    §8.2.1 units (`TRN-0351`..`TRN-0367`) + G329 stress/backpressure/unhold/disconnect (8/8 OK in `orc` and
+    `orc-release` on both `winvm.lan` and `winvm-other`).
+
+  Claimed (core): `TRANSPORT §8.2.1` in full (16 newly claimed units `TRN-0351`, `TRN-0353`..`TRN-0367`, joining
+  `TRN-0352`; only optional QUIC §8.4.2 units remain deferred in `TRN.toml`).
 
 ## Tiers at f4f83471 (the original plan)
 
