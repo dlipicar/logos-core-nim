@@ -43,11 +43,11 @@
         "nixpkgs-nph": "nixpkgs-nph"
       },
       "locked": {
-        "lastModified": 1796128197,
-        "narHash": "sha256-RmAsFeJlG1Bb1Ccsa/JdoDj4H+/YPOmraPV846DAY2A=",
+        "lastModified": 1796130230,
+        "narHash": "sha256-5n2scVvrdzrojmrljbuhWJGdShBdMb4CqgaFWVJJ29M=",
         "owner": "logos-co",
         "repo": "logos-sdk-common",
-        "rev": "cdc5502041599cecf0bbb249aca94059fd1d7873",
+        "rev": "b4f627a30ff2908c4c03ece7fa9d9e0bf293e501",
         "type": "github"
       },
       "original": {
@@ -66,11 +66,11 @@
         "nixpkgs-nph": "nixpkgs-nph_2"
       },
       "locked": {
-        "lastModified": 1796128306,
-        "narHash": "sha256-JLNh4IgIZwcCRgdw+dHWNxXpXhgNWT5+/b7c+J6wFtU=",
+        "lastModified": 1796130260,
+        "narHash": "sha256-3m+d3Xii1ODA6HOGnsydIhc/i/YXyCpLWowMuL40eMo=",
         "owner": "logos-co",
         "repo": "logos-sdk-nim",
-        "rev": "d22e7d7cae091ad882723dbe47407ce141e8c8a7",
+        "rev": "010e610dc92c4d16e27e1762a30562411367115f",
         "type": "github"
       },
       "original": {
