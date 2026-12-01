@@ -22,12 +22,13 @@ from ../src/logos_core/runtime/plumbing import
   stopDeadlineFor
 import ../src/logos_core/permissions
 from ../src/logos_core/crypto/slhdsa import Seed, keyPairFromSeeds
-when defined(posix):
-  from std/posix import Mode, chmod
-elif defined(windows):
+from std/posix import Mode, chmod
+when defined(windows):
   import std/osproc
-  from ../src/logos_core/transport/io/sock import WinFileInfo, winFileInfo
-from ../src/logos_core/transport/io/sock import unixStreamSupported
+  from ../src/logos_core/transport/io/sock import
+    WinFileInfo, winFileInfo, unixStreamSupported
+else:
+  from ../src/logos_core/transport/io/sock import unixStreamSupported
 from ../src/logos_core/transport/framing import MinFrameLimit
 import
   logos_sdk_common/testing/tunerconfig,

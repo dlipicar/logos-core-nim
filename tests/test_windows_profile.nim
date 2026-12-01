@@ -791,13 +791,14 @@ when defined(windows):
       const N = 32
       for i in 1'u64 .. uint64(N):
         cli2.connectPeer(i, ep2.path, srv2.issue(), selfId)
-      var connected = 0
+      var conns: seq[uint64]
       for _ in 0 ..< N:
         let ev = waitKind(cli2, srv2, evConnected, timeoutMs = 10_000)
         if ev.isSome:
-          inc connected
-          cli2.callExists(ev.get.conn, ev.get.conn, "cid-" & $ev.get.conn)
-      check connected == N
+          conns.add(ev.get.conn)
+      check conns.len == N
+      for c in conns:
+        cli2.callExists(c, c, "cid-" & $c)
       var answered = 0
       for _ in 0 ..< N:
         let ev = waitKind(cli2, srv2, evResponse, timeoutMs = 10_000)
