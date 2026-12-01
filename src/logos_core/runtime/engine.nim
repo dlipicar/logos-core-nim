@@ -4540,16 +4540,17 @@ proc cancelExec(st: State, x: Inst, pe: PendingExec) =
   ## [I85; 5-8] Shutdown was accepted while the PM handoff or execution decision
   ## was pending: the start and every start that joined it are NOT_READY; intent
   ## stays.
-  if pe.cancelled:
+  let hold = pe # keep an owning ref under ORC across `x.pendingExec = nil`
+  if hold.cancelled:
     return
-  pe.cancelled = true
-  let hid = pe.handoffId
-  pe.handoffId = 0
-  if x.pendingExec == pe:
+  hold.cancelled = true
+  let hid = hold.handoffId
+  hold.handoffId = 0
+  if x.pendingExec == hold:
     x.pendingExec = nil
   if hid != 0:
     st.withdrawHandoff(hid)
-  pe.answerExec(ecNotReady, "the Runtime is shutting down")
+  hold.answerExec(ecNotReady, "the Runtime is shutting down")
 
 proc selectConfig(st: State, x: Inst, pe: PendingExec): Opt[Opt[ValueRecord]] =
   ## [SPEC CONFIG §3 l.123-126, §4 l.142-145; I87 C6, C17] For an otherwise
@@ -5818,8 +5819,9 @@ proc beginShutdown(st: State) =
     # [5-8] Cancel any pending starts waiting on a PM handoff and any parked
     # package-backed `create_module` requests.
     for y in st.instances.values:
-      if y.pendingExec != nil:
-        st.cancelExec(y, y.pendingExec)
+      let pe = y.pendingExec
+      if pe != nil:
+        st.cancelExec(y, pe)
     var pcs: seq[PendingCreate]
     for pc in st.pendingCreates.values:
       pcs.add(pc)
