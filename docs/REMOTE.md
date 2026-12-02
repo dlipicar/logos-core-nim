@@ -408,8 +408,9 @@ as local execution intent (`RUN-0286`, `RUN-0628`, `RUN-0992`, `RUN-1050`).
   timed out reports `error` + `remote-state-unknown` (`RUN-1054`, `RUN-1058`, `RUN-1061`, `RUN-1062`, `RUN-1190`).
   State mapping (NL-07 / G355): locally stopped -> `unloaded` (no failure); started with `remote-not-ready` or
   `remote-stopped` -> `loaded`; started with `remote-state-unknown`, `facade-failed`, `remote-unreachable`,
-  `remote-failed`, `contract-mismatch` or `authority-denied` -> `error`; fresh compatible readiness -> `ready`
-  (clearing prior failure, `RUN-1059`).
+  `remote-failed` or `contract-mismatch` -> `error`; fresh compatible readiness -> `ready`
+  (clearing prior failure, `RUN-1059`). A target's refusal of the consumer itself (`NOT_AUTHORISED`,
+  `INVALID_PARAMS`) is answered to that caller and changes no state.
 - **Continuations.** For a forwarded consumer, an authorized, started, exported facade whose remote target
   provider is known emits a `route_continuation` (`RUN-0554`, `RUN-0560`, `RUN-0561`) instead of dialing onward;
   unexported, unauthorized, or stopped facades are hidden. For a local consumer, the Runtime transparently

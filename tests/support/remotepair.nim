@@ -167,6 +167,7 @@ when defined(posix) or defined(windows):
       meterRoot, vaultRoot: Digest,
       denyMeter = false,
       allowVault = true,
+      denyMeterTo = "",
   ): seq[byte] =
     var scopes: seq[LcnApScope] = @[
       LcnApScope(
@@ -233,12 +234,18 @@ when defined(posix) or defined(windows):
       arm_lcn_Ap_allow: LcnApAllow(subject: LcnApSubject(), scopes: localExecScopes),
     )
     var rules = @[allowFwd, allowLocalExec]
-    if denyMeter:
+    if denyMeter or denyMeterTo.len > 0:
       rules.add(
         LcnApRule(
           kind: LcnApRuleKind.lcn_Ap_deny,
           arm_lcn_Ap_deny: LcnApDeny(
-            subject: LcnApSubject(runtimes: Opt.some(@[sourceRuntimeId])),
+            subject: LcnApSubject(
+              runtimes: Opt.some(@[sourceRuntimeId]),
+              instances: (
+                if denyMeterTo.len > 0: Opt.some(@[denyMeterTo])
+                else: Opt.none(seq[string])
+              ),
+            ),
             scopes: @[
               LcnApScope(
                 kind: LcnApScopeKind.lcn_Ap_provider_access,
@@ -353,6 +360,7 @@ when defined(posix) or defined(windows):
       srcWithLocalMeter*: bool
       dstPort*: uint16
       dstDenyMeter*: bool
+      dstDenyMeterTo*: string ## one consumer instance of the source
       dstAllowVault*: bool
       dstExportVault*: bool
       dstExportMeter*: bool
@@ -454,6 +462,7 @@ when defined(posix) or defined(windows):
       vaultRoot,
       denyMeter = opts.dstDenyMeter,
       allowVault = opts.dstAllowVault,
+      denyMeterTo = opts.dstDenyMeterTo,
     )
     wireAuthority(
       dstDir / "state" / "ca",

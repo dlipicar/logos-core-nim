@@ -100,6 +100,7 @@ when defined(posix) or defined(windows):
       root: Digest,
       provider = Opt.none(string),
       allRuntime = false,
+      access = LogosNSRuntimeControlRouteAccess(),
   ): tuple[
     code: ErrorCode, resp: LogosNSRuntimeControlEstablishRouteResponse, msg: string
   ] =
@@ -113,7 +114,7 @@ when defined(posix) or defined(windows):
           else:
             LogosNSRuntimeControlProviderRequirementCardinalityKind.Single
       ),
-      access: LogosNSRuntimeControlRouteAccess(),
+      access: access,
     )
     if provider.isSome:
       req.provider =
@@ -1045,7 +1046,7 @@ when defined(posix) or defined(windows):
         p.c1Rc, "k-honest-after-crash", root, Opt.some("fac-honest")
       ).code == ecOk
 
-    test "[RUN-0608] remote authority denial classifies as authority-denied":
+    test "[RUN-0608] [IMPL-DECISION G697] a remote authority denial is the denied consumer's own: its call is NOT_AUTHORISED and the facade's state is unchanged":
       let (w, s) = nextCaseDir()
       let dstPort = freePort()
       let root = meterContractRoot()
@@ -1067,10 +1068,63 @@ when defined(posix) or defined(windows):
         p.finish()
       check establishFacade(p.c1Rc, "k-deny", root, Opt.some("fac-denied")).code ==
         ecNotAuthorised
+      # Nothing was learned of the remote provider: its state is still unknown.
       let rd = getReadinessByProvider(p.c1Rc, MeterModule, "fac-denied")
       require rd.code == ecOk
       check rd.resp.state.kind == LogosNSRuntimeControlStateKind.Error
-      check rd.resp.failure == Opt.some("authority-denied")
+      check rd.resp.failure == Opt.some("remote-state-unknown")
+
+    test "[RUN-0608] [RUN-0610] [IMPL-DECISION G697] one consumer's refusal ends no other consumer's route and leaves the facade ready":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          dstDenyMeterTo: "c1",
+          withSecondConsumer: true,
+          srcFacades: @[mkFacadeCfg("fac-shared", partyB.id, dstPort, root)],
+        ),
+      )
+      defer:
+        p.finish()
+
+      let est = establishFacade(p.c2Rc, "sh-c2", root, Opt.some("fac-shared"))
+      require est.code == ecOk
+      let route = est.resp.routes[0].route
+      var h: LogosRouteHandle
+      require materializeOn(p.c2Rc, route, root, p.meterSchema, h).code == ecOk
+      defer:
+        h.vtable.release(addr h)
+
+      proc checkShared(channel: uint16, key: string) =
+        let r = getReadinessByProvider(p.c2Rc, MeterModule, "fac-shared")
+        require r.code == ecOk
+        check r.resp.state.kind == LogosNSRuntimeControlStateKind.Ready
+        check r.resp.failure.isNone
+        check callRoute(
+          addr h, "read", encode(MeterReadRequest(channel: channel)).tryGet
+        ).code == ecOk
+        check renewRoute(p.c2Rc, route, key).code == ecOk
+
+      checkShared(1, "sh-ren-0")
+      # 1) The target's Capability Authority denies c1 (l.3063).
+      check establishFacade(p.c1Rc, "sh-c1", root, Opt.some("fac-shared")).code ==
+        ecNotAuthorised
+      checkShared(2, "sh-ren-1")
+      # 2) A request the target finds invalid.
+      let bogus =
+        LogosNSRuntimeControlRouteAccess(methods: Opt.some(@[newSeq[byte](32)]))
+      check establishFacade(
+        p.c2Rc, "sh-bad", root, Opt.some("fac-shared"), access = bogus
+      ).code in {ecInvalidParams, ecNotAuthorised}
+      checkShared(3, "sh-ren-2")
 
     test "hosted consumer materializes and invokes a facade route through its local Runtime Control binding":
       let (w, s) = nextCaseDir()

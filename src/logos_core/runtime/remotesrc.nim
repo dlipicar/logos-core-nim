@@ -2235,20 +2235,23 @@ proc probeRemoteReadiness(
     t: FacadeEstablishTarget,
     contract: Digest,
     timeoutMs: int,
-): tuple[code: string, reason: Opt[string]] =
+): tuple[code: string, reason: Opt[string], shown: bool] =
   ## [5-7b; RUN-0607, RUN-0608, RUN-1054, RUN-1058, RUN-1176; TXT-0205, TXT-0206]
   ## Queries the remote target over the consumer's authenticated RC connection
-  ## to classify why `establish_route` returned NOT_READY.
+  ## to classify why `establish_route` was refused. `shown` is false where the
+  ## answer itself does not show the provider unusable: the consumer may not
+  ## see it, or it is ready.
   let modName = t.targetModule.get(t.module)
   let listReq =
     encode(LogosNSRuntimeControlListModulesRequest(module: Opt.some(modName))).get(@[])
   let lr = r.callSyncTimed(bid, "list_modules", listReq, timeoutMs)
   if lr.isErr:
     if lr.error.code in {ecTimeout, ecTransport}:
-      return ("remote-state-unknown", lr.error.message)
-    return ("remote-not-ready", lr.error.message)
+      return ("remote-state-unknown", lr.error.message, true)
+    return ("remote-not-ready", lr.error.message, false)
   let resp = LogosNSRuntimeControlListModulesResponse.decode(lr.get).valueOr:
-    return ("remote-state-unknown", Opt.some("malformed remote list_modules response"))
+    return
+      ("remote-state-unknown", Opt.some("malformed remote list_modules response"), true)
   var matched = Opt.none(LogosNSRuntimeControlModuleRecord)
   for rec in resp.modules:
     if t.targetProvider.isSome:
@@ -2259,16 +2262,19 @@ proc probeRemoteReadiness(
       matched = Opt.some(rec)
       break
   if matched.isNone:
-    return
-      ("remote-stopped", Opt.some("target module is not available on remote Runtime"))
+    return (
+      "remote-stopped",
+      Opt.some("target module is not available on remote Runtime"),
+      false,
+    )
   let rec = matched.get
   case rec.state.kind
   of LogosNSRuntimeControlStateKind.Unloaded, LogosNSRuntimeControlStateKind.Stopping:
-    return ("remote-stopped", rec.reason)
+    return ("remote-stopped", rec.reason, true)
   of LogosNSRuntimeControlStateKind.Loaded:
-    return ("remote-not-ready", rec.reason)
+    return ("remote-not-ready", rec.reason, true)
   of LogosNSRuntimeControlStateKind.Error:
-    return ("remote-failed", rec.reason)
+    return ("remote-failed", rec.reason, true)
   of LogosNSRuntimeControlStateKind.Ready:
     var hasContract = false
     if rec.primary_contract.isSome and
@@ -2288,8 +2294,10 @@ proc probeRemoteReadiness(
       return (
         "contract-mismatch",
         Opt.some("remote provider does not satisfy the facade's expected contract"),
+        true,
       )
-    return ("remote-not-ready", Opt.some("remote provider is not ready for routing"))
+    return
+      ("remote-not-ready", Opt.some("remote provider is not ready for routing"), false)
 
 proc fetchRemoteSurface(
     r: RemoteSrc,
@@ -2482,30 +2490,26 @@ proc resolveOneFacade(
           code: ecNotReady, message: Opt.some(e.message.get("remote state unknown"))
         )
       )
-    if e.code == ecNotAuthorised:
+    if e.code in {ecNotAuthorised, ecInvalidParams}:
+      # [SPEC RUNTIME l.3050, l.3063, l.3202-3204; G697] The target judged this
+      # consumer or its request, not the provider: only the caller gets the
+      # refusal. The facade and the other consumers' routes stay as they are.
+      return err(InvocationFailure(code: e.code, message: e.message))
+    let (fcode, freason, shown) =
+      r.probeRemoteReadiness(bid, t, work.contract, refreshTimeoutMs)
+    if e.code == ecNotReady or shown:
+      # [SPEC RUNTIME l.3064] NOT_READY is about the provider; any other code
+      # says nothing of it, so only what the probe shows is committed.
       commitFacadeRefresh(
         r.engine,
         FacadeRefreshCommit(
           providerId: t.providerId,
           configGen: t.configGen,
           ready: false,
-          failureCode: "authority-denied",
-          reason: e.message,
+          failureCode: fcode,
+          reason: freason,
         ),
       )
-      return err(e)
-    let (fcode, freason) =
-      r.probeRemoteReadiness(bid, t, work.contract, refreshTimeoutMs)
-    commitFacadeRefresh(
-      r.engine,
-      FacadeRefreshCommit(
-        providerId: t.providerId,
-        configGen: t.configGen,
-        ready: false,
-        failureCode: fcode,
-        reason: freason,
-      ),
-    )
     return err(
       InvocationFailure(
         code: ecNotReady,

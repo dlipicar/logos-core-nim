@@ -13724,6 +13724,12 @@ their history.
   ends it, that Runtime is asked to close it over a Runtime Control connection the consumer already has there;
   [IMPL] none is opened for it, since the stop is not the consumer's call: without one the route ends there at its
   expiry.
+- **Amended 2026-12-02 (review B2; RUNTIME l.3050, l.3060-3066, l.3202-3204; `RUN-0608`, `RUN-0610`):** a target that
+  answers the refresh's `establish_route` with NOT_AUTHORISED or INVALID_PARAMS has judged that consumer or its
+  request: the caller gets that code, and the facade's reflected state and every other route stay as they are. A
+  facade therefore no longer reports `authority-denied` (it is not among G355's values). NOT_READY, a timeout and a
+  lost connection are about the provider and are committed, as before; any other code commits only what the
+  `list_modules` probe itself shows (unloaded, loaded, error, another contract, or no answer).
 
 ### G698 — Transparent continuation resolution, final-provider independence, and route-ID collision refusal
 - **Kind:** Choice (owner Batch B7, rows 37 & 38) · **Specs:** RUNTIME §9.3.13 (`RUN-0554`, `RUN-0560`–`RUN-0562`, `RUN-0941`, `RUN-1167`, `TXT-0182`–`TXT-0188`), §9.3.14 (`RUN-0868`, `RUN-0935`–`RUN-0937`).
