@@ -13717,6 +13717,13 @@ their history.
   - Each started facade pins one dedicated `logos_remote target` process keyed by `facade:<providerId>` in `remotesup.nim` (still sending the 36-byte target Runtime UUIDv4 in `LcnRchTargetInit`). Unexpected exit posts `mkFacadeProcEnded` into the engine, transitioning the facade to `msError` + `facade-failed`, emitting `module_state_changed_event`, and terminating directly-backed routes (`RUN-0607`, `RUN-0608`, `RUN-0610`).
   - Reflection is strictly consumer-attributed at `establish_route` over the requesting consumer's outbound RC connection (zero background polling, `RUN-0600`, `RUN-0601`), committed via `rqFacadeRefreshCommit` guarded by `(providerId, configGen)` and `localStarted and not procFailed` (`RUN-1045`–`RUN-1049`). Reflected state older than `facade_freshness_ms`, uninitialized, or timed out reports `msError` + `remote-state-unknown` (`RUN-1054`, `RUN-1058`, `RUN-1061`, `RUN-1062`, `RUN-1190`).
 - **Status:** built in Step 5-7b Phase A (I174).
+- **Amended 2026-12-02 (review B1; `RUN-1049`):** a route that ended with its facade stays ended. Source-side,
+  `renew_route` for it is refused without asking the Runtime that owns it (NOT_AUTHORISED when revoked, else
+  NOT_READY), a `ready` record from there does not set it back, and neither does a materialization on the Runtime
+  thread. `close_route` for it still goes there, and answers the state the route has here (l.3350). When its facade
+  ends it, that Runtime is asked to close it over a Runtime Control connection the consumer already has there;
+  [IMPL] none is opened for it, since the stop is not the consumer's call: without one the route ends there at its
+  expiry.
 
 ### G698 — Transparent continuation resolution, final-provider independence, and route-ID collision refusal
 - **Kind:** Choice (owner Batch B7, rows 37 & 38) · **Specs:** RUNTIME §9.3.13 (`RUN-0554`, `RUN-0560`–`RUN-0562`, `RUN-0941`, `RUN-1167`, `TXT-0182`–`TXT-0188`), §9.3.14 (`RUN-0868`, `RUN-0935`–`RUN-0937`).

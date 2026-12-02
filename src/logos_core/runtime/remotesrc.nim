@@ -686,6 +686,31 @@ proc handleRcFrame(
     of ceClose:
       r.failBinding(st, b, ecTransport, "the remote Runtime Control connection closed")
 
+func endedFailure(sr: RemoteSourceRoute): InvocationFailure =
+  ## [SPEC RUNTIME §7.5, l.1810] A closed or failed route answers NOT_READY, a
+  ## revoked one NOT_AUTHORISED.
+  InvocationFailure(
+    code: (if sr.state == rtRevoked: ecNotAuthorised else: ecNotReady),
+    message: Opt.some("the remote route is " & $sr.state),
+  )
+
+proc closeAtTarget(r: RemoteSrc, st: var ActorState, sr: RemoteSourceRoute) =
+  ## [SPEC RUNTIME l.3121-3123, l.3202-3204; G697] Asks the Runtime that owns
+  ## `sr`, which ended here with its facade, to close it as well, over a
+  ## connection this consumer already has there. [IMPL] No connection is opened
+  ## for it and nobody waits: without one, the route ends there at its expiry
+  ## or with the consumer's own `close_route`.
+  for b in st.bindings.values:
+    if b.phase == bpOpen and b.consumer == sr.consumer and
+        b.attempt == sr.consumerAttempt and b.targetRuntime == sr.targetRuntime:
+      let params = encode(LogosNSRuntimeControlCloseRouteRequest(route: sr.routeId)).valueOr:
+        return
+      let (id, frame) = encodeCallFrame(b, "close_route", params).valueOr:
+        return
+      b.calls[id] = PendingCall(id: id)
+      r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: frame))])
+      return
+
 proc retainRoute(
     st: var ActorState,
     consumer, attempt, targetRuntime, rcHost: string,
@@ -694,9 +719,14 @@ proc retainRoute(
     rec: LogosNSRuntimeControlRouteRecord,
     viaLocalRenew: bool,
 ): Result[void, InvocationFailure] =
-  let v = ?checkRemoteDescriptor(rec, targetRuntime)
+  var v = ?checkRemoteDescriptor(rec, targetRuntime)
   let k = (consumer, rec.route)
   let existing = st.routes.getOrDefault(k)
+  if existing != nil and existing.state != rtReady:
+    # [SPEC RUNTIME l.3094, l.3341, l.3549; RUN-1049] A route that ended here
+    # stays ended, whatever the Runtime that owns it still answers.
+    wipe(v.ticket)
+    return err(existing.endedFailure)
   if existing != nil:
     wipe(existing.ticket)
     existing.targetRcHost = rcHost
@@ -712,7 +742,6 @@ proc retainRoute(
     existing.descRuntime = v.runtime
     existing.ticket = v.ticket
     existing.ticketSpent = false
-    existing.state = rtReady
     if viaLocalRenew:
       existing.establishedViaLocalRenew = true
   else:
@@ -1092,7 +1121,8 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       let req = LogosNSRuntimeControlCloseRouteRequest.decode(m.bytesA)
       if req.isOk:
         let sr = st.routes.getOrDefault((consumer, req.get.route))
-        if sr != nil:
+        # [SPEC RUNTIME l.3350] Closing a terminal route changes nothing.
+        if sr != nil and sr.state == rtReady:
           sr.state = rtClosed
           sr.ticketSpent = true
           wipe(sr.ticket)
@@ -1425,6 +1455,12 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
   of smRecordSession:
     st.sessionRunByConn[(m.u64, m.u64b)] = (if m.textD.len > 0: m.textD else: m.textC)
     let sr = st.routes.getOrDefault((m.textA, m.textB))
+    if sr != nil and sr.state != rtReady:
+      # [RUN-1049] The route ended while its session was being opened.
+      r.sup.post(m.u64, [toMessage(LcnRchCloseConn(id: m.u64b))])
+      let f = sr.endedFailure
+      answer(m.reply, SrcReply(ok: false, code: f.code, failure: f))
+      return true
     if sr != nil:
       sr.sessions.add((m.u64, m.u64b))
     answer(m.reply, SrcReply(ok: true))
@@ -1442,6 +1478,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     let consumer = m.textA
     let attempt = m.textB
     let routeId = m.textC
+    let op = m.textD
     let sr = st.routes.getOrDefault((consumer, routeId))
     if sr == nil or sr.consumer != consumer:
       answer(
@@ -1454,6 +1491,12 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
         ),
       )
       return true
+    if sr.state != rtReady and op == "renew_route":
+      # [SPEC RUNTIME l.3094, l.3341; RUN-1049] Nothing is sent: the Runtime
+      # that owns the route may still hold it ready.
+      let f = sr.endedFailure
+      answer(m.reply, SrcReply(ok: false, code: f.code, failure: f))
+      return true
     var openBid = 0'u64
     for bid, b in st.bindings:
       if b.consumer == consumer and b.attempt == attempt and
@@ -1465,9 +1508,11 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       SrcReply(
         ok: true,
         u64: openBid,
+        u64b: uint64(ord(sr.state)),
         textA: sr.targetRuntime,
         textB: sr.targetRcHost,
-        textC: sr.targetKey,
+        textC: (if sr.state == rtReady: sr.targetKey else: ""),
+          # an ended facade route's process may be gone with its facade
         flag: sr.localMaterializable,
         port: sr.targetRcPort,
         root: sr.targetRcRoot,
@@ -1532,6 +1577,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
         for (srun, sconn) in sr.sessions:
           r.sup.post(srun, [toMessage(LcnRchCloseConn(id: sconn))])
         sr.sessions.setLen(0)
+        r.closeAtTarget(st, sr)
         closed.add(sr.consumer & "\x1F" & sr.consumerAttempt & "\x1F" & sr.routeId)
     answer(m.reply, SrcReply(ok: true, list: closed))
   of smRetainResolvedRoute:
@@ -1984,7 +2030,7 @@ proc openRouteSession*(
     r.sup.releaseTarget(rt, run, key = targetKey)
     return err(InvocationFailure(code: opened.code, message: Opt.some(opened.msg)))
   let connId = opened.u64
-  discard r.ask(
+  let recorded = r.ask(
     SrcMsg(
       kind: smRecordSession,
       u64: run,
@@ -1995,6 +2041,10 @@ proc openRouteSession*(
       textD: targetKey,
     )
   )
+  if not recorded.ok:
+    var tmpTicket = localTicket
+    wipe(tmpTicket)
+    return err(recorded.failure)
   let accBytes = encode(access).get(newSeq[byte]())
   ok(
     OpenedSession(
@@ -2020,19 +2070,10 @@ proc hasLocalRenewableRoute*(r: RemoteSrc, consumer, routeId: string): bool =
     return false
   r.ask(SrcMsg(kind: smHasLocalRenewableRoute, textA: consumer, textB: routeId)).ok
 
-proc forwardRouteOp*(
-    r: RemoteSrc, consumer, attempt, op: string, params: seq[byte], routeId: string
+proc forwardOver(
+    r: RemoteSrc, lu: SrcReply, consumer, attempt, op: string, params: seq[byte]
 ): Result[seq[byte], InvocationFailure] =
-  ## [SPEC RUNTIME l.1836-1837; RUN-1125, TXT-0163; G572] Forward renew_route
-  ## or close_route on the local binding for one of `consumer`'s own remote
-  ## routes. Does not authorize the method itself; uses an open binding if one
-  ## exists, otherwise G572's once-only connection (re-asking G574 authority,
-  ## no retry on failure).
-  let lu = r.ask(
-    SrcMsg(kind: smLookupForward, textA: consumer, textB: attempt, textC: routeId)
-  )
-  if not lu.ok:
-    return err(lu.failure)
+  ## `op` over the connection `smLookupForward` found, or over a new one.
   let openBid = lu.u64
   if openBid != 0:
     return r.callOnBinding(openBid, op, params, viaLocalRenew = (op == "renew_route"))
@@ -2080,6 +2121,37 @@ proc forwardRouteOp*(
   defer:
     r.releaseBinding(bid)
   r.callOnBinding(bid, op, params, viaLocalRenew = (op == "renew_route"))
+
+proc forwardRouteOp*(
+    r: RemoteSrc, consumer, attempt, op: string, params: seq[byte], routeId: string
+): Result[seq[byte], InvocationFailure] =
+  ## [SPEC RUNTIME l.1836-1837; RUN-1125, TXT-0163; G572] Forward renew_route
+  ## or close_route on the local binding for one of `consumer`'s own remote
+  ## routes. Does not authorize the method itself; uses an open binding if one
+  ## exists, otherwise G572's once-only connection (re-asking G574 authority,
+  ## no retry on failure). A route that ended here is not renewed (RUN-1049);
+  ## closing it asks the owning Runtime too, and succeeds whatever that answers,
+  ## with the state the route has here (l.3350).
+  let lu = r.ask(
+    SrcMsg(
+      kind: smLookupForward, textA: consumer, textB: attempt, textC: routeId, textD: op
+    )
+  )
+  if not lu.ok:
+    return err(lu.failure)
+  let forwarded = r.forwardOver(lu, consumer, attempt, op, params)
+  let state = RouteState(lu.u64b)
+  if state == rtReady:
+    return forwarded
+  let closed = encode(
+    LogosNSRuntimeControlCloseRouteResponse(route: routeId, state: routeState(state))
+  ).valueOr:
+    return err(
+      InvocationFailure(
+        code: ecModule, message: Opt.some("the response cannot be encoded")
+      )
+    )
+  ok(closed)
 
 # Facade refresh, continuation resolution & route teardown (5-7b) ---------------------------
 

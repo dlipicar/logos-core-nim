@@ -216,6 +216,37 @@ when defined(posix) or defined(windows):
     req.expected_execution_revision = expectedRev
     rcCall(rc, "stop_module", encode(req).tryGet)
 
+  proc renewRoute(
+      rb: ptr LogosRuntimeControlBinding, route, key: string
+  ): tuple[code: ErrorCode, bytes: seq[byte], msg: string] =
+    rcCall(
+      rb,
+      "renew_route",
+      encode(LogosNSRuntimeControlRenewRouteRequest(route: route, request_key: key)).tryGet,
+    )
+
+  proc closeRoute(
+      rb: ptr LogosRuntimeControlBinding, route: string
+  ): tuple[code: ErrorCode, bytes: seq[byte], msg: string] =
+    rcCall(
+      rb,
+      "close_route",
+      encode(LogosNSRuntimeControlCloseRouteRequest(route: route)).tryGet,
+    )
+
+  proc routeStateAt(
+      rb: ptr LogosRuntimeControlBinding, route: string
+  ): Opt[LogosNSRuntimeControlRouteStateKind] {.gcsafe.} =
+    ## `route` in `rb`'s `list_routes` answer.
+    let r =
+      rcCall(rb, "list_routes", encode(LogosNSRuntimeControlListRoutesRequest()).tryGet)
+    if r.code != ecOk:
+      return Opt.none(LogosNSRuntimeControlRouteStateKind)
+    for rec in LogosNSRuntimeControlListRoutesResponse.decode(r.bytes).tryGet.routes:
+      if rec.route == route:
+        return Opt.some(rec.state.kind)
+    Opt.none(LogosNSRuntimeControlRouteStateKind)
+
   proc waitUntil(cond: proc(): bool {.gcsafe.}, ms = 5_000 * Slow): bool =
     let dl = getMonoTime() + initDuration(milliseconds = ms)
     while getMonoTime() < dl:
@@ -611,7 +642,115 @@ when defined(posix) or defined(windows):
       check rStop.resp.state.kind == LogosNSRuntimeControlStateKind.Unloaded
       check rStop.resp.failure.isNone
 
-    test "[RUN-1043] [RUN-1044] [RUN-1045] [RUN-1046] [RUN-1047] [RUN-1048] [RUN-1049] name-only facade selection with expected_execution_revision and stale refresh guards":
+    test "[RUN-1049] [IMPL-DECISION G697] a route that ended with its facade is never renewed or materialized again, and its Runtime closes it":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFacades: @[mkFacadeCfg("fac-ended", partyB.id, dstPort, root)],
+        ),
+      )
+      defer:
+        p.finish()
+
+      # 1) No connection to the target Runtime is open when the facade stops, so
+      # that Runtime still holds the route ready.
+      let est1 = establishFacade(p.c1Rc, "end-k1", root, Opt.some("fac-ended"))
+      require est1.code == ecOk
+      let route1 = est1.resp.routes[0].route
+      var h1: LogosRouteHandle
+      require materializeOn(p.c1Rc, route1, root, p.meterSchema, h1).code == ecOk
+      let readReq = encode(MeterReadRequest(channel: 3)).tryGet
+      check callRoute(addr h1, "read", readReq).code == ecOk
+      require stopFacadeRc(p.c1Rc, MeterModule).code == ecOk
+      check waitUntil(
+        proc(): bool =
+          callRoute(addr h1, "read", readReq).code != ecOk
+      )
+      h1.vtable.release(addr h1)
+      check renewRoute(p.c1Rc, route1, "end-ren-1").code == ecNotReady
+      var dead: LogosRouteHandle
+      check materializeOn(p.c1Rc, route1, root, p.meterSchema, dead).code != ecOk
+      # Starting the facade again does not bring the route back (l.3549).
+      require startFacadeRc(p.c1Rc, MeterModule).code == ecOk
+      check renewRoute(p.c1Rc, route1, "end-ren-2").code == ecNotReady
+      check materializeOn(p.c1Rc, route1, root, p.meterSchema, dead).code != ecOk
+      # Nor does the target's own answer to a renewal over a remote binding.
+      var rb: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecOk
+      defer:
+        rb.vtable.release(addr rb)
+      check routeStateAt(addr rb, route1) ==
+        Opt.some(LogosNSRuntimeControlRouteStateKind.Ready)
+      check renewRoute(addr rb, route1, "end-ren-3").code != ecOk
+      check materializeOn(addr rb, route1, root, p.meterSchema, dead).code != ecOk
+      check materializeOn(p.c1Rc, route1, root, p.meterSchema, dead).code != ecOk
+      # [SPEC RUNTIME l.3350] Closing the ended route succeeds, leaves its state
+      # alone, and closes it at its Runtime.
+      let cls = closeRoute(p.c1Rc, route1)
+      require cls.code == ecOk
+      let clsResp = LogosNSRuntimeControlCloseRouteResponse.decode(cls.bytes).tryGet
+      check clsResp.state.kind == LogosNSRuntimeControlRouteStateKind.Failed
+      check routeStateAt(addr rb, route1) !=
+        Opt.some(LogosNSRuntimeControlRouteStateKind.Ready)
+
+      # 2) With one open, the target Runtime closes the route with the facade.
+      let est2 = establishFacade(p.c1Rc, "end-k2", root, Opt.some("fac-ended"))
+      require est2.code == ecOk
+      let route2 = est2.resp.routes[0].route
+      check routeStateAt(addr rb, route2) ==
+        Opt.some(LogosNSRuntimeControlRouteStateKind.Ready)
+      require stopFacadeRc(p.c1Rc, MeterModule).code == ecOk
+      let rbp = addr rb
+      check waitUntil(
+        proc(): bool =
+          routeStateAt(rbp, route2) !=
+            Opt.some(LogosNSRuntimeControlRouteStateKind.Ready)
+      )
+
+    test "[RUN-1049] [SPEC RUNTIME l.3341] a remote route the Runtime thread ended is not set back to ready by a materialization":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFacades: @[mkFacadeCfg("fac-term", partyB.id, dstPort, root)],
+        ),
+      )
+      defer:
+        p.finish()
+      let est = establishFacade(p.c1Rc, "term-k1", root, Opt.some("fac-term"))
+      require est.code == ecOk
+      let route = est.resp.routes[0].route
+      var h: LogosRouteHandle
+      require materializeOn(p.c1Rc, route, root, p.meterSchema, h).code == ecOk
+      h.vtable.release(addr h)
+      # Only the Runtime thread's record ends: the source still holds it ready.
+      discard p.src.call(
+        plumbing.Request(
+          kind: rqCloseRemoteRoute, origin: moduleOrigin("c1"), route: route
+        )
+      )
+      check renewRoute(p.c1Rc, route, "term-ren").code == ecOk
+      var h2: LogosRouteHandle
+      check materializeOn(p.c1Rc, route, root, p.meterSchema, h2).code == ecNotReady
+
+    test "[RUN-1043] [RUN-1044] [RUN-1045] [RUN-1046] [RUN-1047] [RUN-1048] name-only facade selection with expected_execution_revision and stale refresh guards":
       let (w, s) = nextCaseDir()
       let dstPort = freePort()
       let root = meterContractRoot()

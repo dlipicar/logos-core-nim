@@ -11143,13 +11143,15 @@ proc materializeRemote(st: State, q: Request) =
       consumerAttempt: q.attempt,
     )
     st.srcRoutes[k] = r
+  elif r.isTerminal:
+    # [SPEC RUNTIME l.3341, l.3549; RUN-1049] An ended route is never set back
+    # to ready; its handles and links ended with it.
+    q.reply.answerError(r.endCode, "the remote route is " & $r.state)
+    return
   else:
     r.provider = q.module
     r.selected = sel
     r.access = access
-    r.state = rtReady
-    r.failure = Opt.none(RouteFailureCode)
-    r.endCode = ecOk
     r.expiresAt = q.expiresAt
     r.consumerAttempt = q.attempt
   if q.hosted:
