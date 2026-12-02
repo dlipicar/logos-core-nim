@@ -1584,6 +1584,11 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   has held since creating it, the `WSAPROTOCOL_INFOW` sent over that host's carrier (measured: the
   handle list leaks nothing unlisted; the sharing record gives a third process nothing and the target
   nothing a second time). G108's Windows carrier as noted there.
+- **The second way has no product caller (review 2026-12-02, round 2):** every listener goes to its Module Host at
+  launch. `duplicateListenerForHost` and `adoptDuplicatedListener` stay for this decision and its test
+  (`test_windows_profile`'s G331 test, with `winpeer`'s `host-dup` and `third-dup`). No claimed unit rests on them:
+  TRN-0357 allows either way, TRN-0357 to TRN-0359 are tested in `test_module_host`, and `winprobe`, the evidence
+  of TRN-0366, has its own call.
 - **Status:** built and claimed in step 5-9 (`src/logos_core/transport/io/{sock_win.c,winhandoff.nim}`, I177).
 
 ### G332 — Filesystem protection of Windows endpoints

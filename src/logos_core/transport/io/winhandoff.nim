@@ -10,7 +10,8 @@
 ## - To a running host: `duplicateListenerForHost` calls `WSADuplicateSocketW`
 ##   targeted at a live, independently held process handle; `adoptDuplicatedListener`
 ##   reconstructs and validates the listening AF_UNIX socket via `adoptListener`
-##   and never binds a replacement (TRN-0357..TRN-0359).
+##   and never binds a replacement. No product code calls them: every listener
+##   goes at launch (G331).
 ## - Carrier pair (G108(a) / Q12): `createCarrierPair` builds a connected AF_UNIX
 ##   pair in a protected per-instance directory and deletes the path immediately.
 
