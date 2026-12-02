@@ -1588,10 +1588,10 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   token, the endpoint's final path equal to the expected path's own final path (case and 8.3 names
   alias; the runners' `TEMP` is an 8.3 path), and every ancestor from the trusted root down not a
   reparse point and giving delete, delete-child, change-security or ownership rights to no one but
-  SYSTEM, Administrators, TrustedInstaller and the Runtime's user. Paths are compared by object, never
-  as strings. (`3feff154` took the token's default owner for the user here; undone by G742, 2026-12-02.)
-  logosd and Module Hosts do not run with SeBackup or SeRestore enabled, which bypass every
-  DACL check. **T l.1156 reading (i)** (owner): one OS user is not a security boundary (G58's non-claim);
+  SYSTEM, Administrators, TrustedInstaller and the Runtime's user, nor owned by anyone else (G744). Paths
+  are compared by object, never as strings. (`3feff154` took the token's default owner for the user here;
+  undone by G742, 2026-12-02.) logosd and Module Hosts do not run with SeBackup or
+  SeRestore enabled, which bypass every DACL check. **T l.1156 reading (i)** (owner): one OS user is not a security boundary (G58's non-claim);
   a consumer that is the Runtime's own user holds the other rights as that user, not through the entry
   that grants use, and CONFORMANCE's same-identity non-claim covers Windows in the same words.
 - **Status:** built and claimed in step 5-9 (`src/logos_core/transport/io/{sock_win.c,endpoint.nim}`, I177).
@@ -13833,6 +13833,21 @@ their history.
 - **Tests:** `test_realizer` (Windows only): a junction, and another principal's directory.
 - **Status:** built (branch `review-windows`).
 
+### G744 — The Windows ancestor check reads the owner, and every entry that grants (amends G332)
+- **Kind:** IMPL · **Specs:** TRANSPORT l.1154 (TRN-0353), l.1155 (TRN-0354); G332.
+- **What was wrong (review 2026-12-02, D6):** `lcn_win_check_ancestors` read the DACL of each ancestor and not
+  its owner. An owner may change the DACL at any time, so an ancestor another user owns lets that user replace
+  the endpoint, whatever its entries say. And the walk, the endpoint's own DACL check and the program check read
+  plain allow entries only: one of another form (a conditional, "callback" entry) that gives others a right was
+  passed over, as was an entry that could not be read.
+- **Decision:** an ancestor's owner must be the Runtime's user, SYSTEM, Administrators or TrustedInstaller, the
+  principals G332 lets hold the rights. Allow entries of every form count, conditional ones as if their condition
+  held. An entry of an unknown type, or one that cannot be read, counts as a right for others. Deny entries
+  grant nothing and are passed over. An entry for OWNER RIGHTS is the owner's, who was just read.
+- **Tests:** `test_windows_profile` (a conditional entry on an ancestor, an endpoint's directory, a private
+  directory and a program; an ancestor LocalService owns).
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14237,6 +14252,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
 | G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |
 | G743 | a state directory that cannot be made private fails the realization on Windows (amends G143) | IMPL | 12 |
+| G744 | the Windows ancestor check reads the owner, and every entry that grants (amends G332) | IMPL | 12 |
 
 ---
 

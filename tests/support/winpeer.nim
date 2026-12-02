@@ -314,6 +314,22 @@ when defined(windows):
     restricted: ptr uint,
   ): cint {.importc: "CreateRestrictedToken", stdcall, dynlib: "advapi32".}
 
+  proc setTokenInformation(
+    tok: uint, class: uint32, info: pointer, size: uint32
+  ): cint {.importc: "SetTokenInformation", stdcall, dynlib: "advapi32".}
+
+  proc sddlToDescriptor(
+    sddl: cstring, revision: uint32, sd: ptr pointer, size: ptr uint32
+  ): cint {.
+    importc: "ConvertStringSecurityDescriptorToSecurityDescriptorA",
+    stdcall,
+    dynlib: "advapi32"
+  .}
+
+  proc getDescriptorDacl(
+    sd: pointer, present: ptr cint, dacl: ptr pointer, defaulted: ptr cint
+  ): cint {.importc: "GetSecurityDescriptorDacl", stdcall, dynlib: "advapi32".}
+
   proc createProcessAsUserW(
     tok: uint,
     app, cmdline: WideCString,
@@ -334,6 +350,20 @@ when defined(windows):
       return 90
     if createRestrictedToken(tok, LuaToken, 0, nil, 0, nil, 0, nil, addr restricted) == 0:
       return 91
+    # An elevated token's default DACL names Administrators, which the new token
+    # has for denials only: the process could not open its own objects.
+    var sid: array[256, char]
+    var sd, dacl: pointer
+    var present, defaulted: cint
+    if winSelfSidRaw(addr sid[0], cint(sid.len)) <= 0 or
+        sddlToDescriptor(
+          cstring("D:(A;;GA;;;" & $cast[cstring](addr sid[0]) & ")(A;;GA;;;SY)"),
+          1,
+          addr sd,
+          nil,
+        ) == 0 or getDescriptorDacl(sd, addr present, addr dacl, addr defaulted) == 0 or
+        setTokenInformation(restricted, 6, addr dacl, uint32(sizeof(dacl))) == 0:
+      return 94 # TokenDefaultDacl
     var args: seq[string]
     for i in 2 .. paramCount():
       args.add(paramStr(i))
@@ -357,6 +387,9 @@ when defined(windows):
       return 92
     var code: uint32 = 93
     discard winWaitProcess(pi.process, 30_000, addr code)
+    if code > 0xFFFF'u32:
+      stdout.writeLine("ended with 0x" & toHex(code))
+      return 95
     int(code)
 
   proc main() =

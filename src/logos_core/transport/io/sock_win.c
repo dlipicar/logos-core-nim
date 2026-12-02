@@ -1656,18 +1656,14 @@ static int check_dacl_protected_self_only(PSECURITY_DESCRIPTOR psd, PACL dacl,
   if (!GetAclInformation(dacl, &asi, sizeof asi, AclSizeInformation)) return 0;
   int saw_self = 0;
   for (DWORD i = 0; i < asi.AceCount; i++) {
-    LPVOID ace_ptr = NULL;
-    if (!GetAce(dacl, i, &ace_ptr)) return 0;
-    ACE_HEADER *hdr = (ACE_HEADER *)ace_ptr;
-    if ((hdr->AceFlags & INHERITED_ACE) != 0) return 0;
-    if (hdr->AceType == ACCESS_ALLOWED_ACE_TYPE) {
-      ACCESS_ALLOWED_ACE *aa = (ACCESS_ALLOWED_ACE *)ace_ptr;
-      PSID sid = (PSID)&aa->SidStart;
-      if (EqualSid(sid, self_sid)) {
-        saw_self = 1;
-      } else {
-        return 0;
-      }
+    BYTE flags = 0;
+    PSID sid = NULL;
+    ACCESS_MASK mask = 0;
+    int g = ace_grant(dacl, i, &flags, &sid, &mask);
+    if (g < 0 || (flags & INHERITED_ACE) != 0) return 0;
+    if (g == 1) {
+      if (!EqualSid(sid, self_sid)) return 0;
+      saw_self = 1;
     }
   }
   return saw_self;
@@ -1960,14 +1956,27 @@ int lcn_win_check_ancestors(const char *path, int check_leaf_write, char *errbuf
       rc = -EINVAL;
       break;
     }
+    PSID owner = NULL;
     PACL dacl = NULL;
     PSECURITY_DESCRIPTOR psd = NULL;
-    DWORD sr = GetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
-                               &dacl, NULL, &psd);
+    DWORD sr = GetSecurityInfo(h, SE_FILE_OBJECT,
+                               OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
+                               NULL, &dacl, NULL, &psd);
     CloseHandle(h);
     if (sr != ERROR_SUCCESS) {
-      set_err(errbuf, errcap, "cannot read ancestor DACL (err=%lu)", (unsigned long)sr);
+      set_err(errbuf, errcap, "cannot read ancestor owner and DACL (err=%lu)",
+              (unsigned long)sr);
       rc = win32_neg(sr);
+      break;
+    }
+    /* [G744] An owner may always change the DACL, whatever it says. */
+    if (!owner ||
+        !sid_is_trusted_ancestor_principal(owner, self_sid, sys_sid, adm_sid, ti_sid)) {
+      LocalFree(psd);
+      char u8[512] = "";
+      wide_to_utf8(parts[idx], u8, (int)sizeof u8);
+      set_err(errbuf, errcap, "%s is owned by another user", u8);
+      rc = -EACCES;
       break;
     }
     if (!dacl) {
@@ -1993,24 +2002,22 @@ int lcn_win_check_ancestors(const char *path, int check_leaf_write, char *errbuf
       risky |= FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_WRITE_DATA;
     }
     for (DWORD i = 0; i < asi.AceCount; i++) {
-      LPVOID ace_ptr = NULL;
-      if (!GetAce(dacl, i, &ace_ptr)) continue;
-      ACE_HEADER *hdr = (ACE_HEADER *)ace_ptr;
-      if ((hdr->AceFlags & INHERIT_ONLY_ACE) != 0) continue;
-      if (hdr->AceType == ACCESS_ALLOWED_ACE_TYPE) {
-        ACCESS_ALLOWED_ACE *aa = (ACCESS_ALLOWED_ACE *)ace_ptr;
-        PSID sid = (PSID)&aa->SidStart;
-        if (!sid_is_trusted_ancestor_principal(sid, self_sid, sys_sid, adm_sid, ti_sid)) {
-          if ((aa->Mask & risky) != 0) {
-            char u8[512] = "";
-            wide_to_utf8(parts[idx], u8, (int)sizeof u8);
-            set_err(errbuf, errcap,
-                    "%s is writable by others (permissive ACE mask=0x%08lx)", u8,
-                    (unsigned long)aa->Mask);
-            rc = -EACCES;
-            break;
-          }
-        }
+      BYTE flags = 0;
+      PSID sid = NULL;
+      ACCESS_MASK mask = 0;
+      int g = ace_grant(dacl, i, &flags, &sid, &mask);
+      if (g == 0 || (g == 1 && (flags & INHERIT_ONLY_ACE) != 0)) continue;
+      /* OWNER RIGHTS (S-1-3-4) is the owner, read above */
+      if (g == 1 && IsWellKnownSid(sid, (WELL_KNOWN_SID_TYPE)71)) continue;
+      if (g < 0 || (!sid_is_trusted_ancestor_principal(sid, self_sid, sys_sid, adm_sid,
+                                                       ti_sid) &&
+                    (mask & risky) != 0)) {
+        char u8[512] = "";
+        wide_to_utf8(parts[idx], u8, (int)sizeof u8);
+        set_err(errbuf, errcap, "%s is writable by others (permissive ACE mask=0x%08lx)", u8,
+                (unsigned long)mask);
+        rc = -EACCES;
+        break;
       }
     }
     LocalFree(psd);
@@ -2120,20 +2127,17 @@ int lcn_win_check_program_file(const char *path, char *errbuf, int errcap) {
                           FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC | WRITE_OWNER |
                           GENERIC_WRITE | GENERIC_ALL;
       for (DWORD i = 0; i < asi.AceCount; i++) {
-        LPVOID ace_ptr = NULL;
-        if (!GetAce(dacl, i, &ace_ptr)) continue;
-        ACE_HEADER *hdr = (ACE_HEADER *)ace_ptr;
-        if ((hdr->AceFlags & INHERIT_ONLY_ACE) != 0) continue;
-        if (hdr->AceType == ACCESS_ALLOWED_ACE_TYPE) {
-          ACCESS_ALLOWED_ACE *aa = (ACCESS_ALLOWED_ACE *)ace_ptr;
-          PSID sid = (PSID)&aa->SidStart;
-          if (!sid_is_trusted_ancestor_principal(sid, self_sid, sys_sid, adm_sid, ti_sid)) {
-            if ((aa->Mask & risky) != 0) {
-              set_err(errbuf, errcap, "is writable by its group or others");
-              rc = -EACCES;
-              break;
-            }
-          }
+        BYTE flags = 0;
+        PSID sid = NULL;
+        ACCESS_MASK mask = 0;
+        int g = ace_grant(dacl, i, &flags, &sid, &mask);
+        if (g == 0 || (g == 1 && (flags & INHERIT_ONLY_ACE) != 0)) continue;
+        if (g < 0 || (!sid_is_trusted_ancestor_principal(sid, self_sid, sys_sid, adm_sid,
+                                                         ti_sid) &&
+                      (mask & risky) != 0)) {
+          set_err(errbuf, errcap, "is writable by its group or others");
+          rc = -EACCES;
+          break;
         }
       }
     }

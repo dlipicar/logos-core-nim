@@ -144,6 +144,93 @@ when defined(windows):
   proc makeJunction(linkPath, targetPath: string): bool =
     runCmdOk("cmd /c mklink /J " & quoteShell(linkPath) & " " & quoteShell(targetPath))
 
+  proc sddlToDescriptor(
+    sddl: cstring, revision: uint32, sd: ptr pointer, size: ptr uint32
+  ): cint {.
+    importc: "ConvertStringSecurityDescriptorToSecurityDescriptorA",
+    stdcall,
+    dynlib: "advapi32"
+  .}
+
+  proc setFileSecurity(
+    path: cstring, what: uint32, sd: pointer
+  ): cint {.importc: "SetFileSecurityA", stdcall, dynlib: "advapi32".}
+
+  proc trySetDacl(path, sddl: string): bool =
+    ## The DACL of `path`, as written: entries `icacls` cannot make included.
+    var sd: pointer
+    doAssert sddlToDescriptor(cstring(sddl), 1, addr sd, nil) != 0, sddl
+    # DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION
+    setFileSecurity(cstring(path), 0x80000004'u32, sd) != 0
+
+  proc setDacl(path, sddl: string) =
+    doAssert trySetDacl(path, sddl), path
+
+  proc moveFileEx(
+    src, dst: cstring, flags: uint32
+  ): cint {.importc: "MoveFileExA", stdcall, dynlib: "kernel32".}
+
+  proc selfSid(): string =
+    var sid: array[256, char]
+    doAssert winSelfSidRaw(addr sid[0], cint(sid.len)) > 0
+    $cast[cstring](addr sid[0])
+
+  proc connected(fd: cint): bool =
+    ## The end of a connection `sockConnect` left in progress.
+    var f = fd
+    var ready: uint8
+    winPollSockets(0, addr f, 1, 1, 5_000, addr ready, nil) == 1 and
+      connectResult(fd) == 0
+
+  proc currentProcess(): uint {.
+    importc: "GetCurrentProcess", stdcall, dynlib: "kernel32"
+  .}
+
+  proc openProcessToken(
+    p: uint, access: uint32, tok: ptr uint
+  ): cint {.importc: "OpenProcessToken", stdcall, dynlib: "advapi32".}
+
+  proc sddlToSid(
+    text: cstring, sid: ptr pointer
+  ): cint {.importc: "ConvertStringSidToSidA", stdcall, dynlib: "advapi32".}
+
+  proc createRestrictedToken(
+    tok: uint,
+    flags, nDisable: uint32,
+    disable: pointer,
+    nDelete: uint32,
+    delete: pointer,
+    nRestrict: uint32,
+    restrict: pointer,
+    restricted: ptr uint,
+  ): cint {.importc: "CreateRestrictedToken", stdcall, dynlib: "advapi32".}
+
+  proc impersonateLoggedOnUser(
+    tok: uint
+  ): cint {.importc: "ImpersonateLoggedOnUser", stdcall, dynlib: "advapi32".}
+
+  proc revertToSelf(): cint {.importc: "RevertToSelf", stdcall, dynlib: "advapi32".}
+
+  proc impersonateStranger() =
+    ## This thread becomes a principal whose token has this user and
+    ## Administrators for denials only and no privilege but to pass directories.
+    const DisableMaxPrivilege = 0x1'u32
+    var tok, restricted: uint
+    # TOKEN_DUPLICATE | TOKEN_IMPERSONATE | TOKEN_QUERY
+    doAssert openProcessToken(currentProcess(), 0xE'u32, addr tok) != 0
+    var sids: array[2, tuple[sid: pointer, attributes: uint]]
+    doAssert sddlToSid(cstring(selfSid()), addr sids[0].sid) != 0
+    doAssert sddlToSid("S-1-5-32-544", addr sids[1].sid) != 0
+    doAssert createRestrictedToken(
+      tok, DisableMaxPrivilege, 2, addr sids[0], 0, nil, 0, nil, addr restricted
+    ) != 0
+    doAssert impersonateLoggedOnUser(restricted) != 0
+    discard winCloseHandle(tok)
+    discard winCloseHandle(restricted)
+
+  proc revertStranger() =
+    doAssert revertToSelf() != 0
+
   suite "trn.windows: Windows local-transport profile (TRANSPORT §8.2.1; G329-G333)":
     test "[TRN-0351] multi-process process-placement round-trip: protected endpoint, inherited listener transfer, held Runtime handle verification, Hello, RPC, event, close":
       check unixStreamSupported()
@@ -318,7 +405,7 @@ when defined(windows):
         check "not supported on this platform" in opened.error.message
       check filesUnder(unsupBase).len == 0
 
-    test "[TRN-0353] [TRN-0354] [TRN-0355] protected non-null self-only DACLs, permissive parent/ancestor rejection, and connect-only ACE separation":
+    test "[TRN-0353] [TRN-0354] protected non-null self-only DACLs, and permissive parent/ancestor rejection":
       # Endpoint created under protected base carries explicit owner + protected self-only DACL
       let ep = createEndpoint(epBase, Provider).expect("createEndpoint")
       defer:
@@ -360,19 +447,107 @@ when defined(windows):
       check badJunc.isErr and badJunc.error.kind == eeBase
       check "reparse" in badJunc.error.msg.toLowerAscii
 
-      # TRN-0354/TRN-0355: adding a non-owner ACE (e.g. Everyone connect or delete) breaks
-      # protected self-only validation; connect right (0x100002) excludes DELETE/WRITE_DAC/WRITE_OWNER.
-      const ConnectMask = 0x00100002'u32 # FILE_WRITE_DATA | SYNCHRONIZE (Q6)
-      const MutateMask =
-        0x00010000'u32 or 0x00040000'u32 or 0x00080000'u32 or 0x00000040'u32
-      check (ConnectMask and MutateMask) == 0'u32
-
+      # TRN-0354: adding a non-owner ACE breaks protected self-only validation.
       let ep2 = createEndpoint(epBase, Provider).expect("ep2")
       defer:
         discard removeEndpoint(ep2)
       check runCmdOk("icacls " & quoteShell(ep2.path) & " /grant *S-1-1-0:(W)")
       let v2 = validateEndpoint(ep2)
       check v2.isErr and v2.error.kind == eeInvalid
+
+    test "[TRN-0355] another principal can do nothing to an endpoint, nor connect; given the right to use it alone, it connects, and still cannot delete, rename or replace it, or change its security or its directory's":
+      let ep = createEndpoint(epBase, Provider).expect("ep")
+      defer:
+        discard removeEndpoint(ep)
+      let dir = ep.dir.path
+
+      proc attempts(): seq[string] =
+        ## What succeeded, done by a principal that is neither this user nor an
+        ## administrator.
+        impersonateStranger()
+        defer:
+          revertStranger()
+        let fd = unixSocket()
+        let r = sockConnect(fd, cstring(ep.path))
+        if r == 0 or (r == -EINPROGRESS and connected(fd)):
+          result.add("connect")
+        discard fdClose(fd)
+        if trySetDacl(ep.path, "D:P(A;;FA;;;WD)"):
+          result.add("socket security")
+        if trySetDacl(dir, "D:P(A;;FA;;;WD)"):
+          result.add("directory security")
+        if moveFileEx(cstring(ep.path), cstring(ep.path & ".x"), 1) != 0:
+          result.add("rename")
+        if moveFileEx(cstring(dir), cstring(dir & "x"), 0) != 0:
+          result.add("directory rename")
+        let other = unixSocket()
+        if sockBind(other, cstring(dir / "o.sock")) == 0:
+          result.add("bind beside it")
+        discard fdClose(other)
+        if winDeleteFile(cstring(ep.path)) == 0:
+          result.add("delete")
+
+      check attempts() == newSeq[string]()
+      check validateEndpoint(ep).isOk
+      # FILE_WRITE_DATA | SYNCHRONIZE: what `connect` needs (winprobe Q6), for
+      # everyone. No endpoint of a Runtime has such an entry, and validation
+      # refuses it.
+      setDacl(ep.path, "D:P(A;;FA;;;" & selfSid() & ")(A;;0x100002;;;WD)")
+      check attempts() == @["connect"]
+      check validateEndpoint(ep).isErr
+      # The same attempts by this user succeed: they are real.
+      check winDeleteFile(cstring(ep.path)) == 0
+
+    test "[TRN-0353] [IMPL-DECISION G744] an ancestor another principal owns is refused, whatever its DACL; so is one whose DACL gives others a right by an entry of another form":
+      let parent = work / "owned-parent"
+      createDir(parent)
+      let base = parent / "base"
+      createDir(base)
+      check protectEndpointBase(base).isOk
+      let mine = "(A;OICI;FA;;;" & selfSid() & ")"
+      setDacl(parent, "D:P" & mine)
+      check checkEndpointBase(base).isOk
+      # Others may read it and look through it: no right to replace anything.
+      setDacl(parent, "D:P" & mine & "(A;OICI;0x1200a9;;;BU)")
+      check checkEndpointBase(base).isOk
+      # Nor does the entry that names the owner, who is this user.
+      setDacl(parent, "D:P" & mine & "(A;OICI;FA;;;OW)")
+      check checkEndpointBase(base).isOk
+      # A conditional entry (a "callback" one) grants like a plain one.
+      let others = "(XA;OICI;0x1f01ff;;;BU;(@USER.lcn==\"x\"))"
+      setDacl(parent, "D:P" & mine & others)
+      let x = checkEndpointBase(base)
+      check x.isErr and x.error.kind == eeBase and "writable by others" in x.error.msg
+      # The same for the endpoint's own directory, a private directory and a
+      # program the Runtime starts.
+      setDacl(parent, "D:P" & mine)
+      let ep = createEndpoint(base, Provider).expect("ep")
+      check validateEndpoint(ep).isOk
+      setDacl(ep.dir.path, "D:P" & mine & others)
+      let v = validateEndpoint(ep)
+      check v.isErr and v.error.kind == eeInvalid
+      setDacl(ep.dir.path, "D:P" & mine)
+      check removeEndpoint(ep).isOk
+      let store = work / "conditional-store"
+      check ensurePrivateDir(store).isOk
+      setDacl(store, "D:P" & mine & others)
+      check ensurePrivateDir(store).isErr
+      let program = work / "conditional.exe"
+      writeFile(program, "x")
+      var errBuf: array[256, char]
+      setDacl(program, "D:P" & mine)
+      check winCheckProgramFile(cstring(program), addr errBuf[0], cint(errBuf.len)) == 0
+      setDacl(program, "D:P" & mine & others)
+      check winCheckProgramFile(cstring(program), addr errBuf[0], cint(errBuf.len)) < 0
+      # The owner: it may change the DACL at any time (it holds WRITE_DAC).
+      if not runCmdOk("icacls " & quoteShell(parent) & " /setowner *S-1-5-19"):
+        skip() # only an elevated process can give a directory away
+      else:
+        let o = checkEndpointBase(base)
+        check o.isErr and o.error.kind == eeBase and
+          "owned by another user" in o.error.msg
+        check runCmdOk("icacls " & quoteShell(parent) & " /setowner *S-1-5-32-544")
+        check checkEndpointBase(base).isOk
 
     test "[TRN-0356] IO_REPARSE_TAG_AF_UNIX, 128-bit FileIdInfo, normalized final path, and rejection of leaf substitution":
       let ep = createEndpoint(epBase, Provider).expect("ep")
