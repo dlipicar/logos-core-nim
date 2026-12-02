@@ -1304,5 +1304,36 @@ when defined(posix) or defined(windows):
           check c.closeRequests.load == 0
       rb.vtable.release(addr rb)
 
+    test "[IMPL-DECISION G714] what uses the remote side while the Runtime closes it is answered, and nothing of it is used after":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      let st = startScriptedTarget(
+        ScriptConfig(server: partyB, client: partyA, mode: smUnresponsiveRc)
+      )
+      defer:
+        stopScriptedTarget(st)
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+      var threads: array[4, Thread[HangArgs]]
+      var done: array[4, Atomic[bool]]
+      var code: array[4, Atomic[int]]
+      for i in 0 ..< threads.len:
+        createThread(
+          threads[i],
+          hangThread,
+          HangArgs(rb: addr rb, done: addr done[i], code: addr code[i]),
+        )
+      check until(st.rcRequests.load == 4)
+      stopRemoteSrc(p.srcRsrc)
+      for i in 0 ..< threads.len:
+        joinThread(threads[i])
+        check ErrorCode(code[i].load) == ecNotReady
+      var late: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, late).code == ecNotReady
+      check rcCall(addr rb, "get_self", @[0xA0'u8]).code == ecNotReady
+      rb.vtable.release(addr rb)
+
   for p in [partyA, partyB, partyC]:
     p.free()

@@ -13886,6 +13886,14 @@ their history.
     is refused with TRANSPORT_ERROR, replayed or not, and the one held stays as it is.
 - **Tests:** `tests/test_remote_source.nim` (`[IMPL-DECISION G713]`).
 
+### G714 — Order of the remote side's shutdown
+- **Kind:** IMPL · **Specs:** RUNTIME §10.1; G413, G416.
+- **Decision (review A9, 2026-12-02):** the source side stops first, while the supervisor and the engine still run: every
+  call, dial and binding of it is answered NOT_READY, and it waits until no thread is inside one of its operations. Then the
+  supervisor and the inbound Runtime Control close, then the engine, and the stopped source side is freed last. A
+  module callback that does not return is waited for 2 s; its thread and the source side's memory then stay.
+- **Tests:** `tests/test_remote_source.nim` (`[IMPL-DECISION G714]`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14290,6 +14298,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G711 | what gives a remote binding's callback state back waits for the callback | IMPL | 12 |
 | G712 | subscription ends of a `connect_remote` binding | IMPL | 12 |
 | G713 | connections and route identifiers of the source side | IMPL | 12 |
+| G714 | order of the remote side's shutdown | IMPL | 12 |
 
 ---
 

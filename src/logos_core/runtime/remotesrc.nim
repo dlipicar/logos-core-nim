@@ -3308,7 +3308,3 @@ proc freeRemoteSrc*(r: RemoteSrc) =
   freeShared(r)
 
 {.pop.}
-
-proc closeRemoteSrc*(r: RemoteSrc) =
-  stopRemoteSrc(r)
-  freeRemoteSrc(r)

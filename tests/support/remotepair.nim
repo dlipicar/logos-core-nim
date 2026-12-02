@@ -736,9 +736,10 @@ when defined(posix) or defined(windows):
     if p == nil:
       return
     p.src.shutdown()
+    stopRemoteSrc(p.srcRsrc)
     closeRemoteSupervisor(p.srcSup)
-    closeRemoteSrc(p.srcRsrc)
     discard p.src.close(initDuration(seconds = 10 * Slow))
+    freeRemoteSrc(p.srcRsrc)
     if p.srcCaDir.len > 0:
       unwireAuthority(p.srcCaDir)
     if p.srcFacts != nil:

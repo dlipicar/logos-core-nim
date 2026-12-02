@@ -368,9 +368,10 @@ proc runtimeSetRemoteHooks*(
   answer(ecOk)
 
 proc closeRemote(h: ptr HostRuntime) =
-  ## [plan §3.1 item 5] Every remote process ended and reaped, then the
-  ## inbound Runtime Control's workers joined (G413) and source-side state
-  ## closed (G416).
+  ## [plan §3.1 item 5; G714] The source side stopped, which uses the
+  ## supervisor (G416), then every remote process ended and reaped, then the
+  ## inbound Runtime Control's workers joined (G413). The stopped source side
+  ## goes with the engine, which still names it.
   var sup: RemoteSupervisor
   var rrc: RemoteRc
   var rsrc: RemoteSrc
@@ -380,10 +381,9 @@ proc closeRemote(h: ptr HostRuntime) =
     rrc = h.remoteRc
     h.remoteRc = nil
     rsrc = h.remoteSrc
-    h.remoteSrc = nil
+  stopRemoteSrc(rsrc)
   closeRemoteSupervisor(sup)
   closeRemoteRc(rrc)
-  closeRemoteSrc(rsrc)
 
 when defined(lcnTestHooks):
   proc remoteSupervisorOf*(rt: ptr LogosRuntimeHandle): RemoteSupervisor =
@@ -823,6 +823,8 @@ proc runtimeDestroy*(rt: ptr LogosRuntimeHandle): LogosResult =
         h.engine.tryClose().isOkOr:
           return answer(ecNotReady, error.message)
         h.engine = nil
+    freeRemoteSrc(h.remoteSrc)
+    h.remoteSrc = nil
   # [C9] Every instance is destroyed: no thread reads the wiring or the facts.
   if h.wired != nil:
     unwireAuthority($h.wired)

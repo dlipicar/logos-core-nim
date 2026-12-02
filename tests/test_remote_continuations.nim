@@ -732,14 +732,16 @@ when defined(posix) or defined(windows):
     if c == nil:
       return
     c.rtA.shutdown()
+    stopRemoteSrc(c.rsrcA)
     closeRemoteSupervisor(c.supA)
-    closeRemoteSrc(c.rsrcA)
     discard c.rtA.close(initDuration(seconds = 10 * Slow))
+    freeRemoteSrc(c.rsrcA)
     c.rtB.shutdown()
+    stopRemoteSrc(c.rsrcB)
     closeRemoteSupervisor(c.supB)
     closeRemoteRc(c.rrcB)
-    closeRemoteSrc(c.rsrcB)
     discard c.rtB.close(initDuration(seconds = 10 * Slow))
+    freeRemoteSrc(c.rsrcB)
     unwireAuthority(c.caDirB)
     freeSharedFacts(c.factsB)
     c.rtC.shutdown()
