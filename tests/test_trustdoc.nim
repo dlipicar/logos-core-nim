@@ -296,6 +296,33 @@ suite "pkg.trustdoc: catalog and provenance selections [IMPL-DECISION G398]":
       v.entries.keepItIf(it.key.getText != Opt.some(section))
       check "does not match lcn.package_trust" in decoded(v).error
 
+  test "[C3] [PKG-0453] [PKG-0460] a provenance-signing profile, or a limit for one, has no place in the file: named in the selection it is refused, as a member of its own the file does not decode":
+    # The file has no object for a provenance-signing profile or its limits
+    # (PM l.655, l.668-669), so whatever states one is refused whole.
+    let signing = "logos.provenance-signing.dsse-slh-dsa-sha2-192s"
+    var named = full()
+    named.provenance.selected = Opt.some(signing)
+    let n = decodeTrust(named.encode.get).get
+    check refusal(n) ==
+      "this implementation supports no provenance profile; the file selects " &
+      signing.escape
+    check acceptedSigning(n).error == refusal(n)
+    # The members' names are this test's own: the specification names none.
+    for (member, value) in [
+      ("provenance_signing", cborArray(cbor(signing))),
+      ("max_envelope_bytes", cbor(65_536)),
+    ]:
+      for target in ["top", "provenance"]:
+        checkpoint member & " in " & target
+        let v = full().toCbor
+        let m =
+          if target == "top":
+            v
+          else:
+            v[target]
+        m.entries.add((cbor(member), value))
+        check "does not match lcn.package_trust" in decoded(v).error
+
   test "[PKG-0166] only the trust file selects a provenance profile":
     # A source's provenance locator is location data: it selects nothing
     # (PM l.862), and no rule or conversion takes a source.

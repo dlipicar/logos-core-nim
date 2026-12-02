@@ -13758,7 +13758,7 @@ their history.
   1. **E1 (complete-system claim):** Claim a complete Logos module system for `logosd` on Linux and macOS with member set: Runtime (`logos-core-nim` engine + reference orchestration module `lcn_orchestrator`), Module Loader (`logos_module_loader`), Capability Authority (`logos_capability_authority`), and Package Manager (`logos_package_manager`), with no Credential Store (G159). Remove "A complete Logos module system" from `docs/CONFORMANCE.md` "Properties not claimed".
   2. **E2 (dropped optional profiles relabelled `out-of-scope`):** Steps `5-10` (Nix PM realization profile, 29 `PKG` §7.3 units `PKG-0224`..`PKG-0252`, `PKG-0017`, `PKG-0273`, and `BCP-0034`), `5-11` (SLSA package provenance profile, 72 `PKG` units: 68 in §4.5 and `PKG-0515`..`PKG-0518` in §14), and `5-12` (QUIC remote transport profile, 7 `TRN` §8.4.2 units: `TRN-0236`..`TRN-0239`, `TRN-0401`, `TRN-0402`, `TRN-0403`, and `BCP-0032`) are dropped and relabelled `out-of-scope:<reason>` across `conformance/claims/{PKG,TRN,BCP}.toml`. All already-claimed baseline and refusal units (`PKG-0190`, `PKG-0166`, `PKG-0167`, `PKG-0169`, `TRN-0206`, `RUN-0503`, `BCP-0033`, `BCP-0035`) remain claimed. `conformance/claims/SEC.toml` flips `default` to `"informative"` (0 live gated units at `6cac8335`). `PKG-0273` and `TRN-0401`, `TRN-0402`, `TRN-0403` stay explicitly named in `[units]` of their claims files and leave `spec/repin-pending.toml` (`[deferred]` empty) with `decision = "G702"` in `spec/repin-text-cleared.toml`. All `deferred:tier-5` keys are eliminated so `spectrace gate --closed-tier 1 --closed-tier 2 --closed-tier 3 --closed-tier 4 --closed-tier 4b --closed-tier 5` passes with 0 findings.
   3. **E3 (`TF-43` interim confirmed):** Confirm the `TF-43` interim on BCP §5.1's member set (matching E1: Runtime + `lcn_orchestrator`, Module Loader, Capability Authority, Package Manager; Credential Store optional and omitted).
-- **Status:** applied at Tier 5 close (step 5-13, I178). Corrected 2026-12-02: `PKG-0466`, `PKG-0467` and `PKG-0518` are claimed (G767), and the E1 claim is for a session with a `package_manager` section (G768).
+- **Status:** applied at Tier 5 close (step 5-13, I178). Corrected 2026-12-02: `PKG-0453`, `PKG-0460`, `PKG-0466`, `PKG-0467` and `PKG-0518` are claimed (G767), and the E1 claim is for a session with a `package_manager` section, on Linux and macOS (G768).
 
 ### G765 — The checks the lift dropped run again, each in its repository
 - **Kind:** IMPL · **Specs:** none (test infrastructure); the review of 2026-12-02, E2; `tier5-plans/stepW2-X-plan.md` §7.
@@ -13801,8 +13801,8 @@ their history.
   daemon's bump needs a core revision with this row, since its `implementation` reads core's items. logos-sdk-nim
   has three items to prefix and three links to fix at its own bump.
 
-### G767 — PKG-0466, PKG-0467 and PKG-0518 bind without the provenance profile (corrects G702)
-- **Kind:** Reading · **Specs:** PACKAGE MANAGER l.733-737, l.1510.
+### G767 — PKG-0453, PKG-0460, PKG-0466, PKG-0467 and PKG-0518 bind without the provenance profile (corrects G702)
+- **Kind:** Reading · **Specs:** PACKAGE MANAGER l.655, l.669, l.733-737, l.1308, l.1510.
 - **Found.** G702 relabelled them `out-of-scope` with the SLSA profile. Batch E2 excludes "a unit that binds without
   its area", and these do:
   - l.735 (PKG-0466) and l.736 (PKG-0467): the protected state covers "profile selection, including the absence of a
@@ -13810,18 +13810,29 @@ their history.
     l.743.
   - l.1510 (PKG-0518): "Protected policy or trust configuration failures MUST be rejected as configuration failures
     rather than package errors" names no profile, and package-signing trust is such configuration.
-- **Decision.** Claimed by core.
-  - The package trust file states both selections under its one revision (G398; `tests/test_trustdoc.nim`), and
-    logosd's decision refuses a selection made or withdrawn at a revision already used
-    (logosd-nim `tests/test_daemon_config.nim`). Signers, builders, bindings and source-evidence requirements have
-    no object until a profile is built.
-  - A protected input the Package Manager refuses fails its initialization, so no method answers a package error
-    (`tests/test_pm_hosted.nim`).
-- **Left out of scope, arguable:** PKG-0453 (l.655) and PKG-0460 (l.665). Both are sentences about the provenance-signing
-  profile and its limits, which only a selected package-provenance profile uses. The trust file's closed schema refuses
-  any such field, so both hold as they stand, and an owner who reads them as unconditional can have them
-  claimed with a test of that refusal.
-- **Status:** 2026-12-02. Core PKG 476 (was 473), 115 out of scope; all four packages 4,017 (was 4,014).
+  - l.655 (PKG-0453), a configuration selecting an unsupported provenance-signing profile, and l.669 (PKG-0460), a
+    configuration whose required limits or verification rules cannot be enforced: neither names the profile as its
+    condition, as l.605, l.610, l.652, l.679 and l.743 do.
+- **Decision** (planning, with Fable's ruling on §4.5, 2026-12-02). Claimed by core.
+  - PKG-0466 and PKG-0467: the package trust file states both selections under its one revision (G398;
+    `tests/test_trustdoc.nim`). PKG-0467 is claimed for the first item of its list, profile selection; signers,
+    builders, bindings and source-evidence requirements have no object until a profile is built. Keeping the accepted
+    mark across restarts is logosd's, as for PKG-0419 to PKG-0421: it refuses a selection made or withdrawn at a
+    revision already used (logosd-nim `tests/test_daemon_config.nim`).
+  - PKG-0453 and PKG-0460 hold by the closed schema and have no object of their own. A selection that names a
+    provenance-signing profile is refused. The trust file has no field for such a profile, a limit or a verification rule,
+    so a member stating one is refused at decode (`tests/test_trustdoc.nim`; the members' names are the test's). The
+    Package Manager's initialization fails on each, before any package is processed (`tests/test_pm_hosted.nim`). The
+    limits that exist are checked under their own rows: the four resolver limits (G399) and the seven of `lcn.pm_limits`,
+    each from 1 to its maximum (G477, G449; `tests/test_pm_input.nim`). logosd's `package_manager` section is closed
+    too: an unknown member of it or of its `limits` fails check 1 (logosd-nim `tests/test_daemon_config.nim`).
+    PKG-0459 (l.668) and PKG-0461 (l.670) stay out of scope with the profile.
+  - PKG-0518: a protected input the Package Manager refuses fails its initialization, so no method answers a package
+    error (`tests/test_pm_hosted.nim`, `tests/test_pm_input.nim`). This holds for failures found at decode. A fault in
+    the protected input that shows only later, a catalog pin the document does not match or a binding whose instance
+    never appears, is answered `package-unavailable`, which l.1308 supports.
+- **Status:** 2026-12-02. Core PKG 478 (was 473), 113 out of scope; core 2,595 (was 2,590); all four packages 4,019
+  (was 4,014).
 
 ### G768 — The complete-system claim holds for a session with a Package Manager (narrows G702, E1)
 - **Kind:** SCOPE · **Specs:** SYSTEM BCP §5.1 l.283-296; TF-43 (G310).
@@ -14235,8 +14246,8 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G702 | Tier 5 close (Batch E1–E3): complete-system claim for `logosd` (Linux/macOS), `TF-43` interim confirmed, dropped optional profiles (`nix`: `PKG-0017`, `PKG-0273`, §7.3, `BCP-0034`; SLSA provenance: §4.5, `PKG-0515`..`PKG-0518`; `quic`: §8.4.2, `TRN-0401`, `TRN-0402`, `TRN-0403`, `BCP-0032`) relabelled `out-of-scope` | SCOPE / Choice | 12 |
 | G765 | the checks the lift dropped, each in its repository again: `lint-cimports`, `lint-sanitizer-env`, the `nimble.lock` comparison, `oracle-selftest`'s generators | IMPL | 12 |
 | G766 | an inspection item and a document name files that exist; the gate counts inspection-only units apart | IMPL | 12 |
-| G767 | `PKG-0466`, `PKG-0467` and `PKG-0518` bind without the provenance profile (corrects G702) | Reading | 12 |
-| G768 | the complete-system claim holds for a session with a `package_manager` section (narrows G702) | SCOPE | 12 |
+| G767 | `PKG-0453`, `PKG-0460`, `PKG-0466`, `PKG-0467` and `PKG-0518` bind without the provenance profile (corrects G702) | Reading | 12 |
+| G768 | the complete-system claim holds for a session with a `package_manager` section, on Linux and macOS (narrows G702) | SCOPE | 12 |
 
 ---
 

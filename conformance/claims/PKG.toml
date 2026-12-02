@@ -338,11 +338,21 @@ default = "claimed"
 "PKG-0167" = "claimed"
 # §4.5, the provenance section's continuity (PM l.735-736) binds without a provenance profile too: the
 # protected state covers "the absence of a selected profile" (DECISIONS G767, correcting G702). The trust
-# file states each selection under its one revision (PKG-0466, PKG-0467: tests/test_trustdoc.nim;
-# logosd's decision over it, logosd-nim/tests/test_daemon_config.nim). The signers, builders, bindings
-# and source-evidence requirements have no object until a profile is built.
+# file states each selection under its one revision (PKG-0466, PKG-0467: tests/test_trustdoc.nim).
+# PKG-0467 is claimed for the first item of its list, profile selection: the signers, builders, bindings
+# and source-evidence requirements have no object until a profile is built. Keeping the accepted mark
+# across restarts is logosd's, as for PKG-0419 to PKG-0421 (logosd-nim/tests/test_daemon_config.nim).
 "PKG-0466" = "claimed"
 "PKG-0467" = "claimed"
+# §4.5: PKG-0453 (l.655) and PKG-0460 (l.669) name no condition on the profile (DECISIONS G767). Each holds
+# by the closed schema and has no object of its own: the trust file has no field for a provenance-signing
+# profile, a limit or a verification rule, so a selection naming one, or a member stating one, is refused,
+# and the Package Manager's initialization fails on it (tests/test_trustdoc.nim, tests/test_pm_hosted.nim).
+# The limits that do exist, the resolver limits and `limits` of lcn.pm_input, are range-checked under
+# their own decisions (G399, G477, G449; tests/test_pm_input.nim). PKG-0459 (l.668), the limits a profile
+# needs, and PKG-0461 (l.670) stay out of scope with the profile.
+"PKG-0453" = "claimed"
+"PKG-0460" = "claimed"
 # §5: the identity, the installed record and the source (PKG-0172, PKG-0177, PKG-0178) and the
 # admission bound's check (PKG-0468, PKG-0469) are claimed through "§5" by step 5-5-1 (DECISIONS
 # G445, G452; tests/test_pm_records.nim). Retention (PKG-0181), one commitment per identity
@@ -430,7 +440,10 @@ default = "claimed"
 # messages, and package errors kept apart from authorization and from invocation failures.
 # Three SLSA provenance error-code units (PKG-0515..PKG-0517) are out of scope with §4.5 (DECISIONS G702).
 # PKG-0518 (l.1510) names no profile: a protected input the Package Manager refuses fails its
-# initialization, so no method answers a package error (DECISIONS G767; tests/test_pm_hosted.nim).
+# initialization, so no method answers a package error (DECISIONS G767; tests/test_pm_hosted.nim,
+# tests/test_pm_input.nim). That holds for what is found at decode. A fault that shows only later, a
+# catalog pin the document does not match or a binding whose instance never appears, is answered
+# `package-unavailable`, as l.1308 has it.
 "PKG-0356" = "claimed"
 "PKG-0357" = "claimed"
 "PKG-0358" = "claimed"
