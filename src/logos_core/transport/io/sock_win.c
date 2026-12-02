@@ -1463,6 +1463,26 @@ static HANDLE open_nofollow_w(const WCHAR *wpath, DWORD access) {
                      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
 }
 
+/* [G746] How the Runtime starts a child, so that Ctrl+C on its console is its own. */
+uint32_t lcn_win_child_console_flags(void) {
+  const DWORD out[2] = {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+  for (int i = 0; i < 2; i++) {
+    DWORD mode = 0;
+    /* a console handle works on its own console only: the child has to be on it */
+    if (GetConsoleMode(GetStdHandle(out[i]), &mode)) return CREATE_NEW_PROCESS_GROUP;
+  }
+  return CREATE_NO_WINDOW;
+}
+
+static BOOL WINAPI ignore_console_signal(DWORD event) {
+  return event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT;
+}
+
+/* [G746] In the child: the Runtime ends it, and a process group ignores Ctrl+C alone. */
+int lcn_win_ignore_console_signals(void) {
+  return SetConsoleCtrlHandler(ignore_console_signal, TRUE) ? 0 : win32_neg(GetLastError());
+}
+
 int lcn_win_check_volume(const char *path, char *errbuf, int errcap) {
   WCHAR wpath[1024];
   int r = utf8_to_wide(path, wpath, (int)(sizeof wpath / sizeof wpath[0]));

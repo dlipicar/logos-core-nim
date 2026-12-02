@@ -13860,6 +13860,26 @@ their history.
   administrator does) and `test_remote_source` (both `logos_remote` processes) read the children's tokens.
 - **Status:** built (branch `review-windows`).
 
+### G746 — A Windows child of the Runtime does not get the console's Ctrl+C (amends G331)
+- **Kind:** IMPL · **Specs:** none; POSIX gives each child a process group of its own (plan R5).
+- **What was wrong (review of the daemon port, 2026-12-02, H4 and M1; measured on winvm.lan):** every child was
+  started with no console flags. Ctrl+C in logosd's console ended the Module Hosts and `logos_remote` at once
+  (0xC000013A), before the Runtime's orderly stop. A Runtime without a console had Windows open one, with a
+  window, for each child.
+- **Decision:** no child's stop path waits for a console signal, so none gets one.
+  - If the Runtime's standard output or error is a console, the child stays on it, in a process group of its own
+    (`CREATE_NEW_PROCESS_GROUP`, which makes it ignore Ctrl+C), and the child's program refuses Ctrl+C and
+    Ctrl+Break itself. Measured: a child on another console cannot write to an inherited console handle
+    (`ERROR_INVALID_HANDLE`), so its output would be lost.
+  - Otherwise (a file, a pipe, no console) it gets a console of its own without a window (`CREATE_NO_WINDOW`).
+- **Limit:** closing the window of a foreground logosd still ends its children with it. Only Ctrl+C and
+  Ctrl+Break can be refused.
+- **Where:** `hostsup.winSpawnHostProc` and both spawns of `remotesup`; `logos-module-host` and `logos_remote`.
+  The key holder is logosd's to start.
+- **Tests:** `test_module_host` (the real program, from an owner with a console of its own, with a file, and
+  without a console), `test_remote_source` (both processes).
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14266,6 +14286,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G743 | a state directory that cannot be made private fails the realization on Windows (amends G143) | IMPL | 12 |
 | G744 | the Windows ancestor check reads the owner, and every entry that grants (amends G332) | IMPL | 12 |
 | G745 | a host that cannot drop SeBackup and SeRestore does not start (amends G332) | IMPL | 12 |
+| G746 | a Windows child of the Runtime does not get the console's Ctrl+C (amends G331) | IMPL | 12 |
 
 ---
 

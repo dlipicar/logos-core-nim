@@ -495,6 +495,8 @@ proc runHost*() {.noreturn.} =
       notStarted("hosted placement is not supported on this Windows build")
     disableBackupPrivileges().isOkOr:
       notStarted(error)
+    ignoreConsoleSignals().isOkOr:
+      notStarted(error)
     let args = commandLineParams()
     let parent = parentArg(args).valueOr:
       notStarted("no --parent=<pid> argument")

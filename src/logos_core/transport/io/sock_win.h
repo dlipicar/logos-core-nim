@@ -88,6 +88,8 @@ int lcn_win_adopt_duplicated_socket(const void *proto_info, int proto_info_len);
 
 /* G332: Filesystem protection, volume checks, object identity, ancestor checks */
 int lcn_win_disable_backup_privileges(void);
+uint32_t lcn_win_child_console_flags(void);
+int lcn_win_ignore_console_signals(void);
 int lcn_win_check_volume(const char *path, char *errbuf, int errcap);
 int lcn_win_mkdir_protected(const char *path, char *errbuf, int errcap);
 int lcn_win_protect_path(const char *path, int is_dir, char *errbuf, int errcap);

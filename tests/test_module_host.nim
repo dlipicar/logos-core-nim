@@ -469,6 +469,37 @@ when defined(posix) or defined(windows):
         check r.waitExit() and r.exitedWith == ExitCarrierLost
         check toSeq(walkDir(dir)).len == 1 # `probe.cmd` alone: no init ran
 
+  when defined(windows):
+    suite "host.module: spawn (plan §2.3, R4, R5)":
+      test "[IMPL-DECISION G746] Ctrl+C and Ctrl+Break on the Runtime's console do not end a Module Host, whose output still shows there; a Runtime that writes elsewhere, or has no console, starts it on a console of its own without a window":
+        let owner =
+          buildChild("tests/support/winconsole.nim", "winconsole", "winconsole")
+        for (mode, want) in [
+          (
+            "console",
+            @[
+              "host shares the console yes", "host after the signals alive",
+              "host at the end 0",
+            ],
+          ),
+          (
+            "file",
+            @[
+              "host shares the console no", "host after the signals alive",
+              "host at the end 0",
+            ],
+          ),
+          (
+            "none",
+            @["host's window no", "host after the signals alive", "host at the end 0"],
+          ),
+        ]:
+          let outFile = work / ("console-" & mode & ".txt")
+          let (output, rc) = execCmdEx(quoteShellCommand([owner, host, outFile, mode]))
+          checkpoint mode & ": " & output
+          check rc == 0
+          check lines(work, extractFilename(outFile)) == want
+
   when defined(posix):
     suite "host.module: spawn (plan §2.3, R4, R5)":
       test "[IMPL] [IMPL-DECISION G492] H-14 the child starts with --parent=<the Runtime's pid> as its one argument, an empty signal mask, default actions, only the allow-listed environment, /dev/null on fd 0, the lock on fd 5 and nothing above it, not even the daemon's own fd 6 left open and inheritable":

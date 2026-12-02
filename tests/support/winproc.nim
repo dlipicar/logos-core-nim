@@ -81,3 +81,17 @@ when defined(windows):
     for i in 0 ..< n:
       if all[i].low == luid[0] and uint32(all[i].high) == luid[1]:
         return (all[i].attributes and 0x2'u32) != 0 # SE_PRIVILEGE_ENABLED
+
+  proc getConsoleProcessList(
+    pids: ptr uint32, n: uint32
+  ): uint32 {.importc: "GetConsoleProcessList", stdcall, dynlib: "kernel32".}
+
+  proc onThisConsole*(pid: int): bool =
+    ## Whether `pid` is on this process's console, where Ctrl+C would reach it.
+    var pids: array[256, uint32]
+    let n = int(getConsoleProcessList(addr pids[0], uint32(pids.len)))
+    uint32(pid) in pids[0 ..< min(n, pids.len)]
+
+  proc writesToConsole*(): bool =
+    ## Whether the Runtime in this process keeps its children on its console.
+    childConsoleFlags() == 0x200'u32 # CREATE_NEW_PROCESS_GROUP

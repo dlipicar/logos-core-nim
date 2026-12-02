@@ -208,6 +208,21 @@ when defined(windows):
       return err(adopted.error.msg)
     ok(fd)
 
+  proc childConsoleFlags*(): uint32 =
+    ## [DECISIONS G746] `extraFlags` for a child of the Runtime. A Runtime that
+    ## writes to a console keeps the child on it, so its output shows there, in a
+    ## process group of its own; else the child has a console of its own without
+    ## a window. The child calls `ignoreConsoleSignals`.
+    winChildConsoleFlags()
+
+  proc ignoreConsoleSignals*(): Result[void, string] =
+    ## [DECISIONS G746] Ctrl+C and Ctrl+Break on the Runtime's console are the
+    ## Runtime's, as a process group of its own gives on POSIX.
+    let r = winIgnoreConsoleSignals()
+    if r < 0:
+      return err("cannot ignore the console's signals: " & errText(r))
+    ok()
+
   proc disableBackupPrivileges*(): Result[void, string] =
     ## [DECISIONS G332] Disables `SeBackupPrivilege` and `SeRestorePrivilege` on
     ## the current process token so filesystem DACLs are never bypassed.

@@ -382,7 +382,7 @@ when defined(posix) or defined(windows):
       check rcCall(addr rbNew, "list_routes", @[0xA0'u8]).code == ecOk
       rbNew.vtable.release(addr rbNew)
 
-    test "[IMPL-DECISION G741] [IMPL-DECISION G745] idle logos_remote processes, the target and the listener, wait for their events (no measurable CPU time), without SeBackup and SeRestore, and not on the console of a Runtime that writes elsewhere":
+    test "[IMPL-DECISION G741] [IMPL-DECISION G745] [IMPL-DECISION G746] idle logos_remote processes, the target and the listener, wait for their events (no measurable CPU time), without SeBackup and SeRestore, and not on the console of a Runtime that writes elsewhere":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)
       defer:
@@ -401,6 +401,8 @@ when defined(posix) or defined(windows):
           # [G745] An elevated token may hold them enabled: both roles drop them.
           check not privilegeEnabled(pid, "SeBackupPrivilege")
           check not privilegeEnabled(pid, "SeRestorePrivilege")
+          # [G746] Nor are they on this console, unless the output goes there.
+          check onThisConsole(pid) == writesToConsole()
         for i, pid in pids:
           let used = cpuMs(pid) - before[i]
           checkpoint("logos_remote " & $pid & " used " & $used & " ms of CPU in 2 s")

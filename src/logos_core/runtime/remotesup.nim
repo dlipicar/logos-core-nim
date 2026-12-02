@@ -607,6 +607,7 @@ when defined(posix) or defined(windows):
         inheritEnv = false,
         handles = inheritHandles,
         job = job,
+        extraFlags = childConsoleFlags(),
       )
       discard fdClose(pair[1])
       discard winCloseHandle(lockH)
@@ -948,6 +949,7 @@ when defined(posix) or defined(windows):
         inheritEnv = false,
         handles = inheritHandles,
         job = job,
+        extraFlags = childConsoleFlags(),
       )
       discard fdClose(pair[1])
       discard winCloseHandle(lockH)

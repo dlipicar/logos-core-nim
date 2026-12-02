@@ -333,6 +333,14 @@ elif defined(windows):
     importc: "lcn_win_disable_backup_privileges", header: winHeader
   .}
 
+  proc winChildConsoleFlags*(): uint32 {.
+    importc: "lcn_win_child_console_flags", header: winHeader
+  .}
+
+  proc winIgnoreConsoleSignals*(): cint {.
+    importc: "lcn_win_ignore_console_signals", header: winHeader
+  .}
+
   proc winCheckVolume*(
     path: cstring, errbuf: ptr char, errcap: cint
   ): cint {.importc: "lcn_win_check_volume", header: winHeader.}
