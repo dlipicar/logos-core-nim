@@ -13927,6 +13927,17 @@ their history.
 - **Tests:** `test_windows_profile` (a process that ends while twelve threads start children leaves none).
 - **Status:** built (branch `review-windows`).
 
+### G751 — The Windows leg runs every suite of its shard (amends G334)
+- **Kind:** IMPL · **Specs:** none (CI).
+- **What was wrong (review 2026-12-02, D2):** `nimble test` stops at the first suite that fails, so a red Windows
+  shard showed one failure and hid the rest. The Nix legs build every suite.
+- **Decision:** `tools/ci/windows.ps1 test` sets `LCN_KEEP_GOING`. With it, `runSuites` (`logos_core.nimble`) goes on
+  after a suite that fails to build or to pass, then names the failed ones and fails the task. Without it nothing
+  changes: the other legs and a plain `nimble test` stop at the first.
+- **Checked:** on winvm.lan, by `windows.ps1 test` over four small suites, the first failing and the third not
+  building. Before, it stopped at the first. Now all four are tried, the step fails, and its last line names the two.
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14338,6 +14349,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G748 | a Windows poll sees every socket it is given (amends G329) | IMPL | 12 |
 | G749 | the restart lock's directory is checked when it exists (amends G275) | IMPL | 12 |
 | G750 | a Windows child is created in its Job Object (amends G331) | IMPL | 12 |
+| G751 | the Windows leg runs every suite of its shard (amends G334) | IMPL | 12 |
 
 ---
 
