@@ -6222,6 +6222,7 @@ proc lifecycleCall(st: State, q: Request, x: Inst) =
             facadeWork: fwStart,
             provider: f.providerId,
             facadeTargetRuntime: f.target.runtimeInstanceId,
+            facadeStops: f.stops,
           )
         )
       )
@@ -6232,6 +6233,7 @@ proc lifecycleCall(st: State, q: Request, x: Inst) =
       # continuation-resolved routes).
       let wasRunning = f.localStarted or f.procRun != 0
       inc f.configGen
+      inc f.stops
       f.localStarted = false
       f.procFailed = false
       f.procFailReason = Opt.none(string)
@@ -6264,6 +6266,11 @@ proc facadeLifecycleCommit(st: State, q: Request) =
   let f = st.facades.getOrDefault(q.module)
   if f.isNil:
     q.reply.answerError(ecNotAuthorised, "not authorised")
+    return
+  if f.stops != q.facadeStops:
+    # [SPEC RUNTIME l.3543-3548; G697] A stop accepted after phase 1 stands:
+    # starting the facade again takes a later start.
+    q.reply.answerError(ecNotReady, "the facade was stopped")
     return
   inc f.configGen
   f.localStarted = true

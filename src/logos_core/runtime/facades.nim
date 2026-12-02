@@ -61,6 +61,7 @@ type
     procFailReason*: Opt[string]
     procRun*: uint64
     configGen*: uint64
+    stops*: uint64 ## the accepted `stop_module` requests
     reflected*: ReflectedState
     seenState*: ModuleState
     seenFailure*: Opt[FacadeFailure]

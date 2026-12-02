@@ -690,6 +690,7 @@ type
     stop*: bool ## phase 1 disabled the listener: end its process
     facadeWork*: FacadeWorkKind ## [5-7b] facade target process start/stop work
     facadeTargetRuntime*: string ## [5-7b] target Runtime UUIDv4 for fwStart
+    facadeStops*: uint64 ## fwStart: `Facade.stops` when the start was accepted
     key*: seq[byte] ## the listener address's deterministic-CBOR bytes
     host*: string
     port*: uint16
@@ -1294,6 +1295,7 @@ type
     packagePin*: PackagePin ## [5-8 D1(b)] rqSetPackagePin: exact package pin
     persistentState*: bool ## [5-8 D1(b)] rqSetPackagePin: fresh state assignment
     facadeRun*: uint64 ## [5-7b] facade target process run id
+    facadeStops*: uint64 ## `RemoteWork.facadeStops`
     facadeRefresh*: FacadeRefreshCommit ## [5-7b] rqFacadeRefreshCommit
     reply*: ReplyChannel
 

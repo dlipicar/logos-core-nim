@@ -943,6 +943,90 @@ when defined(posix) or defined(windows):
       check materializeOn(p.c1Rc, "route-older", root, p.meterSchema, h).code ==
         ecNotReady
 
+    test "[RUN-1045] [RUN-1048] [IMPL-DECISION G697] a start accepted before a stop does not start the facade after it":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFacades:
+            @[mkFacadeCfg("fac-stopped", partyB.id, dstPort, root, started = false)],
+        ),
+      )
+      defer:
+        p.finish()
+
+      proc stateNow(): LogosNSRuntimeControlStateKind =
+        let r = getReadinessByProvider(p.c1Rc, MeterModule, "fac-stopped")
+        doAssert r.code == ecOk
+        r.resp.state.kind
+
+      type StartJob = object
+        rc: ptr LogosRuntimeControlBinding
+        code: ptr Atomic[int]
+
+      proc startOn(j: StartJob) {.thread.} =
+        {.cast(gcsafe).}:
+          j.code[].store(
+            ord(startFacadeRc(j.rc, MeterModule, Opt.some("fac-stopped")).code)
+          )
+
+      proc startsDecided(): int =
+        for a in p.src.answers:
+          if a.request.operation == "start_module" and a.request.target == "fac-stopped":
+            inc result
+
+      # The start is accepted; its process work waits for the lock.
+      acquire(p.src.remoteLock)
+      var code: Atomic[int]
+      var starter: Thread[StartJob]
+      createThread(starter, startOn, StartJob(rc: p.c1Rc, code: addr code))
+      check waitUntil(
+        proc(): bool =
+          startsDecided() == 1
+      )
+      check stopFacadeRc(p.c1Rc, MeterModule, Opt.some("fac-stopped")).code == ecOk
+      release(p.src.remoteLock)
+      joinThread(starter)
+      require ErrorCode(code.load) == ecNotReady
+      check stateNow() == LogosNSRuntimeControlStateKind.Unloaded
+      check establishFacade(p.c1Rc, "sp-1", root, Opt.some("fac-stopped")).code ==
+        ecNotReady
+
+      # Of two starts with a stop between them, the later one starts it, and
+      # the refused one leaves it running, whichever works first.
+      acquire(p.src.remoteLock)
+      var code2: Atomic[int]
+      var starter2: Thread[StartJob]
+      createThread(starter, startOn, StartJob(rc: p.c1Rc, code: addr code))
+      check waitUntil(
+        proc(): bool =
+          startsDecided() == 2
+      )
+      check stopFacadeRc(p.c1Rc, MeterModule, Opt.some("fac-stopped")).code == ecOk
+      createThread(starter2, startOn, StartJob(rc: p.c1Rc, code: addr code2))
+      check waitUntil(
+        proc(): bool =
+          startsDecided() == 3
+      )
+      release(p.src.remoteLock)
+      joinThread(starter)
+      joinThread(starter2)
+      check ErrorCode(code.load) == ecNotReady
+      check ErrorCode(code2.load) == ecOk
+      for i in 0 ..< 10:
+        check establishFacade(p.c1Rc, "sp-3-" & $i, root, Opt.some("fac-stopped")).code ==
+          ecOk
+        sleep(20)
+      check stateNow() == LogosNSRuntimeControlStateKind.Ready
+
     test "[RUN-1048] [IMPL-DECISION G697] a stop that finishes after a later start leaves the started facade's process alone":
       let (w, s) = nextCaseDir()
       let dstPort = freePort()
