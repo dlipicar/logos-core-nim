@@ -489,10 +489,10 @@ int lcn_win_enum_events(int fd, uintptr_t ev, int *err_connect, int *err_read,
   return (int)ne.lNetworkEvents;
 }
 
-static int poll_select_once(const int *fds, int nfds, int write_mode, int timeout_ms,
+/* At most FD_SETSIZE sockets. */
+static int poll_select_part(const int *fds, int lim, int write_mode, int timeout_ms,
                             uint8_t *ready_out) {
-  if (nfds <= 0) return 0;
-  int lim = nfds > FD_SETSIZE ? FD_SETSIZE : nfds;
+  if (lim <= 0) return 0;
   fd_set rwset, eset;
   FD_ZERO(&rwset);
   FD_ZERO(&eset);
@@ -526,6 +526,27 @@ static int poll_select_once(const int *fds, int nfds, int write_mode, int timeou
     }
   }
   return count;
+}
+
+/* [G748] More sockets than one select takes are polled in parts. */
+static int poll_select_once(const int *fds, int nfds, int write_mode, int timeout_ms,
+                            uint8_t *ready_out) {
+  if (nfds <= FD_SETSIZE)
+    return poll_select_part(fds, nfds, write_mode, timeout_ms, ready_out);
+  ULONGLONG start = GetTickCount64();
+  for (;;) {
+    int count = 0;
+    for (int at = 0; at < nfds; at += FD_SETSIZE) {
+      int lim = nfds - at > FD_SETSIZE ? FD_SETSIZE : nfds - at;
+      int r = poll_select_part(fds + at, lim, write_mode, 0,
+                               ready_out ? ready_out + at : NULL);
+      if (r < 0) return r;
+      count += r;
+    }
+    if (count > 0 || timeout_ms == 0) return count;
+    if (timeout_ms > 0 && GetTickCount64() - start >= (ULONGLONG)timeout_ms) return 0;
+    Sleep(5);
+  }
 }
 
 int lcn_win_poll_sockets(uintptr_t wake_ev, const int *fds, int nfds, int write_mode,

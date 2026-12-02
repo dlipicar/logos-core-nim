@@ -1051,6 +1051,44 @@ when defined(windows):
         readFile(stop & ".made") & " connections"
       check parseInt(readFile(stop & ".made")) > 0
 
+    test "[IMPL-DECISION G748] a poll of more sockets than one select takes sees the last one":
+      let dir = work / "poll"
+      check ensurePrivateDir(dir).isOk
+      let quiet = createCarrierPair(dir).expect("pair")
+      let busy = createCarrierPair(dir).expect("pair")
+      var fds = newSeq[cint]()
+      for _ in 0 ..< 1100:
+        let d = dupFd(quiet[0])
+        doAssert d >= 0, $d
+        fds.add(d)
+      fds.add(busy[0])
+      var b = [byte 1]
+      check sockSend(busy[1], addr b[0], 1) == 1
+      let ev = winCreateEvent()
+      for wake in [0'u, ev]:
+        var ready = newSeq[uint8](fds.len)
+        var woke: cint
+        let n = winPollSockets(
+          wake, addr fds[0], cint(fds.len), 0, 1000, addr ready[0], addr woke
+        )
+        check n == 1
+        check ready[^1] == 1
+        check ready.count(1'u8) == 1
+      # Nothing is ready: it waits as long as it was told to.
+      var ready = newSeq[uint8](fds.len)
+      var woke: cint
+      check sockRecv(busy[0], addr b[0], 1) == 1
+      let start = getMonoTime()
+      check winPollSockets(
+        0, addr fds[0], cint(fds.len), 0, 200, addr ready[0], addr woke
+      ) == 0
+      check getMonoTime() - start >= initDuration(milliseconds = 180)
+      discard winCloseHandle(ev)
+      for fd in fds:
+        discard fdClose(fd)
+      for fd in [quiet[0], quiet[1], busy[1]]:
+        discard fdClose(fd)
+
     test "[IMPL-DECISION G742] ensurePrivateDir: a directory an elevated process made is accepted, elevated and unelevated; one that gives others a right, or that another principal owns, is refused; an endpoint's owner stays the user":
       proc judged(dir: string, unelevated: bool): string =
         ## What `ensurePrivateDir` says in a process of this user.

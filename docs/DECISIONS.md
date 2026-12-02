@@ -13895,6 +13895,15 @@ their history.
 - **Tests:** `test_windows_profile` (a process that races for the connection).
 - **Status:** built (branch `review-windows`).
 
+### G748 — A Windows poll sees every socket it is given (amends G329)
+- **Kind:** IMPL · **Specs:** none.
+- **What was wrong (review 2026-12-02, D10):** `lcn_win_poll_sockets` looked at the first 1024 (`FD_SETSIZE`)
+  and ignored the rest, so a supervision thread with more hosts than that never heard from the last ones.
+- **Decision:** more sockets than one `select` takes are polled in parts, every 5 ms until one is ready or the
+  time is over.
+- **Tests:** `test_windows_profile` (1101 sockets, the last one ready).
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14303,6 +14312,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G745 | a host that cannot drop SeBackup and SeRestore does not start (amends G332) | IMPL | 12 |
 | G746 | a Windows child of the Runtime does not get the console's Ctrl+C (amends G331) | IMPL | 12 |
 | G747 | both ends of a Windows carrier pair are the Runtime's (amends G108, G331) | IMPL | 12 |
+| G748 | a Windows poll sees every socket it is given (amends G329) | IMPL | 12 |
 
 ---
 
