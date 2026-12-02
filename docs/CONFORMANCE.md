@@ -484,7 +484,7 @@ claim as it stands.
   PKG-0422 (a true "no", G137 as amended 2026-11-16). The handoff (§17), trust continuity beyond
   PKG-0422's statement (G299) and installation are Tier 5.
 - **SYSTEM BCP**: `logosd` follows §5.1's bootstrap (BCP-0021 to BCP-0024 are claimed as met, I97's
-  rule; G310) and publishes the §5.4 deployment document, [DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md). Every gated
+  rule; G310) and publishes the §5.4 deployment document, [DEPLOYMENT.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DEPLOYMENT.md). Every gated
   unit of §5.2 to §5.5 that it meets or answers is claimed; `spectrace deploydoc` (flake check
   `spec-deploydoc`) keeps the document's items, the units' evidence and its duty table in step, and
   `daemon/tests/test_deployment.nim` checks its facts against the code. **No complete Logos module system is
@@ -712,7 +712,7 @@ than the loading one must not store GC'd values, now holds for kits without `--c
 
 The CLI module `lcn_call` (DECISIONS I102; G343 to G350). No unit changes status. The CLI socket is a
 second activation surface beside the logosctl instance's, documented with BCP l.389's five items in
-[DAEMON.md](../daemon/docs/DAEMON.md) §7a: BCP-0085's inspection reason names both, BCP-0090's wire format now covers
+[DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §7a: BCP-0085's inspection reason names both, BCP-0090's wire format now covers
 `logos-core-nim.cli.v1` too, and `daemon/tests/test_lcn_call.nim` adds evidence for BCP-0086 to BCP-0089 (activation
 through the logosctl instance, a request that cannot select an instance or artifact, the route `lcn_call`
 holds, the launcher's uid check). IFC-0942 gains `describe`, which materializes from the surface projected to
@@ -1212,7 +1212,7 @@ PACKAGE MANAGER §11 (PKG-0597, PKG-0598) as built in `src/logos_core/package/re
 `decodeResolverLimits` refuse a missing, non-positive or larger value before any root operation, and
 no package, manifest, catalog, source or caller can change one. The maxima are the greatest values
 supported (`MaxResolverLimits`); logosd's preset is what a deployment gets when its `package_manager`
-section names no `resolver_limits` (DECISIONS G443; [DAEMON.md](../daemon/docs/DAEMON.md) §3):
+section names no `resolver_limits` (DECISIONS G443; [DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §3):
 
 | Limit | Maximum | logosd's preset | Counts |
 |---|---|---|---|
@@ -1289,7 +1289,7 @@ What the figures say:
 - **At the maxima** the cost grows past any target. By extrapolation from the rows above, not
   measured: one step of the wide shape at 1,048,576 attempts takes about 14.5 h; the dense shape at
   4,096 names about 50 min for its longest step and about 48 days in total; a chain at depth 4,095
-  about 4.5 s for its longest step and about 1.6 h in total. [DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md) §12 says
+  about 4.5 s for its longest step and about 1.6 h in total. [DEPLOYMENT.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DEPLOYMENT.md) §12 says
   what raising a limit costs.
 - **Why:** each bind and each unbind recomputes every depth over the dependency entries of every
   bound package, each attempt scans every required name, and the driver reruns the resolver from the
