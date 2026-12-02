@@ -1016,7 +1016,8 @@ Tier 5 is closed (step 5-13, DECISIONS G702, I178, 2026-12-01): `spectrace gate 
   claimed for a `logosd` session on Linux and macOS whose daemon-config has a `package_manager` section, with the
   member set below. The section is optional and `logosctl init` without `--config` writes none. A session
   without it deploys no Package Manager and makes no complete-system claim: it claims the individual
-  specifications only (BCP l.283-284; [DEPLOYMENT.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DEPLOYMENT.md) §0).
+  specifications only (BCP l.283-284; [DEPLOYMENT.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DEPLOYMENT.md) §0). A session on
+  Windows makes none either, on a qualified build (G333) or not: the owner, 2026-12-02 (G768).
   - **Runtime**: `logos-core-nim` engine with the reference orchestration module `lcn_orchestrator` (BCP l.286; I94);
   - **Module Loader**: `logos_module_loader` (`direct_static`, `direct_dynamic`, `hosted_dynamic` with placement `process`);
   - **Capability Authority**: `logos_capability_authority` (local authority, `logos-core-nim.permission-profile.v1`, persistent call-evidence store and export);

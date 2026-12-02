@@ -13841,7 +13841,9 @@ their history.
   claimed for "logosd".
 - **Decision.** The claim is made for a session whose daemon-config has the section. One without it claims the individual
   specifications (l.283-284). CONFORMANCE, the claims file and the daemon's DEPLOYMENT.md §0 say so.
-- **Open for the owner:** E1 says Linux and macOS; DEPLOYMENT.md names the qualified Windows builds too since M12.
+- **Windows** (the owner, 2026-12-02): not yet. E1 stays for Linux and macOS, and a later claim for Windows is its own
+  decision. DEPLOYMENT.md, which named the qualified Windows builds beside the claim since M12, now keeps them apart
+  from it.
 - **Status:** 2026-12-02.
 
 ## 13. Implementation defaults chosen without a separate question
