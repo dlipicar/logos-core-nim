@@ -9021,6 +9021,8 @@ their history.
 - **Note 2026-11-19 (re-pin P6a; G377, A-fmt):** a deny rule now states its code. S2 and S3's denials are
   `consumer-denied`; S4 and S5's, whose patterns name the reserved targets, are `target-denied` (`compose.denyRule`;
   `docs/DAEMON.md` §5). `test_daemon_config`'s [IMPL-DECISION G377] test.
+- **Amended 2026-12-02 (G729, owner O3):** `update_permission_settings`, added to S3's methods with `logosctl permissions
+  set`, is taken out of them again: an operator rule allows it.
 
 ### G296 — The logosctl instance and its socket
 - **Kind:** Choice (G-ctl; K20, as approved: U4; D13(a) with its four conditions; decision 9; the G83
@@ -13709,7 +13711,8 @@ their history.
   - In-process host hooks added to `runtime/host.nim` (no C exports, matching G304): `runtimeSetPackagePin`, `runtimeClearPackagePin`, `runtimeInstanceHandoff`, `runtimeSetOnRetire` (fires on the Runtime thread after `retireCommitted`; callers must not call back into Runtime or CA synchronously and must queue revocations onto a background thread), `runtimeIssueProtectedGrant`, and `runtimeRevokeProtectedGrant` (backed by safe reference-counted `inFlight` tracking on `authority/provider.nim`'s `WiringEntry`).
 - **Status:** built in Step 5-8 Phase A (I173); D8 signer-policy limit lifted post-Tier-5 (I179). **Amended 2026-12-02 by
   G726 and G727:** `activeSigner` is not initialized from the retained selection at `restore`, a failed handoff clears it,
-  and a missing signer fails the evaluations that depend on it.
+  and a missing signer fails the evaluations that depend on it. **By G728:** `logosd` sets no `runtimeSetOnRetire` and
+  revokes nothing at retirement; the hook stays for other hosts.
 
 ### G697 — Remote-module facade supervision, provider facts, and consumer-attributed refresh
 - **Kind:** FREE / Choice (owner Batch B1, B4, B6, row 37) · **Specs:** RUNTIME §8 l.1450 (`RUN-0286`), §9.3.10, §9.3.14 (`RUN-0600`–`RUN-0611`, `RUN-1174`–`RUN-1176`), §9.3.17–§9.3.19 (`RUN-0628`, `RUN-0992`, `RUN-1043`–`RUN-1050`, `RUN-1054`, `RUN-1058`, `RUN-1059`, `RUN-1061`, `RUN-1062`, `RUN-1190`).
@@ -13818,6 +13821,43 @@ their history.
   is decided after the handoff. Grants and audit records made while the signer is missing have no signer in their
   snapshot, so an `inspect` or `revoke` rule that names signers does not match them.
 - **Tests:** `tests/test_authority.nim` `[CAP-0278] [PKG-0423] [PKG-0424] [RUN-0996] [IMPL-DECISION G727]`.
+- **Status:** built 2026-12-02.
+
+### G728 — Automatic grants stay after retirement; `logosctl grant revoke` ends one (owner O2)
+- **Kind:** Owner decision O2 (2026-12-02), with choices · **Specs:** RUNTIME l.3453-3454 (retirement MUST NOT revoke
+  grants automatically); CA l.79, l.690, l.744-747.
+- **Found by** the review of 2026-12-02 (C4, C5): `logosd` revoked an instance's automatic grants when it was retired,
+  from a retire hook and a worker, and dropped the index entry before the revocation had succeeded.
+- **Decision (`logosd`):**
+  1. The retire hook, its worker and the revocation are gone. What an instance was granted stays until its expiry or an
+     explicit revocation. A grant names the provider it was issued for, and provider ids are never used again, so a
+     retired instance's grants authorize nothing on another.
+  2. `logosctl grant revoke GRANT_ID` calls the authority's `revoke_grant` as `lcn_call`. System rule S15 allows only
+     the call; the authority answers by the operator's own `revoke` rules, and without one that covers the grant it is
+     refused. S3 has no part in it.
+  3. The automatic `discover` scope keeps no provider. The Runtime's discover request names the contract only, and the
+     authority answers an `allow` only for a scope that contains the whole request (it never narrows one, I148), so a
+     `discover` scope with `providers` would allow nothing. What the scope gives is that a provider of the contract can
+     be seen; `establish_route` and `call` stay tied to the instance's provider.
+  4. The index `state/package-auto-grants.cbor` stays, for two uses: a repeated `--request-key` issues nothing twice, and
+     it has the ids `grant revoke` takes. Grants are issued first and recorded second. A crash between the two leaves
+     grants the index lacks; the repeat then issues the same scopes once more, which widens nothing. So there is no sweep
+     at start.
+- **Not used by `logosd` now:** the core's `runtimeSetOnRetire` (G696) stays for other hosts, with its test.
+- **Cost:** retired instances' grants count toward the authority's 16,384 grants until revoked or expired.
+- **Tests:** daemon `tests/test_daemon_config.nim` (S15), `tests/test_logosd_pkg_selection.nim` `[IMPL-DECISION G728]`.
+- **Status:** built 2026-12-02.
+
+### G729 — `logosctl permissions set` needs an operator rule (owner O3)
+- **Kind:** Owner decision O3 (2026-12-02) · **Specs:** RUNTIME §9.3 `update_permission_settings`; CA l.343-345; batch D4
+  point 3; G295 (S3).
+- **Found by** the review of 2026-12-02 (C7): system rule S3 allowed every method `logosctl` uses, so the command worked
+  with no rule of the operator's.
+- **Decision (`logosd`):** `update_permission_settings` is not one of S3's methods. An operator `allow` rule for
+  `logosctl`'s module with that method admits it, and it can name the target modules. `permissions show` needs no rule, as
+  before. G114's "`logosctl` never sets it (owner decision 9)" was lifted by the owner on 2026-12-01.
+- **Tests:** daemon `tests/test_daemon_config.nim` and `tests/test_logosd.nim` `[IMPL-DECISION G729]`: refused with no
+  rule, applied with one.
 - **Status:** built 2026-12-02.
 
 ## 13. Implementation defaults chosen without a separate question
@@ -14223,6 +14263,8 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G725 | each `implements` entry against the primary contract (`PKG-0287`) | Reading | 12 |
 | G726 | signer facts are this run's: none before its first handoff, none after a refused one | Choice | 12 |
 | G727 | a missing signer fails an evaluation that depends on it, and no other | Reading | 12 |
+| G728 | automatic grants stay after retirement; `logosctl grant revoke` ends one (O2) | Owner | 12 |
+| G729 | `logosctl permissions set` needs an operator rule (O3) | Owner | 12 |
 
 ---
 
