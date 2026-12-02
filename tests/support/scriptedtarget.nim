@@ -62,6 +62,10 @@ when defined(posix) or defined(windows):
       contFacadeProvider*: string ## for smContinuation
       contQuic*: bool ## for smContinuation: the target has a quic address
       refusal*: ErrorCode ## for smNotReadyState: `establish_route`'s code, if not OK
+      badSurface*: bool ## `describe_provider` gives a surface that is none
+      replayed*: bool
+        ## `establish_route` answers as a replay, without `invocation`, and
+        ## `renew_route` with it
 
     WireConfig = object
       ## Value-only copy sent across `cfgChan` so no `P256Key` ref crosses
@@ -86,6 +90,8 @@ when defined(posix) or defined(windows):
       contFacadeProvider: string
       contQuic: bool
       refusal: ErrorCode
+      badSurface: bool
+      replayed: bool
 
     ScriptedTargetObj = object
       cfgChan: Channel[WireConfig]
@@ -136,9 +142,9 @@ when defined(posix) or defined(windows):
       .expect("RC contract")
     boundary(set, set.primary.root).expect("RC boundary")
 
-  proc buildScriptedEstablishResp(
+  proc buildScriptedRecord(
       t: ScriptedTarget, cfg: WireConfig, routeId: string
-  ): seq[byte] =
+  ): LogosNSRuntimeControlRouteRecord =
     let descRuntime =
       if cfg.mode == smBadDescWrongRuntime: cfg.wrongRuntimeId else: cfg.serverId
     let endpoint =
@@ -166,7 +172,7 @@ when defined(posix) or defined(windows):
     let desc = LogosNSRuntimeControlInvocationDescriptorAR1Map(
       runtime: descRuntime, provider: cfg.providerName, endpoint: endpoint, ticket: tk
     )
-    let rec = LogosNSRuntimeControlRouteRecord(
+    LogosNSRuntimeControlRouteRecord(
       route: routeId,
       module: cfg.providerName,
       consumer: LogosNSRuntimeModuleInstanceAddress(
@@ -186,6 +192,13 @@ when defined(posix) or defined(windows):
         )
       ),
     )
+
+  proc buildScriptedEstablishResp(
+      t: ScriptedTarget, cfg: WireConfig, routeId: string
+  ): seq[byte] =
+    var rec = buildScriptedRecord(t, cfg, routeId)
+    if cfg.replayed:
+      rec.invocation = Opt.none(LogosNSRuntimeControlInvocationDescriptor)
     let resp = LogosNSRuntimeControlEstablishRouteResponse(routes: @[rec])
     encode(resp).get(@[])
 
@@ -384,6 +397,16 @@ when defined(posix) or defined(windows):
             rid = "route-scripted-" & $nth
           let resp = buildScriptedEstablishResp(t, cfg, rid)
           await sendOkResponse(s, rcB, req.id, "establish_route", resp)
+      elif req.methodName == "renew_route" and cfg.replayed:
+        let rr = LogosNSRuntimeControlRenewRouteRequest.decode(encodeCbor(req.params)).valueOr:
+          return
+        let resp = encode(
+            LogosNSRuntimeControlRenewRouteResponse(
+              route: buildScriptedRecord(t, cfg, rr.route)
+            )
+          )
+          .get(@[])
+        await sendOkResponse(s, rcB, req.id, "renew_route", resp)
       elif req.methodName == "close_route":
         discard t.closeRequests.fetchAdd(1)
         let cr = LogosNSRuntimeControlCloseRouteRequest.decode(encodeCbor(req.params)).valueOr:
@@ -510,6 +533,8 @@ when defined(posix) or defined(windows):
       contFacadeProvider: cfg.contFacadeProvider,
       contQuic: cfg.contQuic,
       refusal: cfg.refusal,
+      badSurface: cfg.badSurface,
+      replayed: cfg.replayed,
     )
     let t = createShared(ScriptedTargetObj)
     t.cfgChan.open()

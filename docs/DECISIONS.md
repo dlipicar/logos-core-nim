@@ -10116,6 +10116,9 @@ their history.
 - **Status:** built 2026-11-30 in step 5-7a-4 (`runtime/carrier.cddl`, `runtime/hostsup.nim`,
   `host/rcbinding.nim`, `host/consumer.nim`, `tests/test_hosted_routes.nim`,
   `tests/test_boundary_invariance.nim`).
+- **Amended 2026-12-02 (RUNTIME l.3072-3082):** a replay's record has no `invocation`. It goes to the consumer as it is: a
+  route held here keeps its state, ended ones included, and one this Runtime has no record of is kept without a
+  ticket, so that `renew_route` is forwarded for its next descriptor.
 
 ### G574 — Source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal
 - **Kind:** IMPL · **Specs:** RUNTIME l.1824-1833, §9.3; CA §3.4 (TXT-0360); AUTHORITY-POLICY.md.

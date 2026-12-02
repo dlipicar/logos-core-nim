@@ -772,6 +772,40 @@ proc retainRoute(
     )
   ok()
 
+proc keepReplayed(
+    st: var ActorState,
+    consumer, attempt, targetRuntime, rcHost: string,
+    rcPort: uint16,
+    rcRoot: Digest,
+    rec: LogosNSRuntimeControlRouteRecord,
+) =
+  ## [SPEC RUNTIME l.3079-3082; G573] A replayed record omits `invocation`. The
+  ## consumer gets it as it is. A route held here stays as it is, an ended one
+  ## ended; one not held is kept without a ticket, so that `renew_route` can be
+  ## forwarded for its next descriptor.
+  let k = (consumer, rec.route)
+  if k in st.routes or rec.expected_contract.isNone:
+    return
+  let root = toDigest(rec.expected_contract.get.schema_root).valueOr:
+    return
+  st.routes[k] = RemoteSourceRoute(
+    routeId: rec.route,
+    consumer: consumer,
+    consumerAttempt: attempt,
+    targetRuntime: targetRuntime,
+    targetRcHost: rcHost,
+    targetRcPort: rcPort,
+    targetRcRoot: rcRoot,
+    provider: rec.target_provider.provider,
+    selectedContract: root,
+    access: rec.access,
+    expiresAt: rec.expires_at,
+    descProvider: rec.module,
+    descRuntime: targetRuntime,
+    ticketSpent: true,
+    state: rtReady,
+  )
+
 proc hasActiveDeadlines(st: ActorState): bool =
   if st.openWaiters.len > 0:
     return true
@@ -1087,7 +1121,12 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
         answer(m.reply, SrcReply(ok: true))
         return true
       for rec in resp.routes:
-        if rec.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
+        if rec.invocation.isNone:
+          if rec.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
+            st.keepReplayed(
+              consumer, attempt, targetRuntime, rcHost, rcPort, rcRoot, rec
+            )
+        elif rec.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
           let kept = st.retainRoute(
             consumer,
             attempt,
@@ -1106,7 +1145,12 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       let resp = LogosNSRuntimeControlRenewRouteResponse.decode(m.bytesB).valueOr:
         answer(m.reply, SrcReply(ok: true))
         return true
-      if resp.route.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
+      if resp.route.invocation.isNone:
+        if resp.route.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
+          st.keepReplayed(
+            consumer, attempt, targetRuntime, rcHost, rcPort, rcRoot, resp.route
+          )
+      elif resp.route.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
         let kept = st.retainRoute(
           consumer,
           attempt,

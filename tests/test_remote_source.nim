@@ -351,6 +351,94 @@ when defined(posix) or defined(windows):
       h1.vtable.release(addr h1)
       h3.vtable.release(addr h3)
 
+    test "[SPEC RUNTIME l.3072-3081] an establish_route or renew_route replay over a remote binding returns its retained record, without `invocation`":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      var rb: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecOk
+      defer:
+        rb.vtable.release(addr rb)
+      let first = establishOn(addr rb, "k-replay", p.meterRoot, p.meterP)
+      require first.code == ecOk
+      check first.routes[0].invocation.isSome
+      let again = establishOn(addr rb, "k-replay", p.meterRoot, p.meterP)
+      require again.code == ecOk
+      require again.routes.len == 1
+      check again.routes[0].route == first.routes[0].route
+      check again.routes[0].invocation.isNone
+      # The replay took nothing from the route: its ticket is still there.
+      let route = first.routes[0].route
+      var h: LogosRouteHandle
+      require materializeOn(addr rb, route, p.meterRoot, p.meterSchema, h).code == ecOk
+      let readReq = encode(MeterReadRequest(channel: 1)).tryGet
+      check callRoute(addr h, "read", readReq).code == ecOk
+      h.vtable.release(addr h)
+      # A replayed route gets its next descriptor through `renew_route` (l.3081),
+      # whose own replay has none either.
+      proc renewed(): LogosNSRuntimeControlRenewRouteResponse =
+        let r = rcCall(
+          addr rb,
+          "renew_route",
+          encode(
+            LogosNSRuntimeControlRenewRouteRequest(request_key: "k-ren", route: route)
+          ).tryGet,
+        )
+        check r.code == ecOk
+        if r.code == ecOk:
+          result = LogosNSRuntimeControlRenewRouteResponse.decode(r.bytes).tryGet
+
+      check renewed().route.invocation.isSome
+      check renewed().route.invocation.isNone
+      require materializeOn(addr rb, route, p.meterRoot, p.meterSchema, h).code == ecOk
+      check callRoute(addr h, "read", readReq).code == ecOk
+      h.vtable.release(addr h)
+
+    test "[SPEC RUNTIME l.3079-3082] a replayed route this Runtime has no record of is renewed for its next descriptor":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      # The first answer is lost with its connection: the target keeps the result.
+      let st = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smGoodDescRejectSession,
+          providerName: MeterModule,
+          providerRoot: p.meterRoot,
+          routeId: "route-replayed",
+          replayed: true,
+        )
+      )
+      defer:
+        stopScriptedTarget(st)
+      var rb: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+      defer:
+        rb.vtable.release(addr rb)
+      let est = establishOn(addr rb, "k-lost", p.meterRoot, "p-scripted")
+      require est.code == ecOk
+      check est.routes[0].invocation.isNone
+      var h: LogosRouteHandle
+      check materializeOn(addr rb, "route-replayed", p.meterRoot, p.meterSchema, h).code ==
+        ecNotAuthorised
+      check st.ticketOffers.load == 0
+      # Through the local binding: forwarded to the Runtime that owns the route.
+      check rcCall(
+        p.c1Rc,
+        "renew_route",
+        encode(
+          LogosNSRuntimeControlRenewRouteRequest(
+            request_key: "k-lost-ren", route: "route-replayed"
+          )
+        ).tryGet,
+      ).code == ecOk
+      check materializeOn(addr rb, "route-replayed", p.meterRoot, p.meterSchema, h).code ==
+        ecNotAuthorised
+      check st.ticketOffers.load == 1
+
     test "[RUN-0045] killing target process fails binding TRANSPORT_ERROR with no replay, failed binding releases cleanly, and fresh connect spawns a new target":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)
