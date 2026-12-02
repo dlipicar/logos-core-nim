@@ -25,7 +25,7 @@ reason = "Negatives on an ABI caller holding module- or Runtime-owned opaque obj
 # I-dispatch (DECISIONS I88)
 [[item]]
 ids = ["IFC-0247", "IFC-0248", "IFC-0492"]
-reason = "MAYs on which provider entry an ABI caller uses. The Runtime always calls _MODULE_dispatch: invoke.callProvider for every routed call, synchronous or asynchronous (asynccall runs it on a call worker), and invoke.systemCall for the Capability Authority's evaluate (G48(a)). IFC-0248's permission is therefore taken on the deterministic-CBOR path, the only one in direct mode, and IFC-0247's and IFC-0492's are not: native.completeNative resolves and requires a provider binding's typed provider functions (test [RUN-0056]) but the Runtime never calls them. Only the test harness (sdk/tests/kit/typed_harness.c) calls typed provider functions (tests [IFC-0164], [IFC-0162])."
+reason = "MAYs on which provider entry an ABI caller uses. The Runtime always calls _MODULE_dispatch: invoke.callProvider for every routed call, synchronous or asynchronous (asynccall runs it on a call worker), and invoke.systemCall for the Capability Authority's evaluate (G48(a)). IFC-0248's permission is therefore taken on the deterministic-CBOR path, the only one in direct mode, and IFC-0247's and IFC-0492's are not: native.completeNative resolves and requires a provider binding's typed provider functions (test [RUN-0056]) but the Runtime never calls them. Only the test harness (logos-sdk-nim/tests/kit/typed_harness.c) calls typed provider functions (tests [IFC-0164], [IFC-0162])."
 
 # I-no-transport (DECISIONS I88)
 [[item]]

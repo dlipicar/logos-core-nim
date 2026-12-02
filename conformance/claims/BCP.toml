@@ -7,10 +7,10 @@
 #   informative           no requirements to test
 #   out-of-scope:<why>    normative, but not this repository's to implement
 
-# logosd follows §5.1's bootstrap and publishes the §5.4 deployment document (daemon/docs/DEPLOYMENT.md;
+# logosd follows §5.1's bootstrap and publishes the §5.4 deployment document (logosd-nim/docs/DEPLOYMENT.md;
 # DECISIONS I97, G310). Every gated §5.4 unit is claimed under G309: by inspection where the
 # document answers its item truthfully, none included, with tests where the answer is checked
-# against the code (daemon/tests/test_deployment.nim); `spectrace deploydoc` keeps the two in step.
+# against the code (logosd-nim/tests/test_deployment.nim); `spectrace deploydoc` keeps the two in step.
 # At the close of Tier 5 (DECISIONS G702, I178; Batch E1 & E3, TF-43 interim), a complete Logos
 # module system is claimed for `logosd` on Linux and macOS (member set: Runtime + `lcn_orchestrator`,
 # Module Loader, Capability Authority, and Package Manager; no Credential Store).
