@@ -13743,6 +13743,8 @@ their history.
 - **Amended 2026-12-02 (review B7 (b); `RUN-0609`, `RUN-1176`):** two refreshes of one `configGen` are ordered by when the
   target's answer reached this Runtime (its monotonic clock): an older answer does not replace a later one, and an
   older `ready` one returns no route when the later one found the target unusable.
+- **Amended 2026-12-02 (review B7 (c)):** a `stop_module` ends the facade's process only if the facade is still stopped
+  once the stop has the remote lock: a start accepted after it may have committed on that process first.
 
 ### G698 — Transparent continuation resolution, final-provider independence, and route-ID collision refusal
 - **Kind:** Choice (owner Batch B7, rows 37 & 38) · **Specs:** RUNTIME §9.3.13 (`RUN-0554`, `RUN-0560`–`RUN-0562`, `RUN-0941`, `RUN-1167`, `TXT-0182`–`TXT-0188`), §9.3.14 (`RUN-0868`, `RUN-0935`–`RUN-0937`).

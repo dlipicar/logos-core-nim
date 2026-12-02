@@ -917,7 +917,18 @@ proc facadeLifecycleWork(
   of fwNone:
     return phase1
   of fwStop:
-    if d.stopFacade != nil:
+    # [SPEC RUNTIME l.3549; G697] A start accepted after phase 1 may have
+    # committed before this thread got the lock: the process is then its own.
+    let due = e.call(
+      Request(
+        kind: rqFacadeLifecycleCommit,
+        origin: moduleOrigin(instance),
+        attempt: attempt,
+        rc: rc,
+        module: w.provider,
+      )
+    )
+    if d.stopFacade != nil and (due.error.isSome or due.pending):
       d.stopFacade(d.data, w.provider)
     return phase1
   of fwStart:

@@ -3,7 +3,7 @@
 ## §9.3.10, §9.3.14, §9.3.17-§9.3.19).
 
 when defined(posix) or defined(windows):
-  import std/[atomics, monotimes, os, strutils, times]
+  import std/[atomics, locks, monotimes, os, strutils, times]
   import unittest2
   import results
   import logos_sdk_common/abi/[host, types]
@@ -942,6 +942,57 @@ when defined(posix) or defined(windows):
       var h: LogosRouteHandle
       check materializeOn(p.c1Rc, "route-older", root, p.meterSchema, h).code ==
         ecNotReady
+
+    test "[RUN-1048] [IMPL-DECISION G697] a stop that finishes after a later start leaves the started facade's process alone":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFacades: @[mkFacadeCfg("fac-again", partyB.id, dstPort, root)],
+        ),
+      )
+      defer:
+        p.finish()
+
+      proc stopOn(rc: ptr LogosRuntimeControlBinding) {.thread.} =
+        {.cast(gcsafe).}:
+          doAssert stopFacadeRc(rc, MeterModule, Opt.some("fac-again")).code == ecOk
+
+      # The stop is committed; its process work waits for the lock a start holds.
+      acquire(p.src.remoteLock)
+      var stopper: Thread[ptr LogosRuntimeControlBinding]
+      createThread(stopper, stopOn, p.c1Rc)
+      check waitUntil(
+        proc(): bool =
+          let r = getReadinessByProvider(p.c1Rc, MeterModule, "fac-again")
+          r.code == ecOk and r.resp.state.kind == LogosNSRuntimeControlStateKind.Unloaded
+      )
+      let run = p.srcSup.startFacadeProc("fac-again", partyB.id).tryGet
+      require p.src.activateConfiguredFacade("fac-again", run).isOk
+      let est = establishFacade(p.c1Rc, "ag-1", root, Opt.some("fac-again"))
+      require est.code == ecOk
+      var h: LogosRouteHandle
+      require materializeOn(p.c1Rc, est.resp.routes[0].route, root, p.meterSchema, h).code ==
+        ecOk
+      defer:
+        h.vtable.release(addr h)
+      release(p.src.remoteLock)
+      joinThread(stopper)
+      for i in 0 ..< 25:
+        check callRoute(addr h, "read", encode(MeterReadRequest(channel: 1)).tryGet).code ==
+          ecOk
+        sleep(20)
+      let r = getReadinessByProvider(p.c1Rc, MeterModule, "fac-again")
+      require r.code == ecOk
+      check r.resp.state.kind == LogosNSRuntimeControlStateKind.Ready
 
     test "[RUN-0529] [RUN-1175] [IMPL-DECISION G697] a learned remote provider the target no longer lists is dropped, and another one is found":
       let (w, s) = nextCaseDir()

@@ -6251,7 +6251,12 @@ proc lifecycleCall(st: State, q: Request, x: Inst) =
 
 proc facadeLifecycleCommit(st: State, q: Request) =
   ## [5-7b; RUN-1045..1050] Phase 2 of facade `start_module` after the
-  ## dedicated target process reached `target_ready`.
+  ## dedicated target process reached `target_ready`. For a `stop_module`, which
+  ## phase 1 committed: whether its process is still to be stopped (`pending`).
+  if q.rc.m == rmStopModule:
+    let f = st.facades.getOrDefault(q.module)
+    q.reply.answer(Reply(pending: f.isNil or not f.localStarted))
+    return
   discard st.caller(q).valueOr:
     q.reply.answerError(error.code, error.message)
     return
