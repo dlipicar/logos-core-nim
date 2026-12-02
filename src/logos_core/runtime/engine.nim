@@ -6657,14 +6657,21 @@ proc retire(st: State, q: Request, x: Inst) =
     )
   )
 
+func createRequest(consumer, module: string): AuthzRequest =
+  ## The decision a `create_module` of `module` by `consumer` needs.
+  AuthzRequest(
+    action: aaLifecycle, operation: $rmCreateModule, consumer: consumer, module: module
+  )
+
 proc createHandoffResolved(
-    st: State, pc: PendingCreate, verdict: HandoffVerdict
+    st: State, pc: PendingCreate, authorised: bool, verdict: HandoffVerdict
 ) {.gcsafe.} =
   ## [5-8 D1(a2)/(b), D7] Completes a package-backed `create_module` once the
-  ## Package Manager handoff has returned and is verified (G730). Any PM
-  ## unavailability, refusal, or validation failure answers
-  ## `declaration-unavailable` without creating or retaining anything
-  ## (RUNTIME l.1822, l.3485).
+  ## Package Manager handoff has returned, is verified (G730), and the creation
+  ## is decided again (G731). Any PM unavailability, refusal, or validation
+  ## failure answers `declaration-unavailable` without creating or retaining
+  ## anything (RUNTIME l.1822, l.3485), to an authorized caller; every other
+  ## one gets NOT_AUTHORISED (l.3487-3488).
   st.pendingCreates.del(pc.id)
   if pc.cancelled:
     return
@@ -6688,6 +6695,9 @@ proc createHandoffResolved(
 
   if st.shuttingDown:
     answerAllError(ecNotReady, "the Runtime is shutting down")
+    return
+  if not authorised:
+    answerAllError(ecNotAuthorised, "not authorised")
     return
   if st.instances.len >= MaxInstances:
     answerAllError(ecModule, "the Runtime holds as many instances as it can")
@@ -6728,6 +6738,21 @@ proc createHandoffResolved(
     )
   )
 
+proc createVerified(st: State, pc: PendingCreate, verdict: HandoffVerdict) =
+  ## [SPEC CA l.929-931; IMPL-DECISION G731] The creation was decided before the
+  ## wait for the handoff, and a policy, grant or validity may have ended since.
+  ## It is decided again before the record is made: from the cache while the
+  ## decision still holds. Shutdown answers it through `pendingCreates`.
+  if pc.cancelled:
+    return
+  st.decideDetached(
+    @[createRequest(pc.consumerId, pc.module)],
+    proc(got: seq[AuthzAnswer]) =
+      st.createHandoffResolved(pc, got[0].allows, verdict),
+    proc() =
+      discard,
+  )
+
 proc createModule(st: State, q: Request, x: Inst) =
   ## [SPEC RUNTIME §9.3 create_module, l.3480-3503] A fresh instance from the
   ## one accepted declaration for `module` (G55) or a protected runtime package
@@ -6737,15 +6762,7 @@ proc createModule(st: State, q: Request, x: Inst) =
   ## `declaration-unavailable` after the table (l.1822; reading R2), the
   ## resource bound and the creation.
   let req = q.rc.createModule
-  st.require(
-    q,
-    AuthzRequest(
-      action: aaLifecycle,
-      operation: $rmCreateModule,
-      consumer: x.id,
-      module: req.module,
-    ),
-  )
+  st.require(q, createRequest(x.id, req.module))
   # [SPEC RUNTIME l.3496-3500] The key's scope is this method, this consumer
   # and this Runtime; the Runtime thread serializes requests, so one key
   # creates one instance (RUN-0663).
@@ -6835,7 +6852,7 @@ proc createModule(st: State, q: Request, x: Inst) =
         st.verifyDetached(
           HandoffJob(outcome: outcome, pin: pc.pin, module: pc.module),
           proc(verdict: HandoffVerdict) =
-            st.createHandoffResolved(pc, verdict),
+            st.createVerified(pc, verdict),
         ),
     )
     if not resumedSync and not pc.cancelled:

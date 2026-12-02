@@ -13879,6 +13879,18 @@ their history.
 - **Tests:** `tests/test_package_selection.nim` `[IMPL-DECISION G730]`.
 - **Status:** built 2026-12-02.
 
+### G731 — A `create_module` that waited for its handoff is authorized again
+- **Kind:** Reading, correction of 5-8 · **Specs:** CA l.929-931 (`CAP-0188`); RUNTIME l.3487-3488; PACKAGE MANAGER §12.
+- **Found by** the review of 2026-12-02 (C11): a package-backed `create_module` was decided before the request to the
+  Package Manager, which may take as long as its deadline, and the instance was then made whatever the policy had become.
+- **Decision (`runtime/engine.nim` `createVerified`):** making the record is the admission of the protected operation, so
+  the creation is decided again when the verified handoff is there: from the cache while the decision still holds, else by
+  the authority. One that is no longer allowed is `NOT_AUTHORISED` for every request that joined the key, and nothing is
+  made or retained. The handoff's own failures also wait for that decision, because `declaration-unavailable` is for an
+  authorized caller only. A start was already decided again (its facts are the handoff's).
+- **Tests:** `tests/test_package_selection.nim` `[CAP-0188] [IMPL-DECISION G731]`.
+- **Status:** built 2026-12-02.
+
 ### G732 — Completions and `request_cancel` in the Module Host need no dispatch worker
 - **Kind:** IMPL, correction of G700 and of the host's cancel hook · **Specs:** INTERFACE §2.9.2 l.2110 (`IFC-0765`); G504, G700, I146.
 - **Found by** the review of 2026-12-02 (C11): a deferred call's completion (since G700) and its `request_cancel` (since
@@ -14301,6 +14313,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G728 | automatic grants stay after retirement; `logosctl grant revoke` ends one (O2) | Owner | 12 |
 | G729 | `logosctl permissions set` needs an operator rule (O3) | Owner | 12 |
 | G730 | a handoff is decoded and verified on a worker of its own | IMPL | 12 |
+| G731 | a `create_module` that waited for its handoff is authorized again | Reading | 12 |
 | G732 | completions and `request_cancel` in the Module Host need no dispatch worker | IMPL | 12 |
 
 ---

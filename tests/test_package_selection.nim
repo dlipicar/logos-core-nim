@@ -512,6 +512,7 @@ when defined(posix):
     ../src/logos_core/testing/
       [modulehostbuild, pmbuild, pmfixture, sanitizerenv, shortdir]
   import ../src/logos_core/pm/input_types
+  from ./support/fakeca import nil
   from logos_sdk/testing/generated/fetch_fake_module_calls import
     invoke, FetchFakeSetReadinessRequest, FetchFakeSetReadinessRequestReadinessChoice,
     FetchFakeSetReadinessRequestReadinessChoiceKind
@@ -1035,6 +1036,7 @@ when defined(posix):
     e: Engine
     rc: ptr LogosRuntimeControlBinding
     done, ok: Atomic[bool]
+    code: Atomic[int] ## `sideCreate`: the call's status
 
   proc sideStart(j: ptr SideCall) {.thread.} =
     let r = j.e.start("m1")
@@ -1049,9 +1051,19 @@ when defined(posix):
     j.done.store(true)
 
   proc sideCreate(j: ptr SideCall) {.thread.} =
-    let r = createViaRc(j.rc, MeterModule, "held-k1")
+    let r = j.rc.rcCall(
+      "create_module",
+      encode(
+        LogosNSRuntimeControlCreateModuleRequest(
+          module: MeterModule, request_key: "held-k1"
+        )
+      ).tryGet,
+    )
+    j.code.store(ord(r.code))
     j.ok.store(
-      r.kind == LogosNSRuntimeControlCreateModuleResponseKind.Map_instance_module
+      r.code == ecOk and
+        LogosNSRuntimeControlCreateModuleResponse.decode(r.response).tryGet.kind ==
+        LogosNSRuntimeControlCreateModuleResponseKind.Map_instance_module
     )
     j.done.store(true)
 
@@ -1728,6 +1740,69 @@ when defined(posix):
       )
       check creating.ok.load and replayed.ok.load
       check e.list().countIt(it.module == MeterModule) == 2 # m1 and the one created
+
+    test "[CAP-0188] [IMPL-DECISION G731] a create_module waiting for its handoff is authorized again before the instance is made (review C11)":
+      fakeca.resetFake()
+      var cfg = hostedConfig(trustOnlyKey1, catMain)
+      cfg.statics.add(fakeca.fakeCaRegistration())
+      cfg.authority = Opt.some(
+        AuthorityPolicy(instance: "ca", evaluationDeadline: initDuration(seconds = 60))
+      )
+      writeStorageObjects(
+        cfg.stateRoot.get, "f", catMain, [("meter-1.0.0", pkgMeter100)]
+      )
+      let e = openEngine(cfg).tryGet
+      defer:
+        e.shutdown()
+        check e.close()
+      check e.started(fakeca.fakeCaRecord(), "ca").state == msReady
+      check e.authorityBound()[0]
+      check e.started(client(), "c").state == msReady
+      let rc = latestClientRc()
+      check e.started(fakeRecord(), "hf").state == msReady
+      check e.started(pmRecord(), "pm").state == msReady
+      var driver = openRoute(rc, fakeRoot, fakeSchema)
+      var pm = openRoute(rc, pmRoot, pmSchema)
+      defer:
+        driver.release()
+        pm.release()
+      check invoke(
+        addr driver,
+        FetchFakeSetReadinessRequest(
+          readiness: FetchFakeSetReadinessRequestReadinessChoice(
+            kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+          )
+        ),
+      ).isOk
+      waitPmReady(e, pm, "logos.meter", "1.0.0")
+      installPkg(pm, "logos.meter", "1.0.0")
+      check e.setPackagePin(MeterModule, "logos.meter", "1.0.0").isOk
+
+      var job: SideCall
+      job.e = e
+      job.rc = rc
+      var thread: Thread[ptr SideCall]
+      holdHandoffsForTests(true)
+      createThread(thread, sideCreate, addr job)
+      let held = waitUntil(
+        proc(): bool =
+          handoffsHeldForTests() == 1,
+        Answer,
+      )
+      check held
+      # The policy that allowed it is replaced by one that denies it.
+      fakeca.setScript(fakeca.rule(fakeca.vDeny, "rc:create_module"))
+      check fakeca.publish(PolicyChangedName, fakeca.policyChanged(0, 1))
+      holdHandoffsForTests(false)
+      joinThread(thread)
+      check ErrorCode(job.code.load) == ecNotAuthorised
+      check e.list().countIt(it.module == MeterModule) == 0
+      # Nothing is kept for the key: once the policy allows it, it creates.
+      fakeca.setScript()
+      check fakeca.publish(PolicyChangedName, fakeca.policyChanged(1, 2))
+      check createViaRc(rc, MeterModule, "held-k1").kind ==
+        LogosNSRuntimeControlCreateModuleResponseKind.Map_instance_module
+      check e.list().countIt(it.module == MeterModule) == 1
 
     test "[PKG-0289] [PKG-0349] [PKG-0350] [PKG-0351] [TXT-0545] a realized provider whose primary contract, implements or extends differ from the handoff's is refused at bind, with the cause; the exact set is accepted":
       let cfg = hostedConfig(trustOnlyKey1, catMain)
