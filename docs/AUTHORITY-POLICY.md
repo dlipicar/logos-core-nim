@@ -248,15 +248,24 @@ retained selection (RUNTIME l.3388). The authority reads them over a protected i
 through Runtime Control (CA l.107) and not through `evaluate` (l.108).
 
 - **Freshness.** Module name and package identity (`package`, `version`) are fixed for an instance's life
-  (RUNTIME l.3411, l.3490). For package-backed instances, `selection.signer` is populated from the accepted
-  Package Manager handoff before admission (at creation for form `(a2)`/`(b)` instances, or at first handoff
-  resolution for configured form `(a)` instances) and refreshed on equal-commitment signer rotation before
-  subsequent admission (`PKG-0423`, `RUN-0996`; DECISIONS G696, I179); each signer update bumps the attribute
-  source's version (so `FactsView` refreshes on the next evaluation, grant, or audit operation) and evicts
+  (RUNTIME l.3411, l.3490). For package-backed instances, `selection.signer` is the signer the last Package
+  Manager handoff of this run verified: at creation for form `(a2)`/`(b)` instances created in this run, at the
+  first start's handoff for configured form `(a)` instances and for every instance after a restart of the
+  Runtime. It is refreshed on equal-commitment signer rotation before the next admission and cleared when a
+  handoff is refused or unavailable (`PKG-0423`, `PKG-0424`, `RUN-0996`; DECISIONS G696, I179, G726). What an
+  earlier run verified is provenance and never a policy fact. Each signer update bumps the attribute source's
+  version (so `FactsView` refreshes on the next evaluation, grant, or audit operation) and evicts
   cached decisions for the instance as consumer, target, or backing provider. At retirement the instance is
   removed, so every later evaluation sees it as unknown (`invalid-request`).
 - **Failure.** When the facts cannot be read, `evaluate` fails `authority-unavailable`; it is never
-  a deny (CA l.109).
+  a deny (CA l.109). A package-backed instance with no current signer is the same case for the decisions that
+  depend on it (DECISIONS G727): when a `deny` rule naming `signers` would apply if the signer were the one it
+  names, or when no rule or grant allows the request and an `allow` rule naming `signers` would, `evaluate` fails
+  `authority-unavailable` (`issue_grant` too, for an `issue` rule). A policy that names no signers is not affected.
+  So a `runtime-control` rule that lets a consumer call `start_module` on `targets: {signers: [...]}` does not
+  allow the first start after a restart: the handoff that verifies the signer runs during the start. Name the
+  module or the package there and put the signer on the `module-execution` rule, which is decided after the
+  handoff.
 - **Non-package instances.** Direct and non-package hosted implementations have no signer or package, so
   only `instances` and `modules` can match them. A rule with `signers` or `packages` matches no non-package
   instance; that is a known absence, not a missing fact.
@@ -284,7 +293,8 @@ through Runtime Control (CA l.107) and not through `evaluate` (l.108).
 - **History.** A grant's target and an audit record's subject are matched with the facts as they were
   when the grant or record was made, so a retired address can still be filtered (CA l.79-80). These
   snapshots never authenticate anything (l.81). A failure recorded before the consumer's facts could be
-  read carries its instance id alone, which matches no subject naming modules, signers or packages.
+  read carries its instance id alone, which matches no subject naming modules, signers or packages. A snapshot
+  taken while a package-backed instance had no current signer has no signer either (DECISIONS G727).
 
 ### Scope patterns
 

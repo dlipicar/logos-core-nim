@@ -1114,11 +1114,18 @@ when defined(posix):
       let sumB = summaryOf(rc2, rtId2, instB)
       check sumB.selection.get.package.get.version == "2.0.0"
 
-    test "[PKG-0354] [PKG-0627] [RUN-0995] restart and recovery D2: unchanged, signer rotation retaining original signer, removed package, differing commitment, revoked signer":
+    test "[PKG-0354] [PKG-0423] [PKG-0424] [PKG-0627] [RUN-0995] restart and recovery D2: unchanged, signer rotation retaining original signer, removed package, differing commitment, revoked signer":
       let baseDir = work / "d2-restart"
       let storeDir = baseDir / "store"
       let stateDir = baseDir / "state"
       let rtId = "11111111-2222-4333-8444-555555555555"
+
+      proc currentSigner(f: SharedFacts): Opt[seq[byte]] =
+        ## What signer-based policy sees of m1 (PKG-0423).
+        let l = f.lookup("m1")
+        doAssert l.kind == flFound
+        doAssert l.facts.signerUnresolved == l.facts.signer.isNone
+        l.facts.signer
 
       # Run 1: install with key1 and start m1 to ready, then clean shutdown.
       block run1:
@@ -1170,13 +1177,17 @@ when defined(posix):
 
       # Run 2: restart with unchanged package -> succeeds, then test remove + signer rotation + alt commitment.
       block run2:
-        let cfg = hostedConfig(
+        let facts = newSharedFacts(rtId)
+        defer:
+          freeSharedFacts(facts)
+        var cfg = hostedConfig(
           trustBoth,
           catKey2,
           storeDir = Opt.some(storeDir),
           stateRoot = Opt.some(stateDir),
           runtimeId = rtId,
         )
+        cfg.facts = facts
         writeStorageObjects(
           cfg.stateRoot.get, "f", catKey2, [("meter-1.0.0-key2", pkgMeter100Key2)]
         )
@@ -1214,9 +1225,15 @@ when defined(posix):
         ).isOk
         waitPmReady(e, pm, "logos.meter", "1.0.0")
 
+        # The selection retained across the restart reports its signer, and policy does not
+        # see it: it is provenance, and no handoff of this run stands (PM l.410; G726).
+        check summaryOf(rc, rtId, "m1").selection.get.signer.get.public_key == @orgPub1
+        check facts.currentSigner.isNone
+
         # 2a. Unchanged package -> recover/start succeeds!
         let rOk = e.recover("m1", e.view("m1").tryGet.execution.revision)
         check rOk.isOk and rOk.get.state == msReady
+        check facts.currentSigner == Opt.some(@orgPub1)
         check e.stop("m1").isOk
 
         # 2b. Remove package -> start fails prerequisite-unavailable, intent stays requested.
@@ -1227,6 +1244,9 @@ when defined(posix):
         check vRem.execution.intent == inRequested
         check vRem.failure.isSome and vRem.failure.get.kind == fkPrerequisiteUnavailable
         check "package-not-installed" in vRem.failure.get.reason
+        # The refusal ends what the last handoff proved (PKG-0423), not the provenance.
+        check facts.currentSigner.isNone
+        check summaryOf(rc, rtId, "m1").selection.get.signer.get.public_key == @orgPub1
 
         # 2c. Re-install same manifest signed by rotated key2 (equal manifest_commitment):
         # succeeds and RETAINS original signer orgPub1 (owner row 38, R l.3384-3386)!
@@ -1235,6 +1255,7 @@ when defined(posix):
         check rRot.isOk and rRot.get.state == msReady
         let sumRot = summaryOf(rc, rtId, "m1")
         check sumRot.selection.get.signer.get.public_key == @orgPub1
+        check facts.currentSigner == Opt.some(@orgPub2)
         check e.stop("m1").isOk
         removePkg(pm, "logos.meter", "1.0.0")
 
@@ -1346,13 +1367,17 @@ when defined(posix):
 
       block run4b:
         # Trust file no longer accepts orgKey1 -> PM refuses handoff with signature-verification-failed.
-        let cfg = hostedConfig(
+        let facts = newSharedFacts(rtId)
+        defer:
+          freeSharedFacts(facts)
+        var cfg = hostedConfig(
           trustRevoked,
           catMain4,
           storeDir = Opt.some(storeDir),
           stateRoot = Opt.some(stateDir),
           runtimeId = rtId,
         )
+        cfg.facts = facts
         let e = openEngine(cfg).tryGet
         defer:
           e.shutdown()
@@ -1396,6 +1421,9 @@ when defined(posix):
         check vRev.execution.intent == inRequested
         check vRev.failure.isSome and vRev.failure.get.kind == fkPrerequisiteUnavailable
         check "signature-verification-failed" in vRev.failure.get.reason
+        # The revoked signer's retained evidence never stands in for current trust (PKG-0424).
+        check facts.currentSigner.isNone
+        check summaryOf(rc, rtId, "m1").selection.get.signer.get.public_key == @orgPub1
 
     test "[PKG-0289] [PKG-0349] [PKG-0350] [PKG-0351] [TXT-0545] contract mismatch (primary_contract and extends) refused at bind":
       let cfg = hostedConfig(trustOnlyKey1, catMain)

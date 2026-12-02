@@ -315,8 +315,9 @@ default = "claimed"
 # deployment meets with a true "no" (daemon/docs/DEPLOYMENT.md §1; DECISIONS G137 as
 # amended 2026-11-16, I97): claimed through "§4.1". PKG-0423 (signer-based policy
 # facts supplied from accepted Package Manager handoff, refreshed on equal-commitment
-# signer rotation, and invalidated on policy revision or attribute-source loss; lifting
-# D8; DECISIONS G696, I179; tests/test_package_selection.nim) and PKG-0424 (fresh handoff
+# signer rotation, cleared at a restart and on a refused handoff, and invalidated on policy
+# revision or attribute-source loss; lifting D8; DECISIONS G696, I179, G726, G727;
+# tests/test_package_selection.nim, tests/test_authority.nim) and PKG-0424 (fresh handoff
 # checks current trust before every start, restart and recovery; tests/test_package_selection.nim;
 # DECISIONS G351, G692, I173) are claimed through "§4.1".
 # §4.5, deferred to 5-11 as a section: two units bind without a provenance

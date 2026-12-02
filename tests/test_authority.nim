@@ -928,7 +928,7 @@ suite "cap.evaluate: decisions":
     check e.evaluate("m-a", @[callM1()]).errorOf == CaCode.Invalid_request
     e.close()
 
-  test "[PKG-0423] [RUN-0996] updateInstanceSelection allows signer resolution and rotation, rejects other mutations, and bumps FactsView version":
+  test "[PKG-0423] [PKG-0424] [RUN-0996] updateInstanceSelection resolves, rotates and clears the signer, rejects other mutations, and bumps FactsView version":
     let signer1 = gammaSigner()
     var signer2 = newSeq[byte](48)
     for i in 0 ..< 48:
@@ -984,8 +984,8 @@ suite "cap.evaluate: decisions":
     check e.facts.updateInstanceSelection("m-p", pkgFacts()) == UpRes.ok(true)
     # Idempotent no-op returns ok(false).
     check e.facts.updateInstanceSelection("m-p", pkgFacts()) == UpRes.ok(false)
-    # Without signer, neither signer1 nor signer2 matches.
-    check e.evaluate("m-p", @[callM1()]).decisionOf.denialOf == DenialKind.Not_granted
+    # [SPEC CA l.109] Without the signer the rules naming signers cannot be decided.
+    check e.evaluate("m-p", @[callM1()]).errorOf == CaCode.Authority_unavailable
 
     # First handoff resolution: none -> some(signer1).
     check e.facts.updateInstanceSelection("m-p", pkgFacts(sig = Opt.some(signer1))) ==
@@ -1003,6 +1003,13 @@ suite "cap.evaluate: decisions":
     check e.evaluate("m-p", @[callM1()]).decisionOf.denialOf == DenialKind.Not_granted
     check e.evaluate("m-b", @[startScope]).decisionOf.allowed
 
+    # A refused handoff: some(signer2) -> none, and back with the next one.
+    check e.facts.updateInstanceSelection("m-p", pkgFacts()) == UpRes.ok(true)
+    check e.evaluate("m-p", @[callM1()]).errorOf == CaCode.Authority_unavailable
+    check e.evaluate("m-b", @[startScope]).errorOf == CaCode.Authority_unavailable
+    check e.facts.updateInstanceSelection("m-p", pkgFacts(sig = Opt.some(signer2))) ==
+      UpRes.ok(true)
+
     # Disallowed mutations MUST fail with the fixed-for-life error.
     let fixedMsg = "the facts of instance m-p are fixed for its life"
     check e.facts.updateInstanceSelection(
@@ -1014,7 +1021,7 @@ suite "cap.evaluate: decisions":
     check e.facts.updateInstanceSelection(
       "m-p", pkgFacts(ver = "2.0.0", sig = Opt.some(signer2))
     ) == UpRes.err(fixedMsg)
-    check e.facts.updateInstanceSelection("m-p", pkgFacts(sig = Opt.none(seq[byte]))) ==
+    check e.facts.updateInstanceSelection("m-p", pkgFacts(pkg = "pkg.other")) ==
       UpRes.err(fixedMsg)
     check e.facts.updateInstanceSelection(
       "m-p", pkgFacts(sig = Opt.some(signer2), impl = gammaSelection().implementation)
@@ -1028,6 +1035,105 @@ suite "cap.evaluate: decisions":
     e.facts.close()
     check e.facts.updateInstanceSelection("m-p", pkgFacts(sig = Opt.some(signer1))).isErr
     check e.evaluate("m-p", @[callM1()]).errorOf == CaCode.Authority_unavailable
+    e.close()
+
+  test "[CAP-0278] [PKG-0423] [PKG-0424] [RUN-0996] [IMPL-DECISION G727] a missing signer fails an evaluation that depends on it, and no other":
+    proc pkgFacts(sig = Opt.none(seq[byte])): InstanceFacts =
+      var sel = gammaSelection()
+      sel.package = Opt.some(
+        LogosNSRuntimeControlExecutionSelectionPackageMap(
+          package: "pkg.one", version: "1.0.0"
+        )
+      )
+      sel.signer =
+        if sig.isSome:
+          Opt.some(
+            LogosNSRuntimeControlExecutionSelectionSignerMap(public_key: sig.get)
+          )
+        else:
+          Opt.none(LogosNSRuntimeControlExecutionSelectionSignerMap)
+      InstanceFacts(module: "pkg_mod", selection: Opt.some(sel))
+
+    let
+      banned = newSeqWith(48, 0xB0'u8)
+      other = newSeqWith(48, 0xC0'u8)
+      starts = @[LcnApModuleExecutionActionsLIChoiceKind.Start]
+      pattern = paPattern(@[LcnApActionKind.Call], exact = testContract())
+      ofP = paPattern(
+        @[LcnApActionKind.Call],
+        exact = testContract(),
+        providers = Opt.some(subject(signers = @[other])),
+      )
+      startScope = meScope("pkg_mod", instance = Opt.some("m-p"))
+      onP = callM1("p-p")
+    var e = open(
+      policyBytes(
+        @[
+          # m-b starts pkg_mod, but nothing of the banned signer.
+          allowRule(
+            subject(modules = @["beta"]),
+            @[mePattern(subject(modules = @["pkg_mod"]), starts)],
+          ),
+          denyRule(
+            subject(modules = @["beta"]),
+            @[mePattern(subject(signers = @[banned]), starts)],
+          ),
+          # m-a calls only what `other` signed.
+          allowRule(subject(modules = @["alpha"]), @[ofP]),
+          # Runtime Control by the signer of the target.
+          allowRule(
+            subject(modules = @["beta"]),
+            @[rcPattern(targets = Opt.some(subject(signers = @[other])))],
+          ),
+          # m-c may issue to what `other` signed.
+          issueRule(
+            subject(instances = @["m-c"]),
+            targetSubject(subject(signers = @[other])),
+            @[pattern],
+          ),
+          inspectRule(
+            subject(instances = @["m-c"]), audit = Opt.some(targetSubject(anyone()))
+          ),
+        ]
+      )
+    )
+    let rcScope = toScope(
+      RuntimeControlScope(
+        runtime: Rt,
+        contract: rcContract(),
+        methods: Opt.some(@[rcContractInfo().methods.getOrDefault("start_module")]),
+        instances: Opt.some(@["m-p"]),
+      )
+    )
+    check e.facts.updateInstanceSelection("m-p", pkgFacts()).isOk
+    check e.facts.putProvider("p-p", "m-p").isOk
+    # Unresolved: the deny is not skipped, no denial is invented, and no grant is issued.
+    check e.evaluate("m-b", @[startScope]).errorOf == CaCode.Authority_unavailable
+    check e.evaluate("m-a", @[onP]).errorOf == CaCode.Authority_unavailable
+    check e.evaluate("m-b", @[rcScope]).errorOf == CaCode.Authority_unavailable
+    check e.issue("m-c", "m-p", @[callM1()]).issueErrorOf == CaCode.Authority_unavailable
+    # What does not depend on it is decided as before: an instance with no package has no
+    # signer (a known absence), and a request no rule could contain is denied.
+    check e.evaluate("m-a", @[callM1()]).decisionOf.denialOf == DenialKind.Scope_denied
+    check e.evaluate("m-a", @[startScope]).decisionOf.denialOf == DenialKind.Not_granted
+    check e.issue("m-c", "m-a", @[callM1()]).issueDenialOf == DenialKind.Scope_denied
+    # The failure is recorded with the scopes it could not decide (CA l.1211).
+    check e.auditAll().anyIt(
+      it.kind == AuditKind.Evaluate_failure and
+        it.arm_Evaluate_failure.error.kind == CaCode.Authority_unavailable and
+        same(it.arm_Evaluate_failure.scopes.get, @[startScope])
+    )
+
+    # Resolved, the rules decide.
+    check e.facts.updateInstanceSelection("m-p", pkgFacts(Opt.some(other))).isOk
+    check e.evaluate("m-b", @[startScope]).decisionOf.allowed
+    check e.evaluate("m-a", @[onP]).decisionOf.allowed
+    check e.evaluate("m-b", @[rcScope]).decisionOf.allowed
+    check e.issue("m-c", "m-p", @[callM1()]).grantOf.grant_id.len > 0
+    check e.facts.updateInstanceSelection("m-p", pkgFacts(Opt.some(banned))).isOk
+    check e.evaluate("m-b", @[startScope]).decisionOf.denialOf ==
+      DenialKind.Consumer_denied
+    check e.evaluate("m-a", @[onP]).decisionOf.denialOf == DenialKind.Scope_denied
     e.close()
 
   test "[CAP-0093] [CAP-0094] the commitment is the union of request, rule and grant":

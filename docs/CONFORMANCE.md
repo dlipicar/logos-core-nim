@@ -945,7 +945,8 @@ owner Batch D1–D4, D7, D8; `docs/HOST-CONFIG.md`).
     `updateInstanceSelection` and refreshes `selection.signer` on equal-commitment signer rotation, bumping
     `SharedFacts.version`, evicting cached decisions for the instance (as consumer, target, or backing
     provider), and failing closed on source loss (`PKG-0423`, `RUN-0996` are now test-evidenced in
-    `tests/test_package_selection.nim`). `get_execution_summary` retains the original accepted signer from
+    `tests/test_package_selection.nim`). Since 2026-12-02 the signer is only what a handoff of this run verified, and a
+    missing one fails the evaluations that depend on it (DECISIONS G726, G727). `get_execution_summary` retains the original accepted signer from
     `packageSelection` (`G692`), and every new start, restart or recovery re-checks active signing trust
     through a fresh Package Manager handoff (`PKG-0424`).
   - **Hosted process placement only:** package-backed selection realizes modules strictly as `hosted_dynamic`

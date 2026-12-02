@@ -13707,7 +13707,9 @@ their history.
   - `putFacts` populates `InstanceFacts.selection.package` (`package`, `version`) for package-backed instances from creation (immutable for instance life), so Capability Authority policy rules naming `packages: [...]` match.
   - **Lifted post-Tier-5 (I179):** in Tier 5 step 5-8 `InstanceFacts.selection.signer` was deferred (`none`) under Batch D8 and carried by inspection items `PKG-0423` and `RUN-0996`. Post-Tier-5 Item 3 (`I179`) lifts D8: `authority/facts.nim` adds `updateInstanceSelection` (allowing `none -> some(signer)` on first handoff resolution and `some(old) -> some(new)` on equal-commitment signer rotation while rejecting any mutation to `module`, `implementation`, `package`, `version`, or clearing `signer`, bumping `SharedFacts.version` on change); `runtime/engine.nim` tracks `Inst.activeSigner` (initialized from `packageSelection` in `createInst`/`restore`, updated in `handoffResolved` before `decideExec` while leaving `packageSelection` untouched for `get_execution_summary` per G692) and evicts cached decisions for the instance as consumer, target, or backing provider (`dcache.dropInstance(x.id, x.providerId)` + `inc st.invalidations`). `PKG-0423` and `RUN-0996` move from inspection to positive test evidence in `tests/test_package_selection.nim`.
   - In-process host hooks added to `runtime/host.nim` (no C exports, matching G304): `runtimeSetPackagePin`, `runtimeClearPackagePin`, `runtimeInstanceHandoff`, `runtimeSetOnRetire` (fires on the Runtime thread after `retireCommitted`; callers must not call back into Runtime or CA synchronously and must queue revocations onto a background thread), `runtimeIssueProtectedGrant`, and `runtimeRevokeProtectedGrant` (backed by safe reference-counted `inFlight` tracking on `authority/provider.nim`'s `WiringEntry`).
-- **Status:** built in Step 5-8 Phase A (I173); D8 signer-policy limit lifted post-Tier-5 (I179).
+- **Status:** built in Step 5-8 Phase A (I173); D8 signer-policy limit lifted post-Tier-5 (I179). **Amended 2026-12-02 by
+  G726 and G727:** `activeSigner` is not initialized from the retained selection at `restore`, a failed handoff clears it,
+  and a missing signer fails the evaluations that depend on it.
 
 ### G697 — Remote-module facade supervision, provider facts, and consumer-attributed refresh
 - **Kind:** FREE / Choice (owner Batch B1, B4, B6, row 37) · **Specs:** RUNTIME §8 l.1450 (`RUN-0286`), §9.3.10, §9.3.14 (`RUN-0600`–`RUN-0611`, `RUN-1174`–`RUN-1176`), §9.3.17–§9.3.19 (`RUN-0628`, `RUN-0992`, `RUN-1043`–`RUN-1050`, `RUN-1054`, `RUN-1058`, `RUN-1059`, `RUN-1061`, `RUN-1062`, `RUN-1190`).
@@ -13770,6 +13772,48 @@ their history.
   refused here: the text speaks of `implements` entries only, and the Runtime compares the realized provider's whole set
   with the handoff (PM l.1441, PKG-0351).
 - **Tests:** `tests/test_lgx.nim` `[PKG-0287]`.
+- **Status:** built 2026-12-02.
+
+### G726 — Signer facts are this run's: none before its first handoff, none after a refused one
+- **Kind:** Choice / correction of I179 · **Specs:** PACKAGE MANAGER §4.1 l.408-410 (`PKG-0423`, `PKG-0424`); RUNTIME
+  §9.3.17 l.3384-3390 (`RUN-0996`); CA l.107-109.
+- **Found by** the review of 2026-12-02 (C2): after a restart the attribute source had the signer of the retained
+  selection, so a signer rule decided on the evidence of an earlier run before any handoff of this one, and a refused
+  handoff left it there. PM l.410: "Historical signed evidence remains provenance and MUST NOT silently become current
+  trust."
+- **Decision (`runtime/engine.nim`, `authority/facts.nim`):** `Inst.activeSigner` is the signer the last handoff of this
+  run verified, and `putFacts` gives the attribute source nothing else. `restore` leaves it empty; `createInst` takes it
+  from the handoff that admitted the create; `handoffResolved` sets it on success. Every handoff that fails for the
+  instance (Package Manager not ready or lost, package removed, signer revoked or expired, D2 mismatch) clears it and
+  drops the instance's cached decisions, as source loss does. `updateInstanceSelection` therefore also takes
+  `some -> none`. `packageSelection`, and the signer `get_execution_summary` reports (RUNTIME l.3384, G692), are
+  unchanged: they are provenance.
+- **Not changed:** a trust change alone does not end a running module or its signer fact before the next handoff. The
+  deployment states that continued execution does not depend on current trust (PKG-0422; G137).
+- **Tests:** `tests/test_package_selection.nim` `[PKG-0354] [PKG-0423] [PKG-0424] [PKG-0627] [RUN-0995]` (restart, first
+  handoff, package removed, rotation, revoked signer); `tests/test_authority.nim` `updateInstanceSelection`.
+- **Status:** built 2026-12-02.
+
+### G727 — A missing signer fails an evaluation that depends on it, and no other
+- **Kind:** Reading, with a choice of scope · **Specs:** CA l.109 (`CAP-0278`): "Missing, unverifiable, or stale required
+  facts MUST produce an evaluation failure rather than an allow or an invented deny decision"; G47.
+- **Found by** the review of 2026-12-02 (C3): a `signers` rule did not match an instance whose signer was not known, so a
+  `deny` that names a signer did not apply to it, and a broad `allow` decided.
+- **Decision (`authority/policy.nim`, `authority/core.nim`):** a package-backed instance without a signer fact
+  (`signerUnresolved`) has a missing fact. It is different from an instance with no package, which has no signer and is a
+  known absence (AUTHORITY-POLICY.md). The fact is *required* when the decision depends on it:
+  1. A `deny` rule that would contain the request if the missing signers were the ones it names: `authority-unavailable`,
+     after the deny rules that match on known facts.
+  2. No rule or grant allows it, and an `allow` rule would under the same supposition: `authority-unavailable`, not a
+     denial.
+  3. `issue_grant` with an `issue` rule: as 2.
+  Every other evaluation is decided as before, so a policy that names no signers never sees the difference.
+- **What an operator notices.** A signer rule on the Runtime Control call that starts a module (`runtime-control` with
+  `targets: {signers: [...]}` and `start_module`) cannot allow the first start after a restart, because the handoff
+  runs during the start: name the module or the package there, or put the signer on the `module-execution` rule, which
+  is decided after the handoff. Grants and audit records made while the signer is missing have no signer in their
+  snapshot, so an `inspect` or `revoke` rule that names signers does not match them.
+- **Tests:** `tests/test_authority.nim` `[CAP-0278] [PKG-0423] [PKG-0424] [RUN-0996] [IMPL-DECISION G727]`.
 - **Status:** built 2026-12-02.
 
 ## 13. Implementation defaults chosen without a separate question
@@ -14173,6 +14217,8 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G701 | Runtime Control method-vs-event deny containment (resolves G161) and `no-test-hooks` C library scan (`liblogos-runtime`) | IMPL | 12 |
 | G702 | Tier 5 close (Batch E1–E3): complete-system claim for `logosd` (Linux/macOS), `TF-43` interim confirmed, dropped optional profiles (`nix`: `PKG-0017`, `PKG-0273`, §7.3, `BCP-0034`; SLSA provenance: §4.5, `PKG-0515`..`PKG-0518`; `quic`: §8.4.2, `TRN-0401`, `TRN-0402`, `TRN-0403`, `BCP-0032`) relabelled `out-of-scope` | SCOPE / Choice | 12 |
 | G725 | each `implements` entry against the primary contract (`PKG-0287`) | Reading | 12 |
+| G726 | signer facts are this run's: none before its first handoff, none after a refused one | Choice | 12 |
+| G727 | a missing signer fails an evaluation that depends on it, and no other | Reading | 12 |
 
 ---
 

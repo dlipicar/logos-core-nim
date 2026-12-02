@@ -1543,9 +1543,10 @@ Runtime's life: a host that cycles many distinct artifacts through one Runtime s
   None of these hooks has a C export (DECISIONS G304, G696).
 - **The attribute source** (BCP l.373; DECISIONS G696, I179). The authority matches policy subjects against facts the
   Runtime keeps for each instance: its id, module name, and — for a package-backed instance — its accepted
-  `selection.package` (`package` and `version`, immutable for the instance's life) and `selection.signer` (populated
-  from the accepted Package Manager handoff before admission and refreshed on equal-commitment signer rotation,
-  evicting cached decisions for the instance as consumer, target, or backing provider), so policy rules naming
+  `selection.package` (`package` and `version`, immutable for the instance's life) and `selection.signer` (what
+  the last Package Manager handoff of this run verified: none after a restart until the first one, refreshed on
+  equal-commitment signer rotation and cleared when a handoff is refused, evicting cached decisions for the instance as
+  consumer, target, or backing provider; DECISIONS G726, G727), so policy rules naming
   `packages: [...]` and `signers: [...]` match package-backed instances (`docs/AUTHORITY-POLICY.md`). Non-package
   instances carry neither `selection.package` nor `selection.signer`. A host does not supply the facts. logosd's
   deployment document states it ([DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md) §11).

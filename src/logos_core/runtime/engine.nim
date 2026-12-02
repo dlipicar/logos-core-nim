@@ -333,11 +333,11 @@ type
     packageSelection: Opt[RetainedPackageSelection]
       ## [5-8 D2] retained handoff facts once resolved; none before first handoff
     activeSigner: Opt[LogosNSRuntimeControlExecutionSelectionSignerMap]
-      ## [PKG-0423; RUN-0996] accepted signer supplied to SharedFacts;
-      ## initialized from `packageSelection` and updated on first handoff
-      ## resolution or equal-commitment signer rotation (owner row 38) while
-      ## `packageSelection` retains the original accepted signer for
-      ## `get_execution_summary` (G692)
+      ## [PKG-0423; PKG-0424; RUN-0996; G726] the signer the attribute source
+      ## has: what the last handoff of this run verified, none before it and
+      ## after a refused one. `packageSelection` keeps the original accepted
+      ## signer for `get_execution_summary`, provenance only (RUNTIME l.3387;
+      ## owner row 38, G692)
     pendingProvisioned: Opt[seq[byte]]
       ## [5-8 D1(a)] configured `provisioned_configuration` for a pending
       ## package-backed instance, validated when first handoff resolves
@@ -4496,23 +4496,16 @@ func signerOf(
 proc putFacts(st: State, x: Inst, refresh = false) =
   ## [G47; C11; PKG-0423; RUN-0996; R l.3384-3390] The attribute source learns
   ## an instance before it is exposed. For package-backed instances,
-  ## `selection.package` is populated from creation and `selection.signer` is
-  ## populated from the accepted Package Manager handoff (`x.activeSigner`,
-  ## falling back to `x.packageSelection`) before admission and refreshed on
-  ## equal-commitment signer rotation, invalidating cached decisions for `x`.
+  ## `selection.package` is populated from creation, and `selection.signer` is
+  ## `x.activeSigner`: never the retained selection's, which is provenance and
+  ## not current trust (PM l.410, PKG-0424; G726). A change of it with
+  ## `refresh` invalidates the cached decisions for `x`.
   let f = st.cfg.facts
   if f == nil:
     return
   var instFacts = InstanceFacts(module: x.record.module)
   if x.packagePin.isSome:
     let pin = x.packagePin.get
-    let signer =
-      if x.activeSigner.isSome:
-        x.activeSigner
-      elif x.packageSelection.isSome:
-        Opt.some(signerOf(x.packageSelection.get))
-      else:
-        Opt.none(LogosNSRuntimeControlExecutionSelectionSignerMap)
     instFacts.selection = Opt.some(
       ExecutionSelection(
         implementation: LogosNSRuntimeControlExecutionSelectionImplementationChoice(
@@ -4530,7 +4523,7 @@ proc putFacts(st: State, x: Inst, refresh = false) =
             package: pin.package, version: pin.version
           )
         ),
-        signer: signer,
+        signer: x.activeSigner,
       )
     )
     let changed = updateInstanceSelection(f, x.id, instFacts).valueOr:
@@ -4800,6 +4793,11 @@ proc handoffResolved(
     pe.answerExec(ecNotReady, "the module instance can no longer start")
     return
   proc failHandoff(reason: string) =
+    # [PKG-0423; PKG-0424; G726] No handoff stands: an earlier one's signer is
+    # not current trust.
+    if x.activeSigner.isSome:
+      x.activeSigner = Opt.none(LogosNSRuntimeControlExecutionSelectionSignerMap)
+      st.putFacts(x, refresh = true)
     x.pendingExec = nil
     st.diagnose("instance " & x.id & ": " & reason)
     st.blockedBy(x, fkPrerequisiteUnavailable, reason)
@@ -15104,11 +15102,6 @@ proc restore(st: State, snap: Snapshot) =
   ## now (`unloaded`, l.576), or for a hosted one whose lock is still held,
   ## when it is free (`retryLocks`), `stopping` with `cleanup-timeout` till then.
   for s in snap.instances:
-    let initSigner =
-      if s.packageSelection.isSome:
-        Opt.some(signerOf(s.packageSelection.get))
-      else:
-        Opt.none(LogosNSRuntimeControlExecutionSelectionSignerMap)
     let x = Inst(
       id: s.instance,
       record: s.record,
@@ -15120,7 +15113,7 @@ proc restore(st: State, snap: Snapshot) =
       intent: s.intent,
       packagePin: s.packagePin,
       packageSelection: s.packageSelection,
-      activeSigner: initSigner,
+        # [G726] `activeSigner` stays none until this run's first handoff
     )
     if s.intent == inRequested:
       x.intentRevision = s.intentRevision

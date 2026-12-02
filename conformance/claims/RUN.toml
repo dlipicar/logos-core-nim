@@ -90,7 +90,8 @@ default = "claimed"
 # RUN-0995 (persisted manifest and implementation binding across restarts), RUN-0996 (signer policy
 # attributes populated from accepted handoff in SharedFacts before admission, refreshed on
 # equal-commitment signer rotation with cache invalidation, and fail-closed on source loss; lifting
-# D8; positive tests in tests/test_package_selection.nim),
+# D8; tests/test_package_selection.nim; a missing signer fails the evaluation, G726, G727,
+# tests/test_authority.nim),
 # RUN-0997 (installing/updating a package never replaces an existing instance's selection),
 # RUN-1000 (replacement package-backed instance passes ordinary acceptance, authorization, init and
 # readiness, with state_transfers), RUN-1023 to RUN-1025 (exact protected package/version pins in
