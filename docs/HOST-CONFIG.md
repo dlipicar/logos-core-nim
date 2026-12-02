@@ -529,8 +529,12 @@ evidence names the same Runtime across starts.
   205 key generation): a new 96-byte file of the current user, mode 0600 before the key is written,
   never overwriting one; it prints the 48-byte public key in hex. `create` reads the key file: an
   absolute path to a regular file (not a symbolic link) owned by the process user with mode 0600,
-  exactly 96 bytes, whose public half its seeds derive (owner and mode are not checked on Windows);
-  otherwise `LOGOS_ERR_INVALID_PARAMS` with "call_audit.evidence: …". The key is held in memory until
+  exactly 96 bytes, whose public half its seeds derive;
+  otherwise `LOGOS_ERR_INVALID_PARAMS` with "call_audit.evidence: …". On Windows (DECISIONS G752) the
+  file is made, and checked, as the store's directory is ("Persistent Runtime state"): the user alone in
+  a new file's access list; a file that someone other than that user, SYSTEM, Administrators or
+  TrustedInstaller owns, has any right in or may replace is refused, and
+  `icacls <file> /inheritance:r /grant:r "%USERNAME%:F"` makes it private. The key is held in memory until
   `destroy` overwrites it and is never logged. Use it for call evidence only, never as a package
   signing key (`lcn-pkg keygen` makes those), a TLS key or a key of another algorithm (CAP-0401).
 - **Verifiers.** Give each verifier the `kid`, this Runtime's `runtime_instance_id` and the public key

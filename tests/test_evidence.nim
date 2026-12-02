@@ -14,6 +14,11 @@ import ../src/logos_core/authority/scopes
 import ../src/logos_core/runtime/evidence
 from ../src/logos_core/package/signing import nil
 import logos_sdk_common/testing/specdata, logos_sdk/testing/kitbuild
+when defined(windows):
+  import std/osproc
+  from ../src/logos_core/transport/io/sock import
+    WinFileInfo, winFileInfo, winProtectPath
+  from ../src/logos_core/testing/shortdir import makeShortBase
 
 let
   repo = currentSourcePath().parentDir.parentDir
@@ -449,6 +454,9 @@ suite "run.evidence: the key (CA §9.1 l.1309-1331)":
       removeFile(p)
       writeFile(p, bytes)
       check chmod(cstring(p), Mode(mode)) == 0
+      when defined(windows): # [G752] the counterpart of 0600
+        var errBuf: array[256, char]
+        check winProtectPath(cstring(p), 0, addr errBuf[0], cint(errBuf.len)) == 0
 
     # [CAP-0402] A key from FIPS 205 key generation.
     var (generated, generatedPub) = generateKeyPair().tryGet
@@ -462,7 +470,7 @@ suite "run.evidence: the key (CA §9.1 l.1309-1331)":
     check loadEvidenceKey("evidence.key").isErr
     check loadEvidenceKey(work / "absent.key").isErr
     check loadEvidenceKey(work).isErr
-    when not defined(windows): # [I85] the mode is checked on POSIX only
+    when not defined(windows): # [G752] on Windows the access list, below
       put(path, key, 0o644)
       check loadEvidenceKey(path).error.contains("0600")
       put(path, key, 0o400)
@@ -477,8 +485,108 @@ suite "run.evidence: the key (CA §9.1 l.1309-1331)":
     check loadEvidenceKey(path).error.contains("derive")
     put(path, key)
     check loadEvidenceKey(path).isOk
-    when not defined(windows): # [I85] a link is refused on POSIX only
+    when not defined(windows): # [G752] on Windows below
       let link = work / "link.key"
       removeFile(link)
       createSymlink(path, link)
       check loadEvidenceKey(link).isErr
+
+  test "[IMPL-DECISION G752] the key file the writer makes is this user's alone before the key is in it, and never replaces a file":
+    let
+      dir = work / "open"
+      path = dir / "written.key"
+    removeDir(dir)
+    createDir(dir)
+    when defined(windows):
+      # What `D:\` gives every file made below it.
+      check execCmdEx("icacls " & quoteShell(dir) & " /grant *S-1-5-32-545:(OI)(CI)(M)")[
+        1
+      ] == 0
+    check writeEvidenceKeyFile(path, key).isOk
+    check loadEvidenceKey(path).tryGet == key
+    when defined(windows):
+      var info: WinFileInfo
+      check winFileInfo(cstring(path), addr info) == 0
+      check info.is_owner_self == 1 and info.dacl_protected_self_only == 1
+    else:
+      check getFilePermissions(path) == {fpUserRead, fpUserWrite}
+    var (other, _) = generateKeyPair().tryGet
+    check writeEvidenceKeyFile(path, other).isErr
+    other.clear()
+    check loadEvidenceKey(path).tryGet == key
+    check writeEvidenceKeyFile("written.key", key).isErr
+    check writeEvidenceKeyFile(dir / "absent" / "written.key", key).isErr
+
+  when defined(windows):
+    test "[IMPL-DECISION G752] on Windows the evidence key file is refused when anyone else has a right in its access list, when another principal owns it, when it is a link, and when a directory above it lets others replace it":
+      proc icacls(path, what: string): bool =
+        let (output, rc) = execCmdEx("icacls " & quoteShell(path) & " " & what)
+        checkpoint output
+        rc == 0
+
+      const
+        Admins = "*S-1-5-32-544"
+        Users = "*S-1-5-32-545"
+        LocalService = "*S-1-5-19"
+      let
+        # Not under `work`: the directories above a checkout may be open to others.
+        base = makeShortBase("lcnev")
+        dir = base / "acl"
+        path = dir / "evidence.key"
+        me = quoteShell(getEnv("USERNAME") & ":(OI)(CI)F")
+      createDir(dir)
+      defer:
+        removeDir(base)
+      check writeEvidenceKeyFile(path, key).isOk
+      for grant in ["(R)", "(W)", "(RA)"]:
+        checkpoint grant
+        check icacls(path, "/grant " & Users & ":" & grant)
+        let r = loadEvidenceKey(path)
+        check r.isErr and "accessible to group or other" in r.error
+        check icacls(path, "/remove:g " & Users)
+        check loadEvidenceKey(path).isOk
+      check "not a regular file" in loadEvidenceKey(dir).error
+
+      # A plain file, as a v0.4 key or a copy of one, has what its directory hands down.
+      let plain = dir / "plain.key"
+      proc again() =
+        removeFile(plain)
+        writeFile(plain, key)
+
+      check icacls(dir, "/inheritance:r /grant " & me)
+      again()
+      check loadEvidenceKey(plain).isOk
+      check icacls(dir, "/grant " & Users & ":(OI)(CI)(IO)(R)")
+      again()
+      let inherited = loadEvidenceKey(plain)
+      check inherited.isErr and "(inherited)" in inherited.error
+      check icacls(dir, "/remove:g " & Users)
+      again()
+      check loadEvidenceKey(plain).isOk
+      # The file is private, but whoever may delete its directory's entries replaces it.
+      check icacls(dir, "/grant " & Users & ":(DC)")
+      let replaced = loadEvidenceKey(plain)
+      check replaced.isErr and "accessible to group or other" in replaced.error
+      check icacls(dir, "/remove:g " & Users)
+      # Below a directory open to others, as `D:\` is, a directory `ensurePrivateDir`
+      # made is enough.
+      var errBuf: array[256, char]
+      check winProtectPath(cstring(dir), 1, addr errBuf[0], cint(errBuf.len)) == 0
+      check icacls(base, "/grant " & Users & ":(OI)(CI)(M)")
+      check loadEvidenceKey(plain).isOk
+
+      # Only an elevated process can give a file away or make a link.
+      if icacls(plain, "/setowner " & Admins):
+        check loadEvidenceKey(plain).isOk
+        check icacls(plain, "/setowner " & LocalService)
+        let foreign = loadEvidenceKey(plain)
+        check foreign.isErr and "owned by another user" in foreign.error
+        let link = dir / "link.key"
+        createSymlink(path, link)
+        let r = loadEvidenceKey(link)
+        check r.isErr and "reparse point" in r.error
+        # The writer does not go through one, and makes nothing at its target.
+        let dangling = dir / "dangling.key"
+        createSymlink(dir / "target.key", dangling)
+        check writeEvidenceKeyFile(dangling, key).isErr
+        check not fileExists(dir / "target.key")

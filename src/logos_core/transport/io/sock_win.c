@@ -1810,13 +1810,13 @@ static int sid_is_trusted_ancestor_principal(PSID sid, PSID self_sid, PSID sys_s
   return 0;
 }
 
-/* [G742] A private directory of this user's (`durable.ensurePrivateDir`), the counterpart of
-   POSIX's "mode 0700, owned by the user": a real directory, owned by this user or by a
-   principal that has every right anyway (an elevated process of the user makes directories
-   owned by Administrators), whose DACL gives nobody else any right. An inherit-only entry
+/* [G742] [G752] A private directory or file of this user's, the counterpart of POSIX's "mode
+   0700 (0600), owned by the user": a real directory or file, no link, owned by this user or by
+   a principal that has every right anyway (an elevated process of the user makes them owned by
+   Administrators), whose DACL gives nobody else any right. A directory's inherit-only entry
    counts: it would give others the files made in it, which they can open by their full path
    without any right on the directory. */
-int lcn_win_check_private_dir(const char *path, char *errbuf, int errcap) {
+static int check_private(const char *path, int want_dir, char *errbuf, int errcap) {
   WCHAR wpath[1024];
   int r = utf8_to_wide(path, wpath, (int)(sizeof wpath / sizeof wpath[0]));
   if (r < 0) {
@@ -1851,9 +1851,9 @@ int lcn_win_check_private_dir(const char *path, char *errbuf, int errcap) {
     set_err(errbuf, errcap, "is a reparse point");
     return -EACCES;
   }
-  if ((ati.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+  if (((ati.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) != want_dir) {
     LocalFree(psd);
-    set_err(errbuf, errcap, "is not a directory");
+    set_err(errbuf, errcap, want_dir ? "is not a directory" : "is not a regular file");
     return -EINVAL;
   }
 
@@ -1907,6 +1907,70 @@ int lcn_win_check_private_dir(const char *path, char *errbuf, int errcap) {
   for (int i = 0; i < 6; i++)
     if (known[i]) LocalFree(known[i]);
   return rc;
+}
+
+/* `durable.ensurePrivateDir` */
+int lcn_win_check_private_dir(const char *path, char *errbuf, int errcap) {
+  return check_private(path, 1, errbuf, errcap);
+}
+
+/* `durable.checkPrivateFile` */
+int lcn_win_check_private_file(const char *path, char *errbuf, int errcap) {
+  return check_private(path, 0, errbuf, errcap);
+}
+
+/* [G752] `durable.createPrivateFile`, the counterpart of POSIX's O_CREAT | O_EXCL with 0600.
+   The call that makes the file sets its owner and its protected DACL, so nobody else can ever
+   open it, and refuses a name that is there, a link's included. Flushed; removed if it cannot
+   be written whole. */
+int lcn_win_create_private_file(const char *path, const void *data, int len, char *errbuf,
+                                int errcap) {
+  WCHAR wpath[1024];
+  int r = utf8_to_wide(path, wpath, (int)(sizeof wpath / sizeof wpath[0]));
+  if (r < 0) {
+    set_err(errbuf, errcap, "invalid UTF-8 path");
+    return r;
+  }
+  char sid_str[256] = "";
+  r = get_self_sid(NULL, sid_str, (int)sizeof sid_str);
+  if (r < 0) {
+    set_err(errbuf, errcap, "cannot read current user SID");
+    return r;
+  }
+  char sddl[640];
+  snprintf(sddl, sizeof sddl, "O:%sD:P(A;;FA;;;%s)", sid_str, sid_str);
+  PSECURITY_DESCRIPTOR psd = NULL;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl, SDDL_REVISION_1, &psd,
+                                                            NULL)) {
+    DWORD e = GetLastError();
+    set_err(errbuf, errcap, "ConvertStringSecurityDescriptor failed (err=%lu)",
+            (unsigned long)e);
+    return win32_neg(e);
+  }
+  SECURITY_ATTRIBUTES sa;
+  sa.nLength = sizeof sa;
+  sa.lpSecurityDescriptor = psd;
+  sa.bInheritHandle = FALSE;
+  HANDLE h = CreateFileW(wpath, GENERIC_WRITE, 0, &sa, CREATE_NEW,
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  DWORD e = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+  LocalFree(psd);
+  if (h == INVALID_HANDLE_VALUE) {
+    set_err(errbuf, errcap, "CreateFileW failed (err=%lu)", (unsigned long)e);
+    return win32_neg(e);
+  }
+  DWORD n = 0;
+  if (!WriteFile(h, data, (DWORD)len, &n, NULL) || !FlushFileBuffers(h))
+    e = GetLastError();
+  else if (n != (DWORD)len)
+    e = ERROR_WRITE_FAULT;
+  CloseHandle(h);
+  if (e != 0) {
+    DeleteFileW(wpath);
+    set_err(errbuf, errcap, "cannot be written (err=%lu)", (unsigned long)e);
+    return win32_neg(e);
+  }
+  return 0;
 }
 
 int lcn_win_check_ancestors(const char *path, int check_leaf_write, char *errbuf,

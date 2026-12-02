@@ -95,6 +95,9 @@ int lcn_win_mkdir_protected(const char *path, char *errbuf, int errcap);
 int lcn_win_protect_path(const char *path, int is_dir, char *errbuf, int errcap);
 int lcn_win_file_info(const char *path, lcn_win_file_info_t *out);
 int lcn_win_check_private_dir(const char *path, char *errbuf, int errcap);
+int lcn_win_check_private_file(const char *path, char *errbuf, int errcap);
+int lcn_win_create_private_file(const char *path, const void *data, int len, char *errbuf,
+                                int errcap);
 int lcn_win_final_path(const char *path, char *buf, int cap);
 int lcn_win_paths_equal(const char *a, const char *b);
 int lcn_win_check_ancestors(const char *path, int check_leaf_write, char *errbuf,

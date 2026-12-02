@@ -24,7 +24,9 @@
 ##   is refused. Files are created 0600. Windows [G742]: a directory is created
 ##   with a protected DACL for its user alone; one whose DACL gives anyone but
 ##   the user, SYSTEM, Administrators and TrustedInstaller a right is refused.
-##   Files inherit the directory's DACL.
+##   Files inherit the directory's DACL. A file outside such a directory that
+##   holds a key is made and checked by itself [G752]: `createPrivateFile`,
+##   `checkPrivateFile`.
 ##
 ## Everything is a plain system call checked by its return value, so every
 ## proc here is `raises: []`.
@@ -175,6 +177,62 @@ proc ensurePrivateDir*(path: string): Result[void, string] =
           path & " is accessible to group or other: " & $cast[cstring](addr errBuf[0])
         )
   ok()
+
+proc createPrivateFile*(path: string, data: openArray[byte]): Result[void, string] =
+  ## [G752] A new file of `data` for this user alone, wherever it is made: 0600,
+  ## or on Windows the user as owner and a protected DACL for that user, set by
+  ## the call that creates it. A name that is there, a link's included, is
+  ## refused. Flushed; removed if it cannot be written whole.
+  let p: pointer =
+    if data.len > 0:
+      unsafeAddr data[0]
+    else:
+      nil
+  when defined(posix):
+    let fd =
+      posix.open(cstring(path), O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, 0o600)
+    if fd < 0:
+      return err(describe("cannot create", path, errno))
+    let n = posix.write(fd, p, data.len)
+    let synced = fsync(fd) == 0
+    discard posix.close(fd)
+    if n != data.len or not synced:
+      discard posix.unlink(cstring(path))
+      return err(path & " cannot be written")
+  elif defined(windows):
+    var errBuf: array[256, char]
+    let r = winCreatePrivateFile(
+      cstring(path), p, cint(data.len), addr errBuf[0], cint(errBuf.len)
+    )
+    if r == -EEXIST:
+      return err(path & " exists")
+    if r < 0:
+      return err("cannot create " & path & ": " & $cast[cstring](addr errBuf[0]))
+  ok()
+
+when defined(windows):
+  proc checkPrivateFile*(path: string): Result[void, string] =
+    ## [G752] As `ensurePrivateDir` checks a directory [G742]: a regular file, no
+    ## link, owned by this user, SYSTEM, Administrators or TrustedInstaller, whose
+    ## DACL gives nobody else a right. Unless it or its directory is this user's
+    ## with a protected DACL for that user alone, nobody else may replace it
+    ## through a directory above it. The error says what is wrong, without the
+    ## file's name.
+    var errBuf: array[512, char]
+    let r = winCheckPrivateFile(cstring(path), addr errBuf[0], cint(errBuf.len))
+    if r == -ENOENT:
+      return err("cannot be read")
+    if r < 0:
+      return err($cast[cstring](addr errBuf[0]))
+    let dir = path.parentDir
+    for p in [path, dir]:
+      var info: WinFileInfo
+      if winFileInfo(cstring(p), addr info) == 0 and info.is_owner_self == 1 and
+          info.dacl_protected_self_only == 1:
+        return ok()
+    if winCheckAncestors(cstring(dir), 0'i32, addr errBuf[0], cint(errBuf.len)) < 0:
+      return err("is accessible to group or other: " & $cast[cstring](addr errBuf[0]))
+    ok()
 
 proc fileNames*(dir: string): seq[string] =
   ## The regular files directly in `dir`, by name.

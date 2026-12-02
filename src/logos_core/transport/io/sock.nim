@@ -361,6 +361,14 @@ elif defined(windows):
     path: cstring, errbuf: ptr char, errcap: cint
   ): cint {.importc: "lcn_win_check_private_dir", header: winHeader.}
 
+  proc winCheckPrivateFile*(
+    path: cstring, errbuf: ptr char, errcap: cint
+  ): cint {.importc: "lcn_win_check_private_file", header: winHeader.}
+
+  proc winCreatePrivateFile*(
+    path: cstring, data: pointer, len: cint, errbuf: ptr char, errcap: cint
+  ): cint {.importc: "lcn_win_create_private_file", header: winHeader.}
+
   proc winFinalPathRaw*(
     path: cstring, buf: ptr char, cap: cint
   ): cint {.importc: "lcn_win_final_path", header: winHeader.}

@@ -34,8 +34,6 @@ import logos_sdk/testing/generated/meter_module_calls
 import ../src/logos_core/runtime/evidence
 from ../src/logos_core/permissions import HostAmbient
 from ../src/logos_core/crypto/slhdsa import generateKeyPair
-when not defined(windows):
-  from std/posix import Mode, chmod
 
 let
   repo = currentSourcePath().parentDir.parentDir
@@ -414,10 +412,8 @@ suite "run.host-api: call records and call evidence (I85; CA §9, §9.1)":
     let kid = @[0x68'u8, 0x35]
     var (key, pub) = generateKeyPair().tryGet
     removeFile(keyFile)
-    writeFile(keyFile, key)
+    check writeEvidenceKeyFile(keyFile, key).isOk
     key.clear()
-    when not defined(windows): # [I85] the key's mode is checked on POSIX only
-      check chmod(cstring(keyFile), Mode(0o600)) == 0
     let rt = create(h5Config(dir, keyFile, kid))
     check rt.register("client", clientTable()) == ecOk
     check rt.register("meter", meterModuleStaticSymbols()) == ecOk
@@ -460,10 +456,8 @@ suite "run.host-api: call records and call evidence (I85; CA §9, §9.1)":
     let keyFile = dir / "evidence.key"
     let kid = @[0x68'u8, 0x37]
     var (key, _) = generateKeyPair().tryGet
-    writeFile(keyFile, key)
+    check writeEvidenceKeyFile(keyFile, key).isOk
     key.clear()
-    when not defined(windows): # [I85] the key's mode is checked on POSIX only
-      check chmod(cstring(keyFile), Mode(0o600)) == 0
     let rt = create(h5Config(dir, keyFile, kid))
     check runtimeSetCallRecordSink(rt, nil, addr sunkCount).ec == ecInvalidParams
     check runtimeSetCallRecordSink(rt, recordSink, addr sunkCount).ec == ecOk

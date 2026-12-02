@@ -39,8 +39,11 @@ import logos_sdk_common/cbor
 import logos_sdk_common/hash/[hashinput, view]
 import ../authority/scopes
 import ../crypto/[cose, slhdsa]
+from ../durable import createPrivateFile
 
-when not defined(windows):
+when defined(windows):
+  from ../durable import checkPrivateFile
+else:
   import std/posix
 
 export
@@ -305,46 +308,28 @@ func evidencePublicKey*(key: SecretKey): PublicKey =
     result[i] = key[2 * N + i]
 
 proc writeEvidenceKeyFile*(path: string, key: SecretKey): Result[void, string] =
-  ## [IMPL; G149] Writes `key`'s 96 bytes to a new file at `path`, created
-  ## exclusively with mode 0600 before anything is written, so the key is
-  ## never readable by others and an existing file is never overwritten.
-  ## The file `loadEvidenceKey` reads.
+  ## [IMPL; G149, G752] Writes `key`'s 96 bytes to a new file at `path`, made
+  ## for this user alone before anything is written, so the key is never
+  ## readable by others and an existing file is never overwritten. The file
+  ## `loadEvidenceKey` reads.
   if not isAbsolute(path):
     return err("the evidence key file is not an absolute path")
-  when defined(windows):
-    var f: File
-    if not open(f, path, fmWrite):
-      return err(path & " cannot be created")
-    let n =
-      try:
-        writeBuffer(f, unsafeAddr key[0], SecretKeyBytes)
-      except IOError:
-        -1
-    close(f)
-    if n != SecretKeyBytes:
-      return err("the evidence key could not be written")
-  else:
-    let fd =
-      posix.open(cstring(path), O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, Mode(0o600))
-    if fd < 0:
-      return err(path & " cannot be created (it may exist; a key is never overwritten)")
-    let n = posix.write(fd, unsafeAddr key[0], SecretKeyBytes)
-    let synced = fsync(fd) == 0
-    discard posix.close(fd)
-    if n != SecretKeyBytes or not synced:
-      discard posix.unlink(cstring(path))
-      return err("the evidence key could not be written")
+  createPrivateFile(path, key).isOkOr:
+    return err("the evidence key file (never overwritten): " & error)
   ok()
 
 proc loadEvidenceKey*(path: string): Result[SecretKey, string] =
   ## [SPEC CA l.1316-1320; plan §2.15] The FIPS 205 SLH-DSA-SHA2-192s secret
   ## key in `path`: an absolute path to a regular file (not a link) of exactly
-  ## 96 bytes, owned by this process's user with mode 0600 on POSIX [IMPL;
-  ## not checked on Windows], whose public key half is the one its seeds
-  ## derive (FIPS 205 Algorithm 18). The bytes read are cleared.
+  ## 96 bytes, owned by this process's user with mode 0600 on POSIX [IMPL], a
+  ## private file of that user's on Windows [G752], whose public key half is the
+  ## one its seeds derive (FIPS 205 Algorithm 18). The bytes read are cleared.
   if not isAbsolute(path):
     return err("the evidence key file is not an absolute path")
-  when not defined(windows):
+  when defined(windows):
+    checkPrivateFile(path).isOkOr:
+      return err("the evidence key file " & error)
+  else:
     var st: Stat
     if lstat(cstring(path), st) != 0:
       return err("the evidence key file cannot be read")

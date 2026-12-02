@@ -5209,6 +5209,7 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
 - **Revised 2026-11-10 (6a4dfa28):** PM-06: the call-evidence key is SLH-DSA-SHA2-192s (CA §9.1 l.1217-1287, l.1265-1273). The implementation is R4.
 - **Built for the library 2026-11-12 (step 8b-3, I85):** host config `call_audit.evidence` (kid and an
   absolute 0600 key file of the process user), read at `create`; `tools/evidence_keygen.nim` makes a key.
+  On Windows: G752.
   `logosctl init` and `trust evidence-keys` remain Tier 4b.
 - **Built for logosd 2026-11-15 (I95, parts 4b-6a to 4b-6c; batch E item 19):** `logosctl init` makes
   the key with the Runtime id; the kid is the first 16 bytes of BLAKE3-256 of the public key, and
@@ -13962,6 +13963,29 @@ their history.
   building. Before, it stopped at the first. Now all four are tried, the step fails, and its last line names the two.
 - **Status:** built (branch `review-windows`).
 
+### G752 — A private key file on Windows (amends G149, I41)
+- **Kind:** IMPL · **Specs:** CA §9.1 (the key is the deployment's to protect); PM §4.3 for the signing key.
+- **What was wrong (review 2026-12-02, round 2):** `loadEvidenceKey` checked neither owner nor access list on
+  Windows, `writeEvidenceKeyFile` overwrote a file that was there and left the new one with its directory's
+  entries, and so did `lcn-pkg keygen` with a package signing key: in a directory others may read, so could the key be.
+- **Decision:**
+  - `durable.createPrivateFile` makes both key files. On Windows the call that creates the file gives it its
+    owner and a protected DACL for that user alone; a name that is there, a link's too, is refused. On POSIX
+    it is `O_EXCL` with 0600, also for `lcn-pkg keygen`, which made the file first and restricted it then.
+  - `durable.checkPrivateFile`, at `loadEvidenceKey` on Windows: G742's questions for a file (a regular file,
+    no link; the same four owners; no right for anyone else). Unless the file or its directory is the user's
+    with a protected DACL for that user alone, nobody else may replace it through a directory above it.
+- **Files looked at and left:** every other file POSIX makes 0600 or 0400 is inside a directory that is made
+  private and checked, and inherits its DACL: `durable.writeAtomic`, `createAppend` and the locks; the
+  protected realization input (`protinput`, which may hold secrets; G743's state directory); the Package
+  Manager's spool, probe and extracted files; the restart locks. `lcn-pkg sign --key` checks its key file on
+  no platform (I41). Core reads no other private key from a file.
+- **Not files, and open:** `artifact.privateDir` (staged libraries; hash-checked, then loaded) and
+  `host.privateDir` (a new `work_dir`) set no DACL on Windows. Their parents' entries decide.
+- **Tests:** `test_evidence` (the writer on every platform; the check on Windows), `test_host` (a key others may
+  read, at `create`), `test_lcn_pkg`.
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14374,6 +14398,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G749 | the restart lock's directory is checked when it exists (amends G275) | IMPL | 12 |
 | G750 | a Windows child is created in its Job Object (amends G331) | IMPL | 12 |
 | G751 | the Windows leg runs every suite of its shard (amends G334) | IMPL | 12 |
+| G752 | a private key file on Windows (amends G149, I41) | IMPL | 12 |
 
 ---
 

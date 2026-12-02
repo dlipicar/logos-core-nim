@@ -1780,6 +1780,12 @@ suite "run.host-api: structures and results (RUNTIME §13.1, §13.2, §13.4)":
       # Windows writes a string with fprintf("%s"), which runs past its end.
       writeFile(path, sk)
       check chmod(cstring(path), Mode(mode)) == 0
+      when defined(windows): # [G752] the counterpart of the mode
+        var errBuf: array[256, char]
+        check winProtectPath(cstring(path), 0, addr errBuf[0], cint(errBuf.len)) == 0
+        if (mode and 0o077) != 0:
+          check execCmdEx("icacls " & quoteShell(path) & " /grant *S-1-5-32-545:(R)")[1] ==
+            0
 
     var c = deployment()
     c.runtime.store_dir = Opt.some(work / "evidence-store")
@@ -1799,8 +1805,10 @@ suite "run.host-api: structures and results (RUNTIME §13.1, §13.2, §13.4)":
 
     removeFile(path)
     check refused("cannot be read")
-    when not defined(windows): # [I85] the mode is checked on POSIX only
-      put(0o644)
+    put(0o644)
+    when defined(windows): # [G752]
+      check refused("accessible to group or other")
+    else:
       check refused("0600")
     put(0o600)
     rt = create(c)
