@@ -237,6 +237,37 @@ let
           touch $out
         '';
 
+      # [DECISIONS I147, G765] One `importc` of each function our C sources define: a second copy of its
+      # prototype falls behind when its parameters change, and still compiles. Over the SDK's two
+      # trees too, since a function one package defines may be imported in another (the daemon's
+      # check covers its own tree beside these three).
+      lintCimports = pkgs.runCommand "lint-cimports" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+        cd ${tree.nimSources}
+        python3 -I tools/lint/cimports.py --self-test
+        python3 -I tools/lint/cimports.py ${tree.src} ${tree.tests} ${common.tree.nimSources} ${sdk.tree.nimSources}
+        touch $out
+      '';
+
+      # [DECISIONS G442, G765] Every environment a test gives a Module Host names the sanitizer
+      # variables (src/logos_core/testing/sanitizerenv.nim), so a sanitizer check sees its hosts' reports.
+      # The SDK's suites start no host, so core's and the daemon's checks are the whole.
+      lintSanitizerEnv = pkgs.runCommand "lint-sanitizer-env" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+        cd ${tree.nimSources}
+        python3 -I tools/lint/sanitizerenv.py --self-test
+        python3 -I tools/lint/sanitizerenv.py ${tree.tests} ${tree.src}/logos_core/testing
+        touch $out
+      '';
+
+      # [DECISIONS I14, G17, G765] The SLH-DSA oracle against the NIST ACVP cases, and the COSE_Sign1
+      # vectors against what oracle/gen_cose_vectors.py writes, with the common SDK's dCBOR oracle and
+      # pins. The other oracles and their generators are the common SDK's `oracle-selftest`.
+      oracleSelftest = pkgs.runCommand "oracle-selftest" { nativeBuildInputs = [ t.python ]; } ''
+        cd ${tree.nimSources}
+        python3 oracle/selftest.py
+        python3 oracle/gen_cose_vectors.py --common ${common.tree.nimSources} --check
+        touch $out
+      '';
+
       checks =
         t.suiteChecks {
           inherit nimDerivation;
@@ -270,6 +301,9 @@ let
         // {
           no-test-hooks = t.noTestHooks (t.deployedOf packages apps);
           lint-nostorage = lintNostorage;
+          lint-cimports = lintCimports;
+          oracle-selftest = oracleSelftest;
+          lint-sanitizer-env = lintSanitizerEnv;
           # [DECISIONS G670, G671] Core's spec checks over its own tree, the SDK's through
           # --sdk-root: its sets against the SDK's, its gate with the SDK's extract.
           spec-mirrors = t.specCheck specTree "spec-mirrors" (coreSpec "mirror --base-spec ${common.specData}");
