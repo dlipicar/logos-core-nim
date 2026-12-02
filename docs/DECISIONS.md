@@ -9709,7 +9709,8 @@ their history.
   the provider's served endpoint, under the same route, decision, access and expiry, naming the session
   (`legBindingOf`; `RouteBinding.leg`). `hello_admit` gives the listener process that endpoint's path and
   the leg's Hello. The process (`remote/leg.nim`) connects as the local caller does (the exact path; a
-  full backlog retried every 10 ms for at most 10 s, `LegConnectMs`) and relays frames both ways, one
+  full backlog retried every 10 ms for at most 10 s, `LegConnectMs`), verifies the peer before its first
+  byte (G740, 2026-12-02; until then it did not) and relays frames both ways, one
   at a time. A frame from the leg over the peer's frame limit ends both. The served endpoint judges the
   leg and its calls as any local session's, and the provider's call context names the forwarded
   consumer with its own Runtime. No payload passes through logosd, and no key, remote ticket or channel
@@ -13758,6 +13759,28 @@ their history.
   3. **E3 (`TF-43` interim confirmed):** Confirm the `TF-43` interim on BCP §5.1's member set (matching E1: Runtime + `lcn_orchestrator`, Module Loader, Capability Authority, Package Manager; Credential Store optional and omitted).
 - **Status:** applied at Tier 5 close (step 5-13, I178).
 
+### G740 — The remote leg verifies its endpoint's peer before the Hello (amends G414)
+- **Kind:** IMPL, the fix of a missing MUST · **Specs:** TRANSPORT l.1110-1116 (§8.2), l.1163-1168
+  (§8.2.1); `TRN-0187` to `TRN-0191`, `TRN-0360`, `TRN-0365`.
+- **What was wrong (review 2026-12-02, D3):** `remote/leg.nim` connected to the provider's served endpoint
+  and sent the leg's Hello, ticket included, without looking at the peer. The local caller (`io/caller.nim`)
+  always did look.
+- **Decision:** `openLeg` takes the expected identity (`LegPeer`) and calls `peercred.verifyPeer` once the
+  connection stands, before the descriptor is adopted for writing. The identity does not come from the leg's
+  path: on POSIX it is the uid the process runs as, which is the Runtime's that started it; on Windows it
+  is the Runtime's process handle, inherited at launch (G330), with the process's own user SID.
+- **On a mismatch:** the connection is closed with nothing written. The session's peer gets a ProtocolError
+  TRANSPORT_ERROR, and the process says why on its stderr, naming no peer. The connection's end makes the
+  Runtime end the remote session, which revokes the leg's ticket unused (`endRemoteSession`). A leg that
+  cannot connect keeps its outcome of G414.
+- **The target role** needs no change: its one leg is opened by the ordinary caller.
+- **Test hook:** `LCN_REMOTE_TEST_LEG_PEER`, read by a `lcnTestHooks` build of `logos_remote` only, replaces
+  the expected identity by another one.
+- **Tests:** `test_remote_routes`, two cases of "the provider session": the leg alone against an endpoint whose
+  peer is not the expected one (nothing received), and the real process, whose session answers
+  TRANSPORT_ERROR with the ticket revoked.
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14158,6 +14181,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G700 | dedicated system-service isolation in hosted endpoints and transport output pools (resolves G504; `PKG-0559`) | IMPL | 12 |
 | G701 | Runtime Control method-vs-event deny containment (resolves G161) and `no-test-hooks` C library scan (`liblogos-runtime`) | IMPL | 12 |
 | G702 | Tier 5 close (Batch E1–E3): complete-system claim for `logosd` (Linux/macOS), `TF-43` interim confirmed, dropped optional profiles (`nix`: `PKG-0017`, `PKG-0273`, §7.3, `BCP-0034`; SLSA provenance: §4.5, `PKG-0515`..`PKG-0518`; `quic`: §8.4.2, `TRN-0401`, `TRN-0402`, `TRN-0403`, `BCP-0032`) relabelled `out-of-scope` | SCOPE / Choice | 12 |
+| G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 
 ---
 

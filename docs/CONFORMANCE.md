@@ -2018,6 +2018,10 @@ The hooks so far (markers `host`, `engine`, `plumbing`, `sidetable`, `loader`, `
   define treats an `init` that carries the field, even an empty list, as carrier loss
   (`test_module_host` H-15). The carrier trace exempts exactly that field.
 
+- `logos_remote`: `LCN_REMOTE_TEST_LEG_PEER` (G740) makes the process expect
+  another identity than its Runtime's at a provider session's local leg. `remotesup` passes the variable
+  on in a test-hook build only.
+
 - logosctl's closing (DECISIONS I97): `plumbing.holdRcAnswerForTests`, `releaseRcAnswerForTests` and
   `rcAnswerHeldForTests` hold a Runtime Control method's successful call between the Runtime's answer
   and the call's outcome, and `ctlmodule.closingSeenForTests` reports that a command's unanswered call

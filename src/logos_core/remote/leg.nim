@@ -15,7 +15,12 @@
 ##
 ## The leg connects as the local caller does (`transport/io/caller.nim`):
 ## exactly the path given, never shortened (G58), a full backlog retried
-## every 10 ms for at most `LegConnectMs`.
+## every 10 ms for at most `LegConnectMs`. [SPEC TRANSPORT §8.2, §8.2.1; G740]
+## Like that caller it verifies the connected peer before it writes a byte:
+## the endpoint must be one the Runtime that started this process created
+## (`LegPeer`). On a mismatch it closes, sends nothing, and the caller reports
+## TRANSPORT_ERROR; the leg's ticket is unused, and the Runtime revokes it when
+## the connection's end is reported.
 ##
 ## One leg per connection; the end of either ends both (TRANSPORT
 ## l.1274-1277). A frame from the leg over the peer's frame limit ends them
@@ -33,7 +38,7 @@
 import chronos
 import results
 import ../transport/framing
-import ../transport/io/sock
+import ../transport/io/[api, peercred, sock]
 import ../transport/tls/stream
 
 when defined(windows):
@@ -43,6 +48,18 @@ when defined(windows):
   type LegTransport* = WinSocketStream
 else:
   type LegTransport* = StreamTransport
+
+type
+  LegPeer* = api.PeerIdentity
+    ## [SPEC TRANSPORT §8.2, §8.2.1] The Runtime operating-system identity a
+    ## leg's endpoint must have. It comes from the Runtime that started this
+    ## process, never from the leg's path (TRN-0187, TRN-0360): on POSIX the
+    ## uid it runs this process as, on Windows its process handle, inherited
+    ## at launch, with this process's own user SID (G330).
+
+  LegFailure* = object
+    mismatch*: bool ## the connected peer is not `LegPeer`: TRANSPORT_ERROR (TRN-0190)
+    msg*: string
 
 const
   LegConnectMs* = 10_000
@@ -97,17 +114,21 @@ elif defined(windows):
     return done and errCode == 0
 
 proc openLeg*(
-    path: string
-): Future[Result[LegTransport, string]] {.async: (raises: [CancelledError]).} =
-  ## [G414] The leg's connection to the provider's endpoint at `path`.
+    path: string, expected: LegPeer
+): Future[Result[LegTransport, LegFailure]] {.async: (raises: [CancelledError]).} =
+  ## [G414, G740] The leg's connection to the provider's endpoint at `path`,
+  ## its peer verified against `expected`. Nothing was written on it yet.
+  func no(msg: string): LegFailure =
+    LegFailure(msg: msg)
+
   when defined(posix) or defined(windows):
     if not fitsSunPath(path):
-      return err("the leg's endpoint does not fit sun_path")
+      return err(no("the leg's endpoint does not fit sun_path"))
     let until = Moment.fromNow(milliseconds(LegConnectMs))
     while true:
       let fd = unixSocket()
       if fd < 0:
-        return err("socket: " & errText(fd))
+        return err(no("socket: " & errText(fd)))
       let r = sockConnect(fd, cstring(path))
       if r < 0 and -r == EINPROGRESS:
         var connected = false
@@ -118,27 +139,32 @@ proc openLeg*(
           raise x
         if not connected:
           discard fdClose(fd)
-          return err("cannot connect the leg: the connect did not complete")
+          return err(no("cannot connect the leg: the connect did not complete"))
       elif r < 0:
         discard fdClose(fd)
         if not wouldBlock(r) or Moment.now() >= until:
-          return err("cannot connect the leg: " & errText(r))
+          return err(no("cannot connect the leg: " & errText(r)))
         await sleepAsync(milliseconds(LegRetryMs))
         continue
+      # [SPEC TRANSPORT §8.2, §8.2.1] Before any byte (TRN-0189, TRN-0365).
+      let verified = verifyPeer(fd, expected)
+      if verified.isErr:
+        discard fdClose(fd)
+        return err(LegFailure(mismatch: true, msg: verified.error))
       when defined(posix):
         let t = fromPipe2(AsyncFD(fd))
         if t.isErr:
           discard fdClose(fd)
-          return err("the dispatcher refused the leg")
+          return err(no("the dispatcher refused the leg"))
         return ok(t.get)
       else:
         let t = adoptWinSocket(fd)
         if t.isErr:
           discard fdClose(fd)
-          return err("the dispatcher refused the leg: " & t.error)
+          return err(no("the dispatcher refused the leg: " & t.error))
         return ok(t.get)
   else:
-    return err("the unix-stream profile is not built on this platform")
+    return err(no("the unix-stream profile is not built on this platform"))
 
 proc writeLeg*(
     leg: LegTransport, body: seq[byte]
