@@ -22,24 +22,7 @@ import ../transport/io/api
 import ./[configcheck, plumbing, records, store]
 
 export results, records, configcheck
-
-type
-  HandoffFailureKind* = enum
-    hfNotReady ## PM binding unavailable, transport loss, timeout, or cancelled
-    hfRefused ## PM returned a typed package_error refusal
-    hfInvalid ## Malformed/inconsistent handoff or failed independent validation
-
-  HandoffFailure* = object
-    kind*: HandoffFailureKind
-    reason*: string
-    pmCode*: Opt[string]
-
-  VerifiedHandoff* = object
-    ## [SPEC PM §12; RUNTIME §8; 5-8] Independently verified handoff ready to
-    ## build or re-verify a package-backed module instance.
-    record*: ModuleRecord
-    selection*: RetainedPackageSelection
-    configuration*: Opt[AcceptedConfiguration]
+export plumbing.HandoffFailureKind, plumbing.HandoffFailure, plumbing.VerifiedHandoff
 
 func fail(
     kind: HandoffFailureKind, reason: string, pmCode = Opt.none(string)
@@ -101,7 +84,11 @@ proc verifyHandoff*(
     maxPayloadDepth = DefaultMaxDepth,
 ): Result[VerifiedHandoff, HandoffFailure] =
   ## [SPEC PM §12; RUNTIME §8, §9.3; PKG-0335, PKG-0345, PKG-0354; 5-8]
-  ## Decodes and independently validates a `get_runtime_handoff` outcome.
+  ## Decodes and independently validates a `get_runtime_handoff` outcome. The
+  ## engine calls it on the handoff worker (G730): a legal handoff is under
+  ## 14 MiB and takes seconds at worst (G492).
+  when defined(lcnTestHooks):
+    waitAtHandoffHold()
   if not outcome.ok:
     let msg = outcome.failure.message.get($outcome.failure.code)
     let kind =

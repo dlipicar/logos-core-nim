@@ -8049,7 +8049,8 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   tests). Not reachable through Runtime Control or any route; 5-8 is its first caller.
 - **Decision (the reply):** `logosd`'s I/O thread checks it against the method's schema and commitment as the
   receiver of every Response; the Runtime thread decodes nothing and resumes the request with the bytes. 5-8's
-  decode is not on the Runtime thread, and its place is 5-8's (ruling 4).
+  decode is not on the Runtime thread, and its place is 5-8's (ruling 4). **Built 2026-12-02 (G730):** 5-8 had it on the
+  Runtime thread; it is on the handoff worker.
 - **Decision (the binding's own worker):** the provider-side `runHosted` of a call on a system session runs on one
   thread of its own (`sysCalls`, started with the first such call), outside the shared call-worker pool, so the
   handoff is admitted with the pool full. `runtime/plumbing.nim`'s `MaxCallWorkers` and `MaxNestedCallWorkers`
@@ -13860,6 +13861,23 @@ their history.
   rule, applied with one.
 - **Status:** built 2026-12-02.
 
+### G730 — A handoff is decoded and verified on a worker of its own
+- **Kind:** IMPL, correction of 5-8 · **Specs:** PACKAGE MANAGER §12; RUNTIME §9.3.17; G492 (ruling 4).
+- **Found by** the review of 2026-12-02 (C6): `handoffResolved` and `createHandoffResolved` called `verifyHandoff` on the
+  Runtime thread, so every other request waited for it. A legal handoff is under 14 MiB, and its receiver's check is
+  seconds at worst (G492's estimate).
+- **Decision (`runtime/engine.nim` `verifyDetached`, `runtime/plumbing.nim` `HandoffJob`):** one thread per engine, started
+  with the first handoff that carries a response, takes them one at a time in the order they came and posts the verdict
+  (`mkHandoffVerified`). An outcome with no response (Package Manager not ready, a timeout, a withdrawn request) has
+  nothing to decode and is answered at once, as before. Meanwhile:
+  1. a start, restart or recovery stays a pending execution: a stop, shutdown or a replacement ends it, and the verdict is
+     then not used;
+  2. a `create_module` stays in `pendingCreates`, so a request with the same key joins it (RUNTIME l.3498, l.3500), and takes
+     its state assignment only when the instance is made;
+  3. if the thread cannot be started, the handoff has failed (`prerequisite-unavailable`, or `declaration-unavailable`).
+- **Tests:** `tests/test_package_selection.nim` `[IMPL-DECISION G730]`.
+- **Status:** built 2026-12-02.
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14265,6 +14283,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G727 | a missing signer fails an evaluation that depends on it, and no other | Reading | 12 |
 | G728 | automatic grants stay after retirement; `logosctl grant revoke` ends one (O2) | Owner | 12 |
 | G729 | `logosctl permissions set` needs an operator rule (O3) | Owner | 12 |
+| G730 | a handoff is decoded and verified on a worker of its own | IMPL | 12 |
 
 ---
 

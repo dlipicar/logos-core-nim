@@ -860,6 +860,30 @@ when defined(posix):
     doAssert r.code == ecOk, "create_module failed: " & $r.code & " " & r.message
     LogosNSRuntimeControlCreateModuleResponse.decode(r.response).tryGet
 
+  type SideCall = object ## one blocking call on a thread of its own
+    e: Engine
+    rc: ptr LogosRuntimeControlBinding
+    done, ok: Atomic[bool]
+
+  proc sideStart(j: ptr SideCall) {.thread.} =
+    let r = j.e.start("m1")
+    j.ok.store(r.isOk and r.get.state == msReady)
+    j.done.store(true)
+
+  proc sideView(j: ptr SideCall) {.thread.} =
+    let r = j.e.view("m1")
+    j.ok.store(
+      r.isOk and r.get.state == msUnloaded and r.get.execution.intent == inRequested
+    )
+    j.done.store(true)
+
+  proc sideCreate(j: ptr SideCall) {.thread.} =
+    let r = createViaRc(j.rc, MeterModule, "held-k1")
+    j.ok.store(
+      r.kind == LogosNSRuntimeControlCreateModuleResponseKind.Map_instance_module
+    )
+    j.done.store(true)
+
   suite "run.pkg-selection: end-to-end package-backed selection, handoff, restart, upgrades, CA":
     test "[PKG-0335] [PKG-0338] [PKG-0345] [PKG-0347] [PKG-0354] [PKG-0626] [PKG-0627] [RUN-0258] [RUN-0637] [RUN-0994] [RUN-0995] form (a) configured entry: PM not ready -> not installed -> installed -> ready -> summary & config":
       let cfg = hostedConfig(trustOnlyKey1, catMain)
@@ -1424,6 +1448,105 @@ when defined(posix):
         # The revoked signer's retained evidence never stands in for current trust (PKG-0424).
         check facts.currentSigner.isNone
         check summaryOf(rc, rtId, "m1").selection.get.signer.get.public_key == @orgPub1
+
+    test "[IMPL-DECISION G730] a handoff is verified off the Runtime thread: other requests, a stop and a replayed create_module meanwhile":
+      let cfg = hostedConfig(trustOnlyKey1, catMain)
+      writeStorageObjects(
+        cfg.stateRoot.get, "f", catMain, [("meter-1.0.0", pkgMeter100)]
+      )
+      let e = openEngine(cfg).tryGet
+      defer:
+        e.shutdown()
+        check e.close()
+      check e.started(client(), "c").state == msReady
+      let rc = latestClientRc()
+      check e.started(fakeRecord(), "hf").state == msReady
+      check e.started(pmRecord(), "pm").state == msReady
+      var driver = openRoute(rc, fakeRoot, fakeSchema)
+      var pm = openRoute(rc, pmRoot, pmSchema)
+      defer:
+        driver.release()
+        pm.release()
+      check invoke(
+        addr driver,
+        FetchFakeSetReadinessRequest(
+          readiness: FetchFakeSetReadinessRequestReadinessChoice(
+            kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+          )
+        ),
+      ).isOk
+      waitPmReady(e, pm, "logos.meter", "1.0.0")
+      installPkg(pm, "logos.meter", "1.0.0")
+      check e.create(
+        pkgRecord(MeterModule, "logos.meter", "1.0.0", Opt.some("m1")), "m1"
+      ).isOk
+      check e.setPackagePin(MeterModule, "logos.meter", "1.0.0").isOk
+
+      var jobs: array[4, SideCall]
+      for j in jobs.mitems:
+        j.e = e
+        j.rc = rc
+      var threads: array[4, Thread[ptr SideCall]]
+      var running = 0
+      defer:
+        holdHandoffsForTests(false)
+        for i in 0 ..< running:
+          joinThread(threads[i])
+      proc spawn(run: proc(j: ptr SideCall) {.thread.}): ptr SideCall =
+        result = addr jobs[running]
+        createThread(threads[running], run, result)
+        inc running
+
+      # A start whose handoff is being verified: the Runtime answers others.
+      holdHandoffsForTests(true)
+      let starting = spawn(sideStart)
+      doAssert waitUntil(
+        proc(): bool =
+          handoffsHeldForTests() == 1,
+        Answer,
+      )
+      let viewing = spawn(sideView)
+      doAssert waitUntil(
+        proc(): bool =
+          viewing.done.load
+      )
+      check viewing.ok.load
+      check not starting.done.load
+      # A stop ends it at once; what the verification gives later is not used.
+      check e.stop("m1").isOk
+      check waitUntil(
+        proc(): bool =
+          starting.done.load
+      )
+      holdHandoffsForTests(false)
+      check waitUntil(
+        proc(): bool =
+          handoffsHeldForTests() == 0
+      )
+      check e.view("m1").tryGet.state == msUnloaded
+      check e.view("m1").tryGet.execution.intent == inStopped
+      check e.start("m1").isOk
+
+      # A create_module whose handoff is being verified: its replay joins it.
+      holdHandoffsForTests(true)
+      let creating = spawn(sideCreate)
+      doAssert waitUntil(
+        proc(): bool =
+          handoffsHeldForTests() == 1,
+        Answer,
+      )
+      let replayed = spawn(sideCreate)
+      check e.view("m1").tryGet.state == msReady
+      sleep(50)
+      check not creating.done.load and not replayed.done.load
+      holdHandoffsForTests(false)
+      check waitUntil(
+        proc(): bool =
+          creating.done.load and replayed.done.load,
+        Answer,
+      )
+      check creating.ok.load and replayed.ok.load
+      check e.list().countIt(it.module == MeterModule) == 2 # m1 and the one created
 
     test "[PKG-0289] [PKG-0349] [PKG-0350] [PKG-0351] [TXT-0545] contract mismatch (primary_contract and extends) refused at bind":
       let cfg = hostedConfig(trustOnlyKey1, catMain)

@@ -500,9 +500,13 @@ type
     handoffId: uint64
       ## [5-8 D2] active `requestHandoff` handle while waiting for fresh handoff; 0: none
 
+  HandoffVerified = proc(verdict: HandoffVerdict) {.closure, gcsafe, raises: [].}
+
   PendingCreate = ref object
-    ## [5-8 D1(a2)/(b)] A `create_module` request waiting for a fresh PM handoff.
-    handoffId: uint64
+    ## [5-8 D1(a2)/(b)] A `create_module` request waiting for a fresh PM handoff,
+    ## then for its verification (G730).
+    id: uint64 ## its key in `pendingCreates`: the handoff request's handle
+    handoffId: uint64 ## the same while that request is active, else 0
     q: Request
     joined: seq[ReplyChannel] ## duplicate-key requests waiting on the same handoff
     consumerId: string
@@ -698,6 +702,8 @@ type
     runtimePins: Table[string, tuple[pin: PackagePin, persistentState: bool]]
       ## [5-8 D1(b)] protected runtime pins set by in-process host (`rqSetPackagePin`);
       ## affects only subsequent `create_module` calls (RUNTIME l.3490)
+    verifying: Table[int, HandoffVerified]
+      ## [G730] by job: handoffs the handoff worker is verifying
     pendingCreates: Table[uint64, PendingCreate]
       ## [5-8 D1(a2)/(b)] `create_module` calls parked on a PM handoff
     when defined(lcnTestHooks):
@@ -4778,13 +4784,77 @@ proc executeDecided(st: State, x: Inst, pe: PendingExec, a: AuthzAnswer) =
       Opt.none(seq[PermissionSetting])
   st.beginAttempt(at)
 
+proc handoffWorkerLoop(s: ptr Shared) =
+  ## [G730] One handoff at a time, in the order they came.
+  while true:
+    var job: HandoffJob
+    try:
+      job = s.handoffs.recv()
+    except Exception:
+      return
+    if job.quit:
+      return
+    var m = Msg(job: job.id, kind: mkHandoffVerified)
+    m.verdict = verifyHandoff(
+      job.outcome, job.pin, job.module, job.stateAssignment, job.provisioned,
+      s.payloadDepth,
+    )
+    s.post(move m)
+
+proc handoffWorkerMain(s: ptr Shared) {.thread.} =
+  markRuntimeThread()
+  handoffWorkerLoop(s)
+  releasePerThread()
+
+proc verifyDetached(st: State, job: sink HandoffJob, then: HandoffVerified) =
+  ## [IMPL-DECISION G730] Decodes and verifies one handoff response on the
+  ## handoff worker, started with the first one, and gives `then` the verdict on
+  ## this thread, once. An outcome that carries no response has nothing to
+  ## decode and is answered at once.
+  let s = st.shared
+  if not job.outcome.ok:
+    then(
+      verifyHandoff(
+        job.outcome, job.pin, job.module, job.stateAssignment, job.provisioned,
+        s.payloadDepth,
+      )
+    )
+    return
+  if not s.handoffSpawned:
+    try:
+      createThread(s.handoffWorker, handoffWorkerMain, s)
+      s.handoffSpawned = true
+    except ResourceExhaustedError:
+      then(
+        HandoffVerdict.err(
+          HandoffFailure(kind: hfNotReady, reason: "no thread to verify the handoff")
+        )
+      )
+      return
+  job.id = st.nextJobId()
+  st.verifying[job.id] = then
+  try:
+    s.handoffs.send(job)
+  except Exception:
+    st.verifying.del(job.id)
+    then(
+      HandoffVerdict.err(
+        HandoffFailure(kind: hfNotReady, reason: "the handoff cannot be verified")
+      )
+    )
+
+proc handoffVerified(st: State, job: int, verdict: sink HandoffVerdict) =
+  var then: HandoffVerified
+  if st.verifying.pop(job, then):
+    then(verdict)
+
 proc handoffResolved(
-    st: State, x: Inst, pe: PendingExec, outcome: CallOutcome
+    st: State, x: Inst, pe: PendingExec, verdict: HandoffVerdict
 ) {.gcsafe.} =
   ## [5-8 D2 / TF-44, D7; owner row 38] Handles the fresh Package Manager
-  ## handoff response before every start, restart, and recovery of a
-  ## package-backed instance.
-  pe.handoffId = 0
+  ## handoff response, verified off this thread (G730), before every start,
+  ## restart, and recovery of a package-backed instance. What ended the wait
+  ## meanwhile (a stop, shutdown) cleared `pendingExec`.
   if pe.cancelled or x.pendingExec != pe:
     return
   if x.state notin {msUnloaded, msError} or x.attempt != nil or x.teardown != 0 or
@@ -4803,19 +4873,11 @@ proc handoffResolved(
     st.blockedBy(x, fkPrerequisiteUnavailable, reason)
     pe.answerExec(ecNotReady, reason)
 
-  let firstResolution = x.packageSelection.isNone
-  let prov =
-    if firstResolution:
-      x.pendingProvisioned
-    else:
-      Opt.none(seq[byte])
-  let vh = verifyHandoff(
-    outcome, x.packagePin.get, x.record.module, x.record.stateAssignment, prov,
-    st.shared.payloadDepth,
-  ).valueOr:
+  let vh = verdict.valueOr:
     failHandoff(error.reason)
     return
 
+  let firstResolution = x.packageSelection.isNone
   if firstResolution:
     # First handoff for a configured form (a) package-backed instance: resolve
     # record, providerId, configuration side record, and selection atomically.
@@ -4913,7 +4975,24 @@ proc startWithHandoff(st: State, x: Inst, pe: PendingExec) {.gcsafe.} =
     getMonoTime() + st.cfg.startupDeadline,
     proc(outcome: CallOutcome) {.closure, gcsafe, raises: [].} =
       resumedSync = true
-      st.handoffResolved(x, pe, outcome),
+      pe.handoffId = 0
+      if pe.cancelled or x.pendingExec != pe:
+        return
+      st.verifyDetached(
+        HandoffJob(
+          outcome: outcome,
+          pin: pin,
+          module: x.record.module,
+          stateAssignment: x.record.stateAssignment,
+          provisioned:
+            if x.packageSelection.isNone:
+              x.pendingProvisioned
+            else:
+              Opt.none(seq[byte]),
+        ),
+        proc(verdict: HandoffVerdict) =
+          st.handoffResolved(x, pe, verdict),
+      ),
   )
   if not resumedSync and not pe.cancelled and x.pendingExec == pe:
     pe.handoffId = hid
@@ -6579,16 +6658,14 @@ proc retire(st: State, q: Request, x: Inst) =
   )
 
 proc createHandoffResolved(
-    st: State, pc: PendingCreate, outcome: CallOutcome
+    st: State, pc: PendingCreate, verdict: HandoffVerdict
 ) {.gcsafe.} =
   ## [5-8 D1(a2)/(b), D7] Completes a package-backed `create_module` once the
-  ## Package Manager handoff returns. Any PM unavailability, refusal, or
-  ## validation failure answers `declaration-unavailable` without creating or
-  ## retaining anything (RUNTIME l.1822, l.3485).
-  let hid = pc.handoffId
-  pc.handoffId = 0
-  if hid != 0:
-    st.pendingCreates.del(hid)
+  ## Package Manager handoff has returned and is verified (G730). Any PM
+  ## unavailability, refusal, or validation failure answers
+  ## `declaration-unavailable` without creating or retaining anything
+  ## (RUNTIME l.1822, l.3485).
+  st.pendingCreates.del(pc.id)
   if pc.cancelled:
     return
   proc answerAllError(code: ErrorCode, msg: string) =
@@ -6615,22 +6692,20 @@ proc createHandoffResolved(
   if st.instances.len >= MaxInstances:
     answerAllError(ecModule, "the Runtime holds as many instances as it can")
     return
-  var assignment = Opt.none(string)
-  if pc.persistentState:
-    if st.cfg.stateRoot.isNone:
-      answerAllError(ecModule, "persistent_state needs state_root")
-      return
-    assignment = Opt.some("s-" & st.prefix & "-" & $(st.assignments + 1))
-  let vh = verifyHandoff(
-    outcome, pc.pin, pc.module, assignment, Opt.none(seq[byte]), st.shared.payloadDepth
-  ).valueOr:
+  if pc.persistentState and st.cfg.stateRoot.isNone:
+    answerAllError(ecModule, "persistent_state needs state_root")
+    return
+  let vh = verdict.valueOr:
     st.diagnose("create_module " & pc.module & ": " & error.reason)
     answerAllTyped(recDeclarationUnavailable)
     return
+  var record = vh.record
   if pc.persistentState:
+    # Taken here, not for the verification: several creates may be in one.
     inc st.assignments
+    record.stateAssignment = Opt.some("s-" & st.prefix & "-" & $st.assignments)
   let y = st.createInst(
-    vh.record,
+    record,
     "",
     pc.q.origin,
     created = true,
@@ -6754,9 +6829,17 @@ proc createModule(st: State, q: Request, x: Inst) =
       getMonoTime() + st.cfg.startupDeadline,
       proc(outcome: CallOutcome) {.closure, gcsafe, raises: [].} =
         resumedSync = true
-        st.createHandoffResolved(pc, outcome),
+        pc.handoffId = 0
+        if pc.cancelled:
+          return
+        st.verifyDetached(
+          HandoffJob(outcome: outcome, pin: pc.pin, module: pc.module),
+          proc(verdict: HandoffVerdict) =
+            st.createHandoffResolved(pc, verdict),
+        ),
     )
     if not resumedSync and not pc.cancelled:
+      pc.id = hid
       pc.handoffId = hid
       st.pendingCreates[hid] = pc
     return
@@ -14781,7 +14864,8 @@ proc handle(st: State, m: sink Msg) =
     dec st.busy
     st.jobClock = getMonoTime()
   of mkCallDone, mkDiagnostic, mkAsync, mkCallJobDone, mkDeferredIdle, mkEvaluated,
-      mkRcHandled, mkIo, mkHostEnded, mkSubEndDone, mkSysCallDone, mkFacadeProcEnded:
+      mkRcHandled, mkIo, mkHostEnded, mkSubEndDone, mkSysCallDone, mkHandoffVerified,
+      mkFacadeProcEnded:
     discard
   case m.kind
   of mkBound:
@@ -14846,6 +14930,8 @@ proc handle(st: State, m: sink Msg) =
     dropHost(h) # the message's
   of mkFacadeProcEnded:
     st.facadeProcEnded(m.facadeProvider, m.facadeRun, m.facadeHow)
+  of mkHandoffVerified:
+    st.handoffVerified(m.job, move m.verdict)
   of mkRequest, mkJobDone:
     discard
   st.settle()
@@ -15553,6 +15639,11 @@ proc runtimeLoop(s: ptr Shared) =
       s.sysCalls.send(CallJob(kind: cjQuit))
     except Exception:
       discard
+  if s.handoffSpawned:
+    try:
+      s.handoffs.send(HandoffJob(quit: true))
+    except Exception:
+      discard
   for i in 0 ..< s.rcSpawned:
     try:
       s.rcJobs.send(RcJob(kind: rjQuit))
@@ -15605,6 +15696,7 @@ proc freeEngine(e: Engine) =
   e.evals.close()
   e.renewals.close()
   e.sysCalls.close()
+  e.handoffs.close()
   e.rcJobs.close()
   e.closeSlots()
   deinitLock(e.slotLock)
@@ -15628,6 +15720,8 @@ proc joinAll(e: Engine) =
     joinThread(e.renewWorker)
   if e.sysSpawned:
     joinThread(e.sysWorker)
+  if e.handoffSpawned:
+    joinThread(e.handoffWorker)
   for i in 0 ..< e.callSpawned:
     joinThread(e.callWorkers[i])
   for i in 0 ..< e.rcSpawned:
@@ -15700,6 +15794,7 @@ proc openEngine*(cfg: EngineConfig): Result[Engine, EngineError] =
   e.evals.open()
   e.renewals.open()
   e.sysCalls.open()
+  e.handoffs.open()
   e.rcJobs.open()
   e.bell = newBell()
   e.side = newSideTable()
