@@ -447,7 +447,7 @@ with a fresh state assignment of its own (G305), the state of an instance it rep
   commit owes. Directories and regular files only; owners, times, extended attributes and ACLs are
   not kept. The state passes through the Runtime's process (the owner's F1), one 64 KiB buffer zeroed
   before it is freed; that erasure is claimed for orc builds only (R5), like the marked-payload
-  erasure. `copy` is not built on Windows (`LOGOS_ERR_MODULE`).
+  erasure. Windows has no flush of a directory: there the copy flushes its files alone.
 - Part 7c builds the separately authorized disposal of preserved state (RUNTIME l.3587-3588, BCP
   l.394-395): `logosctl state purge`, offline, for a retired instance's directory only, never while a
   transfer from it is owed; and `logosctl state list`. The tombstone keeps the assignment reserved.
@@ -2020,7 +2020,7 @@ The hooks so far (markers `host`, `engine`, `plumbing`, `sidetable`, `loader`, `
   define treats an `init` that carries the field, even an empty list, as carrier loss
   (`test_module_host` H-15). The carrier trace exempts exactly that field.
 
-- `logos_remote`: `LCN_REMOTE_TEST_LEG_PEER` (G740) makes the process expect
+- `logos_remote` (marker `remote_listener`): `LCN_REMOTE_TEST_LEG_PEER` (G740) makes the process expect
   another identity than its Runtime's at a provider session's local leg. `remotesup` passes the variable
   on in a test-hook build only.
 

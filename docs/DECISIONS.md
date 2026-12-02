@@ -3823,7 +3823,9 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   `initInputFor`, `initModule`, `checkInit`), so a hosted realization makes the direct one's checks
   with the direct one's errors (LOADER l.388-403). Exit statuses: 0 after `released` (or the
   carrier's end once stopping), 2 when not started by a Loader, 70 when the carrier breaks the
-  protocol. On Windows the configuration refuses `module_host` and the program is a stub that exits 2.
+  protocol. On Windows the configuration refuses `module_host` and the program is a stub that exits 2
+  (until step 5-9 and M12, I177: on a build G333 lists it is checked and run, the handles passed as
+  arguments in place of fds 3 to 6).
 - **Status:** decided and built 2026-11-14 (I91, part 4b-3.1a). `test_module_host`, `test_hosted`,
   `test_host`.
 - **Amended 2026-11-21 (Tier 5 step 5-7a-1, I117; Fable's check of the 5-7a plan, item 5):** `argv`
