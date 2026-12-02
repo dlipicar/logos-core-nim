@@ -751,6 +751,64 @@ when defined(posix) or defined(windows):
       var h2: LogosRouteHandle
       check materializeOn(p.c1Rc, route, root, p.meterSchema, h2).code == ecNotReady
 
+    test "[RUN-0944] [IMPL-DECISION G697] a facade's request keys are random, so a key this consumer already used at the target does not refuse it":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let stKeys = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smNotReadyState,
+          providerName: MeterModule,
+          providerRoot: root,
+          moduleState: LogosNSRuntimeControlStateKind.Loaded,
+        )
+      )
+      defer:
+        stopScriptedTarget(stKeys)
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFacades: @[
+            mkFacadeCfg("fac-keys", partyB.id, stKeys.port, root),
+            mkFacadeCfg("fac-used", partyB.id, dstPort, root),
+          ],
+        ),
+      )
+      defer:
+        p.finish()
+
+      # 128 random bits each, within the method's `tstr .size (1..128)`.
+      for i in 0 ..< 3:
+        check establishFacade(p.c1Rc, "keys-" & $i, root, Opt.some("fac-keys")).code ==
+          ecNotReady
+      let seen = stKeys.seenEstablishes()
+      require seen.len == 3
+      for i, e in seen:
+        check e.key.len == len("fac-") + 32
+        check e.key.startsWith("fac-")
+        check e.key.allCharsInSet(Digits + {'a' .. 'z', '-'})
+        for j in 0 ..< i:
+          check e.key != seen[j].key
+
+      # The keys a Runtime that counts from 1 would have used before a restart,
+      # retained at the target for this same consumer and another request (l.3075).
+      var rb: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecOk
+      defer:
+        rb.vtable.release(addr rb)
+      for i in 1 .. 64:
+        require establishFacade(addr rb, "fac-" & $i, root, Opt.some(p.meterP)).code ==
+          ecOk
+      check establishFacade(p.c1Rc, "used-1", root, Opt.some("fac-used")).code == ecOk
+
     test "[RUN-0529] [RUN-1175] [IMPL-DECISION G697] a learned remote provider the target no longer lists is dropped, and another one is found":
       let (w, s) = nextCaseDir()
       let dstPort = freePort()

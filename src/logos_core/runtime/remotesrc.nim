@@ -343,11 +343,14 @@ proc postCb(r: RemoteSrc, j: sink CbJob) =
   if r.cbStarted:
     r.cbChan.send(j)
 
-proc randomTicket32(): Result[seq[byte], string] =
-  var buf = newSeq[byte](32)
+proc randomBytes(n: int): Result[seq[byte], string] =
+  var buf = newSeq[byte](n)
   if not urandom(buf):
-    return err("OS CSPRNG failed to generate a local ticket")
+    return err("the OS CSPRNG failed")
   ok(buf)
+
+proc randomTicket32(): Result[seq[byte], string] =
+  randomBytes(32)
 
 func toErrorCode(v: uint8): ErrorCode =
   if int(v) <= ord(high(ErrorCode)):
@@ -2155,10 +2158,16 @@ proc forwardRouteOp*(
 
 # Facade refresh, continuation resolution & route teardown (5-7b) ---------------------------
 
-var facadeReqCounter: Atomic[uint64]
-
-proc nextFacadeKey(): string =
-  "fac-" & $(facadeReqCounter.fetchAdd(1) + 1'u64)
+proc nextFacadeKey(): Result[string, InvocationFailure] =
+  ## [SPEC RUNTIME l.3056, l.3072-3076; l.2026 (1 to 128 bytes); G697] A
+  ## `request_key` of its own for each request: 128 random bits, because the
+  ## target keeps a consumer's keys across this Runtime's restarts.
+  let raw = randomBytes(16).valueOr:
+    return err(InvocationFailure(code: ecModule, message: Opt.some(error)))
+  var key = "fac-"
+  for b in raw:
+    key.add(toHex(int(b), 2).toLowerAscii)
+  ok(key)
 
 proc endFacadeRoutes*(r: RemoteSrc, provider: string) =
   ## [5-7b; RUN-0610, TXT-0187] Terminates remote routes directly backed by
@@ -2500,13 +2509,14 @@ proc resolveOneFacade(
   defer:
     if not released:
       r.releaseBinding(bid)
+  let estKey = ?nextFacadeKey()
   var estReq = LogosNSRuntimeControlEstablishRouteRequest(
     contract: SchemaCommitment(schema_root: @(work.contract)),
     cardinality: LogosNSRuntimeControlProviderRequirementCardinality(
       kind: LogosNSRuntimeControlProviderRequirementCardinalityKind.Single
     ),
     access: t.narrowedAccess,
-    request_key: nextFacadeKey(),
+    request_key: estKey,
   )
   if t.targetProvider.isSome:
     estReq.provider = Opt.some(
@@ -2534,7 +2544,7 @@ proc resolveOneFacade(
     # without it, under a key of its own.
     gone = true
     estReq.provider = Opt.none(LogosNSRuntimeModuleProviderAddress)
-    estReq.request_key = nextFacadeKey()
+    estReq.request_key = ?nextFacadeKey()
     estBytes = encode(estReq).valueOr:
       return err(
         InvocationFailure(
@@ -2682,6 +2692,7 @@ proc resolveOneFacade(
       return err(r.connectRefused(t, error))
     defer:
       r.releaseBinding(hopBid)
+    let hopKey = ?nextFacadeKey()
     let hopReq = encode(
       LogosNSRuntimeControlEstablishRouteRequest(
         contract: SchemaCommitment(schema_root: @(work.contract)),
@@ -2694,7 +2705,7 @@ proc resolveOneFacade(
           )
         ),
         access: t.narrowedAccess,
-        request_key: nextFacadeKey(),
+        request_key: hopKey,
       )
     ).valueOr:
       return err(
