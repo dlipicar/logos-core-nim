@@ -1524,7 +1524,9 @@ Runtime's life: a host that cycles many distinct artifacts through one Runtime s
   `expires_at` is never extended (DECISIONS G170).
 - **Time assurance** (RUN-0940). The host's wall clock is trusted for `valid_until`. Each validity is
   also held on a monotonic clock fixed when the decision is received, so a backward step of the wall
-  clock never extends authority and a forward step ends it early. There is no skew tolerance.
+  clock never extends authority and a forward step ends it early. There is no skew tolerance. A remote
+  peer's certificate is judged by the same host clock, read apart at each handshake, with a floor
+  ([REMOTE.md](REMOTE.md), "The model").
 - **Events.** A subscription is decided when it is activated and again at each delivery, and a
   publication at each delivery (DECISIONS G175). Under an authority that issues only single-use
   decisions, every delivery costs two evaluations on the publishing thread. A subscription whose
