@@ -1027,6 +1027,57 @@ when defined(posix) or defined(windows):
         sleep(20)
       check stateNow() == LogosNSRuntimeControlStateKind.Ready
 
+    test "[RUN-0605] [RUN-1176] [IMPL-DECISION G698] a returned route whose contract or surface does not match the facade is closed at its Runtime":
+      let (w, s) = nextCaseDir()
+      let root = meterContractRoot()
+      var otherRoot: Digest
+      otherRoot[0] = 0x55'u8
+      let stRoot = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smOkRc,
+          providerName: MeterModule,
+          providerRoot: otherRoot,
+        )
+      )
+      defer:
+        stopScriptedTarget(stRoot)
+      let stSurface = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smOkRc,
+          providerName: MeterModule,
+          providerRoot: root,
+          badSurface: true,
+        )
+      )
+      defer:
+        stopScriptedTarget(stSurface)
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          srcFacades: @[
+            mkFacadeCfg("fac-root", partyB.id, stRoot.port, root),
+            mkFacadeCfg("fac-surface", partyB.id, stSurface.port, root),
+          ]
+        ),
+      )
+      defer:
+        p.finish()
+      for (fac, st) in [("fac-root", stRoot), ("fac-surface", stSurface)]:
+        check establishFacade(p.c1Rc, "un-" & fac, root, Opt.some(fac)).code ==
+          ecNotReady
+        let r = getReadinessByProvider(p.c1Rc, MeterModule, fac)
+        require r.code == ecOk
+        check r.resp.failure == Opt.some("contract-mismatch")
+        check st.closeRequests.load == 1
+
     test "[RUN-1049] [SPEC RUNTIME l.3121, l.2444] [IMPL-DECISION G697] a materialized route that ends with its facade is failed, with the cause":
       let (w, s) = nextCaseDir()
       let dstPort = freePort()

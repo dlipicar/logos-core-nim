@@ -2695,6 +2695,8 @@ proc resolveOneFacade(
       toDigest(rec.expected_contract.get.schema_root) == Opt.some(work.contract) and
       (t.targetModule.isNone or rec.module == t.targetModule.get)
     if not contractOk:
+      # [G698] No consumer gets this route; nobody else would close it there.
+      r.closeUnreturned(bid, rec.route, refreshTimeoutMs)
       return err(
         r.unresolved(
           t, "contract-mismatch", "remote route contract does not match facade"
@@ -2705,6 +2707,7 @@ proc resolveOneFacade(
       refreshTimeoutMs,
     )
     if surf.mismatch:
+      r.closeUnreturned(bid, rec.route, refreshTimeoutMs)
       return err(
         r.unresolved(
           t, "contract-mismatch",
@@ -2854,6 +2857,7 @@ proc resolveOneFacade(
       let rec = hopResp.routes[0]
       if rec.expected_contract.isNone or
           toDigest(rec.expected_contract.get.schema_root) != Opt.some(work.contract):
+        r.closeUnreturned(hopBid, rec.route, refreshTimeoutMs)
         return err(
           r.unresolved(t, "contract-mismatch", "continuation route contract mismatch")
         )
@@ -2862,6 +2866,7 @@ proc resolveOneFacade(
         refreshTimeoutMs,
       )
       if surf.mismatch:
+        r.closeUnreturned(hopBid, rec.route, refreshTimeoutMs)
         return err(
           r.unresolved(
             t, "contract-mismatch",

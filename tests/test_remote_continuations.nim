@@ -1093,9 +1093,10 @@ when defined(posix) or defined(windows):
           state: LogosNSRuntimeControlStateKind,
           failure: string,
           next = Opt.none(ScriptConfig),
+          closed = 0,
       ) =
         ## `hop` is the first target's continuation, to the scripted target
-        ## `next` if one is given.
+        ## `next` if one is given, which is asked to close `closed` routes.
         checkpoint(what)
         inc n
         var t2: ScriptedTarget
@@ -1119,6 +1120,7 @@ when defined(posix) or defined(windows):
           (LogosNSRuntimeControlStateKind.Ready, "")
         check establishReq(p.c1Rc, "hop-" & $n, mRoot, Opt.some("fac-hop")).code == code
         check facadeStatus(p.c1Rc, "fac-hop") == (state, failure)
+        check t2 == nil or t2.closeRequests.load == closed
         stopScriptedTarget(t1)
         stopScriptedTarget(t2)
 
@@ -1223,6 +1225,16 @@ when defined(posix) or defined(windows):
         Failed,
         "contract-mismatch",
         Opt.some(ScriptConfig(mode: smOkRc, providerRoot: otherRoot)),
+        closed = 1,
+      )
+      refused(
+        "another surface",
+        ScriptConfig(),
+        ecNotReady,
+        Failed,
+        "contract-mismatch",
+        Opt.some(ScriptConfig(mode: smOkRc, providerRoot: mRoot, badSurface: true)),
+        closed = 1,
       )
       refused(
         "a descriptor of another Runtime",
@@ -1235,6 +1247,7 @@ when defined(posix) or defined(windows):
             mode: smBadDescWrongRuntime, providerRoot: mRoot, wrongRuntimeId: partyB.id
           )
         ),
+        closed = 1,
       )
       refused(
         "neither a route nor a continuation",

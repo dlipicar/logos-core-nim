@@ -446,6 +446,17 @@ when defined(posix) or defined(windows):
         let resp =
           encode(LogosNSRuntimeControlListModulesResponse(modules: @[rec])).get(@[])
         await sendOkResponse(s, rcB, req.id, "list_modules", resp)
+      elif req.methodName == "describe_provider" and cfg.badSurface:
+        let resp = encode(
+            LogosNSRuntimeControlDescribeProviderResponse(
+              provider: LogosNSRuntimeModuleProviderAddress(
+                runtime_instance_id: Opt.some(cfg.serverId), provider: "p-scripted"
+              ),
+              surface: @[0xA0'u8],
+            )
+          )
+          .get(@[])
+        await sendOkResponse(s, rcB, req.id, "describe_provider", resp)
       else:
         if req.methodName == "describe_provider":
           await t.waitHeld(addr t.holdDescribe)
