@@ -1260,5 +1260,49 @@ when defined(posix) or defined(windows):
       check until(st.activeConns.load == 1)
       r2.vtable.release(addr r2)
 
+    test "[RUN-1167] [IMPL-DECISION G713] a route identifier held at one Runtime is refused from another, and stays where it was":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(
+        w, s, partyA, partyB, partyC, PairOpts(srcEnrolled: @[partyB, partyC])
+      )
+      defer:
+        p.finish()
+      proc target(server: Party, replayed: bool): ScriptedTarget =
+        startScriptedTarget(
+          ScriptConfig(
+            server: server,
+            client: partyA,
+            mode: smGoodDescRejectSession,
+            providerName: "meter_module",
+            providerRoot: p.meterRoot,
+            routeId: "route-same",
+            replayed: replayed,
+          )
+        )
+
+      let b = target(partyB, false)
+      defer:
+        stopScriptedTarget(b)
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, b.port, p.rcRoot, rb).code == ecOk
+      check establishOn(addr rb, "k1", p.meterRoot, "p-scripted").code == ecOk
+      for replayed in [false, true]:
+        checkpoint $replayed
+        let c = target(partyC, replayed)
+        defer:
+          stopScriptedTarget(c)
+        var rc: LogosRuntimeControlBinding
+        check connectRem(p.c1Rc, partyC.id, c.port, p.rcRoot, rc).code == ecOk
+        check establishOn(addr rc, "k1", p.meterRoot, "p-scripted").code == ecTransport
+        rc.vtable.release(addr rc)
+        # What is held is still the first Runtime's.
+        let closing =
+          encode(LogosNSRuntimeControlCloseRouteRequest(route: "route-same")).tryGet
+        if replayed:
+          check rcCall(p.c1Rc, "close_route", closing).code == ecOk
+          check b.closeRequests.load == 1
+          check c.closeRequests.load == 0
+      rb.vtable.release(addr rb)
+
   for p in [partyA, partyB, partyC]:
     p.free()

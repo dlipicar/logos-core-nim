@@ -937,6 +937,14 @@ proc endAttemptRoutes(
       wipe(sr.ticket)
       r.closeAtTarget(st, sr)
 
+func otherRuntimes(): InvocationFailure =
+  ## [RUN-1167] A route identifier this consumer holds at another Runtime: the
+  ## record held stays as it is, and the new one is not returned.
+  InvocationFailure(
+    code: ecTransport,
+    message: Opt.some("the route identifier is already held at another Runtime"),
+  )
+
 proc retainRoute(
     st: var ActorState,
     consumer, attempt, targetRuntime, rcHost: string,
@@ -948,6 +956,9 @@ proc retainRoute(
   var v = ?checkRemoteDescriptor(rec, targetRuntime)
   let k = (consumer, rec.route)
   let existing = st.routes.getOrDefault(k)
+  if existing != nil and existing.targetRuntime != targetRuntime:
+    wipe(v.ticket)
+    return err(otherRuntimes())
   if existing != nil and existing.state != rtReady:
     # [SPEC RUNTIME l.3094, l.3341, l.3549; RUN-1049] A route that ended here
     # stays ended, whatever the Runtime that owns it still answers.
@@ -1007,6 +1018,8 @@ proc keepReplayed(
   ## forwarded for its next descriptor.
   let k = (consumer, rec.route)
   let held = st.routes.getOrDefault(k)
+  if held != nil and held.targetRuntime != targetRuntime:
+    return err(otherRuntimes())
   if held != nil or rec.expected_contract.isNone:
     return ok()
   let root = toDigest(rec.expected_contract.get.schema_root).valueOr:
