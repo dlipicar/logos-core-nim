@@ -294,6 +294,39 @@ when defined(posix) or defined(windows):
     for i in 0 ..< result.len:
       result[i] = byte(parseHexInt(s[i * 2 .. i * 2 + 1]))
 
+  type
+    EstablishJob = object
+      rc: ptr LogosRuntimeControlBinding
+      root: Digest
+      key, provider: string
+      code: ptr Atomic[int]
+
+    EstablishThread = object
+      thread: Thread[EstablishJob]
+      code: Atomic[int]
+
+  proc establishOn(j: EstablishJob) {.thread.} =
+    {.cast(gcsafe).}:
+      let est = establishFacade(j.rc, j.key, j.root, Opt.some(j.provider))
+      j.code[].store(ord(est.code))
+
+  proc start(
+      t: var EstablishThread,
+      rc: ptr LogosRuntimeControlBinding,
+      key: string,
+      root: Digest,
+      provider: string,
+  ) =
+    createThread(
+      t.thread,
+      establishOn,
+      EstablishJob(rc: rc, root: root, key: key, provider: provider, code: addr t.code),
+    )
+
+  proc join(t: var EstablishThread): ErrorCode =
+    joinThread(t.thread)
+    ErrorCode(t.code.load)
+
   type ProbeClient = object
     dir: string
     seqNo: int
@@ -808,6 +841,52 @@ when defined(posix) or defined(windows):
         require establishFacade(addr rb, "fac-" & $i, root, Opt.some(p.meterP)).code ==
           ecOk
       check establishFacade(p.c1Rc, "used-1", root, Opt.some("fac-used")).code == ecOk
+
+    test "[RUN-1045] [RUN-1046] [IMPL-DECISION G697] a route resolved for a facade that was reconfigured meanwhile is not returned, and is closed":
+      let (w, s) = nextCaseDir()
+      let root = meterContractRoot()
+      let st = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smOkRc,
+          providerName: MeterModule,
+          providerRoot: root,
+          routeId: "route-late",
+        )
+      )
+      defer:
+        stopScriptedTarget(st)
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(srcFacades: @[mkFacadeCfg("fac-late", partyB.id, st.port, root)]),
+      )
+      defer:
+        p.finish()
+
+      st.holdEstablish.store(true)
+      var est: EstablishThread
+      est.start(p.c1Rc, "late-1", root, "fac-late")
+      check waitUntil(
+        proc(): bool =
+          st.held.load == 1
+      )
+      p.src.reconfigureFacadeForTests("fac-late", partyB.id, st.port)
+      st.holdEstablish.store(false)
+      check est.join == ecNotReady
+      check renewRoute(p.c1Rc, "route-late", "late-ren").code != ecOk
+      var h: LogosRouteHandle
+      check materializeOn(p.c1Rc, "route-late", root, p.meterSchema, h).code ==
+        ecNotReady
+      check st.closeRequests.load == 1
+      # The new configuration has no state yet.
+      let r = getReadinessByProvider(p.c1Rc, MeterModule, "fac-late")
+      require r.code == ecOk
+      check r.resp.failure == Opt.some("remote-state-unknown")
 
     test "[RUN-0529] [RUN-1175] [IMPL-DECISION G697] a learned remote provider the target no longer lists is dropped, and another one is found":
       let (w, s) = nextCaseDir()

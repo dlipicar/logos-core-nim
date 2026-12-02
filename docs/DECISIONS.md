@@ -13737,6 +13737,9 @@ their history.
 - **Amended 2026-12-02 (review B3; RUNTIME l.3056, l.3072-3076, l.2026):** every `request_key` of a refresh or a
   continuation is `fac-` and 128 bits from the OS CSPRNG in lowercase hexadecimal. A counter restarted with the
   Runtime, while the target keeps a consumer's keys.
+- **Amended 2026-12-02 (review B7 (a); `RUN-1045`, `RUN-1046`):** a resolution whose commit is refused, because the facade
+  was stopped, reconfigured or removed meanwhile, returns no route: the one it retained is closed here and at the
+  Runtime that owns it, and the caller gets NOT_READY.
 
 ### G698 — Transparent continuation resolution, final-provider independence, and route-ID collision refusal
 - **Kind:** Choice (owner Batch B7, rows 37 & 38) · **Specs:** RUNTIME §9.3.13 (`RUN-0554`, `RUN-0560`–`RUN-0562`, `RUN-0941`, `RUN-1167`, `TXT-0182`–`TXT-0188`), §9.3.14 (`RUN-0868`, `RUN-0935`–`RUN-0937`).

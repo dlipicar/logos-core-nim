@@ -2185,9 +2185,11 @@ proc endFacadeRoutes*(r: RemoteSrc, provider: string) =
         CbJob(kind: cbCloseRoute, consumer: parts[0], attempt: parts[1], bare: parts[2])
       )
 
-proc commitFacadeRefresh(e: Engine, c: FacadeRefreshCommit) =
-  if e != nil:
-    discard e.call(plumbing.Request(kind: rqFacadeRefreshCommit, facadeRefresh: c))
+proc commitFacadeRefresh(e: Engine, c: FacadeRefreshCommit): bool {.discardable.} =
+  ## Whether the facade is usable after it: not when the facade was stopped,
+  ## reconfigured or removed since the refresh began, or is known unusable.
+  e != nil and
+    e.call(plumbing.Request(kind: rqFacadeRefreshCommit, facadeRefresh: c)).ready
 
 proc openOnceFacadeRc(
     r: RemoteSrc,
@@ -2451,8 +2453,10 @@ proc retainResolved(
     rcRoot: Digest,
     facadeProvider, targetKey: string,
     rec: LogosNSRuntimeControlRouteRecord,
+    refreshed: FacadeRefreshCommit,
     timeoutMs: int,
 ): Result[void, InvocationFailure] =
+  ## Retains the route and commits what its resolution found of the facade.
   let recBytes = encode(rec).valueOr:
     return err(
       InvocationFailure(
@@ -2485,7 +2489,29 @@ proc retainResolved(
       # identifier is its own, and stays.
       r.closeUnreturned(bid, rec.route, timeoutMs)
     return err(ans.failure)
-  ok()
+  if commitFacadeRefresh(r.engine, refreshed):
+    return ok()
+  # [SPEC RUNTIME l.3543-3549; RUN-1045, RUN-1046; G697] The resolution belongs
+  # to a facade that is no longer the one it began with: no route comes of it.
+  let closeReq = encode(LogosNSRuntimeControlCloseRouteRequest(route: rec.route))
+  if closeReq.isOk:
+    discard r.interceptRcResponse(
+      work.consumer,
+      work.attempt,
+      targetRuntime,
+      rcHost,
+      rcPort,
+      rcRoot,
+      "close_route",
+      closeReq.get,
+      @[],
+    )
+  r.closeUnreturned(bid, rec.route, timeoutMs)
+  err(
+    InvocationFailure(
+      code: ecNotReady, message: Opt.some("the facade changed while it was resolved")
+    )
+  )
 
 proc resolveOneFacade(
     r: RemoteSrc, work: FacadeEstablishWork, t: FacadeEstablishTarget
@@ -2622,10 +2648,6 @@ proc resolveOneFacade(
       t.providerId,
       fKey,
       rec,
-      refreshTimeoutMs,
-    )
-    commitFacadeRefresh(
-      r.engine,
       FacadeRefreshCommit(
         providerId: t.providerId,
         configGen: t.configGen,
@@ -2634,6 +2656,7 @@ proc resolveOneFacade(
         surface: surf.surface,
         surfaceContracts: surf.contracts,
       ),
+      refreshTimeoutMs,
     )
     return ok(rec)
   if resp.continuations.len == 0:
@@ -2782,10 +2805,6 @@ proc resolveOneFacade(
         "",
         "",
         rec,
-        refreshTimeoutMs,
-      )
-      commitFacadeRefresh(
-        r.engine,
         FacadeRefreshCommit(
           providerId: t.providerId,
           configGen: t.configGen,
@@ -2795,6 +2814,7 @@ proc resolveOneFacade(
           surface: surf.surface,
           surfaceContracts: surf.contracts,
         ),
+        refreshTimeoutMs,
       )
       return ok(rec)
     elif hopResp.continuations.len > 0:

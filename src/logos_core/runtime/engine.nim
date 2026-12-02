@@ -6903,7 +6903,8 @@ proc facadeRefreshCommit(st: State, q: Request) =
   ## [5-7b; RUN-0609, RUN-0610, RUN-1045..1049, RUN-1059, RUN-1174..1176]
   ## Commits a consumer-attributed facade refresh result ONLY when the facade
   ## record still exists, is locally started, and its `configGen` matches the
-  ## generation under which the refresh began.
+  ## generation under which the refresh began. The answer is `ready` while the
+  ## facade is usable as that generation.
   let c = q.facadeRefresh
   let f = st.facades.getOrDefault(c.providerId)
   if f.isNil or not f.localStarted or f.procFailed or f.configGen != c.configGen:
@@ -6930,7 +6931,7 @@ proc facadeRefreshCommit(st: State, q: Request) =
     # reflection shows the target became unusable.
     st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, f.providerId)
   st.emitFacadeState(f)
-  q.reply.answer(Reply())
+  q.reply.answer(Reply(ready: c.ready))
 
 proc facadeEstablishRetain(st: State, q: Request) =
   ## [5-7b] Retains the redacted `establish_route` response for `request_key`

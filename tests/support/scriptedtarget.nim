@@ -99,6 +99,11 @@ when defined(posix) or defined(windows):
       activeConns*: Atomic[int]
       lastHelloTokenLen*: Atomic[int]
       closeRequests*: Atomic[int]
+      holdEstablish*: Atomic[bool] ## `establish_route` is answered once this is off
+      holdDescribe*: Atomic[bool] ## and so is `describe_provider`
+      held*: Atomic[int] ## the Requests held so far
+      stopped*: Atomic[bool]
+        ## from now on the provider is `unloaded`, as for smNotReadyState
       establishCount: Atomic[int]
       establishes: Channel[EstablishSeen]
       thread: Thread[ptr ScriptedTargetObj]
@@ -202,6 +207,12 @@ when defined(posix) or defined(windows):
     )
     discard await s.writeFrame(msg)
 
+  proc waitHeld(t: ScriptedTarget, on: ptr Atomic[bool]) {.async.} =
+    if on[].load:
+      discard t.held.fetchAdd(1)
+      while on[].load and not t.stopping.load:
+        await sleepAsync(milliseconds(5))
+
   proc handleConn(
       t: ScriptedTarget, cfg: WireConfig, s: TlsStream, rcB: Boundary
   ): Future[void] {.async.} =
@@ -298,7 +309,9 @@ when defined(posix) or defined(windows):
             provider: (if er.provider.isSome: er.provider.get.provider else: ""),
           )
         )
-        if cfg.mode == smNotReadyState:
+        let stopped = t.stopped.load
+        await t.waitHeld(addr t.holdEstablish)
+        if cfg.mode == smNotReadyState or stopped:
           let errResp = encodeCbor(
             toCbor(
               Message(
@@ -385,7 +398,8 @@ when defined(posix) or defined(windows):
           )
           .get(@[])
         await sendOkResponse(s, rcB, req.id, "close_route", resp)
-      elif req.methodName == "list_modules" and cfg.mode == smNotReadyState:
+      elif req.methodName == "list_modules" and
+          (cfg.mode == smNotReadyState or t.stopped.load):
         let rec = LogosNSRuntimeControlModuleRecord(
           module: (if cfg.providerName.len > 0: cfg.providerName else: "meter_module"),
           provider: Opt.some(
@@ -393,7 +407,12 @@ when defined(posix) or defined(windows):
               runtime_instance_id: Opt.some(cfg.serverId), provider: "p-scripted"
             )
           ),
-          state: LogosNSRuntimeControlState(kind: cfg.moduleState),
+          state: LogosNSRuntimeControlState(
+            kind: (
+              if t.stopped.load: LogosNSRuntimeControlStateKind.Unloaded
+              else: cfg.moduleState
+            )
+          ),
           mode: LogosNSRuntimeControlMode(kind: LogosNSRuntimeControlModeKind.Direct),
           primary_contract: Opt.some(SchemaCommitment(schema_root: @(cfg.providerRoot))),
           reason: (
@@ -405,6 +424,8 @@ when defined(posix) or defined(windows):
           encode(LogosNSRuntimeControlListModulesResponse(modules: @[rec])).get(@[])
         await sendOkResponse(s, rcB, req.id, "list_modules", resp)
       else:
+        if req.methodName == "describe_provider":
+          await t.waitHeld(addr t.holdDescribe)
         let errResp = encodeCbor(
           toCbor(
             Message(
