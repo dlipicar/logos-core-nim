@@ -1776,6 +1776,8 @@ removes the file before its initialization.
   of the transfer. It stays when `b` is retired: retirement keeps audit history (RUNTIME l.3453).
 - **Windows.** `move` renames with `MoveFileExW` (write-through, never replacing). `copy` flushes
   every file; directories have no flush there. A reparse point in the source is refused like a link.
+  The state transfer and the Package Manager do not handle `\\?\` paths: keep every path they make or read
+  below Windows' ordinary limit of 260 characters.
 
 | Refusal at `start` | Code |
 |---|---|
