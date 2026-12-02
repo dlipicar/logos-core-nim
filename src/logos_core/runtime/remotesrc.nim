@@ -78,6 +78,7 @@ type
     complete: LogosAsyncCompleteFn
     userData: pointer
     cancelled: bool
+    closing: bool ## `closeAtTarget`'s: not cancelled at the consumer's stop
     deadline: Opt[MonoTime] ## [5-7b] optional timeout for facade refresh RPCs
     reply: ptr Channel[SrcReply]
 
@@ -700,10 +701,10 @@ func endedFailure(sr: RemoteSourceRoute): InvocationFailure =
 
 proc closeAtTarget(r: RemoteSrc, st: var ActorState, sr: RemoteSourceRoute) =
   ## [SPEC RUNTIME l.3121-3123, l.3202-3204; G697] Asks the Runtime that owns
-  ## `sr`, which ended here with its facade, to close it as well, over a
-  ## connection this consumer already has there. [IMPL] No connection is opened
-  ## for it and nobody waits: without one, the route ends there at its expiry
-  ## or with the consumer's own `close_route`.
+  ## `sr`, which ended here with its facade or its consumer's realization, to
+  ## close it as well, over a connection this consumer already has there.
+  ## [IMPL] No connection is opened for it and nobody waits: without one, the
+  ## route ends there at its expiry or with the consumer's own `close_route`.
   for b in st.bindings.values:
     if b.phase == bpOpen and b.consumer == sr.consumer and
         b.attempt == sr.consumerAttempt and b.targetRuntime == sr.targetRuntime:
@@ -711,9 +712,33 @@ proc closeAtTarget(r: RemoteSrc, st: var ActorState, sr: RemoteSourceRoute) =
         return
       let (id, frame) = encodeCallFrame(b, "close_route", params).valueOr:
         return
-      b.calls[id] = PendingCall(id: id)
+      b.calls[id] = PendingCall(id: id, closing: true)
       r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: frame))])
       return
+
+proc endAttemptRoutes(
+    r: RemoteSrc, st: var ActorState, consumer, attempt: string, state: RouteState
+) =
+  ## [SPEC RUNTIME l.589-591, l.3341; G573; IMPL until the spec says] The stop
+  ## of a route's consumer closes it, and an unexpected end fails it, here as
+  ## in the engine: the record stays, ended, so that no later attempt sets the
+  ## route back. Its Runtime is asked to close it, before l.594 invalidates the
+  ## consumer's connections there; best effort. A record whose route has
+  ## expired, which its Runtime cannot renew, is dropped.
+  let now = uint64(getTime().toUnix) * 1000
+  var expired: seq[(string, string)]
+  for k, sr in st.routes:
+    if sr.consumer == consumer and sr.state != rtReady and sr.expiresAt.isSome and
+        sr.expiresAt.get < now:
+      expired.add(k)
+  for k in expired:
+    st.routes.del(k)
+  for sr in st.routes.values:
+    if sr.consumer == consumer and sr.consumerAttempt == attempt and sr.state == rtReady:
+      sr.state = state
+      sr.ticketSpent = true
+      wipe(sr.ticket)
+      r.closeAtTarget(st, sr)
 
 proc retainRoute(
     st: var ActorState,
@@ -1570,12 +1595,13 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     let consumer = m.textA
     let attempt = m.textB
     let effective = m.deadline
+    r.endAttemptRoutes(st, consumer, attempt, rtClosed)
     for b in st.bindings.values:
       if b.consumer == consumer and b.attempt == attempt and b.phase == bpOpen:
         b.phase = bpStopping
         b.stopDeadline = Opt.some(effective)
         for reqId, pc in b.calls:
-          if not pc.done and not pc.cancelled:
+          if not pc.done and not pc.cancelled and not pc.closing:
             pc.cancelled = true
             let fr = b.conn.cancel(reqId)
             if fr.isSome:
@@ -1584,6 +1610,8 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
   of smEndAttempt:
     let consumer = m.textA
     let attempt = m.textB
+    # A stop closed them in `smBeginStop`.
+    r.endAttemptRoutes(st, consumer, attempt, rtFailed)
     var bids: seq[uint64]
     for bid, b in st.bindings:
       if b.consumer == consumer and b.attempt == attempt:
@@ -1602,14 +1630,6 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
         if wasActive:
           r.sup.post(run, [toMessage(LcnRchCloseConn(id: connId))])
           r.sup.releaseTarget(rt, run, key = tk)
-    var rkeys: seq[(string, string)]
-    for k, sr in st.routes:
-      if k[0] == consumer and sr.consumerAttempt == attempt:
-        wipe(sr.ticket)
-        sr.ticketSpent = true
-        rkeys.add(k)
-    for k in rkeys:
-      st.routes.del(k)
     answer(m.reply, SrcReply(ok: true))
   of smEndFacadeRoutes:
     # [5-7b; RUN-0610, TXT-0187] End ONLY remote routes directly backed by

@@ -85,6 +85,10 @@ when defined(posix) or defined(windows):
     ]
     checkStaticRegistration("client", syms).tryGet
 
+  proc lastClientRc*(): ptr LogosRuntimeControlBinding =
+    ## The binding of the client initialized last (a restarted one's new one).
+    clientSlots[clientCount.load - 1].rc
+
   proc resetClientSlots*() =
     clientCount.store(0)
     for i in 0 ..< clientSlots.len:

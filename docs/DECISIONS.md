@@ -10119,6 +10119,11 @@ their history.
 - **Amended 2026-12-02 (RUNTIME l.3072-3082):** a replay's record has no `invocation`. It goes to the consumer as it is: a
   route held here keeps its state, ended ones included, and one this Runtime has no record of is kept without a
   ticket, so that `renew_route` is forwarded for its next descriptor.
+- **Amended 2026-12-02 (RUNTIME l.589-594):** the stop of a consumer closes its remote routes, and an unexpected end fails them,
+  in the source actor as in the engine; the actor keeps the ended record until the route's expiry. [IMPL] until the
+  spec says: at the stop the Runtime that owns each route is asked to close it, best effort, over the connections this
+  consumer already has there, before l.594 invalidates them. A consumer that comes back needs a new `request_key`:
+  a replay of the old one answers a route that its own stop closed, which is never set back (l.3078-3082).
 
 ### G574 — Source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal
 - **Kind:** IMPL · **Specs:** RUNTIME l.1824-1833, §9.3; CA §3.4 (TXT-0360); AUTHORITY-POLICY.md.

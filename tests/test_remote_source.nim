@@ -439,6 +439,71 @@ when defined(posix) or defined(windows):
         ecNotAuthorised
       check st.ticketOffers.load == 1
 
+    test "[RUN-1093] [SPEC RUNTIME l.588, l.3341] a remote route its consumer's stop closed is not revived for the consumer's next attempt":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      var rb: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecOk
+      let est = establishOn(addr rb, "k-stop", p.meterRoot, p.meterP)
+      require est.code == ecOk
+      let route = est.routes[0].route
+      var h: LogosRouteHandle
+      require materializeOn(addr rb, route, p.meterRoot, p.meterSchema, h).code == ecOk
+      h.vtable.release(addr h)
+      require p.src.stop("c1").tryGet.state == msUnloaded
+      rb.vtable.release(addr rb)
+      require p.src.start("c1").tryGet.state == msReady
+      let rc = lastClientRc()
+      var rb2: LogosRuntimeControlBinding
+      require connectRem(rc, partyB.id, p.dstPort, p.rcRoot, rb2).code == ecOk
+      defer:
+        rb2.vtable.release(addr rb2)
+
+      # The stop closed it at the Runtime that owns it too.
+      proc readyThere(): bool =
+        let r = rcCall(
+          addr rb2,
+          "list_routes",
+          encode(LogosNSRuntimeControlListRoutesRequest()).tryGet,
+        )
+        doAssert r.code == ecOk
+        for rec in LogosNSRuntimeControlListRoutesResponse.decode(r.bytes).tryGet.routes:
+          if rec.route == route and
+              rec.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
+            return true
+
+      check waitUntil(
+        proc(): bool =
+          {.cast(gcsafe).}:
+            not readyThere()
+      )
+      check rcCall(
+        addr rb2,
+        "renew_route",
+        encode(
+          LogosNSRuntimeControlRenewRouteRequest(
+            request_key: "k-stop-ren", route: route
+          )
+        ).tryGet,
+      ).code == ecNotReady
+      # The same key is a replay: the retained record, and no live route (l.3082).
+      let replayed = establishOn(addr rb2, "k-stop", p.meterRoot, p.meterP)
+      require replayed.code == ecOk
+      check replayed.routes[0].route == route
+      check replayed.routes[0].invocation.isNone
+      var h2: LogosRouteHandle
+      check materializeOn(addr rb2, route, p.meterRoot, p.meterSchema, h2).code ==
+        ecNotReady
+      # A new key gives a new route.
+      let est2 = establishOn(addr rb2, "k-stop-2", p.meterRoot, p.meterP)
+      require est2.code == ecOk
+      require materializeOn(
+        addr rb2, est2.routes[0].route, p.meterRoot, p.meterSchema, h2
+      ).code == ecOk
+      h2.vtable.release(addr h2)
+
     test "[RUN-0045] killing target process fails binding TRANSPORT_ERROR with no replay, failed binding releases cleanly, and fresh connect spawns a new target":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)

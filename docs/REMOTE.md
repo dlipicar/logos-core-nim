@@ -384,6 +384,10 @@ process in the `target` role (`runtime/remotesup.nim`; `remote/target.nim`):
   deadline (`cleanup-timeout`), any remaining in-flight synchronous remote calls are aborted with
   `TRANSPORT_ERROR` and their connections closed (with no replay) so `_MODULE_destroy` completes on
   time.
+- **Routes after a consumer's stop (G573):** The stop closes the consumer's remote routes, and the
+  Runtimes that own them are asked to close them too, over the connections the consumer still has. A
+  consumer that starts again establishes with a new `request_key`: the old one replays a route that is
+  closed here.
 - **Marked methods and dial failures:** Source-side materialization refuses any remote route whose
   permitted scope includes a marked method before opening a session (defence in depth beside target
   enforcement). Dial-side TLS handshake failures are folded and recorded by cause and verifier step,
