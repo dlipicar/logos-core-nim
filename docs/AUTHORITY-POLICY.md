@@ -306,7 +306,13 @@ A pattern covers a requested scope when everything the scope asks for is inside 
   instance backing the requested provider. `access`, when present, must hold every requested method
   and event root; when absent, any.
 - **`runtime-control`.** Runtime Control methods and events, and the instances they target. An absent
-  list is any; an empty list is none. A pattern that names no `runtimes` covers this Runtime only
+  list is any; an empty list is none. **Two exceptions keep methods and events apart** (DECISIONS G701). A
+  pattern that lists `events` and has no `methods` covers no method call, in an allow or a deny rule. In a
+  `deny` rule, a pattern that lists `methods` and has no `events` covers no event subscription. In an allow
+  rule such a pattern does cover events. To deny events, write them: `methods: []` with the `events`, or with
+  no `events` for every one. *A policy from before G701:* a `deny` with `methods` and no `events` refused
+  event subscriptions too, and no longer does; add that scope to keep it so.
+  A pattern that names no `runtimes` covers this Runtime only
   (existing local admin rules never grant outbound `connect_remote`, DECISIONS G574). A pattern with
   `runtimes` (lowercase UUIDv4 ids, never this Runtime's own) covers outbound `connect_remote` to
   those actively enrolled Runtimes: the source asks its authority once at `connect_remote` (and

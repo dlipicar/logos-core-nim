@@ -13751,6 +13751,10 @@ their history.
   2. **`no-test-hooks` C library scan (`nix/core.nix`):** exports `packages.liblogos-runtime` (`liblogosRuntime`), building `src/liblogos_runtime.nim` with `--mm:orc --app:lib --nimMainPrefix:liblogos_runtime -d:noSignalHandler -d:release` (plus `-install_name,@rpath/liblogos_runtime.dylib` on Darwin) so `checks.no-test-hooks` scans `liblogos_runtime.{so,dylib}` automatically through `deployedOf packages apps`.
 - **Tests:** `tests/test_authority.nim` (`[IMPL-DECISION G161]`), `nix/core.nix` (`packages.liblogos-runtime` and `checks.no-test-hooks`).
 - **Status:** built in Wave 5 pre-close (I176), resolving G161 and widening `no-test-hooks` to the C library.
+- **Migration (noted 2026-12-02, review C9).** An operator's `deny` rule written before this with `methods` and no
+  `events` also refused Runtime Control event subscriptions; it no longer does. To keep them refused, add a second
+  `runtime-control` scope to the rule with `methods: []` and either the `events` to refuse or no `events` key for all of
+  them. `logosd`'s own rules (S3, S7, S9) already have it. `docs/AUTHORITY-POLICY.md`, "Scope patterns".
 
 ### G702 — Tier 5 close: complete-system claim (E1), dropped optional profiles relabelled out-of-scope (E2), and TF-43 interim confirmed (E3)
 - **Kind:** SCOPE / Choice · **Specs:** SYSTEM BCP §5.1–§5.5 (`BCP-0032`, `BCP-0034`); PACKAGE MANAGER §2, §4.5, §7.3, §8, §14 (`PKG-0017`, `PKG-0224`..`PKG-0252`, `PKG-0273`, `PKG-0118`..`PKG-0165`, `PKG-0168`, `PKG-0170`, `PKG-0450`..`PKG-0467`, `PKG-0515`..`PKG-0518`); TRANSPORT §8.4.2 (`TRN-0236`..`TRN-0239`, `TRN-0401`, `TRN-0402`, `TRN-0403`); SECURITY (`SEC.toml`); `TF-43` (G310).
