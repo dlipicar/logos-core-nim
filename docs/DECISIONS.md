@@ -1563,6 +1563,17 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   logosd created the listener, not which process serves it (T l.1111); a path redirected to another
   listener logosd created would pass, which takes the Runtime's identity or an administrator: the
   same-identity case of G58, no finer on POSIX. While logosd is down, new connections fail closed.
+- **The accepting side compares no process (review 2026-12-02, round 2; lines of 6cac8335).** `remote/target`
+  takes a local leg from any process whose pid the query names, where POSIX compares the uid; `io/callee` reads
+  the pid for diagnostics alone, as it reads the uid on POSIX. No requirement is missing there: the peer
+  verification of §8.2 is the caller's, before its Hello (T l.1110-1115; TRN-0187), and so is that of §8.2.1
+  (T l.1144-1150: "before connection", "before Hello or ticket disclosure"). T l.1152 is about what that query
+  names for the caller's listener. The accepting side redeems the ticket before it answers the Hello (T l.1118,
+  l.1122; `serveLeg` by its digest, once), and peer credentials do not replace that (T l.990). POSIX's uid
+  check adds that the peer runs as the Runtime's user. On Windows the endpoint's protected DACL does, for this
+  user alone: another principal cannot connect (TRN-0355's test). Opening the process the connection names, to
+  read its user, would rest on an identifier learned from the connection, which may already be another's
+  process (T l.1147), so it would prove nothing more.
 - **Status:** built and claimed in step 5-9 (`src/logos_core/transport/io/{sock_win.c,peercred.nim}`, I177), on G333's builds only.
 
 ### G331 — Listener transfer and handle hygiene on Windows

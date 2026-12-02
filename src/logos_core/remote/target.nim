@@ -587,6 +587,8 @@ proc acceptLegs(r: Target) {.async: (raises: []).} =
           if r.closing:
             return
           break
+        # [G330] No identity is read from the connection: the endpoint's DACL lets
+        # this user alone connect, and the ticket decides (`serveLeg`).
         var peerPid: uint32 = 0
         if winPeerPid(cfd, addr peerPid) != 0 or peerPid == 0:
           discard fdClose(cfd)
