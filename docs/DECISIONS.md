@@ -10124,6 +10124,10 @@ their history.
   spec says: at the stop the Runtime that owns each route is asked to close it, best effort, over the connections this
   consumer already has there, before l.594 invalidates them. A consumer that comes back needs a new `request_key`:
   a replay of the old one answers a route that its own stop closed, which is never set back (l.3078-3082).
+- **Amended 2026-12-02 (review A10):** a remote route's one-time ticket, the local leg's ticket and the Hello that
+  carries the first are erased in what `remotesrc` holds of them: the kept record, the reply to the session's opener,
+  the decoded records, and the message to the target process. As for G414, the codec's temporaries and the frames
+  queued to the process are not, and a refc build's channels copy their messages.
 
 ### G574 — Source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal
 - **Kind:** IMPL · **Specs:** RUNTIME l.1824-1833, §9.3; CA §3.4 (TXT-0360); AUTHORITY-POLICY.md.

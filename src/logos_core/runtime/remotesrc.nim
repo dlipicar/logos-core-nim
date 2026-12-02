@@ -521,6 +521,12 @@ func checkRemoteDescriptor(
     (t.host, uint16(t.port), rec.module, d.runtime, d.ticket, root, rec.expires_at.get)
   )
 
+proc wipeTicket(rec: var LogosNSRuntimeControlRouteRecord) =
+  ## The ticket of a decoded record; the consumer's response keeps its own.
+  if rec.invocation.isSome and
+      rec.invocation.get.kind == LogosNSRuntimeControlInvocationDescriptorKind.Case1:
+    wipe(rec.invocation.get.arm_1.ticket)
+
 proc encodeCallFrame(
     b: RemoteBindingObj, bare: string, params: openArray[byte]
 ): Result[tuple[id: uint64, frame: seq[byte]], InvocationFailure] =
@@ -977,7 +983,7 @@ proc retainRoute(
     existing.descPort = v.port
     existing.descProvider = v.provider
     existing.descRuntime = v.runtime
-    existing.ticket = v.ticket
+    existing.ticket = move v.ticket
     existing.ticketSpent = false
     if viaLocalRenew:
       existing.establishedViaLocalRenew = true
@@ -998,7 +1004,7 @@ proc retainRoute(
       descPort: v.port,
       descProvider: v.provider,
       descRuntime: v.runtime,
-      ticket: v.ticket,
+      ticket: move v.ticket,
       ticketSpent: false,
       establishedViaLocalRenew: viaLocalRenew,
       state: rtReady,
@@ -1055,15 +1061,18 @@ proc intercept(
   ## of the consumer's routes is kept before the consumer gets it. `flag`: the
   ## engine's record of route `textA` closes too.
   var routes: seq[LogosNSRuntimeControlRouteRecord]
+  defer:
+    for rec in routes.mitems:
+      rec.wipeTicket()
   case bare
   of "establish_route":
-    let resp = LogosNSRuntimeControlEstablishRouteResponse.decode(respBytes).valueOr:
+    var resp = LogosNSRuntimeControlEstablishRouteResponse.decode(respBytes).valueOr:
       return SrcReply(ok: true)
-    routes = resp.routes
+    routes = move resp.routes
   of "renew_route":
-    let resp = LogosNSRuntimeControlRenewRouteResponse.decode(respBytes).valueOr:
+    var resp = LogosNSRuntimeControlRenewRouteResponse.decode(respBytes).valueOr:
       return SrcReply(ok: true)
-    routes = @[resp.route]
+    routes.add(move resp.route)
   of "close_route":
     let req = LogosNSRuntimeControlCloseRouteRequest.decode(reqBytes).valueOr:
       return SrcReply(ok: true)
@@ -1380,6 +1389,8 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
   of smOpenSessionWait:
     let run = m.u64
     if (m.textC, m.textD) in st.stopping:
+      wipe(m.bytesA)
+      wipe(m.bytesB)
       answer(m.reply, refusal(ecNotReady, "the consumer is stopping", flOwn))
       return true
     inc st.nextConnId
@@ -1392,22 +1403,23 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       reply: m.reply,
     )
     m.reply = nil
-    r.sup.post(
-      run,
-      [
-        toMessage(
-          LcnRchOpenSession(
-            id: connId,
-            host: m.textA,
-            port: m.port,
-            provider: m.textB,
-            expected_root: @(m.root),
-            hello: m.bytesA,
-            local_ticket: m.bytesB,
-          )
+    var msgs = [
+      toMessage(
+        LcnRchOpenSession(
+          id: connId,
+          host: m.textA,
+          port: m.port,
+          provider: m.textB,
+          expected_root: @(m.root),
+          hello: move m.bytesA,
+          local_ticket: move m.bytesB,
         )
-      ],
-    )
+      )
+    ]
+    r.sup.post(run, msgs)
+    # [G414] The frame holds its copy.
+    wipe(msgs[0].arm_lcn_Rch_open_session.hello)
+    wipe(msgs[0].arm_lcn_Rch_open_session.local_ticket)
   of smRouteClosed:
     let a = st.asyncs.getOrDefault(m.u64)
     if a != nil and not a.posted:
@@ -1757,7 +1769,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       m.reply,
       SrcReply(
         ok: true,
-        bytes: tk,
+        bytes: move tk,
         textA: sr.descHost,
         textB: sr.descProvider,
         textC: sr.targetRuntime,
@@ -1767,7 +1779,6 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
         expiresAt: sr.expiresAt,
       ),
     )
-    wipe(tk)
   of smRecordSession:
     st.sessionRunByConn[(m.u64, m.u64b)] = (if m.textD.len > 0: m.textD else: m.textC)
     let sr = st.routes.getOrDefault((m.textA, m.textB))
@@ -1890,7 +1901,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     let targetKey = m.textF
     let rcPort = m.port
     let rcRoot = m.root
-    let rec = LogosNSRuntimeControlRouteRecord.decode(m.bytesA).valueOr:
+    var rec = LogosNSRuntimeControlRouteRecord.decode(m.bytesA).valueOr:
       answer(
         m.reply,
         SrcReply(
@@ -1901,15 +1912,17 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
         ),
       )
       return true
-    let v = checkRemoteDescriptor(rec, targetRuntime).valueOr:
+    defer:
+      wipe(m.bytesA)
+      rec.wipeTicket()
+    var v = checkRemoteDescriptor(rec, targetRuntime).valueOr:
       answer(m.reply, SrcReply(ok: false, failure: error))
       return true
     # [RUN-1167] Check collision against both local routes (`m.list`) and
     # already-held remote routes (`st.routes`).
     let held = st.routes.getOrDefault((consumer, rec.route))
     if rec.route in m.list or held != nil:
-      var tk = v.ticket
-      wipe(tk)
+      wipe(v.ticket)
       answer(
         m.reply,
         SrcReply(
@@ -1941,7 +1954,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       descPort: v.port,
       descProvider: v.provider,
       descRuntime: v.runtime,
-      ticket: v.ticket,
+      ticket: move v.ticket,
       ticketSpent: false,
       localMaterializable: true,
       facadeProvider: facadeProvider,
@@ -1957,9 +1970,8 @@ proc actorMain(r: RemoteSrc) {.thread.} =
   var st: ActorState
   while true:
     if st.hasActiveDeadlines():
-      let (got, msg0) = r.inbox.tryRecv()
+      var (got, m) = r.inbox.tryRecv()
       if got:
-        var m = msg0
         if not r.handleMsg(st, m):
           return
       else:
@@ -2280,7 +2292,7 @@ proc openRouteSession*(
     return err(closingRefusal().failure)
   defer:
     r.leave()
-  let pop = r.ask(
+  var pop = r.ask(
     SrcMsg(
       kind: smPopRouteForSession,
       textA: consumer,
@@ -2293,7 +2305,7 @@ proc openRouteSession*(
   )
   if not pop.ok:
     return err(pop.failure)
-  var ticket = pop.bytes
+  var ticket = move pop.bytes
   defer:
     wipe(ticket)
   let host = pop.textA
@@ -2306,10 +2318,10 @@ proc openRouteSession*(
   let acq = r.sup.acquireTarget(rt, key = targetKey).valueOr:
     return err(InvocationFailure(code: error.code, message: Opt.some(error.message)))
   let (run, legPath) = acq
-  let localTicket = randomTicket32().valueOr:
+  var localTicket = randomTicket32().valueOr:
     r.sup.releaseTarget(rt, run, key = targetKey)
     return err(InvocationFailure(code: ecModule, message: Opt.some(error)))
-  let hello = helloRequest(provider, ticket, expectedRoot).valueOr:
+  var hello = helloRequest(provider, ticket, expectedRoot).valueOr:
     r.sup.releaseTarget(rt, run, key = targetKey)
     return err(
       InvocationFailure(code: ecModule, message: Opt.some("cannot encode remote Hello"))
@@ -2324,13 +2336,12 @@ proc openRouteSession*(
       textD: attempt,
       port: port,
       root: expectedRoot,
-      bytesA: hello,
+      bytesA: move hello,
       bytesB: localTicket,
     )
   )
   if not opened.ok:
-    var tmpTicket = localTicket
-    wipe(tmpTicket)
+    wipe(localTicket)
     r.sup.releaseTarget(rt, run, key = targetKey)
     return err(InvocationFailure(code: opened.code, message: Opt.some(opened.msg)))
   let connId = opened.u64
@@ -2346,14 +2357,13 @@ proc openRouteSession*(
     )
   )
   if not recorded.ok:
-    var tmpTicket = localTicket
-    wipe(tmpTicket)
+    wipe(localTicket)
     return err(recorded.failure)
   let accBytes = encode(access).get(newSeq[byte]())
   ok(
     OpenedSession(
       legPath: legPath,
-      localTicket: localTicket,
+      localTicket: move localTicket,
       provider: provider,
       accessBytes: accBytes,
       expiresAt: expiresAt,
@@ -2771,7 +2781,7 @@ proc retainResolved(
     timeoutMs: int,
 ): Result[void, InvocationFailure] =
   ## Retains the route and commits what its resolution found of the facade.
-  let recBytes = encode(rec).valueOr:
+  var recBytes = encode(rec).valueOr:
     return err(
       InvocationFailure(
         code: ecModule, message: Opt.some("cannot encode resolved route record")
@@ -2789,7 +2799,7 @@ proc retainResolved(
       port: rcPort,
       root: rcRoot,
       list: work.existingLocalRoutes,
-      bytesA: recBytes,
+      bytesA: move recBytes,
     )
   )
   if not ans.ok:
