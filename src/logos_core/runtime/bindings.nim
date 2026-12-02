@@ -997,6 +997,9 @@ proc hookEndFacadeRoutes(
 ) {.nimcall, gcsafe, raises: [].} =
   cast[RemoteSrc](src).endFacadeRoutes(provider, failure)
 
+proc hookAuthorityChanged(src: pointer) {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteSrc](src).authorityChanged()
+
 proc hookResolveFacades(
     src: pointer, work: FacadeEstablishWork
 ): FacadeResolveResult {.nimcall, gcsafe, raises: [].} =
@@ -1006,6 +1009,7 @@ proc makeRemoteSrcHooks*(): RemoteSrcHooks =
   RemoteSrcHooks(
     onBeginStop: hookBeginStop,
     onEndAttempt: hookEndAttempt,
+    authorityChanged: hookAuthorityChanged,
     hasRoute: hookHasRoute,
     forwardRouteOp: hookForwardRouteOp,
     connectRemote: hookConnectRemote,

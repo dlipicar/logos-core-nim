@@ -593,6 +593,9 @@ type
     .}
     onEndAttempt*:
       proc(src: pointer, consumer, attempt: string) {.nimcall, gcsafe, raises: [].}
+    authorityChanged*: proc(src: pointer) {.nimcall, gcsafe, raises: [].}
+      ## [G574; CA l.929-943] What the authority decided may no longer hold.
+      ## Runtime thread; it returns at once.
     hasRoute*: proc(src: pointer, consumer, routeId: string): bool {.
       nimcall, gcsafe, raises: []
     .}

@@ -10148,6 +10148,22 @@ their history.
 - **Status:** built 2026-11-30 in step 5-7a-4 (`authority/policy.cddl`, `authority/policy.nim`,
   `authority/core.nim`, `runtime/authscopes.nim`, `runtime/authz.nim`, `tests/test_authority.nim`,
   `tests/test_runtime_authority.nim`, `tests/test_remote_source.nim`).
+- **Amended 2026-12-02 (owner decision O6, settled by the spec: CA l.893-899, l.920-922, l.929-943):** the binding depends on that decision after it is
+  open too. When the Runtime processes a `policy_changed`, a `grant_changed` that ends a grant, or the loss of its
+  authority, every open binding of a `connect_remote` is evaluated again at once, for the same scope; so is one whose
+  decision reached its `valid_until`, at its next use. Until the new decision comes, new calls, the submission of
+  prepared calls, new subscriptions and event deliveries wait for it, the events in order and within G710's bound.
+  - An allow that is not narrowed keeps the binding, under the new decision.
+  - A deny or a narrowed allow fails it with NOT_AUTHORISED: its subscriptions end with NOT_AUTHORISED (INTERFACE
+    l.1474-1476), its calls in flight answer TRANSPORT_ERROR, [IMPL] since their outcome is unknown, and its
+    connection closes.
+  - An evaluation that fails leaves it unusable: what waited is NOT_AUTHORISED, and the next operation or event asks
+    again.
+  - [IMPL] Every open binding is evaluated on every such change, not only those whose decision used the grant. The
+    evaluations run one after the other on a thread of their own, each within the evaluation deadline. Connections a
+    facade or a continuation opened have no G574 decision (5-7b) and are not concerned.
+  - Under an internal policy nothing changes while the Runtime runs.
+- **Tests:** `tests/test_remote_source.nim` (`[SPEC CA l.929-943] [IMPL-DECISION G574]`).
 
 ### G575 — Stop-deadline abort of in-flight calls on remote bindings
 - **Kind:** IMPL · **Amends:** G260 · **Specs:** RUNTIME §10.1, l.225-232 (RUN-0045).

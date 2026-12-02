@@ -36,6 +36,7 @@ when defined(posix) or defined(windows):
   import
     ../../src/logos_core/testing/kit/vault_impl,
     ../../src/logos_core/testing/generated/vault_module_calls
+  from ./fakeca import fakeCaRecord, fakeCaRegistration
   import ./scriptedtarget
 
   const
@@ -384,6 +385,7 @@ when defined(posix) or defined(windows):
     PairOpts* = object
       srcPolicy*: AuthzPolicy
       srcCaPolicy*: Opt[seq[byte]]
+      srcFakeCa*: bool ## `support/fakeca` as the source's Capability Authority
       srcEnrolled*: seq[Party] ## default: @[dst]
       srcStopDeadlineMs*: int
       srcFacades*: seq[RemoteFacadeConfig]
@@ -663,6 +665,13 @@ when defined(posix) or defined(windows):
         )
       )
       srcCfg.facts = srcFacts
+    elif opts.srcFakeCa:
+      srcCfg.statics.add(fakeCaRegistration())
+      srcCfg.authority = Opt.some(
+        AuthorityPolicy(
+          instance: CaInstance, evaluationDeadline: initDuration(seconds = 60)
+        )
+      )
     let src = newEngine(srcCfg)
     let srcRsrc = newRemoteSrc(src, srcSup, srcParty.id, srcEnrolledIds)
     src.remoteSrc = srcRsrc
@@ -672,8 +681,10 @@ when defined(posix) or defined(windows):
         let runRes = srcSup.startFacadeProc(fc.provider, fc.target.runtimeInstanceId)
         if runRes.isOk:
           discard src.activateConfiguredFacade(fc.provider, runRes.get)
-    if opts.srcCaPolicy.isSome:
-      discard src.create(caRecord(), CaInstance).tryGet
+    if opts.srcCaPolicy.isSome or opts.srcFakeCa:
+      discard src.create(
+        (if opts.srcFakeCa: fakeCaRecord() else: caRecord()), CaInstance
+      ).tryGet
       doAssert src.start(CaInstance).tryGet.state == msReady
     var localMeterP = ""
     if opts.srcWithLocalMeter:

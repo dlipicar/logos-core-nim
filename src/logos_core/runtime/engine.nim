@@ -7483,6 +7483,12 @@ proc pumpReauth(st: State) =
     if r != nil and r.reauth == raQueued and not r.isTerminal:
       st.startReauth(r)
 
+proc remoteAuthorityChanged(st: State) =
+  ## [G574] The `connect_remote` bindings depend on the authority as routes do;
+  ## `remotesrc` evaluates them again.
+  if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.authorityChanged != nil:
+    st.shared.remoteSrcHooks.authorityChanged(st.shared.remoteSrc)
+
 proc reauthRoutes(st: State, grant: string) =
   ## [SPEC CA l.931-944; CAP-0188, CAP-0359; S8b-2 interim (TF-33)] After a
   ## `policy_changed` (`grant` empty) or the revocation or expiry of a grant
@@ -7496,6 +7502,7 @@ proc reauthRoutes(st: State, grant: string) =
       r.reauth = raQueued
       st.reauthQueue.addLast(r.id)
   st.pumpReauth()
+  st.remoteAuthorityChanged()
 
 proc invalidateRoutes(st: State) =
   ## [SPEC CA l.895-899; CAP-0173, CAP-0174] Binding loss: every route the
@@ -7505,6 +7512,7 @@ proc invalidateRoutes(st: State) =
   for r in st.routes.values:
     if r.authority and not r.isTerminal:
       r.reauth = raNeeded
+  st.remoteAuthorityChanged()
 
 proc routeAuthorized(st: State, r: Route): Opt[EngineError] =
   ## [SPEC CA l.895-899, l.931-936; CAP-0173, CAP-0174, CAP-0188] None when
@@ -11150,23 +11158,29 @@ proc hostedReleased(st: State, q: Request) =
 proc connectRemoteAuth(st: State, q: Request) =
   ## [G574] Checks the consumer's attempt and evaluates one unconstrained
   ## remote `runtime-control` scope for `q.instance` (target Runtime) and
-  ## `q.root` (expected Runtime Control contract root).
+  ## `q.root` (expected Runtime Control contract root). The decision is in
+  ## `answers`.
   let x = st.caller(q).valueOr:
     q.reply.answerError(error.code, error.message)
     return
-  st.require(
-    q,
-    AuthzRequest(
-      action: aaRuntimeControl,
-      operation: "connect_remote",
-      consumer: x.id,
-      target: q.instance,
-      targetRuntime: q.instance,
-      contract: @(q.root),
-    ),
-  )
+  let d = st.decide(
+    [
+      AuthzRequest(
+        action: aaRuntimeControl,
+        operation: "connect_remote",
+        consumer: x.id,
+        target: q.instance,
+        targetRuntime: q.instance,
+        contract: @(q.root),
+      )
+    ]
+  ).valueOr:
+    return
+  if not d[0].allows:
+    q.reply.answer(Reply(error: Opt.some(notAuthorised()), answers: d))
+    return
   st.requireReady(q)
-  q.reply.answer(Reply())
+  q.reply.answer(Reply(answers: d))
 
 proc materializeRemote(st: State, q: Request) =
   ## [G416, G573] Records a source-side remote route in `st.srcRoutes` and

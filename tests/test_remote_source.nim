@@ -8,7 +8,7 @@
 ## handshake failure folding, and G575 stop-deadline enforcement.
 
 when defined(posix) or defined(windows):
-  import std/[atomics, monotimes, os, times, typedthreads]
+  import std/[atomics, monotimes, os, sequtils, times, typedthreads]
   import unittest2
   import results
   import logos_sdk_common/abi/types
@@ -18,8 +18,9 @@ when defined(posix) or defined(windows):
   import logos_sdk_common/testing/specdata
   import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
   import ../src/logos_core/runtime/[authz, engine, plumbing, remotesrc, remotesup]
+  from ../src/logos_core/authority/scopes import GrantStatusKind
   import ../src/logos_core/testing/[shortdir, slowdown, tls_fixtures]
-  import ./support/[remotepair, scriptedtarget]
+  import ./support/[fakeca, remotepair, scriptedtarget]
 
   let
     repo = currentSourcePath().parentDir.parentDir
@@ -1303,6 +1304,113 @@ when defined(posix) or defined(windows):
           check b.closeRequests.load == 1
           check c.closeRequests.load == 0
       rb.vtable.release(addr rb)
+
+    test "[SPEC CA l.929-943] [IMPL-DECISION G574] after a policy or grant change an open connect_remote binding is evaluated again before its next operation: kept, unusable until an evaluation allows it, or failed":
+      resetFake()
+      defer:
+        resetFake()
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC, PairOpts(srcFakeCa: true))
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      const Connect = "rc:?"
+      var revision = 0'u64
+      proc changed() =
+        ## A policy change that affects no execution.
+        inc revision
+        check publish(
+          PolicyChangedName,
+          policyChanged(revision - 1, revision, Opt.some(newSeq[(string, string)]())),
+        )
+
+      proc asked(): int =
+        received().countIt(it.what == Connect and it.consumer == "c1")
+
+      template call(rb: LogosRuntimeControlBinding): ErrorCode =
+        rcCall(addr rb, "get_self", @[0xA0'u8]).code
+
+      for refusal in ["deny", "narrower", "grant", "validity"]:
+        checkpoint refusal
+        st.emit.store(0)
+        setScript()
+        var rb: LogosRuntimeControlBinding
+        if refusal == "grant":
+          setScript(allow(Connect, "c1", grants = @["g1"]))
+        elif refusal == "validity":
+          setScript(allow(Connect, "c1", validMs = 400 * Slow))
+        check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+        if refusal == "validity":
+          # [SPEC CA l.942] Its decision's end is as good as a notice.
+          setScript(rule(vDeny, Connect, "c1"))
+          sleep(500 * Slow)
+          check call(rb) == ecNotAuthorised
+          check until(st.activeConns.load == 0)
+          rb.vtable.release(addr rb)
+          continue
+        var e, ends, d: Watch
+        var sub: LogosSubscriptionId
+        check ErrorCode(
+          rb.vtable.observeSubscriptionEnd(addr rb, onWatchedEnd, addr ends).code
+        ) == ecOk
+        check ErrorCode(
+          rb.vtable.subscribe(addr rb, InventoryEvent, onWatchedEvent, addr e, addr sub).code
+        ) == ecOk
+        let before = asked()
+        check call(rb) == ecOk
+        check asked() == before
+        changed()
+        check call(rb) == ecOk
+        check asked() > before
+        st.emit.store(1)
+        check until(e.returned.load == 1)
+        # No decision: nothing goes through, and nothing is lost.
+        setScript(rule(vError, Connect, "c1"))
+        changed()
+        check call(rb) == ecNotAuthorised
+        st.emit.store(3)
+        sleep(100 * Slow)
+        check e.begun.load == 1
+        check ends.begun.load == 0
+        setScript(allow(Connect, "c1", grants = @["g1"]))
+        check call(rb) == ecOk
+        check until(e.returned.load == 3)
+        # A refusal ends it, with the call in flight and the subscription.
+        st.holdSelf.store(true)
+        var c: LogosAsyncCall
+        check prepareOn(addr rb, d, c) == ecOk
+        c.vtable.submit(addr c)
+        check until(st.held.load == 1)
+        if refusal == "narrower":
+          setScript(
+            Rule(
+              what: Connect,
+              consumer: "c1",
+              verdict: vAllow,
+              validMs: Everything,
+              narrowControl: @[RcNarrow(modules: Opt.some(@["meter_module"]))],
+            )
+          )
+        else:
+          setScript(rule(vDeny, Connect, "c1"))
+        if refusal == "grant":
+          check publish(
+            GrantChangedName,
+            grantChanged("g1", GrantStatusKind.Revoked, "c1", partyA.id),
+          )
+        else:
+          changed()
+        check until(ends.returned.load == 1 and d.returned.load == 1)
+        check ErrorCode(ends.code.load) == ecNotAuthorised
+        check ErrorCode(d.code.load) == ecTransport
+        st.holdSelf.store(false)
+        check until(st.activeConns.load == 0)
+        check call(rb) == ecNotAuthorised
+        c.vtable.release(addr c)
+        rb.vtable.release(addr rb)
 
     test "[IMPL-DECISION G714] what uses the remote side while the Runtime closes it is answered, and nothing of it is used after":
       let (w, s) = nextCaseDir()

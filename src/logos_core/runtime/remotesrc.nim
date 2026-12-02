@@ -135,6 +135,12 @@ type
     subEndData: pointer
     stopDeadline: Opt[MonoTime]
     once: bool
+    exempt: bool ## a facade's or a continuation's: no G574 decision is under it
+    authSeq: uint64 ## [G574] the authority change its decision is as new as
+    authUntil: Opt[uint64] ## its decision's `valid_until`
+    authAsked: bool ## it is being evaluated again
+    held: seq[SrcMsg] ## operations that wait for that
+    heldEvents: seq[tuple[sub: uint64, name: string, data: seq[byte]]]
 
   OpenWaiter = ref object
     consumer, attempt: string
@@ -204,10 +210,18 @@ type
 
   EngineJob = object
     ## What only another thread than the actor and the Runtime thread may ask
-    ## the engine.
+    ## the engine: to close a route, or to evaluate binding `bid` again.
     stop: bool
     consumer, attempt, route, why: string
     asyncId: uint64 ## the call whose completion waits for it; 0: none
+    bid, authSeq: uint64
+    target: string
+    root: Digest
+
+  AuthVerdict = enum ## What an evaluation says of a binding's scope (G574).
+    avFailed ## no decision
+    avAllow
+    avRefuse ## a deny, or an allow narrower than the scope
 
   SrcMsgKind = enum
     smInit
@@ -240,6 +254,8 @@ type
     smCallSyncTimed
     smEndFacadeRoutes
     smRetainResolvedRoute
+    smAuthorityChanged
+    smReauthorized
 
   SrcMsg = object
     kind: SrcMsgKind
@@ -263,6 +279,10 @@ type
     eventFn: LogosEventHandler
     subEndFn: LogosSubscriptionEndHandler
     userData: pointer
+    exempt: bool
+    authSeq: uint64
+    authUntil: Opt[uint64]
+    verdict: AuthVerdict
 
   ActorState = object
     localRuntimeId: string
@@ -278,6 +298,7 @@ type
     asyncs: Table[uint64, AsyncEntry]
     lanes: Table[(string, string), array[LaneKind, ptr CbLane]]
       ## [G710] by (consumer, attempt)
+    authSeq: uint64 ## [G574] authority changes heard of
     stopping: Table[(string, string), MonoTime]
       ## [G575] attempts whose consumer stops, and until when: they open only
       ## what a forwarded `close_route` or `renew_route` needs, and no longer
@@ -413,11 +434,47 @@ func toErrorCode(v: uint8): ErrorCode =
   else:
     ecTransport
 
+proc authorize(
+    r: RemoteSrc, consumer, attempt, targetRuntime: string, expectedRoot: Digest
+): tuple[verdict: AuthVerdict, until: Opt[uint64], error: EngineError] =
+  ## [G574] One evaluation of the consumer's `connect_remote` scope. The
+  ## outcome decides, never a code.
+  let rep = r.engine.call(
+    plumbing.Request(
+      kind: rqConnectRemoteAuth,
+      origin: moduleOrigin(consumer),
+      attempt: attempt,
+      instance: targetRuntime,
+      root: expectedRoot,
+    )
+  )
+  let decided = rep.answers.len == 1
+  if rep.error.isSome:
+    result.error = rep.error.get
+    if decided and rep.answers[0].outcome in {azAllow, azDeny}:
+      result.verdict = avRefuse
+  else:
+    result.verdict = avAllow
+    if decided:
+      result.until = rep.answers[0].validUntil
+
 proc engineMain(r: RemoteSrc) {.thread.} =
   while true:
     let j = r.engineJobs.recv()
     if j.stop:
       return
+    if j.bid != 0:
+      let a = r.authorize(j.consumer, j.attempt, j.target, j.root)
+      r.tell(
+        SrcMsg(
+          kind: smReauthorized,
+          u64: j.bid,
+          authSeq: j.authSeq,
+          authUntil: a.until,
+          verdict: a.verdict,
+        )
+      )
+      continue
     if r.engine != nil:
       discard r.engine.call(
         plumbing.Request(
@@ -711,6 +768,88 @@ proc endSub(
       )
     )
 
+proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool
+
+proc settleHeld(
+    r: RemoteSrc, st: var ActorState, b: RemoteBindingObj, refused: Opt[SrcReply]
+) =
+  ## The operations that waited for the binding's evaluation run, or are
+  ## refused.
+  var held = move b.held
+  b.held.setLen(0)
+  for m in held.mitems:
+    if refused.isNone:
+      discard r.handleMsg(st, m)
+    elif m.kind == smSubmitAsync:
+      let a = st.asyncs.getOrDefault(m.u64)
+      if a != nil:
+        r.endCall(st, a, refused.get.code, refused.get.msg)
+    else:
+      answer(m.reply, refused.get)
+
+proc current(st: ActorState, b: RemoteBindingObj): bool =
+  ## [SPEC CA l.928-931, l.942] Whether the decision under the binding is as new
+  ## as the last change heard of, and still valid.
+  b.exempt or (
+    b.authSeq == st.authSeq and
+    (b.authUntil.isNone or uint64(getTime().toUnixFloat * 1000) < b.authUntil.get)
+  )
+
+proc reauthorize(r: RemoteSrc, st: var ActorState, b: RemoteBindingObj) =
+  ## [SPEC CA l.931-941; G574] Asks for a new decision for the binding's scope;
+  ## `smReauthorized` brings it. One at a time.
+  if b.authAsked or b.phase != bpOpen:
+    return
+  if not r.engineStarted:
+    r.settleHeld(
+      st, b, Opt.some(refusal(ecModule, "no thread is left to ask for a decision"))
+    )
+    return
+  b.authAsked = true
+  r.postEngine(
+    EngineJob(
+      bid: b.id,
+      authSeq: st.authSeq,
+      consumer: b.consumer,
+      attempt: b.attempt,
+      target: b.targetRuntime,
+      root: b.expectedRoot,
+    )
+  )
+
+proc waitsForAuthority(
+    r: RemoteSrc, st: var ActorState, b: RemoteBindingObj, m: var SrcMsg
+): bool =
+  ## Whether protected operation `m` was put aside until the binding's decision
+  ## is current again.
+  if b.phase != bpOpen or st.current(b):
+    return false
+  b.held.add(move m)
+  r.reauthorize(st, b)
+  true
+
+proc postEvent(
+    r: RemoteSrc,
+    st: var ActorState,
+    b: RemoteBindingObj,
+    ps: PendingSub,
+    name: string,
+    data: sink seq[byte],
+) =
+  let l = st.laneOf(b.consumer, b.attempt, lkEvents)
+  if l != nil:
+    l.post(
+      CbJob(
+        kind: ckEvent,
+        gate: ps.gate,
+        outer: b.gate,
+        eventFn: ps.handler,
+        userData: ps.userData,
+        eventName: name,
+        bytes: data,
+      )
+    )
+
 proc failBinding(
     r: RemoteSrc,
     st: var ActorState,
@@ -718,7 +857,11 @@ proc failBinding(
     code: ErrorCode,
     msg: string,
     cause = flRemote,
+    began = code,
+    ended = ecModule,
 ) =
+  ## `code` for the operations from now on, `began` for the calls in flight,
+  ## `ended` for the subscriptions.
   if b.phase in {bpFailed, bpReleased}:
     return
   b.phase = bpFailed
@@ -728,6 +871,8 @@ proc failBinding(
   discard b.conn.close()
   r.dropConn(st, b)
   inc b.holds # it outlives the calls completed here
+  b.heldEvents.setLen(0)
+  r.settleHeld(st, b, Opt.some(refusal(code, msg, cause)))
   var calls: seq[PendingCall]
   for pc in b.calls.values:
     calls.add(pc)
@@ -739,15 +884,15 @@ proc failBinding(
     if pc.asyncId.isSome:
       let a = st.asyncs.getOrDefault(pc.asyncId.get)
       if a != nil:
-        r.endCall(st, a, code, msg)
+        r.endCall(st, a, began, msg)
     else:
-      answer(pc.reply, refusal(code, msg, cause))
+      answer(pc.reply, refusal(began, msg, cause))
   var subs: seq[PendingSub]
   for ps in b.subs.values:
     subs.add(ps)
   for ps in subs:
     if ps.done:
-      r.endSub(st, b, ps.id, ecModule)
+      r.endSub(st, b, ps.id, ended)
     else:
       ps.done = true
       b.subs.del(ps.id)
@@ -864,19 +1009,14 @@ proc handleRcFrame(
     of ceEvent:
       let ps = b.subs.getOrDefault(ev.id)
       if ps != nil and ps.done and ps.ok:
-        let l = st.laneOf(b.consumer, b.attempt, lkEvents)
-        if l != nil and ps.gate.admitEvent(r.eventBound):
-          l.post(
-            CbJob(
-              kind: ckEvent,
-              gate: ps.gate,
-              outer: b.gate,
-              eventFn: ps.handler,
-              userData: ps.userData,
-              eventName: ev.event,
-              bytes: encodeCbor(ev.data),
-            )
-          )
+        if ps.gate.admitEvent(r.eventBound):
+          let data = encodeCbor(ev.data)
+          if st.current(b):
+            r.postEvent(st, b, ps, ev.event, data)
+          else:
+            # [SPEC CA l.931-933] A delivery is a protected operation.
+            b.heldEvents.add((ev.id, ev.event, data))
+            r.reauthorize(st, b)
         else:
           # [SPEC INTERFACE l.1471-1481; G710] Its pending deliveries reached
           # their bound: no event is dropped from a subscription that goes on.
@@ -1337,7 +1477,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       st.sessionRunByConn.del(k)
   of smCheckEnroll:
     let okEnr = m.textA in st.enrolled
-    answer(m.reply, SrcReply(ok: okEnr, textA: st.localRuntimeId))
+    answer(m.reply, SrcReply(ok: okEnr, textA: st.localRuntimeId, u64: st.authSeq))
   of smOpenRcWait:
     let run = m.u64
     let until = st.stopping.getOrDefault((m.textB, m.textC))
@@ -1364,6 +1504,9 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
         conn: callerConn(srcRcBoundary()),
         phase: bpOpen,
         once: m.flag,
+        exempt: m.exempt,
+        authSeq: m.authSeq,
+        authUntil: m.authUntil,
         stopDeadline: (if stopping: Opt.some(until) else: Opt.none(MonoTime)),
       ),
       deadline: (if stopping: min(until, deadline) else: deadline),
@@ -1445,6 +1588,8 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     if no.isSome:
       answer(m.reply, no.get)
       return true
+    if r.waitsForAuthority(st, b, m):
+      return true
     let enc = encodeCallFrame(b, m.textA, m.bytesA)
     if enc.isErr:
       let f = enc.error
@@ -1506,8 +1651,9 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     inc b.holds
     answer(m.reply, SrcReply(ok: true, u64: aid, gate: retain(a.gate)))
   of smSubmitAsync:
+    # `flag`: it waited for its binding's evaluation.
     let a = st.asyncs.getOrDefault(m.u64)
-    if a == nil or a.submitted:
+    if a == nil or a.decided or (a.submitted and not m.flag):
       return true
     a.submitted = true
     let b = a.binding
@@ -1526,13 +1672,16 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
         "the remote binding is not open",
       )
       return true
+    if a.timeoutMs.isSome:
+      let ms = int64(min(a.timeoutMs.get, uint64(high(int64) div 2_000_000)))
+      a.deadline = Opt.some(m.deadline + initDuration(milliseconds = ms))
+    m.flag = true
+    if r.waitsForAuthority(st, b, m):
+      return true
     let (reqId, fr) = encodeCallFrame(b, a.bare, a.params).valueOr:
       r.endCall(st, a, error.code, error.message.get(""))
       return true
     a.reqId = Opt.some(reqId)
-    if a.timeoutMs.isSome:
-      let ms = int64(min(a.timeoutMs.get, uint64(high(int64) div 2_000_000)))
-      a.deadline = Opt.some(m.deadline + initDuration(milliseconds = ms))
     b.calls[reqId] = PendingCall(id: reqId, asyncId: Opt.some(a.id))
     r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: fr))])
   of smCancelAsync:
@@ -1562,6 +1711,8 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     let no = b.notUsable
     if no.isSome:
       answer(m.reply, no.get)
+      return true
+    if r.waitsForAuthority(st, b, m):
       return true
     if st.laneOf(b.consumer, b.attempt, lkEvents) == nil:
       answer(m.reply, refusal(ecModule, "no capacity for another subscription"))
@@ -1631,6 +1782,14 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     if b != nil and not b.released:
       b.released = true
       b.gate.shut()
+      b.heldEvents.setLen(0)
+      var submitted: seq[SrcMsg]
+      for h in b.held.mitems:
+        if h.kind == smSubmitAsync:
+          submitted.add(move h)
+        else:
+          answer(h.reply, refusal(ecNotReady, "the remote binding was released", flOwn))
+      b.held = move submitted
       var sync: seq[PendingCall]
       for pc in b.calls.values:
         if pc.asyncId.isNone and not pc.done and not pc.closing:
@@ -1853,17 +2012,65 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     # [G575] Nor does a dial outlive the stop.
     st.stopping[(consumer, attempt)] = effective
     r.endDials(st, consumer, attempt, "the consumer is stopping")
+    var stopping: seq[RemoteBindingObj]
     for b in st.bindings.values:
       if b.consumer == consumer and b.attempt == attempt and b.phase == bpOpen:
         b.phase = bpStopping
         b.stopDeadline = Opt.some(effective)
+        stopping.add(b)
         for reqId, pc in b.calls:
           if not pc.done and not pc.cancelled and not pc.closing:
             pc.cancelled = true
             let fr = b.conn.cancel(reqId)
             if fr.isSome:
               r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: fr.get))])
+    for b in stopping:
+      r.settleHeld(
+        st, b, Opt.some(refusal(ecNotReady, "the consumer is stopping", flOwn))
+      )
     answer(m.reply, SrcReply(ok: true))
+  of smAuthorityChanged:
+    # [SPEC CA l.920-922, l.931-943; G574] In order with the operations: those
+    # read before it were admitted before the Runtime processed the change.
+    inc st.authSeq
+    for b in st.bindings.values:
+      if not b.exempt:
+        r.reauthorize(st, b)
+  of smReauthorized:
+    let b = st.bindings.getOrDefault(m.u64)
+    if b == nil or b.phase != bpOpen:
+      return true
+    b.authAsked = false
+    case m.verdict
+    of avAllow:
+      b.authSeq = m.authSeq
+      b.authUntil = m.authUntil
+      if not st.current(b):
+        r.reauthorize(st, b)
+        return true
+      let events = move b.heldEvents
+      b.heldEvents.setLen(0)
+      for e in events:
+        let ps = b.subs.getOrDefault(e.sub)
+        if ps != nil and ps.ok:
+          r.postEvent(st, b, ps, e.name, e.data)
+      r.settleHeld(st, b, Opt.none(SrcReply))
+    of avRefuse:
+      # [SPEC CA l.940, l.943; INTERFACE l.1474-1476] The calls in flight have
+      # no outcome; the subscriptions end.
+      r.failBinding(
+        st,
+        b,
+        ecNotAuthorised,
+        "not authorised",
+        flOwn,
+        began = ecTransport,
+        ended = ecNotAuthorised,
+      )
+    of avFailed:
+      # [SPEC CA l.941] Unusable until a later evaluation allows it: the next
+      # operation or event asks for one. The events that came stay in order.
+      r.settleHeld(st, b, Opt.some(refusal(ecNotAuthorised, "not authorised", flOwn)))
   of smEndAttempt:
     let consumer = m.textA
     let attempt = m.textB
@@ -2062,18 +2269,12 @@ proc openRcConn(
   if not enr.ok:
     return err(callError(ecNotAuthorised, "not authorised", enr.cause))
   let localRuntimeId = enr.textA
+  var authUntil: Opt[uint64]
   if not skipLocalAuth:
-    let auth = r.engine.call(
-      plumbing.Request(
-        kind: rqConnectRemoteAuth,
-        origin: moduleOrigin(consumer),
-        attempt: attempt,
-        instance: targetRuntime,
-        root: expectedRoot,
-      )
-    )
-    if auth.error.isSome:
-      return err(callError(auth.error.get.code, auth.error.get.message, flOwn))
+    let auth = r.authorize(consumer, attempt, targetRuntime, expectedRoot)
+    if auth.verdict != avAllow:
+      return err(callError(auth.error.code, auth.error.message, flOwn))
+    authUntil = auth.until
   if isQuic:
     return err(
       callError(
@@ -2112,6 +2313,9 @@ proc openRcConn(
       root: expectedRoot,
       bytesA: hello,
       flag: once,
+      exempt: skipLocalAuth,
+      authSeq: enr.u64, # as of before the evaluation
+      authUntil: authUntil,
     )
   )
   if not opened.ok:
@@ -3227,6 +3431,13 @@ proc beginStop*(r: RemoteSrc, consumer, attempt: string, deadline: MonoTime) =
   discard r.ask(
     SrcMsg(kind: smBeginStop, textA: consumer, textB: attempt, deadline: effective)
   )
+
+proc authorityChanged*(r: RemoteSrc) =
+  ## [SPEC CA l.893-899, l.929-943; G574] The Runtime processed a policy or
+  ## grant change, or lost its authority: from now on an operation through a
+  ## `connect_remote` binding waits for a decision made after it.
+  if r != nil:
+    r.tell(SrcMsg(kind: smAuthorityChanged))
 
 proc endAttempt*(r: RemoteSrc, consumer, attempt: string) =
   ## [SPEC RUNTIME l.585; RUN-0113] Destroy/detach invalidates every remote
