@@ -3,8 +3,8 @@
 ##
 ## - At launch: `spawnProcessEx` passes ONLY the explicitly listed handles
 ##   via `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` (never inherit-all; TRN-0357,
-##   TRN-0358), optionally assigning the child to a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
-##   Job Object before resuming it.
+##   TRN-0358), and creates the child in its `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
+##   Job Object (G750).
 ## - Runtime identity handle: `duplicateRuntimeHandle` creates a handle carrying
 ##   ONLY `PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` (`0x00101000`, TRN-0364).
 ## - To a running host: `duplicateListenerForHost` calls `WSADuplicateSocketW`

@@ -82,6 +82,39 @@ when defined(windows):
       if all[i].low == luid[0] and uint32(all[i].high) == luid[1]:
         return (all[i].attributes and 0x2'u32) != 0 # SE_PRIVILEGE_ENABLED
 
+  type ProcessEntry = object ## PROCESSENTRY32
+    size, usage, pid: uint32
+    heap: uint
+    module, threads, parent: uint32
+    priority: int32
+    flags: uint32
+    exe: array[260, char]
+
+  proc snapshot(
+    flags, pid: uint32
+  ): uint {.importc: "CreateToolhelp32Snapshot", stdcall, dynlib: "kernel32".}
+
+  proc process32First(
+    h: uint, e: ptr ProcessEntry
+  ): cint {.importc: "Process32First", stdcall, dynlib: "kernel32".}
+
+  proc process32Next(
+    h: uint, e: ptr ProcessEntry
+  ): cint {.importc: "Process32Next", stdcall, dynlib: "kernel32".}
+
+  proc childrenOf*(pid: int): seq[int] =
+    ## The live processes that `pid` started, itself alive or not.
+    let h = snapshot(0x2'u32, 0) # TH32CS_SNAPPROCESS
+    defer:
+      discard closeHandle(h)
+    var e = ProcessEntry(size: uint32(sizeof(ProcessEntry)))
+    var more = process32First(h, addr e) != 0
+    doAssert more
+    while more:
+      if int(e.parent) == pid:
+        result.add(int(e.pid))
+      more = process32Next(h, addr e) != 0
+
   proc getConsoleProcessList(
     pids: ptr uint32, n: uint32
   ): uint32 {.importc: "GetConsoleProcessList", stdcall, dynlib: "kernel32".}

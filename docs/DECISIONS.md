@@ -13914,6 +13914,19 @@ their history.
 - **Tests:** `test_module_host` (Windows only).
 - **Status:** built (branch `review-windows`).
 
+### G750 — A Windows child is created in its Job Object (amends G331)
+- **Kind:** IMPL · **Specs:** none; G331's containment.
+- **What was wrong (review 2026-12-02, D10):** the child was created suspended, assigned to its job, then
+  resumed. A Runtime that ended in between left a suspended process that nothing ends, with the restart lock's
+  handle: the instance could not start again until someone found it. Measured on winvm.lan: a process that ended
+  while twelve threads started children left five behind.
+- **Decision:** the job is an attribute of the creation (`PROC_THREAD_ATTRIBUTE_JOB_LIST`, Windows 10), so there is
+  no such moment, and no suspended start.
+- **With it:** `lcn_win_spawn_with_handles`, a second spawn only tests called, is gone. Their children start as the
+  Runtime's do, by `spawnProcessEx`.
+- **Tests:** `test_windows_profile` (a process that ends while twelve threads start children leaves none).
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14324,6 +14337,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G747 | both ends of a Windows carrier pair are the Runtime's (amends G108, G331) | IMPL | 12 |
 | G748 | a Windows poll sees every socket it is given (amends G329) | IMPL | 12 |
 | G749 | the restart lock's directory is checked when it exists (amends G275) | IMPL | 12 |
+| G750 | a Windows child is created in its Job Object (amends G331) | IMPL | 12 |
 
 ---
 

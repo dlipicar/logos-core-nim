@@ -46,6 +46,10 @@
 #define ENOBUFS 119
 #endif
 
+#ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
+#define PROC_THREAD_ATTRIBUTE_JOB_LIST 0x0002000D /* Windows 10 */
+#endif
+
 /* afunix.h is not shipped in all MinGW-w64 trees */
 #define LCN_UNIX_PATH_MAX 108
 typedef struct {
@@ -1164,21 +1168,32 @@ int lcn_win_spawn_ex(const char *exe, const char *cmdline, const char *const *en
   BOOL inherit = FALSE;
   DWORD flags = (DWORD)extra_flags;
   if (wenv != NULL) flags |= CREATE_UNICODE_ENVIRONMENT;
-  if (job != 0) flags |= CREATE_SUSPENDED;
+  /* [G750] The job is an attribute of the creation: a process that is assigned
+     to it afterwards outlives a Runtime that ends in between. */
+  HANDLE hjob = (HANDLE)job;
+  DWORD nattr = (hcount > 0 ? 1 : 0) + (job != 0 ? 1 : 0);
 
-  if (hcount > 0) {
-    inherit = TRUE;
+  if (hcount > 0) inherit = TRUE;
+  if (nattr > 0) {
     flags |= EXTENDED_STARTUPINFO_PRESENT;
     SIZE_T sz = 0;
-    InitializeProcThreadAttributeList(NULL, 1, 0, &sz);
+    InitializeProcThreadAttributeList(NULL, nattr, 0, &sz);
     al = (LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(), 0, sz);
     if (!al) {
       rc = -ENOMEM;
       goto cleanup_handles;
     }
-    if (!InitializeProcThreadAttributeList(al, 1, 0, &sz) ||
-        !UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, hlist,
-                                   (SIZE_T)hcount * sizeof(HANDLE), NULL, NULL)) {
+    if (!InitializeProcThreadAttributeList(al, nattr, 0, &sz)) {
+      DWORD e = GetLastError();
+      HeapFree(GetProcessHeap(), 0, al);
+      rc = win32_neg(e);
+      goto cleanup_handles;
+    }
+    if ((hcount > 0 &&
+         !UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, hlist,
+                                    (SIZE_T)hcount * sizeof(HANDLE), NULL, NULL)) ||
+        (job != 0 && !UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                                                &hjob, sizeof hjob, NULL, NULL))) {
       DWORD e = GetLastError();
       DeleteProcThreadAttributeList(al);
       HeapFree(GetProcessHeap(), 0, al);
@@ -1205,23 +1220,6 @@ int lcn_win_spawn_ex(const char *exe, const char *cmdline, const char *const *en
   HeapFree(GetProcessHeap(), 0, wcmd);
 
   if (!ok) return win32_neg(e);
-
-  if (job != 0) {
-    if (!AssignProcessToJobObject((HANDLE)job, pi.hProcess)) {
-      DWORD je = GetLastError();
-      TerminateProcess(pi.hProcess, 1);
-      CloseHandle(pi.hThread);
-      CloseHandle(pi.hProcess);
-      return win32_neg(je);
-    }
-    if (ResumeThread(pi.hThread) == (DWORD)-1) {
-      DWORD re = GetLastError();
-      TerminateProcess(pi.hProcess, 1);
-      CloseHandle(pi.hThread);
-      CloseHandle(pi.hProcess);
-      return win32_neg(re);
-    }
-  }
 
   if (out_proc)
     *out_proc = (uintptr_t)pi.hProcess;

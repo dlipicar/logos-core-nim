@@ -14,6 +14,8 @@
 ##   private-dir <path> <outFile>
 ##   pair-rusher <dir> <stopFile>: connects to every socket file that appears in
 ##     <dir>, until <stopFile> exists; writes how many connections it made there
+##   spawn-storm: many threads start children in one kill-on-close job, and the
+##     process ends while they do
 ##   unelevated <role> <args...>: runs that role with this user's unelevated
 ##     token (Administrators deny-only, no administrative privileges), and ends
 ##     with its exit code
@@ -324,6 +326,35 @@ when defined(windows):
     writeFile(stopFile & ".made", $made)
     0
 
+  proc terminateProcess(
+    h: uint, code: uint32
+  ): cint {.importc: "TerminateProcess", stdcall, dynlib: "kernel32".}
+
+  var stormJob: WinJob
+
+  proc storm(x: int) {.thread.} =
+    {.cast(gcsafe).}:
+      let exe = getAppFilename()
+      while true:
+        discard spawnProcessEx(
+          exe,
+          quoteShellCommand([exe, "sleep", "20000"]),
+          [],
+          inheritEnv = true,
+          [],
+          job = stormJob,
+        )
+
+  proc roleSpawnStorm(): int =
+    stormJob = createKillOnCloseJob().valueOr:
+      return 1
+    var threads: array[12, Thread[int]]
+    for i in 0 ..< threads.len:
+      createThread(threads[i], storm, i)
+    sleep(400)
+    discard terminateProcess(currentProcess(), 0)
+    0
+
   proc openProcessToken(
     p: uint, access: uint32, tok: ptr uint
   ): cint {.importc: "OpenProcessToken", stdcall, dynlib: "advapi32".}
@@ -446,6 +477,8 @@ when defined(windows):
         rolePrivateDir()
       of "pair-rusher":
         rolePairRusher()
+      of "spawn-storm":
+        roleSpawnStorm()
       of "unelevated":
         roleUnelevated()
       else:

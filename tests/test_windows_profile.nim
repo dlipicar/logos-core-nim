@@ -1089,6 +1089,23 @@ when defined(windows):
       for fd in [quiet[0], quiet[1], busy[1]]:
         discard fdClose(fd)
 
+    test "[IMPL-DECISION G750] a process that ends while it starts children leaves none behind: each is in its job from its first moment":
+      for round in 0 ..< 5:
+        let p = startProcess(winPeerExe, args = ["spawn-storm"], options = {})
+        let pid = p.processID
+        check p.waitForExit(30_000) == 0
+        p.close()
+        var left = childrenOf(pid)
+        let until = getMonoTime() + initDuration(seconds = 10)
+        while left.len > 0 and getMonoTime() < until:
+          sleep(100)
+          left = childrenOf(pid)
+        for c in left:
+          discard runCmdOk("taskkill /f /pid " & $c)
+        check left.len == 0
+        if left.len > 0:
+          break
+
     test "[IMPL-DECISION G742] ensurePrivateDir: a directory an elevated process made is accepted, elevated and unelevated; one that gives others a right, or that another principal owns, is refused; an endpoint's owner stays the user":
       proc judged(dir: string, unelevated: bool): string =
         ## What `ensurePrivateDir` says in a process of this user.
