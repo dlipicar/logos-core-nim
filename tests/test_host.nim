@@ -974,6 +974,13 @@ suite "run.host-config: logos-core-nim.app-config.v1 (RUNTIME §13.3; G76)":
     ca.state_transfers = Opt.some(@[transfer("meter-0", "ca")])
     check parse(ca).rejects("names the Capability Authority instance")
 
+  test "[IMPL] [IMPL-DECISION G795] allow_core_dumps is off unless the configuration turns it on":
+    var c = baseConfig()
+    check not parse(c).get.allowCoreDumps
+    for v in [false, true]:
+      c.runtime.allow_core_dumps = Opt.some(v)
+      check parse(c).get.allowCoreDumps == v
+
   test "[IMPL] [IMPL-DECISION G272] module_host is an absolute regular executable, of this user or root and writable by its owner only; module_host_env names each variable once; a hosted record needs module_host; no direct routing rule names a hosted module":
     # Tier 4b step 4b-3 (plan §2.2, §3, R4; DECISIONS G264).
     let dir = work / "module-host"

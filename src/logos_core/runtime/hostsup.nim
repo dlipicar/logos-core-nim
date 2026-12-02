@@ -58,6 +58,7 @@ import logos_sdk_common/abi/[checks, cstatus, types]
 import logos_sdk_common/base/[parentwatch, perthread, testhooks]
 import logos_sdk_common/base/utf8clip
 import logos_sdk_common/iface/[accept, surface]
+from ../coredumps import AllowCoreDumpsFlag
 import ../transport/io/api except decodeMessage
 import ../transport/io/sock
 import ./[carrier, callside, events, hostio, hostlock, subend]
@@ -320,6 +321,7 @@ type
   SupervisorObj = object
     program: cstring
     env: cstringArray ## the allow-listed `NAME=value` entries, nil-terminated
+    allowCoreDumps: bool ## [G795] every host gets `AllowCoreDumpsFlag`
     lock: Lock
     hosts: ptr HostObj
     spawns: ptr SpawnReq ## under `lock`
@@ -361,15 +363,19 @@ proc sharedCString(s: string): cstring =
 when defined(posix) or defined(windows):
   # The supervisor --------------------------------------------------------------------------
 
-  proc newSupervisor*(program: string, envNames: openArray[string]): HostSupervisor =
+  proc newSupervisor*(
+      program: string, envNames: openArray[string], allowCoreDumps = false
+  ): HostSupervisor =
     ## [R4] `envNames`: the variables every host gets, copied from this
     ## process's environment when set; nothing else reaches a host.
+    ## `allowCoreDumps` [G795]: each host gets `AllowCoreDumpsFlag` (POSIX).
     ## On Windows, returns nil on unqualified builds (TRN-0352, G333).
     when defined(windows):
       if not unixStreamSupported():
         return nil
     result = createShared(SupervisorObj)
     result.program = sharedCString(program)
+    result.allowCoreDumps = allowCoreDumps
     var entries: seq[string]
     for n in envNames:
       if existsEnv(n):
@@ -2343,7 +2349,9 @@ when defined(posix) or defined(windows):
             cint(-ECANCELED)
           else:
             let parent = ParentFlag & $getpid() # [G264, amended 2026-11-21]
-            var argv = [cstring(ProgramName), cstring(parent), nil]
+            var argv = [cstring(ProgramName), cstring(parent), nil, nil]
+            if s.allowCoreDumps:
+              argv[2] = cstring(AllowCoreDumpsFlag) # [G795] absent when off
             lcnHostSpawn(
               s.program,
               cast[cstringArray](addr argv[0]),
@@ -2615,7 +2623,9 @@ else:
   # [plan §2.1] Stand-ins: hosted placement is not supported here.
   const Unsupported = "hosted placement is not supported on this platform"
 
-  proc newSupervisor*(program: string, envNames: openArray[string]): HostSupervisor =
+  proc newSupervisor*(
+      program: string, envNames: openArray[string], allowCoreDumps = false
+  ): HostSupervisor =
     nil
 
   proc setEndNotify*(s: HostSupervisor, fn: EndNotify, ctx: pointer) =

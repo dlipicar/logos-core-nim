@@ -100,6 +100,9 @@ type
     moduleHostEnv*: seq[string]
       ## [R4; G264] the variables every Module Host gets from the daemon's
       ## environment
+    allowCoreDumps*: bool
+      ## [IMPL-DECISION G795] `allow_core_dumps`: Module Hosts and remote
+      ## processes are started with `AllowCoreDumpsFlag`
     permissions*: ProfileSource
       ## [I93; G279] `permissions.profile`, resolved to a profile this
       ## library ships; nil: none (G229)
@@ -828,6 +831,7 @@ proc checkModuleHost(c: var HostConfig, r: LcnAppRuntime): Result[void, ConfigEr
         return err(configError("module_host_env names " & n & " badly or twice"))
       seen.incl(n)
       c.moduleHostEnv.add(n)
+  c.allowCoreDumps = r.allow_core_dumps.get(false)
   if c.moduleHost.isNone:
     for m in c.modules:
       if m.record.strategy == stHostedDynamic:

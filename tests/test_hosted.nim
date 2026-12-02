@@ -22,6 +22,8 @@ when defined(posix) or defined(windows):
     import std/posix except Time
   import unittest2
   import ../src/logos_core/testing/sanitizerenv
+  when defined(linux):
+    import ../src/logos_core/testing/corelimits
   import ../src/logos_core/runtime/engine
   import ../src/logos_core/runtime/[hostlock, hostsup, store]
   import logos_sdk_common/abi/types
@@ -272,6 +274,31 @@ when defined(posix) or defined(windows):
       check rc.summary(e, "p").realization.kind == R.Absent
       check noHostLeft()
       e.finish()
+
+    when defined(linux):
+      test "[IMPL] [IMPL-DECISION G795] the Runtime passes the core dump switch on: a host's command line and its limits with it off and on; this process's own do not change":
+        let inherited = inheritedSettings()
+        for allowed in [false, true]:
+          var cfg = hostedConfig()
+          cfg.allowCoreDumps = allowed
+          discard cfg.prepare()
+          let e = fixtureEngine(cfg)
+          discard e.create(probe(), "p").tryGet
+          check e.start("p").tryGet.state == msReady
+          let pids = hostsLeft()
+          check pids.len == 1
+          if pids.len == 1:
+            var want = @["logos-module-host", "--parent=" & $getCurrentProcessId()]
+            if allowed:
+              want.add("--allow-core-dumps")
+              check coreSettings(pids[0]).restored(inherited)
+            else:
+              check coreSettings(pids[0]) == inherited.offUnder
+            check commandLine(pids[0]) == want
+          check coreSettings(getCurrentProcessId()) == inherited
+          check e.stop("p").tryGet.state == msUnloaded
+          check noHostLeft()
+          e.finish()
 
     test "[IMPL-DECISION G442] a hosted probe's stack trace lands in the sanitizer check's report directory (the canary)":
       when not Sanitized:

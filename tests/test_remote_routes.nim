@@ -31,7 +31,7 @@
 ## Waits that only bound a test scale with `Slow`.
 
 when defined(posix) or defined(windows):
-  import std/[atomics, os, sequtils, strutils]
+  import std/[algorithm, atomics, os, sequtils, strutils]
   when defined(posix):
     import std/posix
   elif defined(windows):
@@ -71,6 +71,8 @@ when defined(posix) or defined(windows):
       kittree, modulehostbuild, remotebuild, sanitizerenv, shortdir, slowdown,
       tls_fixtures,
     ]
+  when defined(linux):
+    import ../src/logos_core/testing/corelimits
 
   type RcOutcome = outcome.Outcome ## (not `choice.Outcome`)
 
@@ -1235,6 +1237,40 @@ when defined(posix) or defined(windows):
       check f.linesOf(fcTimeout).len == 0
       waitFor pending.closeWait()
       f.finish()
+
+  when defined(linux):
+    suite "run.remote-routes: the core dump switch (G795)":
+      test "[IMPL] [IMPL-DECISION G795] the switch is passed to a listener's and a target's process: their command lines and limits with it off and on":
+        let inherited = inheritedSettings()
+        for allowed in [false, true]:
+          let name = "g795-" & $allowed
+          createDir(work / name)
+          let sup = newRemoteSupervisor(
+            rExe,
+            work / name,
+            snapshot,
+            hooks,
+            endpointDir = shortBase / "g795",
+            allowCoreDumps = allowed,
+          )
+          doAssert sup != nil
+          let port = freePort()
+          sup.startListener(addressKey(tlsAt(port)), "127.0.0.1", port).tryGet
+          discard sup.acquireTarget(a.id).tryGet
+          var roles: seq[string]
+          for pid in hostPids(rExe):
+            let line = commandLine(pid)
+            check line.len >= 2
+            roles.add(line[1])
+            var want = @["logos_remote", line[1], "--parent=" & $getCurrentProcessId()]
+            if allowed:
+              want.add("--allow-core-dumps")
+              check coreSettings(pid).restored(inherited)
+            else:
+              check coreSettings(pid) == inherited.offUnder
+            check line == want
+          check sorted(roles) == @["listener", "target"]
+          closeRemoteSupervisor(sup)
 
   suite "run.remote-routes: the failed-handshake fold and report (G571) [IMPL-DECISION G571]":
     test "[DECISIONS G571] a key's first failure is reported at once and the rest of its window at the window's end; the window doubles to 60 s while the key keeps failing, and is 1 s again after a quiet one":

@@ -55,6 +55,7 @@ import logos_sdk_common/base/parentwatch
 import logos_sdk_common/base/utf8clip
 import logos_sdk_common/crypto/blake3
 import logos_sdk_common/iface/outcome
+from ../coredumps import AllowCoreDumpsFlag
 import ../remote/carrier
 import ../transport/tls/params
 import ./plumbing except Request
@@ -285,6 +286,7 @@ type
     signJobs: Channel[SignJob]
     signed: Channel[SignDone]
     program: string
+    allowCoreDumps: bool ## [G795] every process gets `AllowCoreDumpsFlag` (POSIX)
     workDir: string
     endpointDir: string
     snapshot: seq[byte] ## one encoded `lcn.rch_snapshot`
@@ -554,7 +556,10 @@ when defined(posix) or defined(windows):
       cloexec(pair[0])
       cloexec(pair[1])
       let parent = ParentFlag & $getpid()
-      var argv = [cstring(RemoteProgramName), cstring("listener"), cstring(parent), nil]
+      var argv =
+        [cstring(RemoteProgramName), cstring("listener"), cstring(parent), nil, nil]
+      if s.allowCoreDumps:
+        argv[3] = cstring(AllowCoreDumpsFlag) # [G795] absent when off
       let env = childEnv()
       var envp = newSeq[cstring](env.len + 1)
       for i, v in env:
@@ -887,7 +892,10 @@ when defined(posix) or defined(windows):
       cloexec(pair[0])
       cloexec(pair[1])
       let parent = ParentFlag & $getpid()
-      var argv = [cstring(RemoteProgramName), cstring("target"), cstring(parent), nil]
+      var argv =
+        [cstring(RemoteProgramName), cstring("target"), cstring(parent), nil, nil]
+      if s.allowCoreDumps:
+        argv[3] = cstring(AllowCoreDumpsFlag) # [G795] absent when off
       let env = childEnv()
       var envp = newSeq[cstring](env.len + 1)
       for i, v in env:
@@ -1517,7 +1525,11 @@ when defined(posix) or defined(windows):
 # The handle ------------------------------------------------------------------------------
 
 proc newRemoteSupervisor*(
-    program, workDir: string, snapshot: seq[byte], hooks: RemoteHooks, endpointDir = ""
+    program, workDir: string,
+    snapshot: seq[byte],
+    hooks: RemoteHooks,
+    endpointDir = "",
+    allowCoreDumps = false,
 ): RemoteSupervisor =
   ## Starts the supervision thread, which spawns every remote process. Nil on
   ## unqualified Windows builds, or when the threads cannot start.
@@ -1548,6 +1560,7 @@ proc newRemoteSupervisor*(
     s.signed.open()
     s.posts.open()
     s.program = program
+    s.allowCoreDumps = allowCoreDumps
     s.workDir = workDir
     s.endpointDir =
       if endpointDir.len > 0:

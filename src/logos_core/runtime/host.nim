@@ -569,6 +569,7 @@ proc launch(h: ptr HostRuntime): LogosResult =
     endpointDir: c.endpointDir,
     moduleHost: c.moduleHost,
     moduleHostEnv: c.moduleHostEnv,
+    allowCoreDumps: c.allowCoreDumps,
     permissions: c.permissions,
     initialSettings: c.initialSettings,
     defaultPackagePermissions: c.defaultPackagePermissions,
@@ -596,6 +597,7 @@ proc launch(h: ptr HostRuntime): LogosResult =
         rc.snapshot,
         h.remoteHooks,
         endpointDir = c.endpointDir,
+        allowCoreDumps = c.allowCoreDumps,
       )
       if sup == nil:
         return answer(ecModule, "the remote supervision cannot start")
