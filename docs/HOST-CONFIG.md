@@ -91,6 +91,7 @@ lcn.app_runtime = {
   ? module_host: lcn.app_path,
   ? module_host_env: [* lcn.app_env_name],
   ? remote_program: lcn.app_path,
+  ? allow_core_dumps: bool,
 }
 
 ; module_host: the logos-module-host program, an absolute path (Tier 4b step
@@ -99,6 +100,8 @@ lcn.app_runtime = {
 ; remote_program: the logos_remote program, an absolute path (Tier 5 step
 ; 5-7a-2; DECISIONS G411); without it no remote profile is enabled here, and
 ; enabling a remote listener is MODULE_ERROR (G412).
+; allow_core_dumps: Module Hosts and remote processes may dump core (DECISIONS
+; G795); absent or false: they turn it off.
 lcn.app_env_name = tstr .size (1..128)
 
 lcn.app_path = tstr .size (1..4096)
@@ -373,6 +376,7 @@ one exception is the `permissions` array of a `permissions.initial` entry, which
 
 | `module_host` | Absolute path of the `logos-module-host` program (DECISIONS G264, I91), which runs each `hosted_dynamic` instance in a process of its own (below, "Module Hosts"). It is protected deployment input like the rest of this file (LOADER l.107-108), and is checked when the configuration is read: the path's last component is not a symbolic link, it is a regular file owned by the Runtime's user or by root, writable by its owner only, and executable by its owner. Its directories are the deployment's to protect. Without it the Module Loader does not advertise `hosted_dynamic` and a `hosted_dynamic` module or declaration is refused ("hosted_dynamic needs module_host"). Not supported on Windows. |
 | `module_host_env` | The names of the environment variables every Module Host gets, each with the value the Runtime's own process has when `start` runs (a name it does not have is left out). Each name is 1 to 128 bytes, without `=`, listed once; the list is not empty when present. Nothing else of the Runtime's environment reaches a host, not even `PATH`. Typical entries are a sanitizer's options or `TZ`. |
+| `allow_core_dumps` | Optional; default false. Whether the processes this Runtime starts may dump core (DECISIONS G795). False: each Module Host and `logos_remote` process turns its own core dumps off before it loads a module or receives a key (below, "Module Hosts"), and their command lines are as they were before the field existed. True: each gets the argument `--allow-core-dumps`, keeps the limits it inherits and writes one warning line to standard error. It is for debugging only: a core image can hold marked values and keys. It does not change the embedding application's own process ("What the host can expect", "Core dumps"). No effect on Windows. |
 
 Each deadline is 1 to 3600000 milliseconds. Paths must be absolute, so their meaning does not depend
 on the host's working directory.
@@ -935,6 +939,12 @@ can apply a new value while it runs) and, optionally, a package `default_value`.
 - **Results.** A result's message and detail stay in the calling thread's storage until that
   thread's next call into the library, or until the thread exits (our reading where RUNTIME l.3953
   is silent); `LOGOS_OK` carries neither.
+- **Core dumps** (DECISIONS G795). The library never changes the core dump settings of the process
+  that loads it, nor does a module library: they are the embedding application's. The Runtime's
+  buffers and every direct module are in that process, so an application that carries marked payloads
+  or keys decides for itself, and can do what the Module Host does (below, "Module Hosts") before it
+  calls `logos_runtime_create`. A child's hard limit is at most its parent's, so an application that
+  lowers its own also decides for the Module Hosts, `runtime.allow_core_dumps` or not.
 - **Test hooks** (DECISIONS D27). The library has none: `build_runtime_lib` builds it without
   `lcnTestHooks`, and none of its six functions selects a hook. A Nim host built with the define
   selects one by an in-process call ([CONFORMANCE.md](CONFORMANCE.md), "Test hooks"); that call is its
@@ -1362,13 +1372,24 @@ ends it for the Module Loader; nothing restarts it (LOADER l.105). The packaged 
   descriptor 4 a provider's listener (below); descriptor 5 the instance's restart lock (below); no
   other descriptor of the Runtime; a process group of its own; an empty signal mask, and SIGPIPE,
   SIGTERM, SIGINT and SIGHUP at their default actions. `argv` is the program's name and
-  `--parent=<pid>`, the Runtime's process id: nothing about the instance is in its command line or
-  environment. Before anything else the host binds itself to that process (DECISIONS G264, amended
+  `--parent=<pid>`, the Runtime's process id, and with `runtime.allow_core_dumps` a third argument,
+  `--allow-core-dumps`: nothing about the instance is in its command line or environment. The host
+  first settles its core dumps (below), then binds itself to that process (DECISIONS G264, amended
   2026-11-21): on Linux it sets `PR_SET_PDEATHSIG`, so it is killed when the Runtime's supervision
   thread ends, and then, on Linux and macOS, it checks that its parent is still that pid. A host whose
   Runtime ended before that check has been adopted and exits 70; one started without a valid
   `--parent` exits 2. It runs as the Runtime's user: placement `process` is a separate address
   space, not a sandbox (LOADER §3).
+- **Core dumps** (DECISIONS G795, [IMPL]; the purpose of INTERFACE l.361-362 and l.375). Unless its
+  arguments hold `--allow-core-dumps` exactly, the host turns its own core dumps off before it reads
+  its carrier or loads a module. On Linux it sets `RLIMIT_CORE` to 1, soft and hard, which makes the
+  kernel abort a dump that `core_pattern` pipes to a program, and writes `0` to
+  `/proc/self/coredump_filter`, which keeps heap, stack and static data out of any dump. On macOS it
+  sets `RLIMIT_CORE` to 0, soft and hard. What cannot be set is one line on standard error, and the
+  host goes on. What the module does and starts stays under that hard limit, which no unprivileged
+  process can raise; the filter is the host process's own, which a module can write again. An
+  inherited hard limit of 0 stays 0, and then only the filter acts on a dump that is piped.
+  `logos_remote` does the same.
 - **Supervision** (DECISIONS G265). One supervision thread per Runtime, started with the first host,
   watches every carrier and reaps each host it started (`waitpid` on its own pids, never on any
   child). After every end, an orderly one too, the host's whole process group is killed, and the
