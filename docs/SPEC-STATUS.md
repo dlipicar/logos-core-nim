@@ -1221,6 +1221,7 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
     (at least one maximal frame) reserved in both `lp.pendingOut` and `io.outputPool`.
   - Dedicated host-side system workers (`host/endpoint.nim`): `sv.sysPool` (`MaxSystemWorkers = 4`) serves all
     `d.system` admissions, cancel hooks, and completions outside the 64 ordinary `sv.pool` workers.
+    Since G732 (2026-12-02) completions and cancel hooks have pools of their own (`PoolKind`).
   - New acceptance suite `tests/test_system_isolation.nim` (`[PKG-0559]`, registered in `nix/msan-dlopen-suites.json`)
     plus transport-level reserve unit check in `tests/transport_io_body.nim`.
 
