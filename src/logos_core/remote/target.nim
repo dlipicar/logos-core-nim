@@ -324,7 +324,9 @@ proc dialAndHello(
     var tmpCb = cb
     wipe(tmpCb)
     await s.close()
-    return err((ecTransport, "timed out waiting for remote Hello response"))
+    # [G697] logosd answers its consumer TRANSPORT_ERROR; the code tells it that
+    # the authenticated peer did not answer.
+    return err((ecTimeout, "timed out waiting for remote Hello response"))
   if first.isErr or first.get.isNone:
     var tmpCb = cb
     wipe(tmpCb)

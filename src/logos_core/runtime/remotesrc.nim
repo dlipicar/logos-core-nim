@@ -49,8 +49,22 @@ type
     bpFailed ## connection lost / target crashed / G575 deadline expired
     bpReleased ## released by module or attempt teardown
 
+  FailCause = enum
+    ## [SPEC RUNTIME l.3177, l.3604; G697] What a failed call or connection
+    ## shows, apart from its code.
+    flRemote ## the target's answer, or what became of the way to it
+    flTimedOut ## no answer within the time given
+    flOwn
+      ## this Runtime's own end of it (the consumer stops, the binding was
+      ## released, the Runtime closes): nothing of the target
+
+  CallError = object
+    failure: InvocationFailure
+    cause: FailCause
+
   SrcReply = object
     ok: bool
+    cause: FailCause
     code: ErrorCode
     msg: string
     bytes: seq[byte]
@@ -105,6 +119,7 @@ type
     phase: BindingPhase
     failCode: ErrorCode
     failMsg: string
+    failCause: FailCause
     calls: Table[uint64, PendingCall]
     subs: Table[uint64, PendingSub]
     nextSubId: uint64
@@ -332,8 +347,13 @@ proc ask(r: RemoteSrc, m: sink SrcMsg): SrcReply =
   if r == nil or r.closing.load:
     let f =
       InvocationFailure(code: ecNotReady, message: Opt.some("the Runtime is closing"))
-    return
-      SrcReply(ok: false, code: ecNotReady, msg: "the Runtime is closing", failure: f)
+    return SrcReply(
+      ok: false,
+      cause: flOwn,
+      code: ecNotReady,
+      msg: "the Runtime is closing",
+      failure: f,
+    )
   let slot = r.takeSlot()
   m.reply = addr slot.ch
   r.inbox.send(m)
@@ -538,13 +558,19 @@ proc encodeCallFrame(
 # Actor-thread state operations (actorThread ONLY) -------------------------------------------
 
 proc failBinding(
-    r: RemoteSrc, st: var ActorState, b: RemoteBindingObj, code: ErrorCode, msg: string
+    r: RemoteSrc,
+    st: var ActorState,
+    b: RemoteBindingObj,
+    code: ErrorCode,
+    msg: string,
+    cause = flRemote,
 ) =
   if b.phase in {bpFailed, bpReleased}:
     return
   b.phase = bpFailed
   b.failCode = code
   b.failMsg = msg
+  b.failCause = cause
   let evs = b.conn.close()
   discard evs
   let f = InvocationFailure(code: code, message: Opt.some(msg))
@@ -562,7 +588,9 @@ proc failBinding(
           )
         )
       else:
-        answer(pc.reply, SrcReply(ok: false, code: code, msg: msg, failure: f))
+        answer(
+          pc.reply, SrcReply(ok: false, cause: cause, code: code, msg: msg, failure: f)
+        )
   b.calls.clear()
   for id, ps in b.subs:
     if not ps.done:
@@ -643,7 +671,14 @@ proc handleRcFrame(
           else:
             answer(
               pc.reply,
-              SrcReply(ok: false, code: f.code, msg: f.message.get(""), failure: f),
+              SrcReply(
+                ok: false,
+                # The answer to this Runtime's own Cancel.
+                cause: (if pc.cancelled: flOwn else: flRemote),
+                code: f.code,
+                msg: f.message.get(""),
+                failure: f,
+              ),
             )
     of ceSubscription:
       let ps = b.subs.getOrDefault(ev.id)
@@ -857,7 +892,13 @@ proc tickDeadlines(r: RemoteSrc, st: var ActorState) =
         )
         answer(
           w.reply,
-          SrcReply(ok: false, code: ecTransport, msg: f.message.get, failure: f),
+          SrcReply(
+            ok: false,
+            cause: flTimedOut,
+            code: ecTransport,
+            msg: f.message.get,
+            failure: f,
+          ),
         )
       st.openWaiters.del(k)
   var toClose: seq[tuple[run, connId: uint64]]
@@ -876,11 +917,15 @@ proc tickDeadlines(r: RemoteSrc, st: var ActorState) =
           r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: fr.get))])
         let msg = "timed out waiting for remote Runtime Control response"
         let f = InvocationFailure(code: ecTimeout, message: Opt.some(msg))
-        answer(pc.reply, SrcReply(ok: false, code: ecTimeout, msg: msg, failure: f))
+        answer(
+          pc.reply,
+          SrcReply(ok: false, cause: flTimedOut, code: ecTimeout, msg: msg, failure: f),
+        )
     if b.phase == bpStopping and b.stopDeadline.isSome and now >= b.stopDeadline.get:
       toClose.add((b.run, b.connId))
       r.failBinding(
-        st, b, ecTransport, "the remote call exceeded the instance stop deadline (G575)"
+        st, b, ecTransport,
+        "the remote call exceeded the instance stop deadline (G575)", flOwn,
       )
   for (run, connId) in toClose:
     r.sup.post(run, [toMessage(LcnRchCloseConn(id: connId))])
@@ -896,14 +941,17 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       InvocationFailure(code: ecNotReady, message: Opt.some("the Runtime is closing"))
     for w in st.openWaiters.values:
       answer(
-        w.reply, SrcReply(ok: false, code: ecNotReady, msg: f.message.get, failure: f)
+        w.reply,
+        SrcReply(
+          ok: false, cause: flOwn, code: ecNotReady, msg: f.message.get, failure: f
+        ),
       )
     st.openWaiters.clear()
     var bs: seq[RemoteBindingObj]
     for b in st.bindings.values:
       bs.add(b)
     for b in bs:
-      r.failBinding(st, b, ecNotReady, "the Runtime is closing")
+      r.failBinding(st, b, ecNotReady, "the Runtime is closing", flOwn)
     st.bindings.clear()
     st.byConn.clear()
     for sr in st.routes.values:
@@ -936,11 +984,19 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       let w = st.openWaiters.getOrDefault(k)
       if w != nil:
         st.openWaiters.del(k)
-        let ec = toErrorCode(f.code)
+        # The target process's TIMEOUT: the peer authenticated and did not
+        # answer its Hello in time. The consumer's code is TRANSPORT_ERROR.
+        let timedOut = toErrorCode(f.code) == ecTimeout
+        let ec =
+          if timedOut:
+            ecTransport
+          else:
+            toErrorCode(f.code)
         answer(
           w.reply,
           SrcReply(
             ok: false,
+            cause: (if timedOut: flTimedOut else: flRemote),
             code: ec,
             msg: f.message,
             failure: InvocationFailure(code: ec, message: Opt.some(f.message)),
@@ -1103,17 +1159,28 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       let f = InvocationFailure(
         code: ecNotReady, message: Opt.some("the remote binding is released")
       )
-      answer(m.reply, SrcReply(ok: false, code: f.code, msg: f.message.get, failure: f))
+      answer(
+        m.reply,
+        SrcReply(ok: false, cause: flOwn, code: f.code, msg: f.message.get, failure: f),
+      )
       return true
     if b.phase == bpStopping:
       let f = InvocationFailure(
         code: ecNotReady, message: Opt.some("the consumer is stopping")
       )
-      answer(m.reply, SrcReply(ok: false, code: f.code, msg: f.message.get, failure: f))
+      answer(
+        m.reply,
+        SrcReply(ok: false, cause: flOwn, code: f.code, msg: f.message.get, failure: f),
+      )
       return true
     if b.phase == bpFailed:
       let f = InvocationFailure(code: b.failCode, message: Opt.some(b.failMsg))
-      answer(m.reply, SrcReply(ok: false, code: f.code, msg: b.failMsg, failure: f))
+      answer(
+        m.reply,
+        SrcReply(
+          ok: false, cause: b.failCause, code: f.code, msg: b.failMsg, failure: f
+        ),
+      )
       return true
     let enc = encodeCallFrame(b, m.textA, m.bytesA)
     if enc.isErr:
@@ -1381,7 +1448,13 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
           if not pc.asyncMode:
             answer(
               pc.reply,
-              SrcReply(ok: false, code: ecNotReady, msg: f.message.get, failure: f),
+              SrcReply(
+                ok: false,
+                cause: flOwn,
+                code: ecNotReady,
+                msg: f.message.get,
+                failure: f,
+              ),
             )
       b.calls.clear()
       for id, ps in b.subs:
@@ -1624,7 +1697,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
         let connId = b.connId
         let rt = b.targetRuntime
         let tk = b.targetKey
-        r.failBinding(st, b, ecNotReady, "the consumer attempt ended")
+        r.failBinding(st, b, ecNotReady, "the consumer attempt ended", flOwn)
         b.phase = bpReleased
         st.bindings.del(bid)
         if wasActive:
@@ -1801,6 +1874,11 @@ proc interceptRcResponse(
     )
   ok(respBytes)
 
+func callError(code: ErrorCode, msg: string, cause = flRemote): CallError =
+  CallError(
+    failure: InvocationFailure(code: code, message: Opt.some(msg)), cause: cause
+  )
+
 proc openRcConn(
     r: RemoteSrc,
     consumer, attempt, targetRuntime, host: string,
@@ -1810,13 +1888,12 @@ proc openRcConn(
     isQuic = false,
     targetKey = "",
     skipLocalAuth = false,
-): Result[tuple[run, connId: uint64], InvocationFailure] =
+): Result[tuple[run, connId: uint64], CallError] =
   ## Checks enrollment -> G574 authority (unless `skipLocalAuth` for configured
   ## facade/continuation resolution) -> profile -> acquires target -> open_rc.
   let enr = r.ask(SrcMsg(kind: smCheckEnroll, textA: targetRuntime))
   if not enr.ok:
-    return
-      err(InvocationFailure(code: ecNotAuthorised, message: Opt.some("not authorised")))
+    return err(callError(ecNotAuthorised, "not authorised", enr.cause))
   let localRuntimeId = enr.textA
   if not skipLocalAuth:
     let auth = r.engine.call(
@@ -1829,21 +1906,21 @@ proc openRcConn(
       )
     )
     if auth.error.isSome:
-      return err(
-        InvocationFailure(
-          code: auth.error.get.code, message: Opt.some(auth.error.get.message)
-        )
-      )
+      return err(callError(auth.error.get.code, auth.error.get.message, flOwn))
   if isQuic:
     return err(
-      InvocationFailure(
-        code: ecInvalidParams,
-        message:
-          Opt.some("the remote transport profile logos.remote.quic is not supported"),
+      callError(
+        ecInvalidParams,
+        "the remote transport profile logos.remote.quic is not supported",
       )
     )
   let acq = r.sup.acquireTarget(targetRuntime, key = targetKey).valueOr:
-    return err(InvocationFailure(code: error.code, message: Opt.some(error.message)))
+    # NOT_READY is the supervisor's own close.
+    return err(
+      callError(
+        error.code, error.message, (if error.code == ecNotReady: flOwn else: flRemote)
+      )
+    )
   let (run, _) = acq
   let token = encode(
     LogosNSRuntimeModuleInstanceAddress(
@@ -1851,16 +1928,10 @@ proc openRcConn(
     )
   ).valueOr:
     r.sup.releaseTarget(targetRuntime, run, key = targetKey)
-    return err(
-      InvocationFailure(
-        code: ecModule, message: Opt.some("cannot encode consumer token")
-      )
-    )
+    return err(callError(ecModule, "cannot encode consumer token", flOwn))
   let hello = helloRequest(RuntimeControlModule, token, expectedRoot).valueOr:
     r.sup.releaseTarget(targetRuntime, run, key = targetKey)
-    return err(
-      InvocationFailure(code: ecModule, message: Opt.some("cannot encode remote Hello"))
-    )
+    return err(callError(ecModule, "cannot encode remote Hello", flOwn))
   let opened = r.ask(
     SrcMsg(
       kind: smOpenRcWait,
@@ -1874,7 +1945,7 @@ proc openRcConn(
   )
   if not opened.ok:
     r.sup.releaseTarget(targetRuntime, run, key = targetKey)
-    return err(InvocationFailure(code: opened.code, message: Opt.some(opened.msg)))
+    return err(callError(opened.code, opened.msg, opened.cause))
   ok((run, opened.u64))
 
 # Public API ---------------------------------------------------------------------------------
@@ -1886,7 +1957,7 @@ proc acquireBinding*(
     isQuic: bool,
     expectedRoot: Digest,
 ): Result[uint64, InvocationFailure] =
-  let (run, connId) = ?r.openRcConn(
+  let (run, connId) = r.openRcConn(
     consumer,
     attempt,
     targetRuntime,
@@ -1895,7 +1966,8 @@ proc acquireBinding*(
     expectedRoot,
     once = false,
     isQuic = isQuic,
-  )
+  ).valueOr:
+    return err(error.failure)
   let reg = r.ask(
     SrcMsg(
       kind: smRegisterBinding,
@@ -2157,7 +2229,7 @@ proc forwardOver(
   # for this consumer. Routes established through `connect_remote` re-ask G574
   # authority; facade-resolved routes use `skipLocalAuth` and their facade's
   # target key (if directly backed) or `""` (if continuation-resolved).
-  let (run, connId) = ?r.openRcConn(
+  let (run, connId) = r.openRcConn(
     consumer,
     attempt,
     targetRuntime,
@@ -2167,7 +2239,8 @@ proc forwardOver(
     once = true,
     targetKey = targetKey,
     skipLocalAuth = skipLocalAuth,
-  )
+  ).valueOr:
+    return err(error.failure)
   let reg = r.ask(
     SrcMsg(
       kind: smRegisterBinding,
@@ -2269,7 +2342,7 @@ proc openOnceFacadeRc(
     port: uint16,
     rcRoot: Digest,
     targetKey: string,
-): Result[uint64, InvocationFailure] =
+): Result[uint64, CallError] =
   let (run, connId) = ?r.openRcConn(
     consumer,
     attempt,
@@ -2300,18 +2373,18 @@ proc openOnceFacadeRc(
   if not reg.ok:
     r.sup.post(run, [toMessage(LcnRchCloseConn(id: connId))])
     r.sup.releaseTarget(targetRuntime, run, key = targetKey)
-    return err(reg.failure)
+    return err(CallError(failure: reg.failure, cause: reg.cause))
   ok(reg.u64)
 
 proc callSyncTimed(
     r: RemoteSrc, bid: uint64, bare: string, params: seq[byte], timeoutMs: int
-): Result[seq[byte], InvocationFailure] =
+): Result[seq[byte], CallError] =
   let dl = getMonoTime() + initDuration(milliseconds = timeoutMs)
   let ans = r.ask(
     SrcMsg(kind: smCallSyncTimed, u64: bid, textA: bare, bytesA: params, deadline: dl)
   )
   if not ans.ok:
-    return err(ans.failure)
+    return err(CallError(failure: ans.failure, cause: ans.cause))
   ok(ans.bytes)
 
 proc commitFailure(
@@ -2319,7 +2392,9 @@ proc commitFailure(
     t: FacadeEstablishTarget,
     code: string,
     reason: Opt[string],
-    forgetProvider = false,
+    forgot = Opt.none(string),
+    unselected = false,
+    shownOf = Opt.none(string),
 ) =
   commitFacadeRefresh(
     r.engine,
@@ -2329,7 +2404,9 @@ proc commitFailure(
       ready: false,
       failureCode: code,
       reason: reason,
-      forgetProvider: forgetProvider,
+      forgot: forgot,
+      unselected: unselected,
+      shownOf: shownOf,
       observedNs: getMonoTime().ticks,
     ),
   )
@@ -2342,6 +2419,16 @@ proc unresolved(
   r.commitFailure(t, failureCode, Opt.some(why))
   InvocationFailure(code: code, message: Opt.some(why))
 
+type Probe = object
+  code: string ## the facade classification the answer gives
+  reason: Opt[string]
+  shown: bool
+    ## the answer itself shows the provider unusable; not where the consumer
+    ## may not see it, or it is ready
+  missing: bool ## the answer does not list it
+  own: bool ## this Runtime ended the query
+  provider: Opt[string] ## whose record shows it
+
 proc probeRemoteReadiness(
     r: RemoteSrc,
     bid: uint64,
@@ -2349,25 +2436,28 @@ proc probeRemoteReadiness(
     modName: string,
     contract: Digest,
     timeoutMs: int,
-): tuple[code: string, reason: Opt[string], shown, missing: bool] =
+): Probe =
   ## [5-7b; RUN-0607, RUN-0608, RUN-1054, RUN-1058, RUN-1176; TXT-0205, TXT-0206]
   ## Queries the remote target over the consumer's authenticated RC connection
-  ## to classify why `establish_route` was refused. `shown` is false where the
-  ## answer itself does not show the provider unusable: the consumer may not
-  ## see it, or it is ready. `missing` is true where the answer does not list it.
+  ## to classify why `establish_route` was refused. Without `provider` a ready
+  ## one among those the consumer sees is preferred.
   let listReq =
     encode(LogosNSRuntimeControlListModulesRequest(module: Opt.some(modName))).get(@[])
   let lr = r.callSyncTimed(bid, "list_modules", listReq, timeoutMs)
   if lr.isErr:
-    if lr.error.code in {ecTimeout, ecTransport}:
-      return ("remote-state-unknown", lr.error.message, true, false)
-    return ("remote-not-ready", lr.error.message, false, false)
+    let f = lr.error.failure
+    let lost = f.code in {ecTimeout, ecTransport}
+    return Probe(
+      code: (if lost: "remote-state-unknown" else: "remote-not-ready"),
+      reason: f.message,
+      shown: lost and lr.error.cause != flOwn,
+      own: lr.error.cause == flOwn,
+    )
   let resp = LogosNSRuntimeControlListModulesResponse.decode(lr.get).valueOr:
-    return (
-      "remote-state-unknown",
-      Opt.some("malformed remote list_modules response"),
-      true,
-      false,
+    return Probe(
+      code: "remote-state-unknown",
+      reason: Opt.some("malformed remote list_modules response"),
+      shown: true,
     )
   var matched = Opt.none(LogosNSRuntimeControlModuleRecord)
   for rec in resp.modules:
@@ -2375,24 +2465,27 @@ proc probeRemoteReadiness(
       if rec.provider.isSome and rec.provider.get.provider == provider.get:
         matched = Opt.some(rec)
         break
-    else:
+    elif matched.isNone or rec.state.kind == LogosNSRuntimeControlStateKind.Ready:
       matched = Opt.some(rec)
-      break
   if matched.isNone:
-    return (
-      "remote-stopped",
-      Opt.some("target module is not available on remote Runtime"),
-      false,
-      true,
+    # [SPEC RUNTIME l.2437-2438, l.3232; G697] An empty list is no evidence of a
+    # stop: what the consumer may not see is omitted.
+    return Probe(
+      code: "remote-not-ready",
+      reason: Opt.some("target module is not available on remote Runtime"),
+      missing: true,
     )
   let rec = matched.get
+  result = Probe(reason: rec.reason, shown: true)
+  if rec.provider.isSome:
+    result.provider = Opt.some(rec.provider.get.provider)
   case rec.state.kind
   of LogosNSRuntimeControlStateKind.Unloaded, LogosNSRuntimeControlStateKind.Stopping:
-    return ("remote-stopped", rec.reason, true, false)
+    result.code = "remote-stopped"
   of LogosNSRuntimeControlStateKind.Loaded:
-    return ("remote-not-ready", rec.reason, true, false)
+    result.code = "remote-not-ready"
   of LogosNSRuntimeControlStateKind.Error:
-    return ("remote-failed", rec.reason, true, false)
+    result.code = "remote-failed"
   of LogosNSRuntimeControlStateKind.Ready:
     var hasContract = false
     if rec.primary_contract.isSome and
@@ -2409,33 +2502,43 @@ proc probeRemoteReadiness(
           hasContract = true
           break
     if not hasContract:
-      return (
-        "contract-mismatch",
-        Opt.some("remote provider does not satisfy the facade's expected contract"),
-        true,
-        false,
-      )
-    return (
-      "remote-not-ready",
-      Opt.some("remote provider is not ready for routing"),
-      false,
-      false,
-    )
+      result.code = "contract-mismatch"
+      result.reason =
+        Opt.some("remote provider does not satisfy the facade's expected contract")
+    else:
+      result.code = "remote-not-ready"
+      result.reason = Opt.some("remote provider is not ready for routing")
+      result.shown = false
+
+proc noteRefusal(
+    r: RemoteSrc, t: FacadeEstablishTarget, consumer, runtime, how: string
+) =
+  ## [SPEC RUNTIME l.3140-3152; G697] Kept for this Runtime's observation only:
+  ## the consumer's own refusal is in no facade state.
+  r.engine.diagnose(
+    "the target Runtime " & runtime & " of facade " & t.providerId & ": " & how &
+      " for consumer " & consumer
+  )
 
 proc establishRefused(
     r: RemoteSrc,
     bid: uint64,
     t: FacadeEstablishTarget,
+    consumer, runtime: string,
     provider: Opt[string],
     modName: string,
     contract: Digest,
-    e: InvocationFailure,
+    error: CallError,
     timeoutMs: int,
-    forgetProvider = false,
+    forgot = Opt.none(string),
 ): InvocationFailure =
   ## The failure `establish_route` gave at the facade's target, or at a
   ## continuation's: what it says of the facade is committed, and the caller's
-  ## own failure is returned.
+  ## own failure is returned. `provider` is the request's selector.
+  let e = error.failure
+  if error.cause == flOwn:
+    # [RUN-1058; G697] This Runtime ended the call: it shows nothing.
+    return InvocationFailure(code: ecNotReady, message: e.message)
   if e.code in {ecTimeout, ecTransport}:
     # [RUN-1054, RUN-1058] Timeout or lost remote observation MUST NOT assert
     # failure of the remote realization; `remote-state-unknown` reports it.
@@ -2447,28 +2550,45 @@ proc establishRefused(
     # [SPEC RUNTIME l.3050, l.3063, l.3202-3204; G697] The target judged this
     # consumer or its request, not the provider: only the caller gets the
     # refusal. The facade and the other consumers' routes stay as they are.
+    r.noteRefusal(t, consumer, runtime, "establish_route " & $e.code)
     return InvocationFailure(code: e.code, message: e.message)
-  let (fcode, freason, shown, _) =
-    r.probeRemoteReadiness(bid, provider, modName, contract, timeoutMs)
-  if e.code == ecNotReady or shown:
-    # [SPEC RUNTIME l.3064] NOT_READY is about the provider; any other code
-    # says nothing of it, so only what the probe shows is committed.
-    r.commitFailure(t, fcode, freason, forgetProvider)
+  let probe = r.probeRemoteReadiness(bid, provider, modName, contract, timeoutMs)
+  if probe.own:
+    discard
+  elif probe.shown or (e.code == ecNotReady and provider.isSome):
+    # [SPEC RUNTIME l.3044, l.3063; G697] NOT_READY is about the provider a
+    # request selects. Without a selector it says only that no provider this
+    # consumer may get is ready, and any other code says nothing of it: only
+    # what the probe shows is committed.
+    r.commitFailure(
+      t,
+      probe.code,
+      probe.reason,
+      forgot,
+      unselected = provider.isNone,
+      shownOf = probe.provider,
+    )
+  elif forgot.isSome:
+    r.commitFailure(t, "", Opt.none(string), forgot)
   InvocationFailure(
     code: ecNotReady,
-    message: Opt.some(freason.get("remote facade provider is not ready")),
+    message: Opt.some(probe.reason.get("remote facade provider is not ready")),
   )
 
 proc connectRefused(
-    r: RemoteSrc, t: FacadeEstablishTarget, e: InvocationFailure
+    r: RemoteSrc, t: FacadeEstablishTarget, consumer, runtime: string, error: CallError
 ): InvocationFailure =
   ## The facade's target, or a continuation's, could not be connected to.
-  let msg = e.message.get("")
-  r.commitFailure(
-    t,
-    (if "timed out" in msg: "remote-state-unknown" else: "remote-unreachable"),
-    Opt.some(if msg.len > 0: msg else: "remote Runtime unreachable"),
-  )
+  let e = error.failure
+  if error.cause != flOwn:
+    let msg = e.message.get("")
+    r.commitFailure(
+      t,
+      (if error.cause == flTimedOut: "remote-state-unknown" else: "remote-unreachable"),
+      Opt.some(if msg.len > 0: msg else: "remote Runtime unreachable"),
+    )
+    if e.code == ecNotAuthorised:
+      r.noteRefusal(t, consumer, runtime, "authentication failed")
   InvocationFailure(
     code: (if e.code == ecNotAuthorised: ecNotAuthorised else: ecNotReady),
     message: e.message,
@@ -2552,7 +2672,7 @@ proc retainResolved(
     )
   )
   if not ans.ok:
-    if ans.failure.code != ecTransport:
+    if ans.failure.code != ecTransport and ans.cause != flOwn:
       # [RUN-0605] The Runtime's descriptor is not one this consumer can use.
       # A collision (TRANSPORT_ERROR) says nothing of the facade.
       r.commitFailure(t, "remote-state-unknown", ans.failure.message)
@@ -2597,6 +2717,9 @@ proc resolveOneFacade(
   let enr = r.ask(SrcMsg(kind: smCheckEnroll, textA: t.targetRuntime))
   let localRuntimeId = enr.textA
   if not enr.ok:
+    if enr.cause == flOwn:
+      return err(enr.failure)
+    r.noteRefusal(t, work.consumer, t.targetRuntime, "not enrolled")
     return err(
       r.unresolved(
         t, "remote-unreachable", "target Runtime is not enrolled", ecNotAuthorised
@@ -2618,7 +2741,7 @@ proc resolveOneFacade(
     fKey,
   )
   if bidRes.isErr:
-    return err(r.connectRefused(t, bidRes.error))
+    return err(r.connectRefused(t, work.consumer, t.targetRuntime, bidRes.error))
   let bid = bidRes.get
   var released = false
   defer:
@@ -2648,16 +2771,16 @@ proc resolveOneFacade(
     )
   var estAns = r.callSyncTimed(bid, "establish_route", estBytes, refreshTimeoutMs)
   let modName = t.targetModule.get(t.module)
-  var gone = false
-  if estAns.isErr and t.providerLearned and
-      estAns.error.code in {ecNotAuthorised, ecNotReady} and
+  var forgot = Opt.none(string)
+  if estAns.isErr and t.mayForget and estAns.error.cause != flOwn and
+      estAns.error.failure.code in {ecNotAuthorised, ecNotReady} and
       r.probeRemoteReadiness(
         bid, t.targetProvider, modName, work.contract, refreshTimeoutMs
       ).missing:
     # [RUN-0529, RUN-1175; G697] The selector was an earlier answer's, not
-    # configuration, and the target no longer lists it: asked once more
-    # without it, under a key of its own.
-    gone = true
+    # configuration, and the target no longer lists it to the consumer whose
+    # refresh learned it: asked once more without it, under a key of its own.
+    forgot = t.targetProvider
     estReq.provider = Opt.none(LogosNSRuntimeModuleProviderAddress)
     estReq.request_key = ?nextFacadeKey()
     estBytes = encode(estReq).valueOr:
@@ -2673,12 +2796,14 @@ proc resolveOneFacade(
       r.establishRefused(
         bid,
         t,
-        (if gone: Opt.none(string) else: t.targetProvider),
+        work.consumer,
+        t.targetRuntime,
+        (if forgot.isSome: Opt.none(string) else: t.targetProvider),
         modName,
         work.contract,
         estAns.error,
         refreshTimeoutMs,
-        forgetProvider = gone,
+        forgot,
       )
     )
   let resp = LogosNSRuntimeControlEstablishRouteResponse.decode(estAns.get).valueOr:
@@ -2727,9 +2852,11 @@ proc resolveOneFacade(
       rec,
       FacadeRefreshCommit(
         providerId: t.providerId,
+        consumer: work.consumer,
         configGen: t.configGen,
         ready: true,
         remoteProvider: Opt.some(rec.target_provider.provider),
+        forgot: forgot,
         surface: surf.surface,
         surfaceContracts: surf.contracts,
         observedNs: observedNs,
@@ -2790,6 +2917,9 @@ proc resolveOneFacade(
     # [RUN-0868, RUN-0937] Authenticate continuation target against enrolled set.
     let nextEnr = r.ask(SrcMsg(kind: smCheckEnroll, textA: nextRt))
     if not nextEnr.ok:
+      if nextEnr.cause == flOwn:
+        return err(nextEnr.failure)
+      r.noteRefusal(t, work.consumer, nextRt, "not enrolled")
       return err(
         r.unresolved(
           t, "remote-unreachable", "continuation target Runtime is not enrolled",
@@ -2808,7 +2938,7 @@ proc resolveOneFacade(
       rcRoot,
       "",
     ).valueOr:
-      return err(r.connectRefused(t, error))
+      return err(r.connectRefused(t, work.consumer, nextRt, error))
     defer:
       r.releaseBinding(hopBid)
     let hopKey = ?nextFacadeKey()
@@ -2839,6 +2969,8 @@ proc resolveOneFacade(
         r.establishRefused(
           hopBid,
           t,
+          work.consumer,
+          nextRt,
           Opt.some(nextProv),
           cont.target.module.get(t.targetModule.get(t.module)),
           work.contract,
@@ -2888,10 +3020,11 @@ proc resolveOneFacade(
         rec,
         FacadeRefreshCommit(
           providerId: t.providerId,
+          consumer: work.consumer,
           configGen: t.configGen,
           ready: true,
           remoteProvider: firstProvider,
-          forgetProvider: gone,
+          forgot: forgot,
           surface: surf.surface,
           surfaceContracts: surf.contracts,
           observedNs: observedNs,

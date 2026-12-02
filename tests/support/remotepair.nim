@@ -172,6 +172,7 @@ when defined(posix) or defined(windows):
       denyMeter = false,
       allowVault = true,
       denyMeterTo = "",
+      denyDescribeTo = "",
   ): seq[byte] =
     var scopes: seq[LcnApScope] = @[
       LcnApScope(
@@ -255,6 +256,33 @@ when defined(posix) or defined(windows):
                 kind: LcnApScopeKind.lcn_Ap_provider_access,
                 arm_lcn_Ap_provider_access: LcnApProviderAccess(
                   contract: contractComm(meterRoot), actions: allProviderActions()
+                ),
+              )
+            ],
+            code: Opt.some(
+              LcnApDenyCodeChoice(kind: LcnApDenyCodeChoiceKind.Consumer_denied)
+            ),
+          ),
+        )
+      )
+    if denyDescribeTo.len > 0:
+      rules.add(
+        LcnApRule(
+          kind: LcnApRuleKind.lcn_Ap_deny,
+          arm_lcn_Ap_deny: LcnApDeny(
+            subject: LcnApSubject(
+              runtimes: Opt.some(@[sourceRuntimeId]),
+              instances: Opt.some(@[denyDescribeTo]),
+            ),
+            scopes: @[
+              LcnApScope(
+                kind: LcnApScopeKind.lcn_Ap_runtime_control,
+                arm_lcn_Ap_runtime_control: LcnApRuntimeControl(
+                  methods: Opt.some(
+                    @[
+                      LcnApDecl(kind: LcnApDeclKind.Tstr, arm_Tstr: "describe_provider")
+                    ]
+                  )
                 ),
               )
             ],
@@ -365,6 +393,7 @@ when defined(posix) or defined(windows):
       dstPort*: uint16
       dstDenyMeter*: bool
       dstDenyMeterTo*: string ## one consumer instance of the source
+      dstDenyDescribeTo*: string ## the same, for `describe_provider`
       dstAllowVault*: bool
       dstExportVault*: bool
       dstExportMeter*: bool
@@ -467,6 +496,7 @@ when defined(posix) or defined(windows):
       denyMeter = opts.dstDenyMeter,
       allowVault = opts.dstAllowVault,
       denyMeterTo = opts.dstDenyMeterTo,
+      denyDescribeTo = opts.dstDenyDescribeTo,
     )
     wireAuthority(
       dstDir / "state" / "ca",

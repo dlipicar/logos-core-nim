@@ -107,6 +107,12 @@ when defined(posix) or defined(windows):
       closeRequests*: Atomic[int]
       holdEstablish*: Atomic[bool] ## `establish_route` is answered once this is off
       holdDescribe*: Atomic[bool] ## and so is `describe_provider`
+      holdList*: Atomic[bool] ## and `list_modules`
+      hidden*: Atomic[bool]
+        ## from now on the asking consumer may not see the provider: NOT_AUTHORISED
+        ## where it is selected, and NOT_READY where none is
+      otherStopped*: Atomic[bool]
+        ## while hidden, `list_modules` shows another, stopped provider
       held*: Atomic[int] ## the Requests held so far
       stopped*: Atomic[bool]
         ## from now on the provider is `unloaded`, as for smNotReadyState
@@ -323,8 +329,9 @@ when defined(posix) or defined(windows):
           )
         )
         let stopped = t.stopped.load
+        let hidden = t.hidden.load
         await t.waitHeld(addr t.holdEstablish)
-        if cfg.mode == smNotReadyState or stopped:
+        if cfg.mode == smNotReadyState or stopped or hidden:
           let errResp = encodeCbor(
             toCbor(
               Message(
@@ -333,7 +340,11 @@ when defined(posix) or defined(windows):
                   id: req.id,
                   ok: false,
                   failure: InvocationFailure(
-                    code: (if cfg.refusal == ecOk: ecNotReady else: cfg.refusal),
+                    code: (
+                      if hidden and er.provider.isSome: ecNotAuthorised
+                      elif cfg.refusal == ecOk: ecNotReady
+                      else: cfg.refusal
+                    ),
                     message: Opt.some(
                       if cfg.moduleReason.len > 0:
                         cfg.moduleReason
@@ -421,6 +432,26 @@ when defined(posix) or defined(windows):
           )
           .get(@[])
         await sendOkResponse(s, rcB, req.id, "close_route", resp)
+      elif req.methodName == "list_modules" and t.hidden.load:
+        var resp = LogosNSRuntimeControlListModulesResponse()
+        if t.otherStopped.load:
+          resp.modules.add(
+            LogosNSRuntimeControlModuleRecord(
+              module: cfg.providerName,
+              provider: Opt.some(
+                LogosNSRuntimeModuleProviderAddress(
+                  runtime_instance_id: Opt.some(cfg.serverId), provider: "p-other"
+                )
+              ),
+              state: LogosNSRuntimeControlState(
+                kind: LogosNSRuntimeControlStateKind.Unloaded
+              ),
+              mode:
+                LogosNSRuntimeControlMode(kind: LogosNSRuntimeControlModeKind.Direct),
+            )
+          )
+        await t.waitHeld(addr t.holdList)
+        await sendOkResponse(s, rcB, req.id, "list_modules", encode(resp).get(@[]))
       elif req.methodName == "list_modules" and
           (cfg.mode == smNotReadyState or t.stopped.load):
         let rec = LogosNSRuntimeControlModuleRecord(

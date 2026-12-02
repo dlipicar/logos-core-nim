@@ -534,8 +534,9 @@ type
     targetRuntime*: string
     targetAddress*: LogosNSRuntimeControlRemoteListenerAddress
     targetProvider*: Opt[string]
-    providerLearned*: bool
-      ## `targetProvider`, if any, is an earlier answer's, not configuration
+    mayForget*: bool
+      ## `targetProvider` is an earlier answer's, not configuration, and this
+      ## consumer may find it gone
     targetModule*: Opt[string]
     primaryContract*: Digest
     implements*: seq[Digest]
@@ -564,12 +565,16 @@ type
     ## [5-7b; RUN-1045..1049, RUN-1059, RUN-1174..1176] Result of one
     ## consumer-attributed facade refresh, guarded by `(providerId, configGen)`.
     providerId*: string
+    consumer*: string ## the consumer the refresh was for
     configGen*: uint64
     ready*: bool
-    failureCode*: string ## empty when `ready`; exact NL-07 spelling otherwise
+    failureCode*: string
+      ## exact NL-07 spelling; empty when `ready`, or when no state is shown
     reason*: Opt[string]
     remoteProvider*: Opt[string]
-    forgetProvider*: bool ## the target no longer lists the provider learned before
+    forgot*: Opt[string] ## the learned provider the target no longer lists
+    unselected*: bool ## not `ready`: the request named no provider
+    shownOf*: Opt[string] ## not `ready`: the provider whose record shows it
     surface*: seq[byte]
     surfaceContracts*: seq[Digest]
     observedNs*: int64

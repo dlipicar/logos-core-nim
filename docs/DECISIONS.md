@@ -13735,13 +13735,33 @@ their history.
 - **Amended 2026-12-02 (review B2; RUNTIME l.3050, l.3060-3066, l.3202-3204; `RUN-0608`, `RUN-0610`):** a target that
   answers the refresh's `establish_route` with NOT_AUTHORISED or INVALID_PARAMS has judged that consumer or its
   request: the caller gets that code, and the facade's reflected state and every other route stay as they are. A
-  facade therefore no longer reports `authority-denied` (it is not among G355's values). NOT_READY, a timeout and a
-  lost connection are about the provider and are committed, as before; any other code commits only what the
-  `list_modules` probe itself shows (unloaded, loaded, error, another contract, or no answer).
+  facade therefore no longer reports `authority-denied`: the value is in l.3605's list and l.3199 names authority
+  failure, but a refusal of one consumer is no state "reported or proven" about the module (l.3177), and visibility
+  and access are judged per consumer (l.3050). The refusal is one diagnostic line at the source, naming the target
+  Runtime, the facade, the operation, its code and the consumer (l.3140-3152); an enrollment failure and a peer that
+  does not authenticate have one too (l.3144).
+- **Amended 2026-12-02 (RUNTIME l.3044, l.3063):** NOT_READY is about the provider only when the request carried a
+  selector. Without one it says only that no provider this consumer may get is ready: then, as for any other code,
+  only what the `list_modules` probe itself shows is committed (unloaded, loaded, error, another contract, or no
+  answer), and not over a provider that another consumer's refresh learned meanwhile. A timeout and a lost connection
+  are committed, as before. An empty `list_modules` is no evidence of a stop: the facade is `remote-not-ready`
+  (l.2437), not `remote-stopped` (l.2438, l.3232).
+- **Amended 2026-12-02 (RUN-1058):** what this Runtime itself ended (the consumer stops, the binding is released, the
+  Runtime closes) is marked as its own, with no code, and commits nothing: neither the request nor the probe.
+- **Amended 2026-12-02 (RUN-1175):** a `describe_provider` that is refused or not answered keeps the stored surface
+  while the remote provider id is the same, and clears it when that id changes or the contract does not match.
+- **Amended 2026-12-02 (RUNTIME l.3121-3123, l.3068-3069, l.2444):** a route that ended with its facade is `failed` in the engine as
+  in the source actor, with the cause as its `failure`: the commit's class, `facade-failed` for a process that ended,
+  `provider-unavailable` for a stop. Leaving it to its expiry at the Runtime that owns it is the usual case: the
+  refresh's own connection is `once`, so a consumer has one there only if it called `connect_remote` itself.
+- **Amended 2026-12-02 (RUN-1045, RUN-1048; l.3543-3547):** a start accepted before a stop does not start the facade after it: each
+  stop has a number, and a start commits only under the number it was accepted with.
 - **Amended 2026-12-02 (review B5; `RUN-0529`, `RUN-1175`):** the configured `target.provider` is never replaced by a
-  learned id. A learned id that the target refuses (NOT_AUTHORISED or NOT_READY) and no longer lists to the consumer
-  is not asked for again: the same refresh asks once more without a selector, under a key of its own, and either
-  learns another id or, when that fails as NOT_READY, forgets the old one.
+  learned id. A learned id that the target refuses (NOT_AUTHORISED or NOT_READY) and no longer lists is not asked for
+  again: the same refresh asks once more without a selector, under a key of its own, and either learns another id or,
+  when that fails as NOT_READY, forgets the old one. Only the consumer whose refresh learned the id may find it gone,
+  whose view showed it once, or any consumer when that one is no longer live (l.3044, l.3050). A consumer with a
+  narrower view gets its refusal and changes nothing, so two consumers that both retry do not flip the id.
 - **Amended 2026-12-02 (review B3; RUNTIME l.3056, l.3072-3076, l.2026):** every `request_key` of a refresh or a
   continuation is `fac-` and 128 bits from the OS CSPRNG in lowercase hexadecimal. A counter restarted with the
   Runtime, while the target keeps a consumer's keys.
@@ -13765,7 +13785,8 @@ their history.
 - **Status:** built in Step 5-7b Phase A (I174).
 - **Amended 2026-12-02 (review B4; `RUN-0605`, `RUN-0607`, `RUN-0609`, `RUN-1176`):** every failure past a continuation
   commits its classification to the facade before the caller is answered: `remote-unreachable` for a connection that
-  fails and, [IMPL], for the hop limit, a cycle, an unsupported address and a Runtime that is not enrolled;
+  fails and, [IMPL], for the hop limit, a cycle, an unsupported address and a Runtime that is not enrolled (it is
+  approximate for the cycle and the hop limit, where every Runtime may have been reached: `reason` has the true cause);
   `remote-state-unknown` for a timeout, an incomplete continuation, a malformed answer and a route descriptor this
   Runtime cannot use; `contract-mismatch` for a route of another contract; `remote-not-ready` for neither a route nor
   a continuation; and for a refused `establish_route` what G697 commits at the facade's own target, probed at the
@@ -13777,6 +13798,9 @@ their history.
   request answers TRANSPORT_ERROR; an `all-runtime-visible` one omits that provider, sets `partial` and returns the
   others (TRANSPORT_ERROR if none is left). [IMPL] A resolved route that is not returned is closed at the Runtime that
   owns it, best effort, unless the route the consumer holds under that identifier is of the same Runtime.
+- **Amended 2026-12-02 (`RUN-1054`, `RUN-1058`; l.3604):** whether a connection timed out is a typed cause, from the target
+  process's `TIMEOUT` and this Runtime's own deadline, not read from a message. A returned route whose contract or
+  surface is not the facade's is closed at the Runtime that owns it, as a colliding one is.
 
 ### G699 — Remote Runtime Control event subscriptions (lifting G413 interim)
 - **Kind:** FREE · **Specs:** RUNTIME §9.3.14 l.3184, §9.3.15 (`RUN-0676`, `RUN-0677`).

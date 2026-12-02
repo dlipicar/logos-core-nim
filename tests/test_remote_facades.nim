@@ -943,6 +943,56 @@ when defined(posix) or defined(windows):
       check materializeOn(p.c1Rc, "route-older", root, p.meterSchema, h).code ==
         ecNotReady
 
+    test "[RUN-0605] [RUN-1058] [IMPL-DECISION G697] a consumer that stops during its own refresh leaves the facade and the other consumers' routes alone":
+      let (w, s) = nextCaseDir()
+      let root = meterContractRoot()
+      let st = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smGoodDescRejectSession,
+          providerName: MeterModule,
+          providerRoot: root,
+        )
+      )
+      defer:
+        stopScriptedTarget(st)
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          withSecondConsumer: true,
+          srcFacades: @[mkFacadeCfg("fac-left", partyB.id, st.port, root)],
+        ),
+      )
+      defer:
+        p.finish()
+
+      let kept = establishFacade(p.c1Rc, "left-1", root, Opt.some("fac-left"))
+      require kept.code == ecOk
+      st.holdEstablish.store(true)
+      var est: EstablishThread
+      est.start(p.c2Rc, "left-2", root, "fac-left")
+      check waitUntil(
+        proc(): bool =
+          st.held.load == 1
+      )
+      check p.src.stop("c2").tryGet.state == msUnloaded
+      check est.join != ecOk
+      st.holdEstablish.store(false)
+      let r = getReadinessByProvider(p.c1Rc, MeterModule, "fac-left")
+      require r.code == ecOk
+      check r.resp.state.kind == LogosNSRuntimeControlStateKind.Ready
+      check r.resp.failure.isNone
+      # c1's route is live: a session is tried with its ticket.
+      var h: LogosRouteHandle
+      check materializeOn(p.c1Rc, kept.resp.routes[0].route, root, p.meterSchema, h).code ==
+        ecNotAuthorised
+      check st.ticketOffers.load == 1
+
     test "[RUN-1045] [RUN-1048] [IMPL-DECISION G697] a start accepted before a stop does not start the facade after it":
       let (w, s) = nextCaseDir()
       let dstPort = freePort()
@@ -1027,6 +1077,46 @@ when defined(posix) or defined(windows):
         sleep(20)
       check stateNow() == LogosNSRuntimeControlStateKind.Ready
 
+    test "[RUN-1175] [IMPL-DECISION G697] a refresh by a consumer that may not read the provider's surface keeps the surface another consumer read":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          dstDenyDescribeTo: "c2",
+          withSecondConsumer: true,
+          srcFacades: @[mkFacadeCfg("fac-surf", partyB.id, dstPort, root)],
+        ),
+      )
+      defer:
+        p.finish()
+
+      proc described(): tuple[code: ErrorCode, bytes: seq[byte], msg: string] =
+        rcCall(
+          p.c1Rc,
+          "describe_provider",
+          encode(
+            LogosNSRuntimeControlDescribeProviderRequest(
+              provider: LogosNSRuntimeModuleProviderAddress(provider: "fac-surf")
+            )
+          ).tryGet,
+        )
+
+      require establishFacade(p.c1Rc, "su-1", root, Opt.some("fac-surf")).code == ecOk
+      let before = described()
+      require before.code == ecOk
+      require establishFacade(p.c2Rc, "su-2", root, Opt.some("fac-surf")).code == ecOk
+      let after = described()
+      check after.code == ecOk
+      check after.bytes == before.bytes
+
     test "[RUN-0605] [RUN-1176] [IMPL-DECISION G698] a returned route whose contract or surface does not match the facade is closed at its Runtime":
       let (w, s) = nextCaseDir()
       let root = meterContractRoot()
@@ -1077,6 +1167,106 @@ when defined(posix) or defined(windows):
         require r.code == ecOk
         check r.resp.failure == Opt.some("contract-mismatch")
         check st.closeRequests.load == 1
+
+    test "[SPEC RUNTIME l.3044] [RUN-1176] [IMPL-DECISION G697] a consumer with a narrower view at the target neither ends another consumer's route nor changes the provider its refresh learned":
+      let (w, s) = nextCaseDir()
+      let root = meterContractRoot()
+      let st = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smGoodDescRejectSession,
+          providerName: MeterModule,
+          providerRoot: root,
+        )
+      )
+      defer:
+        stopScriptedTarget(st)
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          withSecondConsumer: true,
+          srcFacades: @[mkFacadeCfg("fac-view", partyB.id, st.port, root)],
+        ),
+      )
+      defer:
+        p.finish()
+
+      proc learned(): Opt[string] =
+        let lm = listModulesFor(p.c1Rc, module = Opt.some(MeterModule))
+        require lm.code == ecOk
+        for rec in lm.resp.modules:
+          if rec.provider.isSome and rec.provider.get.provider == "fac-view":
+            return rec.remote.get.provider
+
+      proc status(): tuple[state: LogosNSRuntimeControlStateKind, failure: string] =
+        let r = getReadinessByProvider(p.c1Rc, MeterModule, "fac-view")
+        require r.code == ecOk
+        (r.resp.state.kind, r.resp.failure.get(""))
+
+      const
+        Ready = (LogosNSRuntimeControlStateKind.Ready, "")
+        Unknown = (LogosNSRuntimeControlStateKind.Error, "remote-state-unknown")
+
+      # The first refresh, without a selector: NOT_READY is c2's answer alone.
+      st.hidden.store(true)
+      check establishFacade(p.c2Rc, "vw-1", root, Opt.some("fac-view")).code ==
+        ecNotReady
+      check status() == Unknown
+      st.hidden.store(false)
+      let est = establishFacade(p.c1Rc, "vw-2", root, Opt.some("fac-view"))
+      require est.code == ecOk
+      check status() == Ready
+      check learned() == Opt.some("p-scripted")
+      discard st.seenEstablishes()
+
+      # c2 may not see the provider c1's refresh learned. It is not asked for
+      # another one, and both retry without changing the id.
+      for i in 0 ..< 3:
+        st.hidden.store(true)
+        check establishFacade(p.c2Rc, "vw-3-" & $i, root, Opt.some("fac-view")).code ==
+          ecNotAuthorised
+        check status() == Ready
+        check learned() == Opt.some("p-scripted")
+        st.hidden.store(false)
+        check establishFacade(p.c1Rc, "vw-4-" & $i, root, Opt.some("fac-view")).code ==
+          ecOk
+        check learned() == Opt.some("p-scripted")
+      for e in st.seenEstablishes():
+        check e.provider == "p-scripted"
+      var h: LogosRouteHandle
+      check materializeOn(p.c1Rc, est.resp.routes[0].route, root, p.meterSchema, h).code ==
+        ecNotAuthorised
+      check st.ticketOffers.load == 1
+
+      # c2's refresh began before c1's learned the provider, and what it is
+      # shown is another, stopped one.
+      p.src.reconfigureFacadeForTests("fac-view", partyB.id, st.port)
+      check learned().isNone
+      st.hidden.store(true)
+      st.otherStopped.store(true)
+      st.holdList.store(true)
+      var late: EstablishThread
+      let held = st.held.load
+      late.start(p.c2Rc, "vw-5", root, "fac-view")
+      check waitUntil(
+        proc(): bool =
+          st.held.load == held + 1
+      )
+      st.hidden.store(false)
+      let est2 = establishFacade(p.c1Rc, "vw-6", root, Opt.some("fac-view"))
+      require est2.code == ecOk
+      st.holdList.store(false)
+      check late.join == ecNotReady
+      check status() == Ready
+      check learned() == Opt.some("p-scripted")
+      check materializeOn(p.c1Rc, est2.resp.routes[0].route, root, p.meterSchema, h).code ==
+        ecNotAuthorised
+      check st.ticketOffers.load == 2
 
     test "[RUN-1049] [SPEC RUNTIME l.3121, l.2444] [IMPL-DECISION G697] a materialized route that ends with its facade is failed, with the cause":
       let (w, s) = nextCaseDir()
@@ -1190,6 +1380,7 @@ when defined(posix) or defined(windows):
         partyB,
         partyC,
         PairOpts(
+          withSecondConsumer: true,
           dstPort: dstPort,
           dstAllowVault: true,
           srcFacades: @[mkFacadeCfg("fac-moves", partyB.id, dstPort, root)],
@@ -1198,8 +1389,8 @@ when defined(posix) or defined(windows):
       defer:
         p.finish()
 
-      proc remoteProvider(): Opt[string] =
-        let lm = listModulesFor(p.c1Rc, module = Opt.some(MeterModule))
+      proc remoteProvider(rc = p.c1Rc): Opt[string] =
+        let lm = listModulesFor(rc, module = Opt.some(MeterModule))
         require lm.code == ecOk
         for rec in lm.resp.modules:
           if rec.provider.isSome and rec.provider.get.provider == "fac-moves":
@@ -1243,6 +1434,16 @@ when defined(posix) or defined(windows):
       exported(p.meterP, true)
       require establishFacade(p.c1Rc, "mv-4", root, Opt.some("fac-moves")).code == ecOk
       check remoteProvider() == Opt.some(p.meterP)
+
+      # Only the consumer whose refresh learned it finds it gone, while it lives.
+      exported(meter2, true)
+      exported(p.meterP, false)
+      check establishFacade(p.c2Rc, "mv-5", root, Opt.some("fac-moves")).code ==
+        ecNotReady
+      check remoteProvider() == Opt.some(p.meterP)
+      require p.src.stop("c1").tryGet.state == msUnloaded
+      require establishFacade(p.c2Rc, "mv-6", root, Opt.some("fac-moves")).code == ecOk
+      check remoteProvider(p.c2Rc) == Opt.some(meter2)
 
     test "[RUN-1043] [RUN-1044] [RUN-1045] [RUN-1046] [RUN-1047] [RUN-1048] name-only facade selection with expected_execution_revision and stale refresh guards":
       let (w, s) = nextCaseDir()

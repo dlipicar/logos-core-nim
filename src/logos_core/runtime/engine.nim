@@ -6915,6 +6915,18 @@ proc parseFacadeFailure(code: string): Opt[FacadeFailure] =
       return Opt.some(f)
   Opt.none(FacadeFailure)
 
+proc mayForget(st: State, f: Facade, consumer: string): bool =
+  ## [SPEC RUNTIME l.3044, l.3050; G697] Whether `consumer`'s refresh may find
+  ## that the target lists the provider `f` learned no longer: only the
+  ## consumer whose refresh learned it, whose view showed it once, or any
+  ## consumer when that one is no longer live.
+  if f.target.provider.isSome or f.reflected.remoteProvider.isNone:
+    return false
+  if f.reflected.learnedBy == consumer:
+    return true
+  let x = st.instances.getOrDefault(f.reflected.learnedBy)
+  x.isNil or x.state notin {msLoaded, msReady}
+
 proc facadeRefreshCommit(st: State, q: Request) =
   ## [5-7b; RUN-0609, RUN-0610, RUN-1045..1049, RUN-1059, RUN-1174..1176]
   ## Commits a consumer-attributed facade refresh result ONLY when the facade
@@ -6926,12 +6938,32 @@ proc facadeRefreshCommit(st: State, q: Request) =
   if f.isNil or not f.localStarted or f.procFailed or f.configGen != c.configGen:
     q.reply.answer(Reply())
     return
+  if c.forgot.isSome and f.reflected.remoteProvider == c.forgot:
+    f.forgetProvider()
+  if not c.ready and c.failureCode.len == 0:
+    # [SPEC RUNTIME l.3044, l.3063, l.3177; G697] The answer shows no state.
+    q.reply.answer(Reply(ready: f.reflected.ready))
+    return
+  if not c.ready and c.unselected and f.reflected.remoteProvider.isSome and
+      c.shownOf != f.reflected.remoteProvider:
+    # [SPEC RUNTIME l.3044; G697] The refresh named no provider, and another
+    # consumer's learned one meanwhile: what it shows is another provider's.
+    q.reply.answer(Reply(ready: f.reflected.ready))
+    return
   if c.observedNs != 0 and c.observedNs < f.reflected.observedNs:
     # [SPEC RUNTIME l.3194-3195; RUN-1176; G697] Two refreshes of one
     # generation: the target's later answer stands, whichever commits last.
     q.reply.answer(Reply(ready: f.reflected.ready))
     return
-  let prevRemoteProv = f.reflected.remoteProvider
+  let known = f.reflected.remoteProvider
+  let provider = if c.remoteProvider.isSome: c.remoteProvider else: known
+  var surface = c.surface
+  var surfaceContracts = c.surfaceContracts
+  if surface.len == 0 and provider == known and c.failureCode != $ffContractMismatch:
+    # [RUN-1175; G697] This refresh read no surface (its consumer may not, or
+    # nothing answered): the one another read of the same provider stays.
+    surface = f.reflected.surface
+    surfaceContracts = f.reflected.surfaceContracts
   f.reflected = ReflectedState(
     valid: true,
     ready: c.ready,
@@ -6940,12 +6972,10 @@ proc facadeRefreshCommit(st: State, q: Request) =
     reason: c.reason,
     refreshedAtNs: st.monoNow,
     observedNs: c.observedNs,
-    remoteProvider: (
-      if c.remoteProvider.isSome or c.forgetProvider: c.remoteProvider
-      else: prevRemoteProv
-    ),
-    surface: c.surface,
-    surfaceContracts: c.surfaceContracts,
+    remoteProvider: provider,
+    learnedBy: (if provider == known: f.reflected.learnedBy else: c.consumer),
+    surface: surface,
+    surfaceContracts: surfaceContracts,
   )
   if not c.ready and st.shared.remoteSrc != nil and
       st.shared.remoteSrcHooks.endFacadeRoutes != nil:
@@ -7196,8 +7226,7 @@ proc establish(st: State, q: Request, x: Inst) =
           targetRuntime: f.target.runtimeInstanceId,
           targetAddress: f.target.address,
           targetProvider: facadeRemoteProvider(f),
-          providerLearned:
-            f.target.provider.isNone and f.reflected.remoteProvider.isSome,
+          mayForget: st.mayForget(f, x.id),
           targetModule: f.target.module,
           primaryContract: f.primaryContract,
           implements: f.implements,
