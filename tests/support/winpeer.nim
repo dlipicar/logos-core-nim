@@ -12,6 +12,8 @@
 ##   rogue-listener <sockPath> <carrierFd> <outFile>
 ##   sleep <ms>
 ##   private-dir <path> <outFile>
+##   pair-rusher <dir> <stopFile>: connects to every socket file that appears in
+##     <dir>, until <stopFile> exists; writes how many connections it made there
 ##   unelevated <role> <args...>: runs that role with this user's unelevated
 ##     token (Administrators deny-only, no administrative privileges), and ends
 ##     with its exit code
@@ -299,6 +301,29 @@ when defined(windows):
     importc: "GetCurrentProcess", stdcall, dynlib: "kernel32"
   .}
 
+  proc rolePairRusher(): int =
+    let dir = paramStr(2)
+    let stopFile = paramStr(3)
+    var made = 0
+    var held: seq[cint]
+    while not fileExists(stopFile):
+      for path in walkFiles(dir / "*.s"):
+        let fd = unixSocket()
+        if fd < 0:
+          break
+        # A connection that waits for the accept counts too: it is in the queue.
+        let r = sockConnect(fd, cstring(path))
+        if r == 0 or r == -EINPROGRESS:
+          held.add(fd)
+        else:
+          discard fdClose(fd)
+    for fd in held:
+      if connectResult(fd) == 0:
+        inc made
+      discard fdClose(fd)
+    writeFile(stopFile & ".made", $made)
+    0
+
   proc openProcessToken(
     p: uint, access: uint32, tok: ptr uint
   ): cint {.importc: "OpenProcessToken", stdcall, dynlib: "advapi32".}
@@ -419,6 +444,8 @@ when defined(windows):
         0
       of "private-dir":
         rolePrivateDir()
+      of "pair-rusher":
+        rolePairRusher()
       of "unelevated":
         roleUnelevated()
       else:

@@ -867,6 +867,17 @@ int lcn_win_socket_pair(const char *protected_dir, int *fds) {
       return -EIO;
     }
   }
+  /* [G747] Both ends are this process's: another one may have connected first. */
+  uint32_t apid = 0, cpid = 0;
+  int pr = lcn_win_peer_pid(afd, &apid);
+  if (pr == 0) pr = lcn_win_peer_pid(cfd, &cpid);
+  if (pr == 0 && (apid != GetCurrentProcessId() || cpid != GetCurrentProcessId()))
+    pr = -EACCES;
+  if (pr < 0) {
+    lcn_win_close(cfd);
+    lcn_win_close(afd);
+    return pr;
+  }
   fds[0] = afd;
   fds[1] = cfd;
   return 0;

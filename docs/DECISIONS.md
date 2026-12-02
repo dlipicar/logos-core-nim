@@ -13880,6 +13880,21 @@ their history.
   without a console), `test_remote_source` (both processes).
 - **Status:** built (branch `review-windows`).
 
+### G747 — Both ends of a Windows carrier pair are the Runtime's (amends G108, G331)
+- **Kind:** IMPL · **Specs:** none; G108's carrier.
+- **What was wrong (review 2026-12-02, D9):** the pair is made by listen, connect and accept, and nothing said
+  who had connected. Another process of the user (or of anyone, if the directory's protection did not hold) that
+  connected first became the Runtime's end of a host's carrier. Measured on winvm.lan against a process that
+  connects to every socket it sees: 1197 ends of the pairs made in 4 seconds were connected to that process.
+- **Decision:** `lcn_win_socket_pair` asks `SIO_AF_UNIX_GETPEERPID` at both ends and gives the pair only if both
+  name this process (the accepted side names who connected, the other who listened: winprobe Q5, Q12).
+- **What stays:** the pairs of a supervisor are made in one protected directory under `%TEMP%` (`lcn_hc_*`,
+  `lcn-rs-*`), not in the instance's as G108 says, with no volume or ancestor check; with both ends checked, what
+  such a directory could be turned into no longer matters. A process that is killed leaves the empty directory
+  behind.
+- **Tests:** `test_windows_profile` (a process that races for the connection).
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14287,6 +14302,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G744 | the Windows ancestor check reads the owner, and every entry that grants (amends G332) | IMPL | 12 |
 | G745 | a host that cannot drop SeBackup and SeRestore does not start (amends G332) | IMPL | 12 |
 | G746 | a Windows child of the Runtime does not get the console's Ctrl+C (amends G331) | IMPL | 12 |
+| G747 | both ends of a Windows carrier pair are the Runtime's (amends G108, G331) | IMPL | 12 |
 
 ---
 

@@ -1021,6 +1021,36 @@ when defined(windows):
           inc answered
       check answered == N
 
+    test "[IMPL-DECISION G747] a carrier pair joins this process to itself: another process that connects to the pair's socket first never becomes an end of it":
+      let dir = work / "pairs"
+      check ensurePrivateDir(dir).isOk
+      let stop = work / "pairs.stop"
+      removeFile(stop)
+      let rusher =
+        startProcess(winPeerExe, args = ["pair-rusher", dir, stop], options = {})
+      sleep(300)
+      var pairs, strangers, refused = 0
+      let until = getMonoTime() + initDuration(seconds = 4)
+      while getMonoTime() < until:
+        let p = createCarrierPair(dir).valueOr:
+          inc refused
+          continue
+        inc pairs
+        for fd in p:
+          var pid: uint32
+          check winPeerPid(fd, addr pid) == 0
+          if int(pid) != getCurrentProcessId():
+            inc strangers
+          discard fdClose(fd)
+      writeFile(stop, "")
+      check rusher.waitForExit(20_000) == 0
+      rusher.close()
+      check strangers == 0
+      check pairs > 0
+      checkpoint $pairs & " pairs, " & $refused & " refused, the other process made " &
+        readFile(stop & ".made") & " connections"
+      check parseInt(readFile(stop & ".made")) > 0
+
     test "[IMPL-DECISION G742] ensurePrivateDir: a directory an elevated process made is accepted, elevated and unelevated; one that gives others a right, or that another principal owns, is refused; an endpoint's owner stays the user":
       proc judged(dir: string, unelevated: bool): string =
         ## What `ensurePrivateDir` says in a process of this user.
