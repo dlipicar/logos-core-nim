@@ -17,6 +17,9 @@ when defined(windows):
   import ../src/logos_core/runtime/[engine, hostsup]
   from ../src/logos_core/runtime/artifact import ArtifactRecord
   from ../src/logos_core/runtime/routing import RoutingRule, rmLocalTransport
+  from ../src/logos_core/transport/io/watch import
+    watchAddAccept, watchRegister, watchRemoveAccept, watchUnregister
+  from chronos import nil
   import ../src/logos_core/transport/io/[api, endpoint, peercred, sock, winhandoff]
   import logos_sdk/testing/kitbuild
   import ../src/logos_core/testing/[loaderharness, shortdir]
@@ -845,6 +848,60 @@ when defined(windows):
         if ev.isSome and ev.get.outcome.ok:
           inc answered
       check answered == N
+
+    test "[IMPL-DECISION G741] a one-shot accept watch on an idle listener is not called again and again, and an accept event that came without a callback is not lost":
+      var calls {.global.}: int
+      let ep = createEndpoint(epBase, Provider).expect("ep")
+      defer:
+        discard removeEndpoint(ep)
+      let fd = ep.listener
+      check watchRegister(fd)
+      defer:
+        watchUnregister(fd)
+      # As the accept loops of `remote/target` and `transport/tls/stream`: one
+      # callback per wait, registered again after `accept` had nothing left.
+      proc again(arg: pointer) {.gcsafe, raises: [].} =
+        inc calls
+        let lfd = cast[cint](cast[int](arg))
+        watchRemoveAccept(lfd)
+        while true:
+          let c = sockAccept(lfd)
+          if c < 0:
+            break
+          discard fdClose(c)
+        discard watchAddAccept(lfd, again, arg)
+
+      proc polled(ms: int) =
+        chronos.waitFor chronos.sleepAsync(chronos.milliseconds(ms))
+
+      proc connected(): cint =
+        result = unixSocket()
+        doAssert result >= 0 and setFlags(result) == 0
+        let r = sockConnect(result, cstring(ep.path))
+        doAssert r == 0 or wouldBlock(r), $r
+
+      let arg = cast[pointer](int(fd))
+      check watchAddAccept(fd, again, arg)
+      polled(100)
+      calls = 0
+      polled(300)
+      check calls <= 1
+      # A connection is still reported.
+      calls = 0
+      let one = connected()
+      polled(300 * Slow)
+      check calls >= 1
+      discard fdClose(one)
+      # Its event comes with no callback registered: the next registration
+      # reports it.
+      watchRemoveAccept(fd)
+      let two = connected()
+      polled(300 * Slow)
+      calls = 0
+      check watchAddAccept(fd, again, arg)
+      polled(300 * Slow)
+      check calls >= 1
+      discard fdClose(two)
 else:
   import unittest2
 

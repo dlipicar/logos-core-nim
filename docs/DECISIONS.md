@@ -1534,7 +1534,8 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   waited by `registerWaitable(…, WT_EXECUTEINWAITTHREAD, InfiniteDuration, …)`; `WSAEnumNetworkEvents` in
   the callback, the existing try-until-WOULDBLOCK code on top, so `conn`, `caller` and `callee` are
   shared. Every accepted socket gets its own `WSAEventSelect` before its first read, since it starts
-  with the listener's event and mask. **No chronos fork** (A8).
+  with the listener's event and mask. **No chronos fork** (A8). When a registration may call back without an
+  event: G741.
 - **The coupling:** chronos 4.4.1 exports `registerWaitable`, `closeWaitable`, `WaitableHandle`,
   `PtrCustomOverlapped`, `CompletionData.udata`, `getThreadDispatcher`, `poll` and `ThreadSignalPtr`, and
   calls `registerWaitable` "a private procedure" in its own source. The lock file holds the version; the
@@ -13781,6 +13782,19 @@ their history.
   TRANSPORT_ERROR with the ticket revoked.
 - **Status:** built (branch `review-windows`).
 
+### G741 — An accept watch on Windows waits for FD_ACCEPT (amends G329)
+- **Kind:** IMPL · **Specs:** none; G329's readiness backend.
+- **What was wrong (review 2026-12-02, D4):** `watchAddAccept` queued the callback on every call. The accept
+  loops of `transport/tls/stream.nim` and `remote/target.nim` register one callback per wait, so an idle
+  `logos_remote` ran its event loop without pause.
+- **Decision:** a registration queues the callback only when it selects FD_ACCEPT on the socket for the first
+  time (connections may have come before), or when an FD_ACCEPT arrived while no callback was registered
+  (`acceptPending`). Winsock records FD_ACCEPT again after each `accept`, so no other connection is missed.
+- **Measured on winvm.lan (2 cores), CPU time of one idle process in 2 s:** @@
+- **Tests:** `test_remote_source` (the target and the listener process, both idle); `test_windows_profile` (no
+  calls on an idle listener, and an event that found no callback is reported at the next registration).
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14182,6 +14196,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G701 | Runtime Control method-vs-event deny containment (resolves G161) and `no-test-hooks` C library scan (`liblogos-runtime`) | IMPL | 12 |
 | G702 | Tier 5 close (Batch E1–E3): complete-system claim for `logosd` (Linux/macOS), `TF-43` interim confirmed, dropped optional profiles (`nix`: `PKG-0017`, `PKG-0273`, §7.3, `BCP-0034`; SLSA provenance: §4.5, `PKG-0515`..`PKG-0518`; `quic`: §8.4.2, `TRN-0401`, `TRN-0402`, `TRN-0403`, `BCP-0032`) relabelled `out-of-scope` | SCOPE / Choice | 12 |
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
+| G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
 
 ---
 

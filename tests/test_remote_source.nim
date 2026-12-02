@@ -18,7 +18,9 @@ when defined(posix) or defined(windows):
   import logos_sdk_common/testing/specdata
   import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
   import ../src/logos_core/runtime/[authz, engine, plumbing, remotesup]
-  import ../src/logos_core/testing/[shortdir, slowdown, tls_fixtures]
+  import
+    ../src/logos_core/testing/
+      [modulehostbuild, remotebuild, shortdir, slowdown, tls_fixtures]
   import ./support/[remotepair, scriptedtarget]
 
   let
@@ -173,6 +175,38 @@ when defined(posix) or defined(windows):
       name: cstring, data: ptr UncheckedArray[uint8], len: csize_t, userData: pointer
   ) {.cdecl, gcsafe, raises: [].} =
     discard evCount.fetchAdd(1)
+
+  when defined(windows):
+    type FileTime = object
+      low, high: uint32
+
+    proc openProcess(
+      access: uint32, inherit: cint, pid: uint32
+    ): uint {.importc: "OpenProcess", stdcall, dynlib: "kernel32".}
+
+    proc getProcessTimes(
+      h: uint, created, exited, kernel, user: ptr FileTime
+    ): cint {.importc: "GetProcessTimes", stdcall, dynlib: "kernel32".}
+
+    proc closeHandle(
+      h: uint
+    ): cint {.importc: "CloseHandle", stdcall, dynlib: "kernel32".}
+
+    proc cpuMs(pid: int): int =
+      ## The CPU time `pid` has used, in milliseconds; -1: it cannot be read.
+      ## Nim's `cpuTime` is this process's own, and wall time on Windows.
+      let h = openProcess(0x1000'u32, 0, uint32(pid)) # ..._QUERY_LIMITED_INFORMATION
+      if h == 0:
+        return -1
+      defer:
+        discard closeHandle(h)
+      var c, e, k, u: FileTime
+      if getProcessTimes(h, addr c, addr e, addr k, addr u) == 0:
+        return -1
+      let ticks =
+        (uint64(k.high) shl 32 or uint64(k.low)) +
+        (uint64(u.high) shl 32 or uint64(u.low))
+      int(ticks div 10_000)
 
   # Helpers for G575 unresponsive-target thread test
   type HangArgs = object
@@ -377,6 +411,27 @@ when defined(posix) or defined(windows):
       check connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rbNew).code == ecOk
       check rcCall(addr rbNew, "list_routes", @[0xA0'u8]).code == ecOk
       rbNew.vtable.release(addr rbNew)
+
+    test "[IMPL-DECISION G741] idle logos_remote processes, the target and the listener, wait for their events: they use no measurable CPU time":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecOk
+      check rcCall(addr rb, "list_routes", @[0xA0'u8]).code == ecOk
+      let pids = hostPids(remoteProgram())
+      check pids.len >= 2
+      when defined(windows):
+        var before: seq[int]
+        for pid in pids:
+          before.add(cpuMs(pid))
+        sleep(2_000)
+        for i, pid in pids:
+          let used = cpuMs(pid) - before[i]
+          checkpoint("logos_remote " & $pid & " used " & $used & " ms of CPU in 2 s")
+          check before[i] >= 0 and used < 500
+      rb.vtable.release(addr rb)
 
     test "[RUN-0577] [RUN-0578] target denies meter while source allows -> refused with no route; target allow recorded":
       let (w, s) = nextCaseDir()
