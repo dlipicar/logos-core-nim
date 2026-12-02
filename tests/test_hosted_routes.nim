@@ -2544,3 +2544,150 @@ when defined(posix) or defined(windows):
         proc(): bool =
           st.activeConns.load == 0
       )
+
+    const RemoteEvent = "logos.runtime_control.inventory_changed_event"
+
+    type Held = object ## A direct handler that stays inside while `hold`.
+      begun: Atomic[int]
+      hold: Atomic[bool]
+
+    proc onHeld(
+        name: cstring, data: ptr UncheckedArray[uint8], len: csize_t, userData: pointer
+    ) {.cdecl, gcsafe, raises: [].} =
+      let h = cast[ptr Held](userData)
+      discard h.begun.fetchAdd(1)
+      while h.hold.load:
+        sleep(2)
+
+    proc remoteProbe(p: RemotePair, rw, name: string, extra = ""): Consumer =
+      ## A hosted probe that serves, as instance and state `name` of `p`'s source.
+      result = Consumer(dir: rw / "src" / "state" / name)
+      createDir(result.dir)
+      writeFile(result.dir / "probe.cmd", extra & "serve\n")
+      let rec = ModuleRecord(
+        module: "probe_module",
+        strategy: stHostedDynamic,
+        placement: "process",
+        artifact: ArtifactRecord(
+          id: "probe", localPath: probeLib, hash: probeDigest, hashSuite: HashSuiteId
+        ),
+        stateAssignment: Opt.some(name),
+      )
+      discard p.src.create(rec, name).tryGet
+      check p.src.start(name).tryGet.state == msReady
+
+    test "[SPEC INTERFACE l.3890-3900] [IMPL-DECISION G711] a killed host's subscriptions and prepared calls over its remote binding are not used after it, whatever was queued for them":
+      let (pA, pB, pC) = (newParty(IdA), newParty(IdB), newParty(IdC))
+      defer:
+        pA.free()
+        pB.free()
+        pC.free()
+      let rw = work / "remote-hosted-3"
+      let rs = shortBase / "rh3"
+      createDir(rw)
+      createDir(rs)
+      let p = newRemotePair(
+        rw, rs, pA, pB, pC, PairOpts(dstAllowVault: true, withModuleHost: true)
+      )
+      defer:
+        p.finish()
+      let st = startScriptedTarget(ScriptConfig(server: pB, client: pA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      # A direct consumer's handler stays inside while the host ends.
+      var rb: LogosRuntimeControlBinding
+      var ep = endpointBytes(pB.id, st.port)
+      var root = ContractRoot(p.rcRoot)
+      check ErrorCode(
+        p.c1Rc.vtable.connectRemote(
+          p.c1Rc,
+          cast[ptr UncheckedArray[uint8]](addr ep[0]),
+          csize_t(ep.len),
+          addr root,
+          addr rb,
+        ).code
+      ) == ecOk
+      var held: Held
+      held.hold.store(true)
+      var sub: LogosSubscriptionId
+      check ErrorCode(
+        rb.vtable.subscribe(addr rb, RemoteEvent, onHeld, addr held, addr sub).code
+      ) == ecOk
+      st.emit.store(1)
+      check waitUntil(
+        proc(): bool =
+          held.begun.load == 1
+      )
+      var c = remoteProbe(p, rw, "hp3", "block-handler\n")
+      check codeIn(c.run("connect-remote-keep 0 " & hexOf(ep) & " " & hexOf(p.rcRoot))) ==
+        Opt.some(ecOk)
+      check codeIn(c.run("subscribe r0 " & RemoteEvent & " s1")) == Opt.some(ecOk)
+      check codeIn(c.run("prepare r0 0 get_self a0 -")) == Opt.some(ecOk)
+      check codeIn(c.run("prepare r0 1 get_self a0 -")) == Opt.some(ecOk)
+      st.emit.store(20)
+      check c.noted("deliveries", "s1 ")
+      st.holdSelf.store(true)
+      discard c.run("submit 0")
+      check waitUntil(
+        proc(): bool =
+          st.held.load == 1
+      )
+      require killHost(p.src, "hp3")
+      st.holdSelf.store(false)
+      check waitUntil(
+        proc(): bool =
+          st.activeConns.load == 1
+      )
+      check waitUntil(
+        proc(): bool =
+          let h = p.src.moduleHostForTests("hp3")
+          if not h.isNil:
+            dropHost(h)
+          h.isNil
+      )
+      sleep(200) # its record is gone
+      held.hold.store(false)
+      check waitUntil(
+        proc(): bool =
+          held.begun.load == 20
+      )
+      rb.vtable.release(addr rb)
+
+    test "[SPEC INTERFACE l.1474-1484] [IMPL-DECISION G712] a subscription of a hosted consumer's remote binding that the target ended is reported once; a refused subscribe leaves none":
+      let (pA, pB, pC) = (newParty(IdA), newParty(IdB), newParty(IdC))
+      defer:
+        pA.free()
+        pB.free()
+        pC.free()
+      let rw = work / "remote-hosted-4"
+      let rs = shortBase / "rh4"
+      createDir(rw)
+      createDir(rs)
+      let p = newRemotePair(
+        rw, rs, pA, pB, pC, PairOpts(dstAllowVault: true, withModuleHost: true)
+      )
+      defer:
+        p.finish()
+      let st = startScriptedTarget(ScriptConfig(server: pB, client: pA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      var c = remoteProbe(p, rw, "hp4")
+      let ep = hexOf(endpointBytes(pB.id, st.port))
+      check codeIn(c.run("connect-remote-keep 0 " & ep & " " & hexOf(p.rcRoot))) ==
+        Opt.some(ecOk)
+      check codeIn(c.run("subscribe r0 logos.runtime_control.no_such_event s0")) !=
+        Opt.some(ecOk)
+      check codeIn(c.run("sub-end r0 null")) == Opt.some(ecInvalidParams)
+      check codeIn(c.run("sub-end r0 e1")) == Opt.some(ecOk)
+      check codeIn(c.run("sub-end r0 e2")) == Opt.some(ecInvalidParams)
+      let sub = c.run("subscribe r0 " & RemoteEvent & " s1")
+      check codeIn(sub) == Opt.some(ecOk)
+      st.emit.store(2)
+      check c.noted("deliveries", "s1 ", 2)
+      st.endSubs.store(true)
+      check c.noted("subends", "e1 " & valueIn(sub) & " " & $ord(ecNotAuthorised))
+      check codeIn(c.run("unsubscribe r0 " & valueIn(sub))) == Opt.some(ecOk)
+      check codeIn(c.run("unsubscribe r0 " & valueIn(sub))) == Opt.some(ecInvalidParams)
+      check codeIn(c.run("rrelease 0")) == Opt.some(ecOk)
+      check c.linesOf("subends").len == 1
+      check p.src.stop("hp4").tryGet.state == msUnloaded

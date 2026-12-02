@@ -46,6 +46,9 @@
 ##   that route handle or the probe's binding, its completion appended to
 ##   `done` as `<call> <code> <hex value or message>`;
 ##   `submit <call>`, `cancel <call>`, `release-call <call>`;
+## - `connect-remote-keep <remote> <hex endpoint> <hex root>`, the binding in
+##   `remote` (0-7); `subscribe`, `unsubscribe`, `sub-end` and `prepare` take
+##   it as `r<remote>` instead of a slot;
 ## - `release <slot>`.
 ##
 ## The thread keeps serving while `_MODULE_destroy` blocks, and is joined
@@ -238,6 +241,13 @@ proc onDone(
   if owner.release != nil:
     owner.release(owner.state)
 
+proc remoteAt(p: ptr Probe, where: string): ptr LogosRuntimeControlBinding =
+  ## `r<remote>`; nil for anything else, or where none is kept.
+  if where.len == 2 and where[0] == 'r' and where[1] in {'0' .. '7'}:
+    result = addr p.remotes[ord(where[1]) - ord('0')]
+    if result.vtable == nil:
+      result = nil
+
 proc command(p: ptr Probe, line: string): string =
   let w = line.splitWhitespace
   if w.len == 0:
@@ -372,6 +382,12 @@ proc command(p: ptr Probe, line: string): string =
         result = fullLine(r)
       return
     of "subscribe":
+      let rb = p.remoteAt(w[1])
+      if rb != nil:
+        var id: LogosSubscriptionId
+        let r =
+          rb.vtable.subscribe(rb, cstring(w[2]), onRouteEvent, p.newTag(w[3]), addr id)
+        return (if int64(r.code) == 0: "0 " & $id else: fullLine(r))
       let h = addr p.routes[parseInt(w[1])]
       if h.vtable == nil:
         return "no route"
@@ -380,6 +396,11 @@ proc command(p: ptr Probe, line: string): string =
         h.vtable.subscribe(h, cstring(w[2]), onRouteEvent, p.newTag(w[3]), addr id)
       return (if int64(r.code) == 0: "0 " & $id else: fullLine(r))
     of "unsubscribe":
+      let rb = p.remoteAt(w[1])
+      if rb != nil:
+        return resultLine(
+          rb.vtable.unsubscribe(rb, LogosSubscriptionId(parseBiggestUInt(w[2])))
+        )
       let h = addr p.routes[parseInt(w[1])]
       if h.vtable == nil:
         return "no route"
@@ -395,13 +416,18 @@ proc command(p: ptr Probe, line: string): string =
       if w[1] == "rc":
         return
           resultLine(p.rc.vtable.observeSubscriptionEnd(p.rc, handler, p.newTag(w[2])))
+      let rb = p.remoteAt(w[1])
+      if rb != nil:
+        return resultLine(rb.vtable.observeSubscriptionEnd(rb, handler, p.newTag(w[2])))
       let h = addr p.routes[parseInt(w[1])]
       if h.vtable == nil:
         return "no route"
       return resultLine(h.vtable.observeSubscriptionEnd(h, handler, p.newTag(w[2])))
     of "prepare":
       var h: ptr LogosRouteHandle = nil
-      if w[1] != "rc":
+      let remote = p.remoteAt(w[1])
+      let rc = (if remote != nil: remote else: p.rc)
+      if w[1] != "rc" and remote == nil:
         h = addr p.routes[parseInt(w[1])]
         if h.vtable == nil:
           return "no route"
@@ -420,8 +446,8 @@ proc command(p: ptr Probe, line: string): string =
       )
       let r =
         if h == nil:
-          p.rc.vtable.prepareCall(
-            p.rc,
+          rc.vtable.prepareCall(
+            rc,
             cstring(w[3]),
             ptrOf(params),
             csize_t(params.len),
