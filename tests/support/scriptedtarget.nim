@@ -42,6 +42,9 @@ when defined(posix) or defined(windows):
         ## establish_route returns a route_continuation to `contRuntimeId`/`contPort`
       smNoResult ## establish_route returns neither a route nor a continuation
 
+    EstablishSeen* = tuple[key, provider: string]
+      ## one `establish_route` Request: its key and its provider selector, or ""
+
     ScriptConfig* = object
       server*: Party ## identity presented in TLS handshake
       client*: Party ## client party accepted by pinnedCheck
@@ -50,7 +53,7 @@ when defined(posix) or defined(windows):
       providerName*: string ## provider module name in scripted descriptor
       providerRoot*: Digest ## expected_contract root in scripted descriptor
       providerAccess*: LogosNSRuntimeControlRouteAccess
-      routeId*: string
+      routeId*: string ## empty: another one for each `establish_route`
       moduleState*: LogosNSRuntimeControlStateKind ## for smNotReadyState
       moduleReason*: string ## for smNotReadyState
       contRuntimeId*: string ## for smContinuation
@@ -95,6 +98,8 @@ when defined(posix) or defined(windows):
       ticketOffers*: Atomic[int]
       activeConns*: Atomic[int]
       lastHelloTokenLen*: Atomic[int]
+      establishCount: Atomic[int]
+      establishes: Channel[EstablishSeen]
       thread: Thread[ptr ScriptedTargetObj]
       started: bool
 
@@ -281,6 +286,17 @@ when defined(posix) or defined(windows):
           return
         await sendOkResponse(s, rcB, req.id, "get_self", resp)
       elif req.methodName == "establish_route":
+        let er = LogosNSRuntimeControlEstablishRouteRequest.decode(
+          encodeCbor(req.params)
+        ).valueOr:
+          return
+        let nth = t.establishCount.fetchAdd(1) + 1
+        t.establishes.send(
+          (
+            key: er.request_key,
+            provider: (if er.provider.isSome: er.provider.get.provider else: ""),
+          )
+        )
         if cfg.mode == smNotReadyState:
           let errResp = encodeCbor(
             toCbor(
@@ -349,7 +365,9 @@ when defined(posix) or defined(windows):
           let resp = encode(LogosNSRuntimeControlEstablishRouteResponse()).get(@[])
           await sendOkResponse(s, rcB, req.id, "establish_route", resp)
         else:
-          let rid = (if cfg.routeId.len > 0: cfg.routeId else: "route-scripted-1")
+          var rid = cfg.routeId
+          if rid.len == 0:
+            rid = "route-scripted-" & $nth
           let resp = buildScriptedEstablishResp(t, cfg, rid)
           await sendOkResponse(s, rcB, req.id, "establish_route", resp)
       elif req.methodName == "list_modules" and cfg.mode == smNotReadyState:
@@ -459,6 +477,7 @@ when defined(posix) or defined(windows):
     )
     let t = createShared(ScriptedTargetObj)
     t.cfgChan.open()
+    t.establishes.open()
     t.cfgChan.send(wire)
     t.port = freePort()
     try:
@@ -478,4 +497,13 @@ when defined(posix) or defined(windows):
       joinThread(t.thread)
       t.started = false
     t.cfgChan.close()
+    t.establishes.close()
     freeShared(t)
+
+  proc seenEstablishes*(t: ScriptedTarget): seq[EstablishSeen] =
+    ## The `establish_route` Requests since the last call, in order.
+    while true:
+      let (some, e) = t.establishes.tryRecv()
+      if not some:
+        return
+      result.add(e)

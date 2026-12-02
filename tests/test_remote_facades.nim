@@ -751,6 +751,71 @@ when defined(posix) or defined(windows):
       var h2: LogosRouteHandle
       check materializeOn(p.c1Rc, route, root, p.meterSchema, h2).code == ecNotReady
 
+    test "[RUN-0529] [RUN-1175] [IMPL-DECISION G697] a learned remote provider the target no longer lists is dropped, and another one is found":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFacades: @[mkFacadeCfg("fac-moves", partyB.id, dstPort, root)],
+        ),
+      )
+      defer:
+        p.finish()
+
+      proc remoteProvider(): Opt[string] =
+        let lm = listModulesFor(p.c1Rc, module = Opt.some(MeterModule))
+        require lm.code == ecOk
+        for rec in lm.resp.modules:
+          if rec.provider.isSome and rec.provider.get.provider == "fac-moves":
+            return rec.remote.get.provider
+
+      proc exported(provider: string, enabled: bool) =
+        let req = LogosNSRuntimeControlSetProviderExportRequest(
+          `export`: LogosNSRuntimeControlProviderExportRecord(
+            listener: tlsAt(p.dstPort),
+            provider: LogosNSRuntimeModuleProviderAddress(provider: provider),
+            enabled: enabled,
+          )
+        )
+        require rcCall(p.dstAdminRc, "set_provider_export", encode(req).tryGet).code ==
+          ecOk
+
+      check remoteProvider().isNone
+      require establishFacade(p.c1Rc, "mv-1", root, Opt.some("fac-moves")).code == ecOk
+      check remoteProvider() == Opt.some(p.meterP)
+
+      let meter2 = p.dst.create(
+        ModuleRecord(
+          module: MeterModule,
+          strategy: stDirectStatic,
+          binding: "meter",
+          primaryContract: Opt.some(root),
+        ),
+        "meter-2",
+      ).tryGet.providerId
+      require p.dst.start("meter-2").tryGet.state == msReady
+      exported(meter2, true)
+      exported(p.meterP, false)
+      require establishFacade(p.c1Rc, "mv-2", root, Opt.some("fac-moves")).code == ecOk
+      check remoteProvider() == Opt.some(meter2)
+
+      # Nothing is left: the facade names no provider the target does not show.
+      exported(meter2, false)
+      check establishFacade(p.c1Rc, "mv-3", root, Opt.some("fac-moves")).code ==
+        ecNotReady
+      check remoteProvider().isNone
+      exported(p.meterP, true)
+      require establishFacade(p.c1Rc, "mv-4", root, Opt.some("fac-moves")).code == ecOk
+      check remoteProvider() == Opt.some(p.meterP)
+
     test "[RUN-1043] [RUN-1044] [RUN-1045] [RUN-1046] [RUN-1047] [RUN-1048] name-only facade selection with expected_execution_revision and stale refresh guards":
       let (w, s) = nextCaseDir()
       let dstPort = freePort()

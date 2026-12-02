@@ -281,6 +281,21 @@ when defined(posix) or defined(windows):
     let resp = LogosNSRuntimeControlGetReadinessResponse.decode(r.bytes).tryGet
     (resp.state.kind, resp.failure.get(""))
 
+  proc remoteProviderOf(
+      rc: ptr LogosRuntimeControlBinding, provider: string
+  ): Opt[string] =
+    ## `remote.provider` in the facade's `list_modules` record.
+    let r = rcCall(
+      rc,
+      "list_modules",
+      encode(LogosNSRuntimeControlListModulesRequest(module: Opt.some(MeterModule))).tryGet,
+    )
+    doAssert r.code == ecOk, "list_modules: " & r.msg
+    for rec in LogosNSRuntimeControlListModulesResponse.decode(r.bytes).tryGet.modules:
+      if rec.provider.isSome and rec.provider.get.provider == provider:
+        return rec.remote.get.provider
+    Opt.none(string)
+
   proc setReady(e: plumbing.Engine, provider: string) =
     ## The facade as an earlier, successful refresh leaves it.
     discard e.call(
@@ -1242,6 +1257,73 @@ when defined(posix) or defined(windows):
           )
         ),
       )
+
+    test "[RUN-0529] [RUN-1175] [IMPL-DECISION G698] after two continuations a facade keeps its own target's provider, and never another than the configured one":
+      let (w, s) = nextCaseDir()
+      let (mRoot, _) = meterContract()
+
+      proc target(
+          server: Party, mode: ScriptMode, names = "", next: ScriptedTarget = nil
+      ): ScriptedTarget =
+        ## Continues to `next`'s provider "p-next" from its own provider `names`.
+        startScriptedTarget(
+          ScriptConfig(
+            server: server,
+            client: partyA,
+            mode: mode,
+            providerName: MeterModule,
+            providerRoot: mRoot,
+            contFacadeProvider: names,
+            contRuntimeId: (if server.id == partyB.id: partyC.id else: partyB.id),
+            contPort: (if next == nil: 0'u16 else: next.port),
+            contProvider: (if next == nil: "" else: "p-next-" & server.id),
+          )
+        )
+
+      # The facade's target B continues to C, and C to a provider of B.
+      let t3 = target(partyB, smOkRc)
+      defer:
+        stopScriptedTarget(t3)
+      let t2 = target(partyC, smContinuation, "fac-c", t3)
+      defer:
+        stopScriptedTarget(t2)
+      let t1 = target(partyB, smContinuation, "fac-b", t2)
+      defer:
+        stopScriptedTarget(t1)
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          srcEnrolled: @[partyB, partyC],
+          srcFacades: @[
+            mkFacadeCfg("fac-learns", partyB.id, t1.port, mRoot),
+            mkFacadeCfg("fac-told", partyB.id, t1.port, mRoot, Opt.some("fac-b-told")),
+          ],
+        ),
+      )
+      defer:
+        p.finish()
+
+      check remoteProviderOf(p.c1Rc, "fac-learns").isNone
+      for (key, selector) in [("two-1", ""), ("two-2", "fac-b")]:
+        let est = establishReq(p.c1Rc, key, mRoot, Opt.some("fac-learns"))
+        require est.code == ecOk
+        check est.resp.routes[0].target_provider.runtime_instance_id ==
+          Opt.some(partyB.id)
+        check remoteProviderOf(p.c1Rc, "fac-learns") == Opt.some("fac-b")
+        let seen = t1.seenEstablishes()
+        require seen.len == 1
+        check seen[0].provider == selector
+        check t2.seenEstablishes().len == 1
+      for key in ["two-3", "two-4"]:
+        require establishReq(p.c1Rc, key, mRoot, Opt.some("fac-told")).code == ecOk
+        check remoteProviderOf(p.c1Rc, "fac-told") == Opt.some("fac-b-told")
+        let seen = t1.seenEstablishes()
+        require seen.len == 1
+        check seen[0].provider == "fac-b-told"
 
     test "[RUN-0868] [RUN-0936] [RUN-0937] unenrolled continuation target is refused and routing updates never retarget established routes":
       let (w, s) = nextCaseDir()

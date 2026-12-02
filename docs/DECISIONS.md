@@ -13730,6 +13730,10 @@ their history.
   facade therefore no longer reports `authority-denied` (it is not among G355's values). NOT_READY, a timeout and a
   lost connection are about the provider and are committed, as before; any other code commits only what the
   `list_modules` probe itself shows (unloaded, loaded, error, another contract, or no answer).
+- **Amended 2026-12-02 (review B5; `RUN-0529`, `RUN-1175`):** the configured `target.provider` is never replaced by a
+  learned id. A learned id that the target refuses (NOT_AUTHORISED or NOT_READY) and no longer lists to the consumer
+  is not asked for again: the same refresh asks once more without a selector, under a key of its own, and either
+  learns another id or, when that fails as NOT_READY, forgets the old one.
 
 ### G698 — Transparent continuation resolution, final-provider independence, and route-ID collision refusal
 - **Kind:** Choice (owner Batch B7, rows 37 & 38) · **Specs:** RUNTIME §9.3.13 (`RUN-0554`, `RUN-0560`–`RUN-0562`, `RUN-0941`, `RUN-1167`, `TXT-0182`–`TXT-0188`), §9.3.14 (`RUN-0868`, `RUN-0935`–`RUN-0937`).
@@ -13747,6 +13751,9 @@ their history.
   Runtime cannot use; `contract-mismatch` for a route of another contract; `remote-not-ready` for neither a route nor
   a continuation; and for a refused `establish_route` what G697 commits at the facade's own target, probed at the
   Runtime that refused it. A refusal of the consumer itself commits nothing (G697).
+- **Amended 2026-12-02 (review B5; `RUN-0529`, `RUN-1175`):** the provider id a facade learns from continuations is the
+  first one's `provider`, when that names the facade's own target Runtime: the later ones name providers of other
+  Runtimes.
 
 ### G699 — Remote Runtime Control event subscriptions (lifting G413 interim)
 - **Kind:** FREE · **Specs:** RUNTIME §9.3.14 l.3184, §9.3.15 (`RUN-0676`, `RUN-0677`).

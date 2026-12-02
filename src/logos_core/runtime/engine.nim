@@ -6917,7 +6917,10 @@ proc facadeRefreshCommit(st: State, q: Request) =
       (if c.ready: Opt.none(FacadeFailure) else: parseFacadeFailure(c.failureCode)),
     reason: c.reason,
     refreshedAtNs: st.monoNow,
-    remoteProvider: (if c.remoteProvider.isSome: c.remoteProvider else: prevRemoteProv),
+    remoteProvider: (
+      if c.remoteProvider.isSome or c.forgetProvider: c.remoteProvider
+      else: prevRemoteProv
+    ),
     surface: c.surface,
     surfaceContracts: c.surfaceContracts,
   )
@@ -7166,6 +7169,8 @@ proc establish(st: State, q: Request, x: Inst) =
           targetRuntime: f.target.runtimeInstanceId,
           targetAddress: f.target.address,
           targetProvider: facadeRemoteProvider(f),
+          providerLearned:
+            f.target.provider.isNone and f.reflected.remoteProvider.isSome,
           targetModule: f.target.module,
           primaryContract: f.primaryContract,
           implements: f.implements,

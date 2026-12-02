@@ -2230,7 +2230,11 @@ proc callSyncTimed(
   ok(ans.bytes)
 
 proc commitFailure(
-    r: RemoteSrc, t: FacadeEstablishTarget, code: string, reason: Opt[string]
+    r: RemoteSrc,
+    t: FacadeEstablishTarget,
+    code: string,
+    reason: Opt[string],
+    forgetProvider = false,
 ) =
   commitFacadeRefresh(
     r.engine,
@@ -2240,6 +2244,7 @@ proc commitFailure(
       ready: false,
       failureCode: code,
       reason: reason,
+      forgetProvider: forgetProvider,
     ),
   )
 
@@ -2258,22 +2263,26 @@ proc probeRemoteReadiness(
     modName: string,
     contract: Digest,
     timeoutMs: int,
-): tuple[code: string, reason: Opt[string], shown: bool] =
+): tuple[code: string, reason: Opt[string], shown, missing: bool] =
   ## [5-7b; RUN-0607, RUN-0608, RUN-1054, RUN-1058, RUN-1176; TXT-0205, TXT-0206]
   ## Queries the remote target over the consumer's authenticated RC connection
   ## to classify why `establish_route` was refused. `shown` is false where the
   ## answer itself does not show the provider unusable: the consumer may not
-  ## see it, or it is ready.
+  ## see it, or it is ready. `missing` is true where the answer does not list it.
   let listReq =
     encode(LogosNSRuntimeControlListModulesRequest(module: Opt.some(modName))).get(@[])
   let lr = r.callSyncTimed(bid, "list_modules", listReq, timeoutMs)
   if lr.isErr:
     if lr.error.code in {ecTimeout, ecTransport}:
-      return ("remote-state-unknown", lr.error.message, true)
-    return ("remote-not-ready", lr.error.message, false)
+      return ("remote-state-unknown", lr.error.message, true, false)
+    return ("remote-not-ready", lr.error.message, false, false)
   let resp = LogosNSRuntimeControlListModulesResponse.decode(lr.get).valueOr:
-    return
-      ("remote-state-unknown", Opt.some("malformed remote list_modules response"), true)
+    return (
+      "remote-state-unknown",
+      Opt.some("malformed remote list_modules response"),
+      true,
+      false,
+    )
   var matched = Opt.none(LogosNSRuntimeControlModuleRecord)
   for rec in resp.modules:
     if provider.isSome:
@@ -2288,15 +2297,16 @@ proc probeRemoteReadiness(
       "remote-stopped",
       Opt.some("target module is not available on remote Runtime"),
       false,
+      true,
     )
   let rec = matched.get
   case rec.state.kind
   of LogosNSRuntimeControlStateKind.Unloaded, LogosNSRuntimeControlStateKind.Stopping:
-    return ("remote-stopped", rec.reason, true)
+    return ("remote-stopped", rec.reason, true, false)
   of LogosNSRuntimeControlStateKind.Loaded:
-    return ("remote-not-ready", rec.reason, true)
+    return ("remote-not-ready", rec.reason, true, false)
   of LogosNSRuntimeControlStateKind.Error:
-    return ("remote-failed", rec.reason, true)
+    return ("remote-failed", rec.reason, true, false)
   of LogosNSRuntimeControlStateKind.Ready:
     var hasContract = false
     if rec.primary_contract.isSome and
@@ -2317,9 +2327,14 @@ proc probeRemoteReadiness(
         "contract-mismatch",
         Opt.some("remote provider does not satisfy the facade's expected contract"),
         true,
+        false,
       )
-    return
-      ("remote-not-ready", Opt.some("remote provider is not ready for routing"), false)
+    return (
+      "remote-not-ready",
+      Opt.some("remote provider is not ready for routing"),
+      false,
+      false,
+    )
 
 proc establishRefused(
     r: RemoteSrc,
@@ -2330,6 +2345,7 @@ proc establishRefused(
     contract: Digest,
     e: InvocationFailure,
     timeoutMs: int,
+    forgetProvider = false,
 ): InvocationFailure =
   ## The failure `establish_route` gave at the facade's target, or at a
   ## continuation's: what it says of the facade is committed, and the caller's
@@ -2346,12 +2362,12 @@ proc establishRefused(
     # consumer or its request, not the provider: only the caller gets the
     # refusal. The facade and the other consumers' routes stay as they are.
     return InvocationFailure(code: e.code, message: e.message)
-  let (fcode, freason, shown) =
+  let (fcode, freason, shown, _) =
     r.probeRemoteReadiness(bid, provider, modName, contract, timeoutMs)
   if e.code == ecNotReady or shown:
     # [SPEC RUNTIME l.3064] NOT_READY is about the provider; any other code
     # says nothing of it, so only what the probe shows is committed.
-    r.commitFailure(t, fcode, freason)
+    r.commitFailure(t, fcode, freason, forgetProvider)
   InvocationFailure(
     code: ecNotReady,
     message: Opt.some(freason.get("remote facade provider is not ready")),
@@ -2498,24 +2514,46 @@ proc resolveOneFacade(
         runtime_instance_id: Opt.some(t.targetRuntime), provider: t.targetProvider.get
       )
     )
-  let estBytes = encode(estReq).valueOr:
+  var estBytes = encode(estReq).valueOr:
     return err(
       InvocationFailure(
         code: ecModule,
         message: Opt.some("cannot encode remote establish_route request"),
       )
     )
-  let estAns = r.callSyncTimed(bid, "establish_route", estBytes, refreshTimeoutMs)
+  var estAns = r.callSyncTimed(bid, "establish_route", estBytes, refreshTimeoutMs)
+  let modName = t.targetModule.get(t.module)
+  var gone = false
+  if estAns.isErr and t.providerLearned and
+      estAns.error.code in {ecNotAuthorised, ecNotReady} and
+      r.probeRemoteReadiness(
+        bid, t.targetProvider, modName, work.contract, refreshTimeoutMs
+      ).missing:
+    # [RUN-0529, RUN-1175; G697] The selector was an earlier answer's, not
+    # configuration, and the target no longer lists it: asked once more
+    # without it, under a key of its own.
+    gone = true
+    estReq.provider = Opt.none(LogosNSRuntimeModuleProviderAddress)
+    estReq.request_key = nextFacadeKey()
+    estBytes = encode(estReq).valueOr:
+      return err(
+        InvocationFailure(
+          code: ecModule,
+          message: Opt.some("cannot encode remote establish_route request"),
+        )
+      )
+    estAns = r.callSyncTimed(bid, "establish_route", estBytes, refreshTimeoutMs)
   if estAns.isErr:
     return err(
       r.establishRefused(
         bid,
         t,
-        t.targetProvider,
-        t.targetModule.get(t.module),
+        (if gone: Opt.none(string) else: t.targetProvider),
+        modName,
         work.contract,
         estAns.error,
         refreshTimeoutMs,
+        forgetProvider = gone,
       )
     )
   let resp = LogosNSRuntimeControlEstablishRouteResponse.decode(estAns.get).valueOr:
@@ -2587,6 +2625,14 @@ proc resolveOneFacade(
   if t.targetProvider.isSome:
     visited.incl((t.targetRuntime, t.targetProvider.get))
   var curConts = resp.continuations
+  # [RUN-0529, RUN-1175] The provider the facade's own target exposes: the
+  # later continuations name providers of other Runtimes.
+  let first = resp.continuations[0].provider
+  let firstProvider =
+    if first.runtime_instance_id.get(t.targetRuntime) == t.targetRuntime:
+      Opt.some(first.provider)
+    else:
+      Opt.none(string)
   var hops = 0
   while curConts.len > 0:
     inc hops
@@ -2705,7 +2751,8 @@ proc resolveOneFacade(
           providerId: t.providerId,
           configGen: t.configGen,
           ready: true,
-          remoteProvider: Opt.some(cont.provider.provider),
+          remoteProvider: firstProvider,
+          forgetProvider: gone,
           surface: surf.surface,
           surfaceContracts: surf.contracts,
         ),

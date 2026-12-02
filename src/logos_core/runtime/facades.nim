@@ -120,11 +120,8 @@ func toRuntimeAddress*(
 
 func facadeRemoteProvider*(f: Facade): Opt[string] =
   ## [RUN-0529, RUN-1175] The concrete remote provider id when known from
-  ## configuration or from a fresh reflection.
-  if f.reflected.remoteProvider.isSome:
-    f.reflected.remoteProvider
-  else:
-    f.target.provider
+  ## configuration, or else from a reflection.
+  if f.target.provider.isSome: f.target.provider else: f.reflected.remoteProvider
 
 func facadeRemoteTarget*(f: Facade): LogosNSRuntimeControlRemoteProviderTarget =
   ## [RUN-0529, RUN-0530, RUN-0604, RUN-1175] The `remote` field of a facade's

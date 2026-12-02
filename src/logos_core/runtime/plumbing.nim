@@ -534,6 +534,8 @@ type
     targetRuntime*: string
     targetAddress*: LogosNSRuntimeControlRemoteListenerAddress
     targetProvider*: Opt[string]
+    providerLearned*: bool
+      ## `targetProvider`, if any, is an earlier answer's, not configuration
     targetModule*: Opt[string]
     primaryContract*: Digest
     implements*: seq[Digest]
@@ -567,6 +569,7 @@ type
     failureCode*: string ## empty when `ready`; exact NL-07 spelling otherwise
     reason*: Opt[string]
     remoteProvider*: Opt[string]
+    forgetProvider*: bool ## the target no longer lists the provider learned before
     surface*: seq[byte]
     surfaceContracts*: seq[Digest]
 
