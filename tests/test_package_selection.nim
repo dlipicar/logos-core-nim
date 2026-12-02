@@ -83,7 +83,9 @@ proc sampleHandoffResp(
     pubByte = 0xAA'u8,
     reasonText = "needs host ambient",
     withConfig = false,
+    change: proc(h: var pm_types.LogosNSPackageManagerRuntimeHandoff) = nil,
 ): seq[byte] =
+  ## A handoff response; `change` edits the handoff last.
   var h = pm_types.LogosNSPackageManagerRuntimeHandoff(
     signer: pm_types.LogosNSPackageManagerPackageSigner(
       profile: PackageSigningProfileId,
@@ -154,6 +156,8 @@ proc sampleHandoffResp(
         default_value: Opt.some(tunerValue()),
       )
     )
+  if change != nil:
+    change(h)
   let resp = pm_types.LogosNSPackageManagerGetRuntimeHandoffResponse(
     kind: pm_types.LogosNSPackageManagerGetRuntimeHandoffResponseKind.Map_handoff,
     arm_Map_handoff:
@@ -249,6 +253,120 @@ suite "run.pkg-selection.unit: handoffcheck validation and D2 comparison matrix"
       provisioned = Opt.some(tunerValue()),
     )
     check noCfgProv.isErr and noCfgProv.error.kind == hfInvalid
+
+  test "[PKG-0345] a configuration declaration with a wrong schema root, subtree root, document or default value is refused, and so is a provisioned value outside the root":
+    let pin = PackagePin(package: "logos.meter", version: "1.0.0")
+    type Handoff = pm_types.LogosNSPackageManagerRuntimeHandoff
+    proc refusal(
+        change: proc(h: var Handoff), provisioned = Opt.none(seq[byte])
+    ): string =
+      let r = verifyHandoff(
+        CallOutcome(
+          ok: true, result: sampleHandoffResp(withConfig = true, change = change)
+        ),
+        pin,
+        "meter_module",
+        provisioned = provisioned,
+      )
+      if r.isOk:
+        return "accepted"
+      check r.error.kind == hfInvalid
+      r.error.reason
+
+    const Refused = "handoff configuration was not accepted"
+    check refusal(
+      proc(h: var Handoff) =
+        discard
+    ) == "accepted"
+    check refusal(
+      proc(h: var Handoff) =
+        h.configuration.get.schema.schema_commitment.schema_root[0] =
+          h.configuration.get.schema.schema_commitment.schema_root[0] xor 1
+    )
+      .startsWith(Refused)
+    check refusal(
+      proc(h: var Handoff) =
+        h.configuration.get.schema.schema_commitment.schema_subtree_root[0] =
+          h.configuration.get.schema.schema_commitment.schema_subtree_root[0] xor 1
+    )
+      .startsWith(Refused)
+    check refusal(
+      proc(h: var Handoff) =
+        h.configuration.get.schema.document.add("\nother = tstr\n")
+    )
+      .startsWith(Refused)
+    check refusal(
+      proc(h: var Handoff) =
+        h.configuration.get.default_value = Opt.some(encodeCbor(cborMap()))
+    )
+      .startsWith(Refused)
+    check refusal(
+      proc(h: var Handoff) =
+        discard,
+      Opt.some(encodeCbor(cborMap())),
+    )
+      .startsWith(Refused)
+    check refusal(
+      proc(h: var Handoff) =
+        discard,
+      Opt.some(tunerValue()),
+    ) == "accepted"
+
+  test "[PKG-0347] the record has the handoff's contracts, requirements and requested permissions and no other":
+    func commitment(b: byte): pm_types.SchemaCommitment =
+      pm_types.SchemaCommitment(
+        commitment_model: CommitmentModelId,
+        schema_root: fillBytes(32, b),
+        hash_profile: HashProfileId,
+        hash_suite: HashSuiteId,
+      )
+
+    func root(b: byte): Digest =
+      for x in result.mitems:
+        x = b
+
+    let pin = PackagePin(package: "logos.meter", version: "1.0.0")
+    let bare = verifyHandoff(
+      CallOutcome(
+        ok: true,
+        result: sampleHandoffResp(
+          change = proc(h: var pm_types.LogosNSPackageManagerRuntimeHandoff) =
+            h.primary_contract = Opt.none(pm_types.SchemaCommitment)
+            h.requires = Opt.none(h.requires.T)
+            h.requested_permissions = Opt.none(h.requested_permissions.T)
+        ),
+      ),
+      pin,
+      "meter_module",
+    ).tryGet.record
+    check bare.primaryContract.isNone
+    check bare.implements.len == 0 and bare.extends.len == 0
+    check bare.requires.len == 0 and bare.requestedPermissions.len == 0
+    let full = verifyHandoff(
+      CallOutcome(
+        ok: true,
+        result: sampleHandoffResp(
+          change = proc(h: var pm_types.LogosNSPackageManagerRuntimeHandoff) =
+            h.implements = Opt.some(@[commitment(1), commitment(2)])
+            h.extends = Opt.some(@[commitment(3)])
+        ),
+      ),
+      pin,
+      "meter_module",
+    ).tryGet.record
+    check full.primaryContract == Opt.some(meterRoot)
+    check full.implements == @[root(1), root(2)]
+    check full.extends == @[root(3)]
+    check full.requires ==
+      @[ProviderRequirement(contract: root(0x77), cardinality: cardSingle)]
+    check full.requestedPermissions ==
+      @[
+        RequestedPermission(
+          permission: "host-ambient",
+          constraints: encodeCbor(cborMap()),
+          reason: Opt.some("needs host ambient"),
+        )
+      ]
 
   test "[PKG-0335] [PKG-0627] matchesRetainedHandoff D2 comparison matrix (owner row 38)":
     let pin = PackagePin(package: "logos.meter", version: "1.0.0")
@@ -455,6 +573,7 @@ when defined(posix):
     meterDigest = digestOf(meterLib)
     pmDigest = digestOf(pmLib)
     meterBytes = fileBytes(meterLib)
+    fakeBytes = fileBytes(fakeLib)
     tunerBytes = fileBytes(tunerLib)
     probeBytes = fileBytes(probeLib)
     (orgKey1, orgPub1) = testKey(11)
@@ -469,6 +588,7 @@ when defined(posix):
       extraExtends: seq[Digest] = @[],
       withConfig = false,
       extraData = "",
+      implements: seq[Digest] = @[],
   ): seq[byte] =
     ## Builds a real signed LGX package containing `binBytes` for every host variant.
     let binRel =
@@ -479,6 +599,11 @@ when defined(posix):
     var modEntries = @[(cbor("module"), cbor(modName)), (cbor("artifact"), cbor(artId))]
     if primary.isSome:
       modEntries.add((cbor("primary_contract"), commitmentValue(@(primary.get))))
+    if implements.len > 0:
+      var roots: seq[CborValue]
+      for d in implements:
+        roots.add(commitmentValue(@d))
+      modEntries.add((cbor("implements"), CborValue(kind: ckArray, items: roots)))
     if extraExtends.len > 0:
       var exts: seq[CborValue]
       for d in extraExtends:
@@ -650,8 +775,50 @@ when defined(posix):
       orgKey1,
       primary = Opt.none(Digest),
     )
-    allPkgs =
-      @["logos.badext", "logos.meter", "logos.probe", "logos.tuner", "logos.wrong"]
+    # The fake's contract implements `lcn_storage_fetch`: declared, left out, and
+    # with one more.
+    pkgFetch = buildModulePackage(
+      "logos.fetch",
+      "1.0.0",
+      "fetch_fake_module",
+      "fetchfake",
+      fakeBytes,
+      "org1",
+      orgKey1,
+      primary = Opt.some(fakeRoot),
+      implements = @[LcnStorageFetchRoot],
+    )
+    pkgFetchLess = buildModulePackage(
+      "logos.fetchless",
+      "1.0.0",
+      "fetch_fake_module",
+      "fetchfake",
+      fakeBytes,
+      "org1",
+      orgKey1,
+      primary = Opt.some(fakeRoot),
+    )
+    pkgFetchMore = buildModulePackage(
+      "logos.fetchmore",
+      "1.0.0",
+      "fetch_fake_module",
+      "fetchfake",
+      fakeBytes,
+      "org1",
+      orgKey1,
+      primary = Opt.some(fakeRoot),
+      implements =
+        if LcnStorageFetchRoot[0] < wrongRoot[0]: # the array is a set
+          @[LcnStorageFetchRoot, wrongRoot]
+        else:
+          @[wrongRoot, LcnStorageFetchRoot],
+    )
+    # Another package with the same module and a higher version.
+    pkgOther900 = buildMeterPackage("logos.other", "9.0.0", "org1", orgKey1)
+    allPkgs = @[
+      "logos.badext", "logos.fetch", "logos.fetchless", "logos.fetchmore",
+      "logos.meter", "logos.other", "logos.probe", "logos.tuner", "logos.wrong",
+    ]
     trustBoth = trustOf(
       [anchorOf("org1", allPkgs, orgPub1), anchorOf("org2", allPkgs, orgPub2)]
     ).trustBytes
@@ -675,6 +842,10 @@ when defined(posix):
         ("logos.tuner", "1.0.0", "tuner-1.0.0"),
         ("logos.wrong", "1.0.0", "wrong-1.0.0"),
         ("logos.badext", "1.0.0", "badext-1.0.0"),
+        ("logos.fetch", "1.0.0", "fetch-1.0.0"),
+        ("logos.fetchless", "1.0.0", "fetchless-1.0.0"),
+        ("logos.fetchmore", "1.0.0", "fetchmore-1.0.0"),
+        ("logos.other", "9.0.0", "other-9.0.0"),
       ],
       seqNo = 1'u64,
     )
@@ -1085,7 +1256,11 @@ when defined(posix):
         cfg2.stateRoot.get,
         "f",
         catMain,
-        [("meter-1.0.0", pkgMeter100), ("meter-2.0.0", pkgMeter200)],
+        [
+          ("meter-1.0.0", pkgMeter100),
+          ("meter-2.0.0", pkgMeter200),
+          ("other-9.0.0", pkgOther900),
+        ],
       )
       let e2 = openEngine(cfg2).tryGet
       defer:
@@ -1112,6 +1287,10 @@ when defined(posix):
       waitPmReady(e2, pm2, "logos.meter", "1.0.0")
       installPkg(pm2, "logos.meter", "1.0.0")
       installPkg(pm2, "logos.meter", "2.0.0")
+      # Another package declares the same module at a higher version. Nothing
+      # compares the two: with no pin neither is selected, and a pin selects its
+      # own package (RUN-1025).
+      installPkg(pm2, "logos.other", "9.0.0")
 
       # Before setPackagePin -> declaration-unavailable.
       let noPin = createViaRc(rc2, MeterModule, "k-b1")
@@ -1127,6 +1306,8 @@ when defined(posix):
       check createdB.kind ==
         LogosNSRuntimeControlCreateModuleResponseKind.Map_instance_module
       let instB = createdB.arm_Map_instance_module.instance
+      check summaryOf(rc2, rtId2, instB).selection.get.package.get.package ==
+        "logos.meter"
       check e2.clearPackagePin(MeterModule).isOk
       # Subsequent create_module sees no pin.
       let afterClear = createViaRc(rc2, MeterModule, "k-b2")
@@ -1548,13 +1729,19 @@ when defined(posix):
       check creating.ok.load and replayed.ok.load
       check e.list().countIt(it.module == MeterModule) == 2 # m1 and the one created
 
-    test "[PKG-0289] [PKG-0349] [PKG-0350] [PKG-0351] [TXT-0545] contract mismatch (primary_contract and extends) refused at bind":
+    test "[PKG-0289] [PKG-0349] [PKG-0350] [PKG-0351] [TXT-0545] a realized provider whose primary contract, implements or extends differ from the handoff's is refused at bind, with the cause; the exact set is accepted":
       let cfg = hostedConfig(trustOnlyKey1, catMain)
       writeStorageObjects(
         cfg.stateRoot.get,
         "f",
         catMain,
-        [("wrong-1.0.0", pkgWrongContract), ("badext-1.0.0", pkgWrongExtends)],
+        [
+          ("wrong-1.0.0", pkgWrongContract),
+          ("badext-1.0.0", pkgWrongExtends),
+          ("fetch-1.0.0", pkgFetch),
+          ("fetchless-1.0.0", pkgFetchLess),
+          ("fetchmore-1.0.0", pkgFetchMore),
+        ],
       )
       let e = openEngine(cfg).tryGet
       defer:
@@ -1581,15 +1768,37 @@ when defined(posix):
       installPkg(pm, "logos.wrong", "1.0.0")
       installPkg(pm, "logos.badext", "1.0.0")
 
-      check e.create(pkgRecord(MeterModule, "logos.wrong", "1.0.0"), "bad-primary").isOk
-      let r1 = e.start("bad-primary")
-      check r1.isErr or r1.get.state == msError
-      check e.view("bad-primary").tryGet.state == msError
+      for p in ["logos.fetch", "logos.fetchless", "logos.fetchmore"]:
+        installPkg(pm, p, "1.0.0")
 
-      check e.create(pkgRecord(MeterModule, "logos.badext", "1.0.0"), "bad-ext").isOk
-      let r2 = e.start("bad-ext")
-      check r2.isErr or r2.get.state == msError
-      check e.view("bad-ext").tryGet.state == msError
+      const Implemented =
+        "the implemented interface contracts differ from the expected ones"
+      for (module, package, instance, cause) in [
+        (
+          MeterModule, "logos.wrong", "bad-primary",
+          "the primary contract differs from the expected one",
+        ),
+        (
+          MeterModule, "logos.badext", "bad-ext",
+          "the extended contracts differ from the expected ones",
+        ),
+        ("fetch_fake_module", "logos.fetchless", "bad-impl-less", Implemented),
+        ("fetch_fake_module", "logos.fetchmore", "bad-impl-more", Implemented),
+      ]:
+        checkpoint instance
+        check e.create(pkgRecord(module, package, "1.0.0"), instance).isOk
+        discard e.start(instance)
+        let v = e.view(instance).tryGet
+        check v.state == msError
+        check v.failure.isSome and v.failure.get.kind == fkInitializationFailed
+        check v.failure.isSome and v.failure.get.reason == cause
+        # No ready invocation path (PKG-0349).
+        check not v.provider
+      check e.create(
+        pkgRecord("fetch_fake_module", "logos.fetch", "1.0.0"), "good-impl"
+      ).isOk
+      let good = e.start("good-impl")
+      check good.isOk and good.get.state == msReady
 
     test "[RUN-0997] [RUN-1000] upgrade under package pins: installing v2 leaves v1 intact; pin change refused; replacement + state_transfers succeeds":
       let baseDir = work / "pkg-upgrade"
@@ -1730,6 +1939,16 @@ when defined(posix):
           ),
         ).isOk
         waitPmReady(e, pm, "logos.meter", "2.0.0")
+        # The moved state admits nothing by itself: a replacement whose package is
+        # not accepted does not start, and starts once it is (RUN-1000).
+        removePkg(pm, "logos.meter", "2.0.0")
+        let unaccepted = e.start("m_v2")
+        check unaccepted.isErr and unaccepted.error.code == ecNotReady
+        let vNot = e.view("m_v2").tryGet
+        check vNot.state == msUnloaded
+        check vNot.failure.isSome and vNot.failure.get.kind == fkPrerequisiteUnavailable
+        check readFile(stateDir / "st_v2" / "marker.txt") == "kept-state"
+        installPkg(pm, "logos.meter", "2.0.0")
         let s2 = e.start("m_v2")
         check s2.isOk and s2.get.state == msReady
         check summaryOf(rc, rtId, "m_v2").selection.get.package.get.version == "2.0.0"
@@ -2047,24 +2266,42 @@ when defined(posix):
       # (plus host-ambient permission). Succeeding proves Runtime passed all three into
       # ModuleExecutionScope (PKG-0512) AND default_package_permissions provisioned
       # host-ambient (D4)!
-      let execScope = toScope(
-        ModuleExecutionScope(
-          runtime: rtId,
-          module: MeterModule,
-          instance: Opt.some(instId),
-          actions:
-            @[MeAction(kind: MeActionKind.Start), MeAction(kind: MeActionKind.Stop)],
-          modes: Opt.some(@[ExecMode(kind: ExecModeKind.Local_transport)]),
-          placements: Opt.some(@[Placement(kind: PlacementKind.Process)]),
-          package: Opt.some("logos.meter"),
-          version: Opt.some("1.0.0"),
-          artifact: Opt.some("meter"),
+      proc execScopeOf(
+          package, version, artifact: string, instance: Opt[string]
+      ): Scope =
+        toScope(
+          ModuleExecutionScope(
+            runtime: rtId,
+            module: MeterModule,
+            instance: instance,
+            actions:
+              @[MeAction(kind: MeActionKind.Start), MeAction(kind: MeActionKind.Stop)],
+            modes: Opt.some(@[ExecMode(kind: ExecModeKind.Local_transport)]),
+            placements: Opt.some(@[Placement(kind: PlacementKind.Process)]),
+            package: Opt.some(package),
+            version: Opt.some(version),
+            artifact: Opt.some(artifact),
+          )
         )
-      )
+
+      let execScope = execScopeOf("logos.meter", "1.0.0", "meter", Opt.some(instId))
       let permScope = toScope(
         PermissionScope(permission: HostAmbient, constraints: encodeCbor(cborMap()))
       )
       let cAddr = Address(runtime_instance_id: rtId, module_instance_id: "c")
+      # A grant for another package, version or artifact allows nothing here. It
+      # names no instance: the authority refuses one that contradicts the
+      # instance's own package or version.
+      for (package, version, artifact) in [
+        ("logos.other", "1.0.0", "meter"),
+        ("logos.meter", "2.0.0", "meter"),
+        ("logos.meter", "1.0.0", "meter-alt"),
+      ]:
+        var others =
+          @[execScopeOf(package, version, artifact, Opt.none(string)), permScope]
+        canonicalOrder(others)
+        check runtimeIssueProtectedGrant(rt, "test.host", cAddr, others).isOk
+        check rc.rcCall("start_module", startReq).code == ecNotAuthorised
       var scopes = @[execScope, permScope]
       canonicalOrder(scopes)
       let granted = runtimeIssueProtectedGrant(rt, "test.host", cAddr, scopes).tryGet
@@ -2101,7 +2338,14 @@ when defined(posix):
       let afterRevoke = rc.rcCall("start_module", startReq)
       check afterRevoke.code == ecNotAuthorised
 
-      # Stop again to clear intent=requested left by the denied start (retire requires no requested intent).
+      # The refused grants above differ from this one only in the fact they name.
+      var anyInstance =
+        @[execScopeOf("logos.meter", "1.0.0", "meter", Opt.none(string)), permScope]
+      canonicalOrder(anyInstance)
+      check runtimeIssueProtectedGrant(rt, "test.host", cAddr, anyInstance).isOk
+      check rc.rcCall("start_module", startReq).code == ecOk
+
+      # Stop again (retire requires no requested intent).
       check e.stop(instId).isOk
       check waitUntil(
         proc(): bool =
