@@ -7,7 +7,7 @@ reason = "Host Embedding API caller duties (§13.1, §13.4): valid memory for th
 
 [[item]]
 ids = ["RUN-0722"]
-reason = "A rule for later revisions of the §13 structures. logos_runtime.h carries the §13 and §13.3 text unchanged (lcn-gen logos-runtime from the mirrors RNT/13.host-handle.h and RNT/13.3.host-api.h; test [RUN-0716]), abi/host.nim has its exact layout (logos-sdk-common/tests/test_abi.nim run.host-abi), and the library reads nothing past version 1's fields (test [RUN-0721])."
+reason = "A rule for later revisions of the §13 structures. logos_runtime.h carries the §13 and §13.3 text unchanged (lcn-gen logos-runtime from the mirrors logos-sdk-common/spec/mirrors/RNT/13.host-handle.h and logos-sdk-common/spec/mirrors/RNT/13.3.host-api.h; test [RUN-0716]), abi/host.nim has its exact layout (logos-sdk-common/tests/test_abi.nim run.host-abi), and the library reads nothing past version 1's fields (test [RUN-0721])."
 
 [[item]]
 ids = ["RUN-0731", "RUN-0732", "RUN-0762"]
