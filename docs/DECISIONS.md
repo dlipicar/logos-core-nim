@@ -13905,6 +13905,12 @@ their history.
   `lcn-rs-*`), not in the instance's as G108 says, with no volume or ancestor check; with both ends checked, what
   such a directory could be turned into no longer matters. A process that is killed leaves the empty directory
   behind.
+- **The next start does not remove those (round 2).** Nothing tells a dead owner from a live one. `lcn_hc_*` is
+  random and names no process; the pid in `lcn-rs-*` may be another process's by now, or a live one's in another
+  session. The directory of a live Runtime is empty too, but for the moment a pair is made, so removing it would
+  succeed and its next Module Host could not start. A handle held on the directory without `FILE_SHARE_DELETE`
+  would tell, but no released Runtime holds one. They are empty and the user's own; delete them while no Runtime
+  runs. `GetTempPath` falls back to the profile directory when neither `TMP` nor `TEMP` is set: look there too.
 - **Tests:** `test_windows_profile` (a process that races for the connection).
 - **Status:** built (branch `review-windows`).
 
