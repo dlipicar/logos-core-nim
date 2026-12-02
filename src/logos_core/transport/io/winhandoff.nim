@@ -1,7 +1,7 @@
 ## TRANSPORT §8.2.1 l.1159-1161; DECISIONS G331, G108: Windows listener transfer,
 ## restricted handle inheritance, Job Object containment, and Q12 carrier pair.
 ##
-## - At launch: `spawnHostWithHandles` passes ONLY the explicitly listed handles
+## - At launch: `spawnProcessEx` passes ONLY the explicitly listed handles
 ##   via `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` (never inherit-all; TRN-0357,
 ##   TRN-0358), optionally assigning the child to a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
 ##   Job Object before resuming it.
@@ -88,38 +88,6 @@ when defined(windows):
     if r < 0:
       return err("DuplicateHandle failed: " & errText(r))
     ok(uint64(h))
-
-  proc spawnHostWithHandles*(
-      exe, cmdline: string, handles: openArray[uint64], job = WinJob()
-  ): Result[WinSpawnedProcess, string] =
-    ## [SPEC TRANSPORT §8.2.1; TRN-0357, TRN-0358; G331] Spawns `exe` with
-    ## `cmdline`, inheriting ONLY `handles` via `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`
-    ## (or zero handles when `handles` is empty).
-    if not unixStreamSupported():
-      return err("unix-stream is not supported on this Windows build (§8.2.1)")
-    var list: seq[uint]
-    for h in handles:
-      list.add(uint(h))
-    let ptrList =
-      if list.len > 0:
-        addr list[0]
-      else:
-        nil
-    var ph, th: uint
-    var pid: uint32
-    let r = winSpawnWithHandles(
-      cstring(exe),
-      cstring(cmdline),
-      ptrList,
-      cint(list.len),
-      uint(job.handle),
-      addr ph,
-      addr th,
-      addr pid,
-    )
-    if r < 0:
-      return err("CreateProcessW failed: " & errText(r))
-    ok(WinSpawnedProcess(procHandle: uint64(ph), threadHandle: uint64(th), pid: pid))
 
   proc spawnProcessEx*(
       exe, cmdline: string,

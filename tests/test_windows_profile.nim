@@ -24,7 +24,7 @@ when defined(windows):
   import ../src/logos_core/transport/io/[api, endpoint, peercred, sock, winhandoff]
   import logos_sdk/testing/kitbuild
   import ../src/logos_core/testing/[loaderharness, shortdir]
-  import ./support/trnowner
+  import ./support/[trnowner, winproc]
 
   const repoRoot = currentSourcePath().parentDir.parentDir
 
@@ -164,7 +164,7 @@ when defined(windows):
       let cmdline =
         quoteShell(winPeerExe) & " host-inherit " & $uint64(ep.listener) & " " &
         $uint64(childCtl)
-      var child = spawnHostWithHandles(
+      var child = spawnWith(
           winPeerExe, cmdline, [uint64(ep.listener), uint64(childCtl)], job
         )
         .expect("spawn host-inherit")
@@ -436,8 +436,8 @@ when defined(windows):
       let hygCmd =
         quoteShell(winPeerExe) & " hygiene " & $uint64(unlistedEv) & " " &
         $uint64(ep.listener) & " " & quoteShell(hygOut)
-      var hygProc = spawnHostWithHandles(winPeerExe, hygCmd, [uint64(ep.listener)])
-        .expect("spawn hygiene")
+      var hygProc =
+        spawnWith(winPeerExe, hygCmd, [uint64(ep.listener)]).expect("spawn hygiene")
       check waitProcess(hygProc, 10_000).get == 0'u32
       closeProcess(hygProc)
       let hygText = readFile(hygOut).strip()
@@ -452,9 +452,8 @@ when defined(windows):
         discard fdClose(parentCtl)
 
       let dupCmd = quoteShell(winPeerExe) & " host-dup " & $uint64(childCtl)
-      var hostProc = spawnHostWithHandles(winPeerExe, dupCmd, [uint64(childCtl)]).expect(
-          "spawn host-dup"
-        )
+      var hostProc =
+        spawnWith(winPeerExe, dupCmd, [uint64(childCtl)]).expect("spawn host-dup")
       discard fdClose(childCtl)
       defer:
         closeProcess(hostProc)
@@ -470,8 +469,9 @@ when defined(windows):
       # Third process handed the SAME WSAPROTOCOL_INFOW MUST fail adoption (TRN-0358)
       let thirdPair = createCarrierPair(ep.dir.path).expect("third carrier")
       let thirdCmd = quoteShell(winPeerExe) & " third-dup " & $uint64(thirdPair[1])
-      var thirdProc = spawnHostWithHandles(winPeerExe, thirdCmd, [uint64(thirdPair[1])])
-        .expect("spawn third-dup")
+      var thirdProc = spawnWith(winPeerExe, thirdCmd, [uint64(thirdPair[1])]).expect(
+          "spawn third-dup"
+        )
       discard fdClose(thirdPair[1])
       check carrierWriteBytes(thirdPair[0], protoBytes)
       check carrierReadLine(thirdPair[0]) == "REJECTED"
@@ -497,10 +497,8 @@ when defined(windows):
       check carrierReadLine(parentCtl) == "BYE"
       check waitProcess(hostProc, 10_000).isOk
 
-      # 3. Exited target handle is refused by duplicateListenerForHost (TRN-0358)
-      var shortProc = spawnHostWithHandles(
-          winPeerExe, quoteShell(winPeerExe) & " sleep 10", []
-        )
+      # 3. Exited target handle is refused by duplicateListenerForHost
+      var shortProc = spawnWith(winPeerExe, quoteShell(winPeerExe) & " sleep 10", [])
         .expect("spawn sleep")
       check waitProcess(shortProc, 10_000).isOk
       let dupDead = duplicateListenerForHost(ep.listener, shortProc.procHandle)
@@ -519,8 +517,8 @@ when defined(windows):
         discard removeDir(failDir)
       let badPair = createCarrierPair(failDir.path).expect("bad carrier")
       let badCmd = quoteShell(winPeerExe) & " host-dup " & $uint64(badPair[1])
-      var badHost = spawnHostWithHandles(winPeerExe, badCmd, [uint64(badPair[1])])
-        .expect("spawn bad host-dup")
+      var badHost =
+        spawnWith(winPeerExe, badCmd, [uint64(badPair[1])]).expect("spawn bad host-dup")
       discard fdClose(badPair[1])
       let bogusProto = newSeq[byte](int(winProtocolInfoSize()))
       check carrierWriteBytes(badPair[0], bogusProto)
@@ -542,7 +540,7 @@ when defined(windows):
         quoteShell(winPeerExe) & " check-handle-rights " & $rh & " " &
         quoteShell(rightsOut)
       var rightsProc =
-        spawnHostWithHandles(winPeerExe, rightsCmd, [rh]).expect("spawn rights check")
+        spawnWith(winPeerExe, rightsCmd, [rh]).expect("spawn rights check")
       check waitProcess(rightsProc, 10_000).get == 0'u32
       closeProcess(rightsProc)
       check readFile(rightsOut).strip().toLowerAscii == "access=0x00101000"
@@ -572,9 +570,8 @@ when defined(windows):
       let ceCmd =
         quoteShell(winPeerExe) & " creator-exit " & quoteShell(ceSock) & " " &
         $uint64(cePair[1]) & " " & quoteShell(ceOut)
-      var ceProc = spawnHostWithHandles(winPeerExe, ceCmd, [uint64(cePair[1])]).expect(
-          "spawn creator-exit"
-        )
+      var ceProc =
+        spawnWith(winPeerExe, ceCmd, [uint64(cePair[1])]).expect("spawn creator-exit")
       discard fdClose(cePair[1])
       # Duplicate a minimal handle to the creator while it is alive/exiting, hold it across exit
       let deadCreatorHandle =
@@ -616,8 +613,7 @@ when defined(windows):
       let rCmd =
         quoteShell(winPeerExe) & " rogue-listener " & quoteShell(rSock) & " " &
         $uint64(rPair[1]) & " " & quoteShell(rOut)
-      var rProc =
-        spawnHostWithHandles(winPeerExe, rCmd, [uint64(rPair[1])]).expect("spawn rogue")
+      var rProc = spawnWith(winPeerExe, rCmd, [uint64(rPair[1])]).expect("spawn rogue")
       discard fdClose(rPair[1])
       check carrierReadLine(rPair[0]) == "READY"
       discard fdClose(rPair[0])
@@ -702,7 +698,7 @@ when defined(windows):
       let cmdline =
         quoteShell(winPeerExe) & " host-inherit " & $uint64(ep.listener) & " " &
         $uint64(pair[1])
-      var hostProc = spawnHostWithHandles(
+      var hostProc = spawnWith(
           winPeerExe, cmdline, [uint64(ep.listener), uint64(pair[1])]
         )
         .expect("spawn host")

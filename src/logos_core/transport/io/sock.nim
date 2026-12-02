@@ -274,15 +274,6 @@ elif defined(windows):
     job: uint, outCount: ptr uint32
   ): cint {.importc: "lcn_win_job_active_count", header: winHeader.}
 
-  proc winSpawnWithHandles*(
-    exe, cmdline: cstring,
-    handles: ptr uint,
-    nhandles: cint,
-    job: uint,
-    outProc, outThread: ptr uint,
-    outPid: ptr uint32,
-  ): cint {.importc: "lcn_win_spawn_with_handles", header: winHeader.}
-
   proc winSpawnEx*(
     exe, cmdline: cstring,
     envEntries: cstringArray,

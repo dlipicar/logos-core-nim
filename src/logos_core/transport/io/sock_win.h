@@ -68,10 +68,6 @@ int lcn_win_create_job(uintptr_t *out_job);
 int lcn_win_assign_job(uintptr_t job, uintptr_t proc);
 int lcn_win_terminate_job(uintptr_t job, uint32_t exit_code);
 int lcn_win_job_active_count(uintptr_t job, uint32_t *out_count);
-int lcn_win_spawn_with_handles(const char *exe, const char *cmdline,
-                               const uintptr_t *handles, int nhandles, uintptr_t job,
-                               uintptr_t *out_proc, uintptr_t *out_thread,
-                               uint32_t *out_pid);
 int lcn_win_spawn_ex(const char *exe, const char *cmdline, const char *const *env_entries,
                      int nenv, const char *workdir, const uintptr_t *handles,
                      int nhandles, uintptr_t job, int use_std_handles, uintptr_t stdin_h,

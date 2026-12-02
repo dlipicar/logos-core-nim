@@ -21,7 +21,7 @@ when defined(windows):
   import logos_sdk_common/base/hex
   import ../../src/logos_core/durable
   import ../../src/logos_core/transport/io/[endpoint, sock, winhandoff]
-  import ./trnowner
+  import ./[trnowner, winproc]
 
   type
     StartupInfoW = object ## STARTUPINFOW
@@ -268,8 +268,7 @@ when defined(windows):
     let cmdline =
       quoteShell(selfExe) & " raw-accept " & $uint64(lfd) & " " & $uint64(carrierFd) &
       " " & quoteShell(outFile)
-    let spawned =
-      spawnHostWithHandles(selfExe, cmdline, [uint64(lfd), uint64(carrierFd)])
+    let spawned = spawnWith(selfExe, cmdline, [uint64(lfd), uint64(carrierFd)])
     discard fdClose(lfd)
     if spawned.isErr:
       discard writeExact(carrierFd, "SPAWN_ERR\n")
