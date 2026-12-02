@@ -3138,6 +3138,25 @@ proc startWatch(
 proc outcome(j: var WatchJob): Opt[CaCode] =
   watchOutcome(j.response.toOpenArray(0, j.responseLen - 1))
 
+type WiringJob = object
+  dir: array[512, char]
+  done: Atomic[bool]
+
+proc initJob(j: var WiringJob, dir: string) =
+  doAssert dir.len < j.dir.len
+  for i, c in dir:
+    j.dir[i] = c
+
+proc wiredIssue(j: ptr WiringJob) {.thread.} =
+  discard issueProtectedFor(
+    $cast[cstring](addr j.dir[0]), Source, address("m-a"), @[callScope(root(M1))]
+  )
+  j.done.store(true)
+
+proc unwire(j: ptr WiringJob) {.thread.} =
+  unwireAuthority($cast[cstring](addr j.dir[0]))
+  j.done.store(true)
+
 suite "cap.provider: the module through its services":
   setup:
     clearPublications()
@@ -3170,6 +3189,28 @@ suite "cap.provider: the module through its services":
     check newCa(dir).error.code == ecModule
     freeClock(clock)
     freeSharedFacts(facts)
+
+  test "[IMPL] a wiring added while another is being forgotten is kept (review C10)":
+    var c = openCa(policyBytes(everythingFor(@["beta"])))
+    let other = freshDir()
+    var issue, gone: WiringJob
+    issue.initJob(c.dir)
+    gone.initJob(c.dir)
+    # The issuance stays in flight, held inside its publication, so the unwiring waits for it.
+    holdPublications()
+    var ti, tg: Thread[ptr WiringJob]
+    createThread(ti, wiredIssue, addr issue)
+    sleep(200)
+    createThread(tg, unwire, addr gone)
+    sleep(200)
+    check not issue.done.load and not gone.done.load
+    check wireAuthority(other, c.wiring(policyBytes(everythingFor(@["beta"])))).isOk
+    resumePublications()
+    joinThread(ti)
+    joinThread(tg)
+    check wireAuthority(other, c.wiring(policyBytes(everythingFor(@["beta"])))).isErr
+    unwireAuthority(other)
+    c.close()
 
   test "[CAP-0358] [CAP-0366] [CAP-0367] grant_changed and policy_changed go through the publish callback once per transition, holding only their fields; observed_change never does":
     let rules = everythingFor(@["beta"])

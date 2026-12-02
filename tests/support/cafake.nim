@@ -109,6 +109,13 @@ proc clearPublications*() =
     withLock publishedLock:
       slotCount = 0
 
+proc holdPublications*() =
+  ## Every publication, and so the CA thread, waits until `resumePublications`.
+  acquire publishedLock
+
+proc resumePublications*() =
+  release publishedLock
+
 var publishState: byte
 
 proc publishOp(
