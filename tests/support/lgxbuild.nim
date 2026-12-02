@@ -136,15 +136,20 @@ proc modulePackage*(
     ("lib/libalpha.dylib", bytesOf("ALPHA darwin " & name & "@" & version)),
     ("lib/libbeta.dylib", bytesOf("BETA darwin " & name & "@" & version)),
   ]
+  var winFiles = @[("lib/alpha.dll", bytesOf("ALPHA windows " & name & "@" & version))]
   var linuxArts =
     @[artifactValue("alpha", "module-binary", "lib/libalpha.so", linuxFiles[0][1])]
   var darwinArts =
     @[artifactValue("alpha", "module-binary", "lib/libalpha.dylib", darwinFiles[0][1])]
+  var winArts =
+    @[artifactValue("alpha", "module-binary", "lib/alpha.dll", winFiles[0][1])]
   if config.isSome:
     let c = config.get
     let schema = bytesOf(c.schema)
     for (files, arts) in [
-      (addr linuxFiles, addr linuxArts), (addr darwinFiles, addr darwinArts)
+      (addr linuxFiles, addr linuxArts),
+      (addr darwinFiles, addr darwinArts),
+      (addr winFiles, addr winArts),
     ]:
       files[].add(("schema/alpha.cddl", schema))
       arts[].add(artifactValue("alpha-config", "schema", "schema/alpha.cddl", schema))
@@ -206,6 +211,8 @@ proc modulePackage*(
         for (id, os, arch, arts) in [
           ("linux-aarch64", "linux", "aarch64", linuxArts),
           ("darwin-x86_64", "darwin", "x86_64", darwinArts),
+          ("windows-x86_64", "windows", "x86_64", winArts),
+          ("windows-aarch64", "windows", "aarch64", winArts),
         ]:
           e[1].items.add(
             cborMap(
@@ -219,6 +226,8 @@ proc modulePackage*(
           )
     files.add(("linux-aarch64", linuxFiles))
     files.add(("darwin-x86_64", darwinFiles))
+    files.add(("windows-x86_64", winFiles))
+    files.add(("windows-aarch64", winFiles))
   ModulePackage(manifest: cborMap(entries), files: files)
 
 proc withFiles*(

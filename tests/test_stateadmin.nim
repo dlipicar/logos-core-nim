@@ -7,6 +7,8 @@
 import std/[os, sequtils, strutils]
 when defined(posix):
   import std/posix
+elif defined(windows):
+  import std/osproc
 import unittest2
 import ../src/logos_core/runtime/[plumbing, records, stateadmin, statexfer, store]
 import logos_sdk/testing/kitbuild
@@ -185,7 +187,7 @@ suite "run.state: offline state list and purge (G143; I96, part 7c)":
     check not dirExists(base / "no-store")
 
   test "[IMPL-DECISION G143] [RUN-1020] [BCP-0092] state purge: a retired instance's directory is removed; its tombstone keeps the assignment":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       let base = layout()
       let r = purgeState(storeOf(base), rootOf(base), instance = Opt.some("r"))
       check r.isErr and r.error.code == ecModule
@@ -214,7 +216,7 @@ suite "run.state: offline state list and purge (G143; I96, part 7c)":
       check o.removed and not dirExists(stateOf(base, "orphan"))
 
   test "[IMPL-DECISION G143] state purge refusals: live state, unknown names, configured assignments, links":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
     let base = layout()
@@ -249,17 +251,25 @@ suite "run.state: offline state list and purge (G143; I96, part 7c)":
       assignment = Opt.some("orphan"),
       text = "name an instance",
     )
-    # A link: its target is the operator's to remove.
+    # A link (or Windows directory junction): its target is the operator's to remove.
     let elsewhere = base / "elsewhere"
     fill(elsewhere, [("data", "kept")])
     removeDir(stateOf(base, "r-state"))
-    createSymlink(elsewhere, stateOf(base, "r-state"))
+    when defined(windows):
+      doAssert execCmd(
+        "cmd /c mklink /J " & quoteShell(stateOf(base, "r-state")) & " " &
+          quoteShell(elsewhere)
+      ) == 0
+    else:
+      createSymlink(elsewhere, stateOf(base, "r-state"))
     check refused(instance = Opt.some("r"), text = "is a symbolic link")
     check readFile(elsewhere / "data") == "kept"
+    when defined(windows):
+      doAssert execCmd("cmd /c rmdir " & quoteShell(stateOf(base, "r-state"))) == 0
     check dirExists(stateOf(base, "a-state")) and dirExists(stateOf(base, "orphan"))
 
   test "[IMPL-DECISION I96] state purge is refused while a state transfer from the assignment is owed (owner's condition 3)":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
     let base = layout()
@@ -275,20 +285,28 @@ suite "run.state: offline state list and purge (G143; I96, part 7c)":
     check purgeState(storeOf(base), rootOf(base), instance = Opt.some("m")).tryGet.removed
 
   test "[IMPL-DECISION G143] state purge removes what the module locked itself out of, and follows no link inside":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
-    if asRoot():
-      skip()
-      break
+    when defined(posix):
+      if asRoot():
+        skip()
+        break
     let base = layout()
     let dir = stateOf(base, "r-state")
     fill(dir, [("locked/inner/f", "x"), ("closed/g", "y")])
     let outside = base / "outside"
     fill(outside, [("keep", "kept")])
-    createSymlink(outside, dir / "link")
-    setMode(dir / "locked" / "inner", 0o500)
-    setMode(dir / "closed", 0)
+    when defined(windows):
+      doAssert execCmd(
+        "cmd /c mklink /J " & quoteShell(dir / "link") & " " & quoteShell(outside)
+      ) == 0
+      setFilePermissions(dir / "locked" / "inner" / "f", {fpUserRead})
+      setFilePermissions(dir / "closed" / "g", {fpUserRead})
+    else:
+      createSymlink(outside, dir / "link")
+      setMode(dir / "locked" / "inner", 0o500)
+      setMode(dir / "closed", 0)
     check purgeState(storeOf(base), rootOf(base), instance = Opt.some("r")).tryGet.removed
     check not dirExists(dir)
     check readFile(outside / "keep") == "kept"

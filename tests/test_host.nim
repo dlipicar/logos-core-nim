@@ -26,7 +26,7 @@ from std/posix import Mode, chmod
 when defined(windows):
   import std/osproc
   from ../src/logos_core/transport/io/sock import
-    WinFileInfo, winFileInfo, unixStreamSupported
+    WinFileInfo, winFileInfo, winProtectPath, unixStreamSupported
 else:
   from ../src/logos_core/transport/io/sock import unixStreamSupported
 from ../src/logos_core/transport/framing import MinFrameLimit
@@ -982,6 +982,10 @@ suite "run.host-config: logos-core-nim.app-config.v1 (RUNTIME §13.3; G76)":
     writeFile(program, "#!/bin/sh\nexit 2\n")
     when defined(posix):
       check chmod(cstring(program), Mode(0o755)) == 0
+    elif defined(windows):
+      var errBuf: array[256, char]
+      check winProtectPath(cstring(program), 0'i32, addr errBuf[0], cint(errBuf.len)) ==
+        0
     let hosted = LcnAppModule(
       instance: "probe-1",
       module: "probe_module",
@@ -998,7 +1002,7 @@ suite "run.host-config: logos-core-nim.app-config.v1 (RUNTIME §13.3; G76)":
     c.modules.add(hosted)
     check parse(c).rejects("module instance probe-1: hosted_dynamic needs module_host")
     c.runtime.module_host = Opt.some(program)
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       # [plan §2.1] The host is a stub here.
       check parse(c).rejects("module_host is not supported on this platform")
     else:
@@ -1012,16 +1016,22 @@ suite "run.host-config: logos-core-nim.app-config.v1 (RUNTIME §13.3; G76)":
       c.runtime.module_host = Opt.some("logos-module-host")
       check parse(c).rejects("module_host must be an absolute path")
       c.runtime.module_host = Opt.some(program)
-      check chmod(cstring(program), Mode(0o775)) == 0
-      check parse(c).rejects("module_host is writable by its group or others")
-      check chmod(cstring(program), Mode(0o644)) == 0
-      check parse(c).rejects("module_host is not executable")
-      check chmod(cstring(program), Mode(0o755)) == 0
-      let link = dir / "link"
-      removeFile(link)
-      createSymlink(program, link)
-      c.runtime.module_host = Opt.some(link)
-      check parse(c).rejects("module_host is a symbolic link")
+      when defined(posix):
+        check chmod(cstring(program), Mode(0o775)) == 0
+        check parse(c).rejects("module_host is writable by its group or others")
+        check chmod(cstring(program), Mode(0o644)) == 0
+        check parse(c).rejects("module_host is not executable")
+        check chmod(cstring(program), Mode(0o755)) == 0
+        let link = dir / "link"
+        removeFile(link)
+        createSymlink(program, link)
+        c.runtime.module_host = Opt.some(link)
+        check parse(c).rejects("module_host is a symbolic link")
+      elif defined(windows):
+        check execCmdEx("icacls " & quoteShell(program) & " /grant *S-1-1-0:(W)")[1] == 0
+        check parse(c).rejects("module_host is writable by its group or others")
+        check winProtectPath(cstring(program), 0'i32, addr errBuf[0], cint(errBuf.len)) ==
+          0
       c.runtime.module_host = Opt.some(dir)
       check parse(c).rejects("module_host is not a regular file")
       c.runtime.module_host = Opt.some(dir / "missing")

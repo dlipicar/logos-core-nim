@@ -10,7 +10,7 @@
 ##   Runtime Control enabled, exports `meter_module` (direct or hosted) and
 ##   `vault_module`, and binds the real built-in Capability Authority (G415).
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import std/[atomics, os, times]
   import results
   import logos_sdk_common/abi/types

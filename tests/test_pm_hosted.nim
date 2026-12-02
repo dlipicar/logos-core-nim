@@ -31,7 +31,7 @@ createDir(work)
 
 include ./support/routefixture
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import logos_sdk_common/crypto/blake3
   import
     ./support/lgxbuild,
@@ -86,6 +86,8 @@ when defined(posix):
     ("linux-aarch64", "linux", "aarch64"),
     ("darwin-aarch64", "darwin", "aarch64"),
     ("darwin-x86_64", "darwin", "x86_64"),
+    ("windows-x86_64", "windows", "x86_64"),
+    ("windows-aarch64", "windows", "aarch64"),
   ]
   let
     (orgKey, orgPub) = testKey(1)

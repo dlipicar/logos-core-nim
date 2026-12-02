@@ -43,9 +43,13 @@
 {.push raises: [].}
 
 import std/[monotimes, tables]
-from std/os import getEnv, sleep
+from std/os import getEnv, sleep, getCurrentProcessId
 from std/cmdline import commandLineParams
-from std/posix import nil
+when defined(posix):
+  from std/posix import nil
+elif defined(windows):
+  import std/[strutils, winlean]
+  import ../transport/io/[sock, winasync]
 import chronos
 import results
 import logos_sdk_common/base/[parentwatch, testhooks]
@@ -83,11 +87,12 @@ type
       ## some: admitted, with the Hello response; none: refused or stopping
     refusal: seq[byte] ## the ProtocolError to send when refused; empty: none
     leg: Opt[LcnRchLeg] ## [G414] the local leg an admit named, until opened
-    legConn: StreamTransport ## [G414] the open leg; nil: none
+    legConn: LegTransport ## [G414] the open leg; nil: none
     ended: bool ## `close_conn` arrived
 
   Remote = ref object
-    ctl: StreamTransport
+    ctl: LegTransport
+    listenFd: cint
     reader: FrameReader
     phase: Phase
     trust: TrustSnapshot
@@ -104,7 +109,14 @@ type
     when TestKey:
       key: P256Key
 
-var watcher: Thread[ParentWatch]
+when defined(posix):
+  var watcher: Thread[ParentWatch]
+elif defined(windows):
+  var winWatcher: Thread[uint]
+  proc cExit(code: cint) {.importc: "_exit", header: "<stdlib.h>", noreturn.}
+  proc winGetProcessId(
+    hProcess: Handle
+  ): DWORD {.stdcall, dynlib: "kernel32", importc: "GetProcessId".}
 
 proc say(msg: string) =
   try:
@@ -122,18 +134,45 @@ proc lost(msg: string) {.noreturn.} =
   ## is dropped, no drain, no grace.
   if msg.len > 0:
     say(msg)
-  posix.exitnow(ExitLost)
+  when defined(posix):
+    posix.exitnow(ExitLost)
+  elif defined(windows):
+    cExit(ExitLost)
+  else:
+    quit(ExitLost)
 
-proc watcherMain(w: ParentWatch) {.thread.} =
-  ## [plan §3.1, the watcher thread] Blocks, then ends the process at once.
-  waitParentEnd(w, ControlFd)
-  posix.exitnow(ExitLost)
+when defined(posix):
+  proc watcherMain(w: ParentWatch) {.thread.} =
+    ## [plan §3.1, the watcher thread] Blocks, then ends the process at once.
+    waitParentEnd(w, ControlFd)
+    posix.exitnow(ExitLost)
 
-proc writePid(fd: cint) =
-  ## [plan §3.1 item 3] The pid, so a refused start can name it.
-  let text = $posix.getpid() & "\n"
-  discard posix.ftruncate(fd, 0)
-  discard posix.pwrite(fd, unsafeAddr text[0], text.len, 0)
+  proc writePid(fd: cint) =
+    ## [plan §3.1 item 3] The pid, so a refused start can name it.
+    let text = $posix.getpid() & "\n"
+    discard posix.ftruncate(fd, 0)
+    discard posix.pwrite(fd, unsafeAddr text[0], text.len, 0)
+
+elif defined(windows):
+  proc winWatcherMain(parentH: uint) {.thread.} =
+    var code: uint32 = 0
+    discard winWaitProcess(parentH, 0xFFFFFFFF'u32, addr code)
+    cExit(ExitLost)
+
+  proc writePidWin(lockH: uint) =
+    let text = $getCurrentProcessId() & "\n"
+    var written: int32 = 0
+    discard
+      writeFile(Handle(lockH), unsafeAddr text[0], int32(text.len), addr written, nil)
+
+  proc parseUintFlag(args: seq[string], prefix: string): Opt[uint] =
+    for a in args:
+      if a.startsWith(prefix):
+        try:
+          return Opt.some(uint(parseBiggestUInt(a[prefix.len .. ^1])))
+        except ValueError:
+          return Opt.none(uint)
+    Opt.none(uint)
 
 proc send(r: Remote, m: LcnRchMessage) =
   ## One message on the control channel, after every earlier one; a failed
@@ -230,7 +269,7 @@ proc serveConn(r: Remote, s: TlsStream) {.async: (raises: []).} =
       # [G414] A remote provider session: the leg answers the Hello.
       let l = c.leg.get
       c.leg = Opt.none(LcnRchLeg)
-      var t: Result[StreamTransport, string]
+      var t: Result[LegTransport, string]
       try:
         t = await openLeg(l.path)
       except CancelledError:
@@ -291,7 +330,7 @@ proc listen(r: Remote, m: LcnRchListen) =
     await r.serveConn(s)
   r.legLimit = cfg.peerFrameLimit
   r.closeWaitMs = cfg.closeWaitMs
-  r.listener = serveAdopted(ListenFd, ctx, anyEnrolled(r.trust), sign, cfg, handler).valueOr:
+  r.listener = serveAdopted(r.listenFd, ctx, anyEnrolled(r.trust), sign, cfg, handler).valueOr:
     lost("listen: " & error)
   # Set before any accept: the acceptor runs only once this returns.
   r.listener.onFailure = proc(f: HandshakeFailure) {.gcsafe, raises: [].} =
@@ -410,32 +449,76 @@ proc run(r: Remote) {.async: (raises: []).} =
 
 proc runRemote*() {.noreturn.} =
   ## The whole program.
-  discard posix.signal(posix.SIGPIPE, posix.SIG_IGN)
-  let args = commandLineParams()
-  if args.len == 0 or args[0] != RoleListener:
-    ended("usage: logos_remote listener --parent=<pid> (started by logosd)", ExitUsage)
-  let parent = parentArg(args).valueOr:
-    ended("no --parent=<pid> argument", ExitUsage)
-  # [plan §3.1 item 2] The watch first, then the comparison, before fd 3 is read.
-  let w = watchParent(parent).valueOr:
-    ended(error, ExitLost)
-  for fd in [ControlFd, ListenFd, LockFd]:
-    if posix.fcntl(fd, posix.F_GETFD) < 0:
-      ended("no descriptor " & $fd & ": not started by logosd", ExitUsage)
-    discard posix.fcntl(fd, posix.F_SETFD, posix.FD_CLOEXEC)
-  writePid(LockFd)
-  try:
-    createThread(watcher, watcherMain, w)
-  except ResourceExhaustedError:
-    ended("cannot start the watcher thread", ExitLost)
-  # Non-blocking, as chronos reads a pipe transport until EAGAIN: a blocking
-  # descriptor would hold the event loop in its second read.
-  let fl = posix.fcntl(ControlFd, posix.F_GETFL)
-  if fl < 0 or posix.fcntl(ControlFd, posix.F_SETFL, fl or posix.O_NONBLOCK) < 0:
-    ended("the control channel cannot be used", ExitLost)
-  let ctl = fromPipe2(AsyncFD(ControlFd)).valueOr:
-    ended("the control channel cannot be used", ExitLost)
-  let r = Remote(ctl: ctl, reader: newRchReader(), phase: phSnapshot)
+  when defined(posix):
+    discard posix.signal(posix.SIGPIPE, posix.SIG_IGN)
+    let args = commandLineParams()
+    if args.len == 0 or args[0] != RoleListener:
+      ended(
+        "usage: logos_remote listener --parent=<pid> (started by logosd)", ExitUsage
+      )
+    let parent = parentArg(args).valueOr:
+      ended("no --parent=<pid> argument", ExitUsage)
+    # [plan §3.1 item 2] The watch first, then the comparison, before fd 3 is read.
+    let w = watchParent(parent).valueOr:
+      ended(error, ExitLost)
+    for fd in [ControlFd, ListenFd, LockFd]:
+      if posix.fcntl(fd, posix.F_GETFD) < 0:
+        ended("no descriptor " & $fd & ": not started by logosd", ExitUsage)
+      discard posix.fcntl(fd, posix.F_SETFD, posix.FD_CLOEXEC)
+    writePid(LockFd)
+    try:
+      createThread(watcher, watcherMain, w)
+    except ResourceExhaustedError:
+      ended("cannot start the watcher thread", ExitLost)
+    # Non-blocking, as chronos reads a pipe transport until EAGAIN: a blocking
+    # descriptor would hold the event loop in its second read.
+    let fl = posix.fcntl(ControlFd, posix.F_GETFL)
+    if fl < 0 or posix.fcntl(ControlFd, posix.F_SETFL, fl or posix.O_NONBLOCK) < 0:
+      ended("the control channel cannot be used", ExitLost)
+    let ctl = fromPipe2(AsyncFD(ControlFd)).valueOr:
+      ended("the control channel cannot be used", ExitLost)
+    let listenFd = ListenFd
+  elif defined(windows):
+    if not unixStreamSupported():
+      ended("the remote profiles require a G333-qualified Windows build", ExitUsage)
+    let args = commandLineParams()
+    if args.len == 0 or args[0] != RoleListener:
+      ended(
+        "usage: logos_remote listener --parent=<pid> --parent-handle=<h> --ctl=<fd> --listen=<fd> --lock=<h>",
+        ExitUsage,
+      )
+    let parent = parentArg(args).valueOr:
+      ended("no --parent=<pid> argument", ExitUsage)
+    let parentH = parseUintFlag(args, "--parent-handle=").valueOr:
+      ended("no --parent-handle=<h> argument", ExitUsage)
+    let ctlU = parseUintFlag(args, "--ctl=").valueOr:
+      ended("no --ctl=<fd> argument", ExitUsage)
+    let listenU = parseUintFlag(args, "--listen=").valueOr:
+      ended("no --listen=<fd> argument", ExitUsage)
+    let lockH = parseUintFlag(args, "--lock=").valueOr:
+      ended("no --lock=<h> argument", ExitUsage)
+    let ctlFd = cint(ctlU)
+    let listenFd = cint(listenU)
+    discard winSetInherit(parentH, 0)
+    discard winSetInherit(ctlU, 0)
+    discard winSetInherit(listenU, 0)
+    discard winSetInherit(lockH, 0)
+    if winGetProcessId(Handle(parentH)) != DWORD(parent):
+      ended("parent handle does not match --parent pid", ExitLost)
+    var pcode: uint32 = 0
+    if winWaitProcess(parentH, 0'u32, addr pcode) == 0:
+      ended("parent already exited", ExitLost)
+    writePidWin(lockH)
+    try:
+      createThread(winWatcher, winWatcherMain, parentH)
+    except ResourceExhaustedError:
+      ended("cannot start the watcher thread", ExitLost)
+    let ctl = adoptWinSocket(ctlFd).valueOr:
+      ended("the control channel cannot be used: " & error, ExitLost)
+  else:
+    ended("not supported on this platform", ExitUsage)
+  let r =
+    Remote(ctl: ctl, listenFd: listenFd, reader: newRchReader(), phase: phSnapshot)
   r.client = newSignClient(
     tlsServer,
     proc(id: uint64, alg: uint16, input: seq[byte]): bool {.gcsafe, raises: [].} =

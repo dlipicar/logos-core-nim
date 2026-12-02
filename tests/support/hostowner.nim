@@ -3,9 +3,14 @@
 ## (`hostsup.spawnProcess`), holds the Runtime's end of the carrier and speaks
 ## lane 0 itself, with no engine. Every wait is scaled by `Slow`.
 
-import std/[monotimes, os, posix, times]
+import std/[monotimes, os, times]
+when defined(posix):
+  import std/posix
+elif defined(windows):
+  import std/[strutils, sysrand]
+  import ../../src/logos_core/transport/io/winhandoff
 import results
-import ../../src/logos_core/runtime/[carrier, hostsup]
+import ../../src/logos_core/runtime/[carrier, hostlock, hostsup]
 import ../../src/logos_core/transport/io/sock
 import ../../src/logos_core/testing/[sanitizerenv, signals, slowdown]
 
@@ -18,6 +23,11 @@ type HostRun* = object
   queue: seq[seq[byte]]
   eof*: bool ## the host closed its end
   status*: cint ## the raw wait status, once `reaped`
+  when defined(windows):
+    winProc: WinSpawnedProcess
+    winJob: WinJob
+    winExitCode: uint32
+    carrierDir: string
   reaped*: bool
 
 const DefaultWaitMs* = 10_000
@@ -26,7 +36,7 @@ proc startHost*(
     program: string,
     env: seq[string] = @[],
     listener = cint(-1),
-    lock = cint(-1),
+    lock = InvalidHostLock,
     sanitizerEnv = true,
     args = Opt.none(seq[string]),
     system = cint(-1),
@@ -39,13 +49,40 @@ proc startHost*(
   var whole = env
   if sanitizerEnv:
     whole.add(sanitizerSettings())
-  var fds: array[2, cint]
-  doAssert socketPair(addr fds) == 0, "no socket pair"
-  # [G442] sanitizer-env: `whole` has them, added above
-  let pid = spawnProcess(program, whole, fds[1], listener, lock, args, system)
-  discard fdClose(fds[1])
-  doAssert pid.isOk, "the host did not start: " & pid.error
-  HostRun(pid: pid.get, fd: fds[0], reader: newCarrierReader())
+  when defined(posix):
+    var fds: array[2, cint]
+    doAssert socketPair(addr fds) == 0, "no socket pair"
+    # [G442] sanitizer-env: `whole` has them, added above
+    let pid = spawnProcess(program, whole, fds[1], listener, lock, args, system)
+    discard fdClose(fds[1])
+    doAssert pid.isOk, "the host did not start: " & pid.error
+    HostRun(pid: pid.get, fd: fds[0], reader: newCarrierReader())
+  elif defined(windows):
+    var rnd: array[6, byte]
+    doAssert urandom(rnd)
+    var hx = ""
+    for b in rnd:
+      hx.add(toHex(int(b), 2).toLowerAscii)
+    let cdir = getTempDir() / ("lcn_ho_" & hx)
+    var errBuf: array[256, char]
+    doAssert winMkdirProtected(cstring(cdir), addr errBuf[0], cint(errBuf.len)) == 0,
+      "carrier dir: " & $cast[cstring](addr errBuf[0])
+    let pair = createCarrierPair(cdir)
+    doAssert pair.isOk, "no socket pair: " & pair.error
+    let fds = pair.get
+    let job = createKillOnCloseJob().expect("job")
+    let wp =
+      winSpawnHostProc(program, whole, fds[1], listener, lock, args, system, job = job)
+    discard fdClose(fds[1])
+    doAssert wp.isOk, "the host did not start: " & wp.error
+    HostRun(
+      pid: int(wp.get.pid),
+      fd: fds[0],
+      reader: newCarrierReader(),
+      winProc: wp.get,
+      winJob: job,
+      carrierDir: cdir,
+    )
 
 proc sendRaw*(r: HostRun, bytes: openArray[byte]): bool =
   ## Every byte, or false once the host's end is gone.
@@ -71,9 +108,16 @@ proc next*(r: var HostRun, waitMs = DefaultWaitMs): Opt[LcnCarrierMessage] =
     let left = (until - getMonoTime()).inMilliseconds
     if left <= 0:
       return Opt.none(LcnCarrierMessage)
-    var p = TPollfd(fd: r.fd, events: POLLIN)
-    if posix.poll(addr p, 1, cint(min(left, 100))) <= 0:
-      continue
+    when defined(posix):
+      var p = TPollfd(fd: r.fd, events: POLLIN)
+      if posix.poll(addr p, 1, cint(min(left, 100))) <= 0:
+        continue
+    elif defined(windows):
+      var fd = r.fd
+      var ready: uint8
+      if winPollSockets(0, addr fd, 1, 0, cint(min(left, 100)), addr ready, nil) <= 0 or
+          ready == 0:
+        continue
     let (outcome, _) = readFrames(r.fd, r.reader, r.queue)
     if outcome != roFrames:
       r.eof = true
@@ -94,32 +138,62 @@ proc waitExit*(r: var HostRun, waitMs = DefaultWaitMs): bool =
     return true
   let until = getMonoTime() + initDuration(milliseconds = waitMs * Slow)
   while true:
-    var st: cint
-    let w = waitpid(Pid(r.pid), st, WNOHANG)
-    if w == Pid(r.pid):
-      r.status = st
-      r.reaped = true
-      return true
+    when defined(posix):
+      var st: cint
+      let w = waitpid(Pid(r.pid), st, WNOHANG)
+      if w == Pid(r.pid):
+        r.status = st
+        r.reaped = true
+        return true
+    elif defined(windows):
+      var code: uint32
+      let w = winWaitProcess(uint(r.winProc.procHandle), 0'u32, addr code)
+      if w == 0:
+        r.winExitCode = code
+        r.reaped = true
+        return true
     if getMonoTime() >= until:
       return false
     sleep(2)
 
 proc exitedWith*(r: HostRun): int =
   ## The exit status; -1 when it did not exit normally.
-  if r.reaped and WIFEXITED(r.status):
-    int(WEXITSTATUS(r.status))
-  else:
-    -1
+  when defined(posix):
+    if r.reaped and WIFEXITED(r.status):
+      int(WEXITSTATUS(r.status))
+    else:
+      -1
+  elif defined(windows):
+    if r.reaped and (r.winExitCode and 0x80000000'u32) == 0'u32:
+      int(r.winExitCode)
+    else:
+      -1
 
 proc killedBy*(r: HostRun): int =
-  if r.reaped and WIFSIGNALED(r.status):
-    int(WTERMSIG(r.status))
-  else:
-    0
+  when defined(posix):
+    if r.reaped and WIFSIGNALED(r.status):
+      int(WTERMSIG(r.status))
+    else:
+      0
+  elif defined(windows):
+    if r.reaped and (r.winExitCode and 0x80000000'u32) != 0'u32:
+      int(r.winExitCode)
+    else:
+      0
 
 proc stop*(r: var HostRun) =
   ## Teardown: the host's group is killed and reaped, the carrier closed.
-  if not r.reaped:
-    discard signalPidGroup(r.pid, SIGKILL)
-    discard r.waitExit()
+  when defined(posix):
+    if not r.reaped:
+      discard signalPidGroup(r.pid, SIGKILL)
+      discard r.waitExit()
+  elif defined(windows):
+    if not r.reaped:
+      discard terminateJob(r.winJob, 0xC000013A'u32)
+      discard r.waitExit()
+    closeProcess(r.winProc)
+    closeJob(r.winJob)
+    if r.carrierDir.len > 0:
+      discard winRemoveDir(cstring(r.carrierDir))
+      r.carrierDir = ""
   r.closeCarrier()

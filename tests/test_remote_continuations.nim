@@ -2,7 +2,7 @@
 ## route-ID collision handling, and `connect_remote` pass-through
 ## (Tier 5 step 5-7b; DECISIONS G356, B7; RUNTIME §9.3.13, §9.3.14).
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import std/[monotimes, os, strutils, times]
   import unittest2
   import results

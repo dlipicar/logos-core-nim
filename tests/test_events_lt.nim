@@ -3,7 +3,7 @@
 ## (`support/routefixture`). Transported routes are POSIX-only (TRANSPORT
 ## §8.2.1): elsewhere the suite compiles and skips.
 
-when defined(posix):
+when defined(posix) or defined(windows):
   const transportParity = true
   include ./test_events
 else:

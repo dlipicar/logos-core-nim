@@ -52,21 +52,24 @@
 
 {.push raises: [], gcsafe.}
 
-import std/[atomics, locks]
+import std/[atomics, locks, os, tables]
 import results
 import logos_sdk_common/abi/[checks, cstatus, types]
 import logos_sdk_common/base/[parentwatch, perthread, testhooks]
 import logos_sdk_common/base/utf8clip
 import logos_sdk_common/iface/[accept, surface]
 import ../transport/io/api except decodeMessage
-import ./[carrier, callside, events, hostio, subend]
+import ../transport/io/sock
+import ./[carrier, callside, events, hostio, hostlock, subend]
 import ./plumbing except Request
 
 when defined(posix):
-  import std/[os, posix, tables]
-  import ../transport/io/sock
+  import std/posix
+elif defined(windows):
+  import std/[strutils, sysrand]
+  import ../transport/io/winhandoff
 
-export carrier, hostio
+export carrier, hostio, hostlock
 
 testHooksMarker("hostsup")
 
@@ -179,6 +182,9 @@ const
   MaxProxyWorkers = 64 ## [IMPL] Runtime Control requests in progress at once, per engine
   ProgramName = "logos-module-host"
   MaxTransportWords = 64 ## [IMPL] room for `transportWords`
+  WinTerminatedExitCode = 0xC000013A'u32
+    ## Windows NTSTATUS exit code passed to TerminateJobObject so abnormal kills
+    ## are distinguished from normal `_exit(code)` statuses (0, 2, 70, 97).
 
 type
   HostEnd* = object ## [R7 (c)] How a host ended, as supervision saw it.
@@ -235,13 +241,17 @@ type
     daemonFd, hostFd: cint
     writer: CarrierWriter
     pid: cint
+    when defined(windows):
+      winProc: WinSpawnedProcess
+      winJob: WinJob
+      winExitCode: uint32
     spawned, reaped, groupKilled, confirmed, listed: bool
     waitStatus: cint
     terminating: bool
     termReason: FixedText
     byRuntime: bool ## [R7 (d)] the Runtime asked for the end
     orderly: bool ## [R7 (c)] a terminal lane-0 message was read
-    lockFd: cint ## [G275] the restart lock, the daemon's copy until the spawn
+    lockFd: HostLock ## [G275] the restart lock, the daemon's copy until the spawn
     carrierDown: bool
     lostReason: FixedText
     released: bool
@@ -293,9 +303,12 @@ type
     ## `PR_SET_PDEATHSIG` follows the thread that spawned it, and that thread
     ## lives as long as the supervisor.
     h: Host
-    listener, lock, system: cint
+    listener, system: cint
+    lock: HostLock
     done: bool
     rc: cint
+    when defined(windows):
+      errText: FixedText
     next: ptr SpawnReq
 
   EndNotify* = proc(ctx: pointer, h: Host, e: HostEnd) {.nimcall, gcsafe, raises: [].}
@@ -311,7 +324,11 @@ type
     hosts: ptr HostObj
     spawns: ptr SpawnReq ## under `lock`
     spawned: Cond ## with `lock`: a spawn is done
-    wake: array[2, cint]
+    when defined(posix):
+      wake: array[2, cint]
+    elif defined(windows):
+      wakeEv: uint
+      carrierDir: cstring
     thread: Thread[HostSupervisor]
     started: bool
     closing: Atomic[bool]
@@ -341,12 +358,16 @@ proc sharedCString(s: string): cstring =
     copyMem(p, unsafeAddr s[0], s.len)
   p
 
-when defined(posix):
+when defined(posix) or defined(windows):
   # The supervisor --------------------------------------------------------------------------
 
   proc newSupervisor*(program: string, envNames: openArray[string]): HostSupervisor =
     ## [R4] `envNames`: the variables every host gets, copied from this
     ## process's environment when set; nothing else reaches a host.
+    ## On Windows, returns nil on unqualified builds (TRN-0352, G333).
+    when defined(windows):
+      if not unixStreamSupported():
+        return nil
     result = createShared(SupervisorObj)
     result.program = sharedCString(program)
     var entries: seq[string]
@@ -358,24 +379,58 @@ when defined(posix):
       result.env[i] = sharedCString(e)
     initLock(result.lock)
     initCond(result.spawned)
-    result.wake = [cint(-1), cint(-1)]
+    when defined(posix):
+      result.wake = [cint(-1), cint(-1)]
+    elif defined(windows):
+      result.wakeEv = 0
+      result.carrierDir = nil
     result.jobs.open()
 
   proc setEndNotify*(s: HostSupervisor, fn: EndNotify, ctx: pointer) =
     ## Before the first spawn.
+    if s == nil:
+      return
     s.onEnd = fn
     s.onEndCtx = ctx
 
   proc setIoSink*(s: HostSupervisor, fn: IoSink, ctx: pointer) =
     ## [G273] Before the first spawn: the engine's sink for the events of
     ## every host's loop, which it handles as its own loop's.
+    if s == nil:
+      return
     s.onIo = fn
     s.onIoCtx = ctx
 
   proc wakeUp(s: HostSupervisor) =
-    if s.wake[1] >= 0:
-      var b = 1'u8
-      discard posix.write(s.wake[1], addr b, 1)
+    when defined(posix):
+      if s.wake[1] >= 0:
+        var b = 1'u8
+        discard posix.write(s.wake[1], addr b, 1)
+    elif defined(windows):
+      if s.wakeEv != 0:
+        discard winSetEvent(s.wakeEv)
+
+  when defined(windows):
+    proc ensureCarrierDir(s: HostSupervisor): Result[string, string] =
+      withLock s.lock:
+        if s.carrierDir != nil:
+          return ok($s.carrierDir)
+        let base = getTempDir()
+        var rnd: array[6, byte]
+        if not urandom(rnd):
+          return err("no system randomness for carrier directory")
+        var hex = ""
+        for b in rnd:
+          hex.add(toHex(int(b), 2).toLowerAscii)
+        let dir = base / ("lcn_hc_" & hex)
+        var errBuf: array[256, char]
+        let r = winMkdirProtected(cstring(dir), addr errBuf[0], cint(errBuf.len))
+        if r < 0:
+          return err(
+            "cannot create protected carrier dir: " & $cast[cstring](addr errBuf[0])
+          )
+        s.carrierDir = sharedCString(dir)
+        return ok(dir)
 
   # Hosts -----------------------------------------------------------------------------------
 
@@ -385,25 +440,29 @@ when defined(posix):
       publish: LogosPublishFn,
       publishUserData: pointer,
       payloadDepth: int,
-      lockFd: cint = -1,
+      lockFd: HostLock = InvalidHostLock,
   ): Result[Host, string] =
     ## [plan §2.4] The carrier of one hosted attempt and its launch state: the
     ## attempt's Runtime Control binding and publish callback, from which every
     ## lane-1 frame takes its consumer. One reference, the caller's. `lockFd`
-    ## [G275]: the instance's restart lock, held; the host takes it as fd 5 and
-    ## this copy is closed once the host is spawned (or with the host). On an
-    ## error the caller still owns it.
+    ## [G275]: the instance's restart lock, held; the host takes it as fd 5 (or
+    ## `--lock=<h>` on Windows) and this copy is closed once the host is spawned
+    ## (or with the host). On an error the caller still owns it.
     let index = s.nextIndex.fetchAdd(1) + 1
     if index > MaxHostIndex:
       return err("no Module Host number is left")
     var fds: array[2, cint]
-    let r = socketPair(addr fds)
-    if r < 0:
-      return err("the carrier cannot be made (" & $(-r) & ")")
-    if setNonblock(fds[0]) < 0:
-      discard fdClose(fds[0])
-      discard fdClose(fds[1])
-      return err("the carrier cannot be made non-blocking")
+    when defined(posix):
+      let r = socketPair(addr fds)
+      if r < 0:
+        return err("the carrier cannot be made (" & $(-r) & ")")
+      if setNonblock(fds[0]) < 0:
+        discard fdClose(fds[0])
+        discard fdClose(fds[1])
+        return err("the carrier cannot be made non-blocking")
+    elif defined(windows):
+      let cdir = ?s.ensureCarrierDir()
+      fds = ?createCarrierPair(cdir)
     let h = createShared(HostObj)
     h.sup = s
     h.refs.store(1)
@@ -464,8 +523,12 @@ when defined(posix):
       freeShared(d)
       d = n
     h.outQ.drainClose()
-    if h.lockFd >= 0:
-      discard fdClose(h.lockFd)
+    if h.lockFd.isValid:
+      closeLock(h.lockFd)
+      h.lockFd = InvalidHostLock
+    when defined(windows):
+      closeProcess(h.winProc)
+      closeJob(h.winJob)
     if h.daemonFd >= 0:
       discard fdClose(h.daemonFd)
     if h.hostFd >= 0:
@@ -801,12 +864,20 @@ when defined(posix):
       withLock hookLock:
         killHeld.mark(h, hold)
       if not hold:
-        var pid: cint = -1
-        withLock h.lock:
-          if h.terminating and h.spawned and not h.confirmed:
-            pid = h.pid
-        if pid > 0 and signalGroup(pid, SIGKILL) == gsRefused:
-          refusedSignal(pid, "a held kill")
+        when defined(posix):
+          var pid: cint = -1
+          withLock h.lock:
+            if h.terminating and h.spawned and not h.confirmed:
+              pid = h.pid
+          if pid > 0 and signalGroup(pid, SIGKILL) == gsRefused:
+            refusedSignal(pid, "a held kill")
+        elif defined(windows):
+          var job: WinJob
+          withLock h.lock:
+            if h.terminating and h.spawned and not h.confirmed:
+              job = h.winJob
+          if job.handle != 0'u64:
+            discard terminateJob(job, WinTerminatedExitCode)
         h.sup.wakeUp()
 
     var dropListener: Atomic[bool]
@@ -840,20 +911,70 @@ when defined(posix):
 
   # Spawning --------------------------------------------------------------------------------
 
+  when defined(windows):
+    proc winSpawnHostProc*(
+        program: string,
+        env: openArray[string],
+        carrier: cint,
+        listener: cint = -1,
+        lock: HostLock = InvalidHostLock,
+        args = Opt.none(seq[string]),
+        system: cint = -1,
+        job = WinJob(),
+    ): Result[WinSpawnedProcess, string] =
+      if not unixStreamSupported():
+        return err("unix-stream is not supported on this Windows build (§8.2.1)")
+      let rh = ?duplicateRuntimeHandle(inherit = true)
+      defer:
+        discard winCloseHandle(uint(rh))
+      var argv: seq[string] = @[program]
+      if args.isSome:
+        for a in args.get:
+          argv.add(a)
+        argv.add("--parent-handle=" & $rh)
+      else:
+        argv.add(ParentFlag & $getCurrentProcessId())
+        argv.add("--parent-handle=" & $rh)
+      var handles: seq[uint64] = @[rh]
+      if carrier >= 0:
+        argv.add("--carrier=" & $uint64(carrier))
+        handles.add(uint64(carrier))
+      if listener >= 0:
+        argv.add("--listener=" & $uint64(listener))
+        handles.add(uint64(listener))
+      if lock.isValid:
+        argv.add("--lock=" & $uint64(lock))
+        handles.add(uint64(lock))
+      if system >= 0:
+        argv.add("--system=" & $uint64(system))
+        handles.add(uint64(system))
+      let cmdline = quoteShellCommand(argv)
+      spawnProcessEx(
+        program,
+        cmdline,
+        env,
+        inheritEnv = false,
+        handles,
+        job = job,
+        useStdHandles = true,
+      )
+
   proc spawnProcess*(
       program: string,
       env: openArray[string],
       carrier: cint,
       listener: cint = -1,
-      lock: cint = -1,
+      lock: HostLock = InvalidHostLock,
       args = Opt.none(seq[string]),
       system: cint = -1,
   ): Result[int, string] =
-    ## [IMPL] One process started as a host is (`hostspawn.c`): the carrier on
-    ## fd 3, `env` its whole environment. The caller reaps it. The supervision
-    ## thread spawns hosts with it; the host suites, their own children.
-    ## `args` follow the program's name; by default `--parent=<this process>`
-    ## (G264, amended 2026-11-21), and only the host suites pass others.
+    ## [IMPL] One process started as a host is (`hostspawn.c` on POSIX,
+    ## `spawnProcessEx` with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` on Windows):
+    ## the carrier on fd 3 (or `--carrier=<h>`), `env` its whole environment.
+    ## The caller reaps it. The supervision thread spawns hosts with it; the
+    ## host suites, their own children. `args` follow the program's name; by
+    ## default `--parent=<this process>` (G264, amended 2026-11-21), and only
+    ## the host suites pass others.
     when defined(posix):
       let given = args.valueOr:
         @[ParentFlag & $getpid()]
@@ -878,15 +999,23 @@ when defined(posix):
       if r != 0:
         return err(spawnErrorText(r))
       ok(int(pid))
+    elif defined(windows):
+      var wp = ?winSpawnHostProc(program, env, carrier, listener, lock, args, system)
+      let pid = int(wp.pid)
+      closeProcess(wp)
+      ok(pid)
     else:
       err("hosted placement is not supported on this platform")
 
   proc startThreads(s: HostSupervisor): Result[void, string]
 
-  proc spawn*(h: Host, listener: cint = -1, lock: cint = -1): Result[void, string] =
-    ## [plan §2.3; R5] The host process, with the carrier on fd 3 and, when
-    ## given, the listener on fd 4 and the restart lock on fd 5. The host's end
-    ## of the carrier is closed here, so the host holds the only copy.
+  proc spawn*(
+      h: Host, listener: cint = -1, lock: HostLock = InvalidHostLock
+  ): Result[void, string] =
+    ## [plan §2.3; R5] The host process, with the carrier on fd 3 (or
+    ## `--carrier=<h>`) and, when given, the listener on fd 4 (`--listener=<h>`)
+    ## and the restart lock on fd 5 (`--lock=<h>`). The host's end of the
+    ## carrier is closed here, so the host holds the only copy.
     let s = h.sup
     if s.closing.load:
       return err("the Runtime is closing")
@@ -897,7 +1026,7 @@ when defined(posix):
     var req = SpawnReq(
       h: h,
       listener: (if listener >= 0: listener else: h.listenerFd),
-      lock: (if lock >= 0: lock else: h.lockFd),
+      lock: (if lock.isValid: lock else: h.lockFd),
       system: h.systemFd,
     )
     when defined(lcnTestHooks):
@@ -914,33 +1043,40 @@ when defined(posix):
         wait(s.spawned, s.lock)
     discard fdClose(h.hostFd)
     h.hostFd = -1
-    if h.lockFd >= 0:
-      # [G275] The host's fd 5 holds the lock now.
-      discard fdClose(h.lockFd)
-      h.lockFd = -1
+    if h.lockFd.isValid:
+      # [G275] The host's fd 5 / `--lock` holds the lock now.
+      closeLock(h.lockFd)
+      h.lockFd = InvalidHostLock
     if h.listenerFd >= 0:
-      # [RUN-0200] The host's fd 4 is its copy; the Runtime keeps its own.
+      # [RUN-0200] The host's fd 4 / `--listener` is its copy; the Runtime keeps its own.
       discard fdClose(h.listenerFd)
       h.listenerFd = -1
     if h.systemFd >= 0:
-      # [G492] So is its fd 6.
+      # [G492] So is its fd 6 / `--system`.
       discard fdClose(h.systemFd)
       h.systemFd = -1
     if req.rc != 0:
-      return err("the Module Host cannot be started: " & spawnErrorText(req.rc))
+      when defined(posix):
+        return err("the Module Host cannot be started: " & spawnErrorText(req.rc))
+      elif defined(windows):
+        return err("the Module Host cannot be started: " & $req.errText)
     ok()
 
   proc terminate*(h: Host, reason: string, byRuntime = false): bool {.discardable.} =
-    ## [SPEC RUNTIME l.633; G61] Ends the host's process group; idempotent,
-    ## returns at once. `awaitEnd` waits for the confirmation. `byRuntime`
-    ## [R7 (d)]: the Runtime ends it at a deadline or after its Loader's loss,
-    ## also when the host is already ending for another reason.
+    ## [SPEC RUNTIME l.633; G61] Ends the host's process group (Windows: Job
+    ## Object); idempotent, returns at once. `awaitEnd` waits for the
+    ## confirmation. `byRuntime` [R7 (d)]: the Runtime ends it at a deadline or
+    ## after its Loader's loss, also when the host is already ending for another
+    ## reason.
     ##
     ## [P5 §0.4 item 2; G360] True when `h` was not spawned yet: none of its
     ## module code ever runs, since a spawn asked for later is refused and one
     ## already under way kills the process before `spawn` returns (before the
     ## Loader sends `init`); only such a spawn's end is still confirmed.
-    var pid: cint = -1
+    when defined(posix):
+      var pid: cint = -1
+    elif defined(windows):
+      var job: WinJob
     withLock h.lock:
       if h.confirmed:
         return false
@@ -952,22 +1088,40 @@ when defined(posix):
       h.terminating = true
       h.termReason = clipText(reason)
       if h.spawned:
-        pid = h.pid
+        when defined(posix):
+          pid = h.pid
+        elif defined(windows):
+          job = h.winJob
     when defined(lcnTestHooks):
       if testKillHeld(h):
-        pid = -1 # `holdKill` sends it
-    if pid > 0 and signalGroup(pid, SIGKILL) == gsRefused:
-      refusedSignal(pid, "terminate")
+        when defined(posix):
+          pid = -1 # `holdKill` sends it
+        elif defined(windows):
+          job = WinJob()
+    when defined(posix):
+      if pid > 0 and signalGroup(pid, SIGKILL) == gsRefused:
+        refusedSignal(pid, "terminate")
+    elif defined(windows):
+      if job.handle != 0'u64:
+        discard terminateJob(job, WinTerminatedExitCode)
     h.sup.wakeUp()
 
   proc endOf(h: Host): HostEnd =
     ## Under `h.lock`, once confirmed.
-    let st = h.waitStatus
-    if WIFEXITED(st):
-      result.exited = true
-      result.status = int(WEXITSTATUS(st))
-    elif WIFSIGNALED(st):
-      result.status = int(WTERMSIG(st))
+    when defined(posix):
+      let st = h.waitStatus
+      if WIFEXITED(st):
+        result.exited = true
+        result.status = int(WEXITSTATUS(st))
+      elif WIFSIGNALED(st):
+        result.status = int(WTERMSIG(st))
+    elif defined(windows):
+      if (h.winExitCode and 0x80000000'u32) == 0'u32:
+        result.exited = true
+        result.status = int(h.winExitCode)
+      else:
+        result.exited = false
+        result.status = int(h.winExitCode)
     result.terminated = h.terminating
     result.reason = $h.termReason
     result.released = h.released
@@ -2065,9 +2219,15 @@ when defined(posix):
         down = h.carrierDown
       if down:
         break
-      var p = TPollfd(fd: h.daemonFd, events: POLLIN)
-      if posix.poll(addr p, 1, 0) <= 0:
-        break
+      when defined(posix):
+        var p = TPollfd(fd: h.daemonFd, events: POLLIN)
+        if posix.poll(addr p, 1, 0) <= 0:
+          break
+      elif defined(windows):
+        var fd = h.daemonFd
+        var ready: uint8
+        if winPollSockets(0, addr fd, 1, 0, 0, addr ready, nil) <= 0 or ready == 0:
+          break
       s.readHost(h, r)
     var e: HostEnd
     withLock h.lock:
@@ -2085,7 +2245,10 @@ when defined(posix):
       broadcast(h.cond)
     h.releaseAllRemotes()
     h.endDispatches()
-    discard posix.shutdown(SocketHandle(h.daemonFd), SHUT_RDWR)
+    when defined(posix):
+      discard posix.shutdown(SocketHandle(h.daemonFd), SHUT_RDWR)
+    elif defined(windows):
+      discard shutdownBoth(h.daemonFd)
     try:
       h.lane0.send(@[])
     except Exception:
@@ -2093,39 +2256,77 @@ when defined(posix):
 
   proc reapStep(s: HostSupervisor, h: Host, r: var FrameReader): bool =
     ## One supervision step for a live host; true once its end is confirmed.
-    var pid: cint
-    var reaped: bool
-    withLock h.lock:
-      pid = h.pid
-      reaped = h.reaped
-    if not reaped:
-      var st: cint
-      let w = waitpid(Pid(pid), st, WNOHANG)
-      if w == Pid(pid):
-        withLock h.lock:
-          h.reaped = true
-          h.waitStatus = st
-        reaped = true
-      elif w < 0 and errno == ECHILD:
-        withLock h.lock:
-          h.reaped = true
-        reaped = true
-    if not reaped:
-      return false
-    var killed: bool
-    withLock h.lock:
-      killed = h.groupKilled
-      h.groupKilled = true
-    if not killed and signalGroup(pid, SIGKILL) == gsRefused:
-      refusedSignal(pid, "the reaped host's group")
-    when defined(lcnTestHooks):
-      if testHeld(h):
+    when defined(posix):
+      var pid: cint
+      var reaped: bool
+      withLock h.lock:
+        pid = h.pid
+        reaped = h.reaped
+      if not reaped:
+        var st: cint
+        let w = waitpid(Pid(pid), st, WNOHANG)
+        if w == Pid(pid):
+          withLock h.lock:
+            h.reaped = true
+            h.waitStatus = st
+          reaped = true
+        elif w < 0 and errno == ECHILD:
+          withLock h.lock:
+            h.reaped = true
+          reaped = true
+      if not reaped:
         return false
-    # [I147] A refused leader has no group to wait for: its end is confirmed.
-    if signalGroup(pid, 0) in {gsGone, gsRefused}:
-      s.confirm(h, r)
-      return true
-    false
+      var killed: bool
+      withLock h.lock:
+        killed = h.groupKilled
+        h.groupKilled = true
+      if not killed and signalGroup(pid, SIGKILL) == gsRefused:
+        refusedSignal(pid, "the reaped host's group")
+      when defined(lcnTestHooks):
+        if testHeld(h):
+          return false
+      # [I147] A refused leader has no group to wait for: its end is confirmed.
+      if signalGroup(pid, 0) in {gsGone, gsRefused}:
+        s.confirm(h, r)
+        return true
+      false
+    elif defined(windows):
+      var ph: uint64
+      var job: WinJob
+      var reaped: bool
+      withLock h.lock:
+        ph = h.winProc.procHandle
+        job = h.winJob
+        reaped = h.reaped
+      if not reaped:
+        var code: uint32
+        let w = winWaitProcess(uint(ph), 0'u32, addr code)
+        if w == 0:
+          withLock h.lock:
+            h.reaped = true
+            h.winExitCode = code
+          reaped = true
+        elif not wouldBlock(w):
+          withLock h.lock:
+            h.reaped = true
+            h.winExitCode = WinTerminatedExitCode
+          reaped = true
+      if not reaped:
+        return false
+      var killed: bool
+      withLock h.lock:
+        killed = h.groupKilled
+        h.groupKilled = true
+      if not killed and job.handle != 0'u64:
+        discard terminateJob(job, WinTerminatedExitCode)
+      when defined(lcnTestHooks):
+        if testHeld(h):
+          return false
+      let active = jobActiveCount(job)
+      if active.isErr or active.get == 0'u32:
+        s.confirm(h, r)
+        return true
+      false
 
   proc runSpawns(s: HostSupervisor) =
     ## Supervision thread: the spawns waiting; refused once the Runtime closes.
@@ -2135,12 +2336,12 @@ when defined(posix):
       s.spawns = nil
     while p != nil:
       let n = p.next
-      var pid: cint = -1
-      let r =
-        if s.closing.load:
-          cint(-ECANCELED)
-        else:
-          when defined(posix):
+      when defined(posix):
+        var pid: cint = -1
+        let r =
+          if s.closing.load:
+            cint(-ECANCELED)
+          else:
             let parent = ParentFlag & $getpid() # [G264, amended 2026-11-21]
             var argv = [cstring(ProgramName), cstring(parent), nil]
             lcnHostSpawn(
@@ -2153,34 +2354,90 @@ when defined(posix):
               p.system,
               addr pid,
             )
-          else:
-            cint(-38)
-      if r == 0:
-        let h = p.h
-        retain(h) # the supervision list's
-        var late = false
-        withLock h.lock:
-          h.pid = pid
-          h.spawned = true
-          late = h.terminating
-        if late and signalGroup(pid, SIGKILL) == gsRefused:
-          refusedSignal(pid, "a host ended before its spawn")
+        if r == 0:
+          let h = p.h
+          retain(h) # the supervision list's
+          var late = false
+          withLock h.lock:
+            h.pid = pid
+            h.spawned = true
+            late = h.terminating
+          if late and signalGroup(pid, SIGKILL) == gsRefused:
+            refusedSignal(pid, "a host ended before its spawn")
+          withLock s.lock:
+            h.listed = true
+            h.next = s.hosts
+            s.hosts = h
+          if s.closing.load:
+            # [IMPL] Listed after the close collected the live hosts.
+            h.terminate("the Runtime is closing")
         withLock s.lock:
-          h.listed = true
-          h.next = s.hosts
-          s.hosts = h
+          p.rc = r
+          p.done = true
+          broadcast(s.spawned)
+      elif defined(windows):
+        var r: cint = 0
+        var errMsg = ""
         if s.closing.load:
-          # [IMPL] Listed after the close collected the live hosts.
-          h.terminate("the Runtime is closing")
-      withLock s.lock:
-        p.rc = r
-        p.done = true
-        broadcast(s.spawned)
+          r = -1
+          errMsg = "the Runtime is closing"
+        else:
+          var jobRes = createKillOnCloseJob()
+          if jobRes.isErr:
+            r = -1
+            errMsg = jobRes.error
+          else:
+            var job = jobRes.get
+            var envSeq: seq[string]
+            var ei = 0
+            while s.env[ei] != nil:
+              envSeq.add($s.env[ei])
+              inc ei
+            let spawned = winSpawnHostProc(
+              $s.program,
+              envSeq,
+              p.h.hostFd,
+              p.listener,
+              p.lock,
+              Opt.none(seq[string]),
+              p.system,
+              job = job,
+            )
+            if spawned.isErr:
+              closeJob(job)
+              r = -1
+              errMsg = spawned.error
+            else:
+              let wp = spawned.get
+              let h = p.h
+              retain(h) # the supervision list's
+              var late = false
+              withLock h.lock:
+                h.winProc = wp
+                h.winJob = job
+                h.pid = cint(wp.pid)
+                h.spawned = true
+                late = h.terminating
+              if late:
+                discard terminateJob(job, WinTerminatedExitCode)
+              withLock s.lock:
+                h.listed = true
+                h.next = s.hosts
+                s.hosts = h
+              if s.closing.load:
+                h.terminate("the Runtime is closing")
+        withLock s.lock:
+          p.rc = r
+          if r != 0:
+            p.errText = clipText(errMsg)
+          p.done = true
+          broadcast(s.spawned)
       p = n
 
   proc superviseLoop(s: HostSupervisor) =
     var readers: Table[uint, FrameReader]
-    var buf: array[64, byte]
+    when defined(posix):
+      var buf: array[64, byte]
     while true:
       s.runSpawns()
       var live, watched: seq[Host]
@@ -2202,20 +2459,45 @@ when defined(posix):
           watched.add(h)
       if stop:
         break
-      var fds = newSeq[TPollfd](watched.len + 1)
-      fds[0] = TPollfd(fd: s.wake[0], events: POLLIN)
-      for i, h in watched:
-        fds[i + 1] = TPollfd(fd: h.daemonFd, events: POLLIN)
-      discard posix.poll(addr fds[0], Tnfds(fds.len), TickMs)
-      if (fds[0].revents and POLLIN) != 0:
-        while posix.read(s.wake[0], addr buf[0], buf.len) > 0:
-          discard
-      for i, h in watched:
-        if fds[i + 1].revents != 0:
-          try:
-            s.readHost(h, readers[cast[uint](h)])
-          except KeyError:
+      when defined(posix):
+        var fds = newSeq[TPollfd](watched.len + 1)
+        fds[0] = TPollfd(fd: s.wake[0], events: POLLIN)
+        for i, h in watched:
+          fds[i + 1] = TPollfd(fd: h.daemonFd, events: POLLIN)
+        discard posix.poll(addr fds[0], Tnfds(fds.len), TickMs)
+        if (fds[0].revents and POLLIN) != 0:
+          while posix.read(s.wake[0], addr buf[0], buf.len) > 0:
             discard
+        for i, h in watched:
+          if fds[i + 1].revents != 0:
+            try:
+              s.readHost(h, readers[cast[uint](h)])
+            except KeyError:
+              discard
+      elif defined(windows):
+        var fds = newSeq[cint](watched.len)
+        var ready = newSeq[uint8](watched.len)
+        for i, h in watched:
+          fds[i] = h.daemonFd
+        let fdPtr =
+          if fds.len > 0:
+            addr fds[0]
+          else:
+            nil
+        let rdPtr =
+          if ready.len > 0:
+            addr ready[0]
+          else:
+            nil
+        var woke: cint = 0
+        discard
+          winPollSockets(s.wakeEv, fdPtr, cint(fds.len), 0, TickMs, rdPtr, addr woke)
+        for i, h in watched:
+          if ready[i] != 0'u8:
+            try:
+              s.readHost(h, readers[cast[uint](h)])
+            except KeyError:
+              discard
       for h in live:
         var done = false
         try:
@@ -2242,13 +2524,18 @@ when defined(posix):
     withLock s.lock:
       if s.started:
         return ok()
-      var p: array[2, cint]
-      if posix.pipe(p) != 0:
-        return err("the supervision wake pipe cannot be made")
-      for fd in p:
-        discard fcntl(fd, F_SETFD, FD_CLOEXEC)
-        discard fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) or O_NONBLOCK)
-      s.wake = p
+      when defined(posix):
+        var p: array[2, cint]
+        if posix.pipe(p) != 0:
+          return err("the supervision wake pipe cannot be made")
+        for fd in p:
+          discard fcntl(fd, F_SETFD, FD_CLOEXEC)
+          discard fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) or O_NONBLOCK)
+        s.wake = p
+      elif defined(windows):
+        s.wakeEv = winCreateEvent()
+        if s.wakeEv == 0:
+          return err("the supervision wake event cannot be made")
       try:
         createThread(s.thread, superviseMain, s)
       except Exception as e:
@@ -2301,8 +2588,18 @@ when defined(posix):
           joinThread(s.workers[i])
         except Exception:
           discard
-      for fd in s.wake:
-        discard posix.close(fd)
+      when defined(posix):
+        for fd in s.wake:
+          discard posix.close(fd)
+      elif defined(windows):
+        if s.wakeEv != 0:
+          discard winCloseHandle(s.wakeEv)
+          s.wakeEv = 0
+    when defined(windows):
+      if s.carrierDir != nil:
+        discard winRemoveDir(s.carrierDir)
+        deallocShared(s.carrierDir)
+        s.carrierDir = nil
     s.jobs.drainClose()
     var i = 0
     while s.env[i] != nil:

@@ -35,6 +35,8 @@ type
   Owner* = ref object
     loop*: Loop
     box: ptr SinkBox
+    when defined(windows):
+      selfId*: PeerIdentity
     store*: TicketStore[RouteBinding]
     served*: Table[EndpointId, CalleeEndpoint]
     admit*: AdmitMode
@@ -110,7 +112,7 @@ proc newOwner*(config = fastConfig()): Owner =
   box.chan.open()
   let loop = startTransport(config, toChannel, box)
   doAssert loop.isOk, loop.error
-  Owner(
+  result = Owner(
     loop: loop.get,
     box: box,
     respond: true,
@@ -120,6 +122,10 @@ proc newOwner*(config = fastConfig()): Owner =
     acceptSubs: true,
     autoRelease: true,
   )
+  when defined(windows):
+    let sid = selfPeerIdentity()
+    if sid.isOk:
+      result.selfId = sid.get
 
 proc closeGate*(o: Owner) =
   ## The next event the I/O thread emits waits in the sink until `openGate`.
@@ -259,6 +265,8 @@ proc stop*(o: Owner) =
     o.log.add(ev)
   o.box.chan.close()
   deallocShared(o.box)
+  when defined(windows):
+    closePeerIdentity(o.selfId)
 
 proc binding*(
     consumer = "app",
@@ -353,7 +361,12 @@ proc connect*(
     firstId = 0'u64,
     selected = storageInput(),
 ) =
-  o.connectPeer(conn, path, t, PeerIdentity(uid: uid), module, firstId, selected)
+  let expected =
+    when defined(windows):
+      o.selfId
+    else:
+      PeerIdentity(uid: uid)
+  o.connectPeer(conn, path, t, expected, module, firstId, selected)
 
 proc callExists*(o: Owner, conn: ConnId, tag: uint64, cid = "bafy") =
   o.send(

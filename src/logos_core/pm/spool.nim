@@ -31,6 +31,8 @@ when defined(posix):
 
   var O_NOFOLLOW {.importc: "O_NOFOLLOW", header: "<fcntl.h>".}: cint
     # not in std/posix; its value differs by architecture (as in extract.nim)
+elif defined(windows):
+  import std/winlean
 
 export results, blake3
 
@@ -50,6 +52,8 @@ type SpoolWriter* = object ## One spool file being appended to.
   open: bool
   when defined(posix):
     fd: cint
+  elif defined(windows):
+    handle: Handle
   else:
     file: File
 
@@ -91,6 +95,23 @@ proc createSpool*(dir, name: string): SpoolWriter =
       return
     result.fd = fd
     result.open = true
+  elif defined(windows):
+    let h = createFileW(
+      newWideCString(result.path),
+      GENERIC_WRITE,
+      0,
+      nil,
+      CREATE_NEW,
+      FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OPEN_REPARSE_POINT,
+      0,
+    )
+    if h == INVALID_HANDLE_VALUE:
+      result.failure =
+        "cannot create the spool file " & result.path & ": Windows error " &
+        $getLastError()
+      return
+    result.handle = h
+    result.open = true
   else:
     if not open(result.file, result.path, fmWrite):
       result.failure = "cannot create the spool file " & result.path
@@ -111,6 +132,16 @@ proc append*(w: var SpoolWriter, chunk: openArray[byte]) =
         w.fail("cannot write the spool file", errno)
         return
       at += n
+  elif defined(windows):
+    var at = 0
+    while at < chunk.len:
+      var put: int32 = 0
+      let want = int32(min(chunk.len - at, 1 shl 30))
+      if writeFile(w.handle, unsafeAddr chunk[at], want, addr put, nil) == 0:
+        w.failure =
+          "cannot write the spool file " & w.path & ": Windows error " & $getLastError()
+        return
+      at += int(put)
   else:
     try:
       if chunk.len > 0 and w.file.writeBytes(chunk, 0, chunk.len) != chunk.len:
@@ -129,6 +160,10 @@ proc closeFile(w: var SpoolWriter) =
   when defined(posix):
     if posix.close(w.fd) != 0:
       w.fail("cannot close the spool file", errno)
+  elif defined(windows):
+    if closeHandle(w.handle) == 0 and w.failure.len == 0:
+      w.failure =
+        "cannot close the spool file " & w.path & ": Windows error " & $getLastError()
   else:
     close(w.file)
 

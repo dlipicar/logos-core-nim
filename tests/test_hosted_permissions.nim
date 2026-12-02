@@ -14,7 +14,7 @@
 ## (S-26), and revocation (S-27). After every case no host of this build is
 ## left.
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import std/[algorithm, atomics, monotimes, os, sequtils, strutils, tables, times]
   import unittest2
   import ../src/logos_core/testing/sanitizerenv
@@ -603,7 +603,7 @@ when defined(posix):
         SettingsState(revision: 2, permissions: @[ambient()], application: saPending)
       for held in [true, false]:
         crash(cfg.storeDir.get, pending)
-        var fd = cint(-1)
+        var fd = InvalidHostLock
         if held:
           # A stand-in for a host of the previous run: an open file holding it.
           let (taken, lock) = takeHostLock(cfg.workDir, "p")

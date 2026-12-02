@@ -1,13 +1,21 @@
 ## The restart lock of a hosted instance (Tier 4b step 4b-3; DECISIONS G275;
-## plan R6) [IMPL]: `<work_dir>/hosts/<hash>.lock`, the directory 0700, one
-## file per instance id. The Runtime takes the lock (`flock`, exclusive)
-## before it spawns the instance's Module Host, hands it over as the host's
-## fd 5 and closes its own copy: the lock is held for as long as the host,
-## or a process it forked without exec, lives. After an unclean end of the
-## Runtime, a lock that cannot be taken says a host of the previous run may
-## still be running (RUNTIME l.578, l.3398).
+## plan R6) [IMPL]: `<work_dir>/hosts/<hash>.lock`, the directory 0700 (Windows:
+## protected self-only DACL), one file per instance id.
 ##
-## On Windows there is no Module Host, and every lock is free.
+## - POSIX: The Runtime takes the lock (`flock`, exclusive) before it spawns the
+##   instance's Module Host, hands it over as the host's fd 5 and closes its own
+##   copy: the lock is held for as long as the host, or a process it forked
+##   without exec, lives.
+## - Windows: The Runtime opens the lock file with `CreateFileW(dwShareMode = 0)`
+##   (kernel-enforced exclusive sharing, which IS inherited across
+##   `CreateProcessW` via `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, unlike
+##   `LockFileEx`), passes the handle to the host via `--lock=<h>`, and closes
+##   its own copy. While the host holds the inherited handle, any probe
+##   `CreateFileW` fails with `ERROR_SHARING_VIOLATION`, and the kernel releases
+##   it the instant the host exits.
+##
+## After an unclean end of the Runtime, a lock that cannot be taken says a host
+## of the previous run may still be running (RUNTIME l.578, l.3398).
 
 {.push raises: [], gcsafe.}
 
@@ -22,11 +30,30 @@ when defined(posix):
   const
     LockEx = cint(2)
     LockNb = cint(4)
+elif defined(windows):
+  import ../transport/io/sock except OsError
+
+when defined(windows):
+  type HostLock* = uint64
+else:
+  type HostLock* = cint
 
 type LockOutcome* = enum
   loTaken ## the lock is held by the caller now
   loHeld ## another open file holds it: a host may still be running
   loFailed ## the file cannot be made or locked
+
+const InvalidHostLock*: HostLock =
+  when defined(windows):
+    0'u64
+  else:
+    cint(-1)
+
+func isValid*(h: HostLock): bool =
+  when defined(windows):
+    h != 0'u64
+  else:
+    h >= 0
 
 func lockName(instance: string): string =
   ## A fixed-length name: instance ids may be longer than a file name.
@@ -38,35 +65,56 @@ func lockName(instance: string): string =
 func lockPath*(workDir, instance: string): string =
   workDir / "hosts" / lockName(instance)
 
-proc takeHostLock*(workDir, instance: string): (LockOutcome, cint) =
+proc takeHostLock*(workDir, instance: string): (LockOutcome, HostLock) =
   ## [G275] Opens (making it if needed) and locks `instance`'s restart lock,
-  ## without waiting. `loTaken` gives the descriptor (close-on-exec), which
-  ## the caller owns; a closed descriptor releases the lock.
+  ## without waiting. `loTaken` gives the descriptor/handle (non-inheritable
+  ## until spawn), which the caller owns; closing it releases the lock.
   when defined(posix):
     let dir = workDir / "hosts"
     try:
       createDir(dir)
       setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
     except OSError, IOError:
-      return (loFailed, cint(-1))
+      return (loFailed, InvalidHostLock)
     let fd = posix.open(
       cstring(lockPath(workDir, instance)), O_RDWR or O_CREAT or O_CLOEXEC, 0o600
     )
     if fd < 0:
-      return (loFailed, cint(-1))
+      return (loFailed, InvalidHostLock)
     if flock(fd, LockEx or LockNb) != 0:
       let e = errno
       discard posix.close(fd)
       let o = if e == EWOULDBLOCK or e == EAGAIN: loHeld else: loFailed
-      return (o, cint(-1))
+      return (o, InvalidHostLock)
     (loTaken, fd)
+  elif defined(windows):
+    let dir = workDir / "hosts"
+    try:
+      if not dirExists(dir):
+        createDir(workDir)
+        var errBuf: array[256, char]
+        let mr = winMkdirProtected(cstring(dir), addr errBuf[0], cint(errBuf.len))
+        if mr < 0 and cint(-mr) != EEXIST:
+          return (loFailed, InvalidHostLock)
+    except OSError, IOError:
+      return (loFailed, InvalidHostLock)
+    var h: uint
+    let r = winLockExclusiveOpen(cstring(lockPath(workDir, instance)), 0'i32, addr h)
+    if r == 0:
+      return (loTaken, uint64(h))
+    if wouldBlock(r):
+      return (loHeld, InvalidHostLock)
+    (loFailed, InvalidHostLock)
   else:
-    (loTaken, cint(-1))
+    (loTaken, InvalidHostLock)
 
-proc closeLock*(fd: cint) =
+proc closeLock*(h: HostLock) =
   when defined(posix):
-    if fd >= 0:
-      discard posix.close(fd)
+    if h >= 0:
+      discard posix.close(h)
+  elif defined(windows):
+    if h != 0'u64:
+      discard winCloseHandle(uint(h))
 
 proc lockFree*(workDir, instance: string): bool =
   ## [G275] No process holds `instance`'s restart lock: there is no lock
@@ -81,5 +129,7 @@ proc lockFree*(workDir, instance: string): bool =
     let taken = flock(fd, LockEx or LockNb) == 0
     discard posix.close(fd)
     taken
+  elif defined(windows):
+    winLockProbe(cstring(lockPath(workDir, instance))) == 1
   else:
     true

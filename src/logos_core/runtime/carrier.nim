@@ -30,11 +30,11 @@ import results
 import logos_sdk_common/abi/checks
 import logos_sdk_common/iface/outcome
 import ../transport/framing
+import ../transport/io/sock
 import ./carrier_types
 
 when defined(posix):
   import std/posix
-  import ../transport/io/sock
 
 export carrier_types, framing
 
@@ -210,83 +210,82 @@ func toAbi*(f: LcnCarrierFailure): AbiFailure =
 func toInvocation*(f: LcnCarrierFailure): InvocationFailure =
   InvocationFailure(code: codeOf(f.code), message: f.message, detail: f.detail)
 
-when defined(posix):
-  # Writing -------------------------------------------------------------------------------
+# Writing -------------------------------------------------------------------------------
 
-  proc sendAll(
-      fd: cint, data: openArray[byte], alive: AliveFn, ctx: pointer
-  ): Result[void, string] =
-    var off = 0
-    while off < data.len:
-      let n = sockSend(fd, unsafeAddr data[off], csize_t(data.len - off))
-      if n > 0:
-        off += int(n)
-        continue
-      if n == 0 or not (wouldBlock(n) or cint(-n) == posix.EINTR):
-        return err("the carrier is closed (" & $(-n) & ")")
+proc sendAll(
+    fd: cint, data: openArray[byte], alive: AliveFn, ctx: pointer
+): Result[void, string] =
+  var off = 0
+  while off < data.len:
+    let n = sockSend(fd, unsafeAddr data[off], csize_t(data.len - off))
+    if n > 0:
+      off += int(n)
+      continue
+    let retry =
+      when defined(posix):
+        wouldBlock(n) or cint(-n) == posix.EINTR
+      else:
+        wouldBlock(n)
+    if n == 0 or not retry:
+      return err("the carrier is closed (" & $(-n) & ")")
+    when defined(posix):
       var p = TPollfd(fd: fd, events: POLLOUT)
       discard posix.poll(addr p, 1, WriteStepMs)
-      if alive != nil and not alive(ctx):
-        return err("the other side has ended")
-    ok()
+    elif defined(windows):
+      var f = fd
+      var ready: uint8
+      discard winPollSockets(0, addr f, 1, 1, WriteStepMs, addr ready, nil)
+    if alive != nil and not alive(ctx):
+      return err("the other side has ended")
+  ok()
 
-  proc send*(
-      w: var CarrierWriter,
-      m: LcnCarrierMessage,
-      alive: AliveFn = nil,
-      ctx: pointer = nil,
-  ): Result[void, string] =
-    ## One whole frame, under the write lock.
-    let f = ?frameOf(m)
-    withLock w.lock:
-      result = sendAll(w.fd, f, alive, ctx)
+proc send*(
+    w: var CarrierWriter, m: LcnCarrierMessage, alive: AliveFn = nil, ctx: pointer = nil
+): Result[void, string] =
+  ## One whole frame, under the write lock.
+  let f = ?frameOf(m)
+  withLock w.lock:
+    result = sendAll(w.fd, f, alive, ctx)
 
-  proc sendFrame*(
-      w: var CarrierWriter, f: openArray[byte], alive: AliveFn = nil, ctx: pointer = nil
-  ): Result[void, string] =
-    ## One whole frame `frameOf` made, under the write lock.
-    withLock w.lock:
-      result = sendAll(w.fd, f, alive, ctx)
+proc sendFrame*(
+    w: var CarrierWriter, f: openArray[byte], alive: AliveFn = nil, ctx: pointer = nil
+): Result[void, string] =
+  ## One whole frame `frameOf` made, under the write lock.
+  withLock w.lock:
+    result = sendAll(w.fd, f, alive, ctx)
 
-  # Reading -------------------------------------------------------------------------------
+# Reading -------------------------------------------------------------------------------
 
-  type ReadOutcome* = enum
-    roFrames ## zero or more complete frames
-    roClosed ## the other side closed its end
-    roFailed ## a read error or a framing violation
+type ReadOutcome* = enum
+  roFrames ## zero or more complete frames
+  roClosed ## the other side closed its end
+  roFailed ## a read error or a framing violation
 
-  proc readFrames*(
-      fd: cint, r: var FrameReader, frames: var seq[seq[byte]]
-  ): (ReadOutcome, string) =
-    ## One `recv` on a readable carrier: the frames it completes.
-    var buf: array[65536, byte]
-    let n = sockRecv(fd, addr buf[0], csize_t(buf.len))
-    if n == 0:
-      return (roClosed, "the carrier was closed")
-    if n < 0:
-      if wouldBlock(n) or cint(-n) == posix.EINTR:
-        return (roFrames, "")
-      return (roFailed, "the carrier failed (" & $(-n) & ")")
-    let got = r.feed(buf.toOpenArray(0, int(n) - 1))
-    if got.isErr:
-      return (
-        roFailed,
-        "a carrier frame of " & $got.error.declared & " bytes is over the limit",
-      )
-    for f in got.get:
-      frames.add(f)
-    (roFrames, "")
-
-else:
-  proc send*(
-      w: var CarrierWriter,
-      m: LcnCarrierMessage,
-      alive: AliveFn = nil,
-      ctx: pointer = nil,
-  ): Result[void, string] =
-    err("hosted placement is not supported on this platform")
-
-  proc sendFrame*(
-      w: var CarrierWriter, f: openArray[byte], alive: AliveFn = nil, ctx: pointer = nil
-  ): Result[void, string] =
-    err("hosted placement is not supported on this platform")
+proc readFrames*(
+    fd: cint, r: var FrameReader, frames: var seq[seq[byte]]
+): (ReadOutcome, string) =
+  ## One `recv` on a readable carrier: the frames it completes.
+  var buf: array[65536, byte]
+  let n = sockRecv(fd, addr buf[0], csize_t(buf.len))
+  if n == 0:
+    return (roClosed, "the carrier was closed")
+  if n < 0:
+    let retry =
+      when defined(posix):
+        wouldBlock(n) or cint(-n) == posix.EINTR
+      else:
+        wouldBlock(n)
+    if retry:
+      return (roFrames, "")
+    when defined(windows):
+      if cint(-n) == ECONNRESET:
+        return (roClosed, "the carrier was closed")
+    return (roFailed, "the carrier failed (" & $(-n) & ")")
+  let got = r.feed(buf.toOpenArray(0, int(n) - 1))
+  if got.isErr:
+    return (
+      roFailed, "a carrier frame of " & $got.error.declared & " bytes is over the limit"
+    )
+  for f in got.get:
+    frames.add(f)
+  (roFrames, "")

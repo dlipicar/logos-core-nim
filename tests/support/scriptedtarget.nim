@@ -6,10 +6,14 @@
 ## profile, marked method in scope, valid descriptor with ticket counting), and
 ## unresponsive RC mode (for G575 stop deadline enforcement).
 
-when defined(posix):
-  import std/[atomics, os, posix]
+when defined(posix) or defined(windows):
+  import std/[atomics, os]
+  when defined(posix):
+    import std/posix
+    import chronos/selectors2
+  elif defined(windows):
+    import ../../src/logos_core/transport/io/[sock, watch]
   import chronos
-  import chronos/selectors2
   import results
   import logos_sdk_common/cbor
   import logos_sdk_common/cbor/encode
@@ -92,16 +96,23 @@ when defined(posix):
     ScriptedTarget* = ptr ScriptedTargetObj
 
   proc freePort*(): uint16 =
-    let fd = socket(posix.AF_INET, posix.SOCK_STREAM, 0)
-    doAssert fd.cint >= 0
-    var sa: Sockaddr_in
-    sa.sin_family = TSa_Family(posix.AF_INET)
-    sa.sin_addr.s_addr = htonl(0x7f000001'u32)
-    doAssert bindSocket(fd, cast[ptr SockAddr](addr sa), SockLen(sizeof(sa))) == 0
-    var slen = SockLen(sizeof(sa))
-    doAssert getsockname(fd, cast[ptr SockAddr](addr sa), addr slen) == 0
-    result = ntohs(sa.sin_port)
-    discard posix.close(fd)
+    when defined(posix):
+      let fd = socket(posix.AF_INET, posix.SOCK_STREAM, 0)
+      doAssert fd.cint >= 0
+      var sa: Sockaddr_in
+      sa.sin_family = TSa_Family(posix.AF_INET)
+      sa.sin_addr.s_addr = htonl(0x7f000001'u32)
+      doAssert bindSocket(fd, cast[ptr SockAddr](addr sa), SockLen(sizeof(sa))) == 0
+      var slen = SockLen(sizeof(sa))
+      doAssert getsockname(fd, cast[ptr SockAddr](addr sa), addr slen) == 0
+      result = ntohs(sa.sin_port)
+      discard posix.close(fd)
+    elif defined(windows):
+      var fd: cint = -1
+      var port: uint16 = 0
+      doAssert winTcpBindListen("127.0.0.1", 0, 1, addr fd, addr port) == 0
+      result = port
+      discard fdClose(fd)
 
   proc rcBoundaryForTarget(): Boundary =
     let docs = rcDocuments()
@@ -393,7 +404,10 @@ when defined(posix):
     except CatchableError:
       discard
     let disp = getThreadDispatcher()
-    discard disp.getIoHandler().close2()
+    when defined(posix):
+      discard disp.getIoHandler().close2()
+    elif defined(windows):
+      watchCloseDispatcher()
     disp.callbacks.clear()
     setThreadDispatcher(nil)
 

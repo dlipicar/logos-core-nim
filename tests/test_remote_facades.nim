@@ -2,7 +2,7 @@
 ## (Tier 5 step 5-7b; DECISIONS G355, G413, B1, B4, B6; RUNTIME §8 l.1450,
 ## §9.3.10, §9.3.14, §9.3.17-§9.3.19).
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import std/[atomics, monotimes, os, strutils, times]
   import unittest2
   import results
@@ -271,14 +271,28 @@ when defined(posix):
     let c = pc.dir / ("cmd-" & $pc.seqNo)
     let tmp = c & ".tmp"
     let r = pc.dir / ("out-" & $pc.seqNo)
-    writeFile(tmp, cmd & "\n")
-    moveFile(tmp, c)
+    for attempt in 0 ..< 50:
+      try:
+        writeFile(tmp, cmd & "\n")
+        moveFile(tmp, c)
+        break
+      except IOError, OSError:
+        if attempt == 49:
+          raise
+        sleep(2)
     doAssert waitUntil(
       proc(): bool =
         fileExists(r),
       30_000 * Slow,
     ), "probe timed out on: " & cmd
-    readFile(r).strip()
+    for attempt in 0 ..< 50:
+      try:
+        return readFile(r).strip()
+      except IOError, OSError:
+        if attempt == 49:
+          raise
+        sleep(2)
+    ""
 
   proc probeCode(line: string): ErrorCode =
     let parts = line.splitWhitespace()
@@ -739,7 +753,7 @@ when defined(posix):
       defer:
         stopScriptedTarget(stMismatch)
       let deadPort = freePort()
-      let freshnessMs = uint32(if Slow > 1: 5_000 else: 500)
+      let freshnessMs = uint32(if Slow > 1 or defined(windows): 5_000 else: 500)
 
       let p = newRemotePair(
         w,

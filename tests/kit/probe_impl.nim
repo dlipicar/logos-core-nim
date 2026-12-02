@@ -473,16 +473,26 @@ proc serveMain(p: ptr Probe) {.thread.} =
       sleep(1)
       continue
     var line = ""
-    try:
-      line = readFile(f).strip
-    except IOError, OSError:
-      discard
+    var got = false
+    for attempt in 0 ..< 50:
+      try:
+        line = readFile(f).strip
+        got = true
+        break
+      except IOError, OSError:
+        sleep(2)
+    if not got:
+      continue
     let res = p.command(line)
-    try:
-      writeFile(p.dir / ("out-" & $n & ".tmp"), res)
-      moveFile(p.dir / ("out-" & $n & ".tmp"), p.dir / ("out-" & $n))
-    except Exception:
-      discard
+    let tmp = p.dir / ("out-" & $n & ".tmp")
+    let dst = p.dir / ("out-" & $n)
+    for attempt in 0 ..< 50:
+      try:
+        writeFile(tmp, res)
+        moveFile(tmp, dst)
+        break
+      except Exception:
+        sleep(2)
     inc n
 
 proc onEvent(

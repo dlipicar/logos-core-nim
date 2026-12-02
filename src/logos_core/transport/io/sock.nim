@@ -176,6 +176,10 @@ elif defined(windows):
     fd: cint
   ): cint {.importc: "lcn_win_shutdown_write", header: winHeader.}
 
+  proc shutdownBoth*(
+    fd: cint
+  ): cint {.importc: "lcn_win_shutdown_both", header: winHeader.}
+
   proc fdClose*(fd: cint): cint {.importc: "lcn_win_close", header: winHeader.}
   proc dupFd*(fd: cint): cint {.importc: "lcn_win_dup_socket", header: winHeader.}
   proc sockInfo*(
@@ -196,6 +200,11 @@ elif defined(windows):
   ): cint {.importc: "lcn_win_fionread", header: winHeader.}
 
   proc winCreateEvent*(): uint {.importc: "lcn_win_create_event", header: winHeader.}
+  proc winSetEvent*(ev: uint): cint {.importc: "lcn_win_set_event", header: winHeader.}
+  proc winResetEvent*(
+    ev: uint
+  ): cint {.importc: "lcn_win_reset_event", header: winHeader.}
+
   proc winEventSelect*(
     fd: cint, ev: uint, mask: cint
   ): cint {.importc: "lcn_win_event_select", header: winHeader.}
@@ -203,6 +212,16 @@ elif defined(windows):
   proc winEnumEvents*(
     fd: cint, ev: uint, errConnect, errRead, errWrite, errClose, errAccept: ptr cint
   ): cint {.importc: "lcn_win_enum_events", header: winHeader.}
+
+  proc winPollSockets*(
+    wakeEv: uint,
+    fds: ptr cint,
+    nfds: cint,
+    writeMode: cint,
+    timeoutMs: cint,
+    readyOut: ptr uint8,
+    wakeOut: ptr cint,
+  ): cint {.importc: "lcn_win_poll_sockets", header: winHeader.}
 
   proc winPeerPid*(
     fd: cint, pid: ptr uint32
@@ -251,6 +270,10 @@ elif defined(windows):
     job: uint, exitCode: uint32
   ): cint {.importc: "lcn_win_terminate_job", header: winHeader.}
 
+  proc winJobActiveCount*(
+    job: uint, outCount: ptr uint32
+  ): cint {.importc: "lcn_win_job_active_count", header: winHeader.}
+
   proc winSpawnWithHandles*(
     exe, cmdline: cstring,
     handles: ptr uint,
@@ -260,9 +283,48 @@ elif defined(windows):
     outPid: ptr uint32,
   ): cint {.importc: "lcn_win_spawn_with_handles", header: winHeader.}
 
+  proc winSpawnEx*(
+    exe, cmdline: cstring,
+    envEntries: cstringArray,
+    nenv: cint,
+    workdir: cstring,
+    handles: ptr uint,
+    nhandles: cint,
+    job: uint,
+    useStdHandles: cint,
+    stdinH, stdoutH, stderrH: uint,
+    extraFlags: uint32,
+    outProc, outThread: ptr uint,
+    outPid: ptr uint32,
+  ): cint {.importc: "lcn_win_spawn_ex", header: winHeader.}
+
   proc winWaitProcess*(
     procHandle: uint, timeoutMs: uint32, outExitCode: ptr uint32
   ): cint {.importc: "lcn_win_wait_process", header: winHeader.}
+
+  proc winLockExclusiveOpen*(
+    path: cstring, inherit: cint, outHandle: ptr uint
+  ): cint {.importc: "lcn_win_lock_exclusive_open", header: winHeader.}
+
+  proc winLockProbe*(
+    path: cstring
+  ): cint {.importc: "lcn_win_lock_probe", header: winHeader.}
+
+  proc winCheckProgramFile*(
+    path: cstring, errbuf: ptr char, errcap: cint
+  ): cint {.importc: "lcn_win_check_program_file", header: winHeader.}
+
+  proc winTcpBindListen*(
+    host: cstring, port: uint16, backlog: cint, outFd: ptr cint, outPort: ptr uint16
+  ): cint {.importc: "lcn_win_tcp_bind_listen", header: winHeader.}
+
+  proc winTcpAcceptNoDelay*(
+    lfd: cint
+  ): cint {.importc: "lcn_win_tcp_accept_nodelay", header: winHeader.}
+
+  proc winSockLocalPort*(
+    fd: cint, outPort: ptr uint16
+  ): cint {.importc: "lcn_win_sock_local_port", header: winHeader.}
 
   proc winProtocolInfoSize*(): cint {.
     importc: "lcn_win_protocol_info_size", header: winHeader
@@ -327,6 +389,7 @@ elif defined(windows):
   proc cEaddrinuse(): cint {.importc: "lcn_win_c_eaddrinuse", header: winHeader.}
   proc cEexist(): cint {.importc: "lcn_win_c_eexist", header: winHeader.}
   proc cEnoent(): cint {.importc: "lcn_win_c_enoent", header: winHeader.}
+  proc cEconnreset(): cint {.importc: "lcn_win_c_econnreset", header: winHeader.}
   proc cEnametoolong(): cint {.importc: "lcn_win_c_enametoolong", header: winHeader.}
   proc cSockStream(): cint {.importc: "lcn_win_c_sock_stream", header: winHeader.}
   proc cAfUnix(): cint {.importc: "lcn_win_c_af_unix", header: winHeader.}
@@ -338,6 +401,7 @@ elif defined(windows):
     EADDRINUSE* = cEaddrinuse()
     EEXIST* = cEexist()
     ENOENT* = cEnoent()
+    ECONNRESET* = cEconnreset()
     ENAMETOOLONG* = cEnametoolong()
     SockStream* = cSockStream()
     AfUnix* = cAfUnix()

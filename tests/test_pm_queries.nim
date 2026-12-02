@@ -288,9 +288,12 @@ suite "the operator's lines a caller can repeat, limited (G495, G501)":
 
 # [DECISIONS G107] The hosted cases are POSIX only, as `test_pm_module`'s: a Module Host is
 # reached over the local transport, which fails closed on Windows until step 5-9.
-when defined(posix):
+when defined(posix) or defined(windows):
   import logos_sdk_common/crypto/blake3
-  import std/posix except Time
+  when defined(posix):
+    import std/posix except Time
+  elif defined(windows):
+    import std/winlean
   import
     ./support/lgxbuild,
     ../src/logos_core/testing/
@@ -349,6 +352,8 @@ when defined(posix):
     ("linux-aarch64", "linux", "aarch64"),
     ("darwin-aarch64", "darwin", "aarch64"),
     ("darwin-x86_64", "darwin", "x86_64"),
+    ("windows-x86_64", "windows", "x86_64"),
+    ("windows-aarch64", "windows", "aarch64"),
   ]
   let
     (orgKey, orgPub) = testKey(1)
@@ -448,19 +453,46 @@ when defined(posix):
   proc startedLogging(
       e: Engine, r: ModuleRecord, instance, path: string
   ): InstanceView =
-    ## `instance` started with its Module Host's fd 2 on `path`.
+    ## `instance` started with its Module Host's stderr on `path`.
     flushFile(stderr)
-    let saved = dup(2)
-    let fd = posix.open(cstring(path), O_WRONLY or O_CREAT or O_APPEND, 0o600)
-    doAssert saved >= 0 and fd >= 0
-    discard dup2(fd, 2)
-    discard posix.close(fd)
-    try:
-      result = e.started(r, instance)
-    finally:
-      flushFile(stderr)
-      discard dup2(saved, 2)
-      discard posix.close(saved)
+    when defined(posix):
+      let saved = dup(2)
+      let fd = posix.open(cstring(path), O_WRONLY or O_CREAT or O_APPEND, 0o600)
+      doAssert saved >= 0 and fd >= 0
+      discard dup2(fd, 2)
+      discard posix.close(fd)
+      try:
+        result = e.started(r, instance)
+      finally:
+        flushFile(stderr)
+        discard dup2(saved, 2)
+        discard posix.close(saved)
+    elif defined(windows):
+      const
+        WinFileAppendData = 0x0004'i32
+        WinOpenAlways = 4'i32
+        WinFileAttrNormal = 0x80'i32
+      let saved = getStdHandle(STD_ERROR_HANDLE)
+      var sa = SECURITY_ATTRIBUTES(
+        nLength: cint(sizeof(SECURITY_ATTRIBUTES)), bInheritHandle: 1
+      )
+      let h = createFileW(
+        newWideCString(path),
+        WinFileAppendData,
+        FILE_SHARE_READ or FILE_SHARE_WRITE,
+        addr sa,
+        WinOpenAlways,
+        WinFileAttrNormal,
+        0,
+      )
+      doAssert h != INVALID_HANDLE_VALUE
+      doAssert setStdHandle(STD_ERROR_HANDLE, h) != 0
+      try:
+        result = e.started(r, instance)
+      finally:
+        flushFile(stderr)
+        discard setStdHandle(STD_ERROR_HANDLE, saved)
+        discard closeHandle(h)
 
   proc linesWith(path, text: string): seq[string] =
     ## The lines of the module's log at `path` that hold `text`.

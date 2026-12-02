@@ -40,6 +40,50 @@ when defined(macosx):
     pid: cint, buf: pointer, size: uint32
   ): cint {.importc: "proc_pidpath", header: "<libproc.h>".}
 
+elif defined(windows):
+  import std/winlean
+
+  const
+    TH32CS_SNAPPROCESS = 0x00000002'i32
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000'i32
+    STILL_ACTIVE = 259'i32
+
+  type PROCESSENTRY32W {.pure, final.} = object
+    dwSize: DWORD
+    cntUsage: DWORD
+    th32ProcessID: DWORD
+    th32DefaultHeapID: uint
+    th32ModuleID: DWORD
+    cntThreads: DWORD
+    th32ParentProcessID: DWORD
+    pcPriClassBase: int32
+    dwFlags: DWORD
+    szExeFile: array[260, Utf16Char]
+
+  proc createToolhelp32Snapshot(
+    dwFlags, th32ProcessID: DWORD
+  ): Handle {.stdcall, dynlib: "kernel32", importc: "CreateToolhelp32Snapshot".}
+
+  proc process32FirstW(
+    hSnapshot: Handle, lppe: ptr PROCESSENTRY32W
+  ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "Process32FirstW".}
+
+  proc process32NextW(
+    hSnapshot: Handle, lppe: ptr PROCESSENTRY32W
+  ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "Process32NextW".}
+
+  proc openProcessWin(
+    dwDesiredAccess: DWORD, bInheritHandle: WINBOOL, dwProcessId: DWORD
+  ): Handle {.stdcall, dynlib: "kernel32", importc: "OpenProcess".}
+
+  proc queryFullProcessImageNameW(
+    hProcess: Handle, dwFlags: DWORD, lpExeName: WideCString, lpdwSize: ptr DWORD
+  ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "QueryFullProcessImageNameW".}
+
+  proc getExitCodeProcessWin(
+    hProcess: Handle, lpExitCode: ptr DWORD
+  ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "GetExitCodeProcess".}
+
 proc hostPids*(program = moduleHostProgram()): seq[int] =
   ## The live processes (zombies excluded) whose executable is `program`.
   let want =
@@ -74,5 +118,34 @@ proc hostPids*(program = moduleHostProgram()): seq[int] =
               result.add(parseInt(name))
             except ValueError:
               discard
+  elif defined(windows):
+    let snap = createToolhelp32Snapshot(DWORD(TH32CS_SNAPPROCESS), 0)
+    if snap == INVALID_HANDLE_VALUE:
+      return
+    defer:
+      discard closeHandle(snap)
+    let wantNorm = normalizedPath(want).toLowerAscii
+    var pe: PROCESSENTRY32W
+    pe.dwSize = DWORD(sizeof(pe))
+    if process32FirstW(snap, addr pe) != 0:
+      while true:
+        if pe.th32ProcessID != 0:
+          let h = openProcessWin(
+            DWORD(PROCESS_QUERY_LIMITED_INFORMATION), 0, pe.th32ProcessID
+          )
+          if h != 0 and h != INVALID_HANDLE_VALUE:
+            var code: DWORD = 0
+            if getExitCodeProcessWin(h, addr code) != 0 and code == DWORD(STILL_ACTIVE):
+              var wbuf: array[1024, Utf16Char]
+              var sz = DWORD(wbuf.len)
+              if queryFullProcessImageNameW(
+                h, 0, cast[WideCString](addr wbuf[0]), addr sz
+              ) != 0:
+                let exe = $(cast[WideCString](addr wbuf[0]))
+                if normalizedPath(exe).toLowerAscii == wantNorm:
+                  result.add(int(pe.th32ProcessID))
+            discard closeHandle(h)
+        if process32NextW(snap, addr pe) == 0:
+          break
   else:
     discard

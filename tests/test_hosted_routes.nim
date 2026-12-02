@@ -24,9 +24,12 @@
 ## case no host of this build is left. Waits that only bound a test scale
 ## with `Slow`.
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
-  import std/posix except Time
+  when defined(posix):
+    import std/posix except Time
+  when defined(windows):
+    from ../src/logos_core/transport/io/sock import WinFileInfo, winFileInfo
   import unittest2
   import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/[engine, hostsup]
@@ -49,8 +52,10 @@ when defined(posix):
   import
     ./support/fakeca,
     ../src/logos_core/testing/[kittree, modulehostbuild, shortdir, signals],
-    logos_sdk_common/testing/[freshthread, kitruntime, testdirs],
+    logos_sdk_common/testing/[kitruntime, testdirs],
     logos_sdk/testing/kitbuild
+  when defined(posix):
+    import logos_sdk_common/testing/freshthread
   import ../src/logos_core/testing/kit/bulk_impl, logos_sdk/testing/fixtures/meter_impl
   import
     ../src/logos_core/testing/generated/[bulk_module_calls, bulk_module_types],
@@ -188,18 +193,30 @@ when defined(posix):
   proc failureOf(v: InstanceView): string =
     if v.failure.isSome: v.failure.get.classification else: ""
 
-  proc modeOf(path: string): int =
-    var s: Stat
-    if lstat(cstring(path), s) != 0:
-      return -1
-    int(s.st_mode) and 0o7777
+  when defined(posix):
+    proc modeOf(path: string): int =
+      var s: Stat
+      if lstat(cstring(path), s) != 0:
+        return -1
+      int(s.st_mode) and 0o7777
 
-  proc isSocket(path: string): bool =
-    var s: Stat
-    lstat(cstring(path), s) == 0 and S_ISSOCK(s.st_mode)
+    proc isSocket(path: string): bool =
+      var s: Stat
+      lstat(cstring(path), s) == 0 and S_ISSOCK(s.st_mode)
+
+  else:
+    proc isPrivateWin(path: string): bool =
+      var info: WinFileInfo
+      winFileInfo(cstring(path), addr info) == 0 and info.is_owner_self != 0 and
+        info.dacl_protected_self_only != 0
+
+    proc isSocket(path: string): bool =
+      var info: WinFileInfo
+      winFileInfo(cstring(path), addr info) == 0 and info.is_dir == 0 and
+        info.is_reparse != 0 and path.endsWith(".sock")
 
   proc socketsUnder(dir: string): seq[string] =
-    for path in walkDirRec(dir):
+    for path in walkDirRec(dir, yieldFilter = {pcFile, pcLinkToFile}):
       if path.isSocket:
         result.add(path)
 
@@ -475,12 +492,16 @@ when defined(posix):
       # The endpoint the Runtime made and the record named (the engine adopts
       # a hosted provider only when its record names exactly that path).
       let path = e.hostedEndpointForTests("hm")
-      check path.startsWith(cfg.endpointDir & "/")
-      check path.endsWith("/logos_meter_module.sock")
+      check path.startsWith(cfg.endpointDir & $DirSep)
+      check path.endsWith($DirSep & "logos_meter_module.sock")
       check path.isSocket
-      check path.modeOf == 0o600
-      check path.parentDir.modeOf == 0o700
-      check cfg.endpointDir.modeOf == 0o700
+      when defined(posix):
+        check path.modeOf == 0o600
+        check path.parentDir.modeOf == 0o700
+        check cfg.endpointDir.modeOf == 0o700
+      else:
+        check path.parentDir.isPrivateWin
+        check cfg.endpointDir.isPrivateWin
       # No rule names the meter: the route is local-transport, to that path.
       let (_, rc) = e.startClient("c")
       let rec = rc.establish("k").recordOf
@@ -1247,6 +1268,44 @@ when defined(posix):
     r.thread = getThreadId()
     r.ok = r.h[].read(21).isOk
 
+  when defined(windows):
+    type WinFreshTask = object
+      fn: proc(arg: pointer) {.cdecl, gcsafe, raises: [].}
+      arg: pointer
+
+    proc winCreateThread(
+      sa: pointer,
+      stack: uint,
+      fn: proc(p: pointer): uint32 {.stdcall, gcsafe, raises: [].},
+      param: pointer,
+      flags: uint32,
+      tid: ptr uint32,
+    ): uint {.importc: "CreateThread", dynlib: "kernel32.dll", stdcall.}
+
+    proc winWaitSingle(
+      h: uint, ms: uint32
+    ): uint32 {.importc: "WaitForSingleObject", dynlib: "kernel32.dll", stdcall.}
+
+    proc winCloseThread(
+      h: uint
+    ): int32 {.importc: "CloseHandle", dynlib: "kernel32.dll", stdcall.}
+
+    proc winFreshTrampoline(p: pointer): uint32 {.stdcall, gcsafe, raises: [].} =
+      let t = cast[ptr WinFreshTask](p)
+      t.fn(t.arg)
+      0'u32
+
+    proc onFreshThread(
+        fn: proc(arg: pointer) {.cdecl, gcsafe, raises: [].}, arg: pointer
+    ): bool =
+      var task = WinFreshTask(fn: fn, arg: arg)
+      let h = winCreateThread(nil, 0, winFreshTrampoline, addr task, 0, nil)
+      if h == 0:
+        return false
+      defer:
+        discard winCloseThread(h)
+      winWaitSingle(h, 0xFFFFFFFF'u32) == 0'u32
+
   type Consumer = object ## The probe's command files.
     dir: string ## its state directory
     n: int ## the commands posted
@@ -1271,8 +1330,15 @@ when defined(posix):
     ## Hands the probe's command thread one command, written whole; its number.
     inc c.n
     let path = c.dir / ("cmd-" & $c.n)
-    writeFile(path & ".tmp", line)
-    moveFile(path & ".tmp", path)
+    for attempt in 0 ..< 50:
+      try:
+        writeFile(path & ".tmp", line)
+        moveFile(path & ".tmp", path)
+        return c.n
+      except IOError, OSError:
+        if attempt == 49:
+          raise
+        sleep(2)
     c.n
 
   proc outcome(c: Consumer, n: int, seconds = Answer): string =
@@ -1285,7 +1351,14 @@ when defined(posix):
       seconds,
     ):
       return "none"
-    readFile(path)
+    for attempt in 0 ..< 50:
+      try:
+        return readFile(path)
+      except IOError, OSError:
+        if attempt == 49:
+          raise
+        sleep(2)
+    "none"
 
   proc run(c: var Consumer, line: string): string =
     c.outcome(c.post(line))

@@ -7,7 +7,7 @@
 ## descriptor validation, ticket offer counting, marked-method refusal, dial-side
 ## handshake failure folding, and G575 stop-deadline enforcement.
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import std/[atomics, monotimes, os, times, typedthreads]
   import unittest2
   import results

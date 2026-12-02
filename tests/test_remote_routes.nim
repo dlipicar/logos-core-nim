@@ -30,8 +30,12 @@
 ##
 ## Waits that only bound a test scale with `Slow`.
 
-when defined(posix):
-  import std/[atomics, os, posix, sequtils, strutils]
+when defined(posix) or defined(windows):
+  import std/[atomics, os, sequtils, strutils]
+  when defined(posix):
+    import std/posix
+  elif defined(windows):
+    import ../src/logos_core/transport/io/sock except OsError
   from std/times import initDuration
   import unittest2
   import logos_sdk_common/cbor
@@ -167,16 +171,23 @@ when defined(posix):
 
   proc freePort(): uint16 =
     ## A loopback port nothing listens on now.
-    let fd = socket(posix.AF_INET, posix.SOCK_STREAM, 0)
-    doAssert fd.cint >= 0
-    var sa: Sockaddr_in
-    sa.sin_family = TSa_Family(posix.AF_INET)
-    sa.sin_addr.s_addr = htonl(0x7f000001'u32)
-    doAssert bindSocket(fd, cast[ptr SockAddr](addr sa), SockLen(sizeof(sa))) == 0
-    var len = SockLen(sizeof(sa))
-    doAssert getsockname(fd, cast[ptr SockAddr](addr sa), addr len) == 0
-    result = ntohs(sa.sin_port)
-    discard close(fd)
+    when defined(posix):
+      let fd = socket(posix.AF_INET, posix.SOCK_STREAM, 0)
+      doAssert fd.cint >= 0
+      var sa: Sockaddr_in
+      sa.sin_family = TSa_Family(posix.AF_INET)
+      sa.sin_addr.s_addr = htonl(0x7f000001'u32)
+      doAssert bindSocket(fd, cast[ptr SockAddr](addr sa), SockLen(sizeof(sa))) == 0
+      var len = SockLen(sizeof(sa))
+      doAssert getsockname(fd, cast[ptr SockAddr](addr sa), addr len) == 0
+      result = ntohs(sa.sin_port)
+      discard close(fd)
+    elif defined(windows):
+      var fd: cint = -1
+      var port: uint16 = 0
+      doAssert winTcpBindListen("127.0.0.1", 0, 1, addr fd, addr port) == 0
+      result = port
+      discard fdClose(fd)
 
   func tlsAt(port: uint16): LogosNSRuntimeControlRemoteListenerAddress =
     LogosNSRuntimeControlRemoteListenerAddress(
@@ -1379,16 +1390,22 @@ when defined(posix):
 
   proc boundListener(): (cint, uint16) =
     ## A listening loopback socket and its port: what a bind at it then meets.
-    let fd = socket(posix.AF_INET, posix.SOCK_STREAM, 0)
-    doAssert fd.cint >= 0
-    var sa: Sockaddr_in
-    sa.sin_family = TSa_Family(posix.AF_INET)
-    sa.sin_addr.s_addr = htonl(0x7f000001'u32)
-    doAssert bindSocket(fd, cast[ptr SockAddr](addr sa), SockLen(sizeof(sa))) == 0
-    doAssert listen(fd, 16) == 0
-    var len = SockLen(sizeof(sa))
-    doAssert getsockname(fd, cast[ptr SockAddr](addr sa), addr len) == 0
-    (fd.cint, ntohs(sa.sin_port))
+    when defined(posix):
+      let fd = socket(posix.AF_INET, posix.SOCK_STREAM, 0)
+      doAssert fd.cint >= 0
+      var sa: Sockaddr_in
+      sa.sin_family = TSa_Family(posix.AF_INET)
+      sa.sin_addr.s_addr = htonl(0x7f000001'u32)
+      doAssert bindSocket(fd, cast[ptr SockAddr](addr sa), SockLen(sizeof(sa))) == 0
+      doAssert listen(fd, 16) == 0
+      var len = SockLen(sizeof(sa))
+      doAssert getsockname(fd, cast[ptr SockAddr](addr sa), addr len) == 0
+      (fd.cint, ntohs(sa.sin_port))
+    elif defined(windows):
+      var fd: cint = -1
+      var port: uint16 = 0
+      doAssert winTcpBindListen("127.0.0.1", 0, 16, addr fd, addr port) == 0
+      (fd, port)
 
   proc closedWithin(s: TlsStream, ms = EndMs): bool =
     ## The connection ended within `ms`, with nothing more on it.
@@ -2163,7 +2180,10 @@ when defined(posix):
       let (held, hport) = boundListener()
       check r.setRecord(tlsAt(hport), true, rcOn = true).code == ecTransport
       check r.listeners.cborEach == beforeBind.cborEach
-      discard posix.close(held)
+      when defined(posix):
+        discard posix.close(held)
+      elif defined(windows):
+        discard fdClose(held)
       r.close()
       f.finish()
 

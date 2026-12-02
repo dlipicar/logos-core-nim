@@ -479,7 +479,7 @@ suite "a mutation's spool budget (G446; plan §4.3)":
 
 suite "the retained check (G448)":
   test "[IMPL-DECISION G448] an installed record's retained bytes are hashed on the worker: intact, the resolution goes on; altered, artifact-integrity-failed":
-    when defined(posix):
+    when defined(posix) or defined(windows):
       let dir = work / "retained"
       removeDir(dir)
       createDir(dir)
@@ -509,7 +509,7 @@ suite "the retained check (G448)":
       check s.encodedOf(1).installedIdentity == ident("logos.example", "1.0.0")
       # Bytes changed outside the Package Manager are caught at the next use (PKG-0181).
       let file = base / "lib" / "libalpha.so"
-      doAssert chmod(cstring(file), 0o600) == 0
+      setFilePermissions(file, {fpUserRead, fpUserWrite})
       var text = readFile(file)
       text[0] = char(ord(text[0]) xor 1)
       writeFile(file, text)
@@ -522,7 +522,7 @@ suite "the retained check (G448)":
 
 # Installing, removing and updating (5-5-4) ---------------------------------------------
 
-when defined(posix):
+when defined(posix) or defined(windows):
   let lib110 = packed(dataManifest("lib", "1.1.0"), "org", orgKey)
 
   template withStore(name: string, made: Scene, body: untyped) =
@@ -1305,7 +1305,7 @@ suite "the engine's page jobs (5-6b-1; G499, G500)":
     w.answers[^1]
 
   test "[PKG-0558] [IMPL-DECISION G500] page jobs: 2 in flight per origin and 8 in all, readers' handoffs among them; past either bound MODULE_ERROR naming it; a cancel frees its place once the job has ended":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
     var w = world()
@@ -1373,7 +1373,7 @@ suite "the engine's page jobs (5-6b-1; G499, G500)":
     check w.e.pagesRunning == 8
 
   test "[PKG-0558] [IMPL-DECISION G500] a reader that lists and cancels in a loop is refused once its places are full, and the read-only worker's queue holds no more of its jobs than its places":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
     var w = world()
@@ -1415,7 +1415,7 @@ suite "the engine's page jobs (5-6b-1; G499, G500)":
     check w.e.heldSnapshots == 2
 
   test "[PKG-0533] [PKG-0384] [PKG-0387] [IMPL-DECISION G499] [IMPL-DECISION G500] a page's answer: next_cursor exactly when a matching record remains; its continuation goes on; after a commit it is invalid-request":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
     var w = world()
@@ -1468,7 +1468,7 @@ suite "the engine's page jobs (5-6b-1; G499, G500)":
     check w.e.cursorsHeld == 0
 
   test "[PKG-0387] [IMPL-DECISION G499] the 1 s timer reclaims expired cursors while any is held":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
     var w = world()
@@ -1498,7 +1498,7 @@ suite "the engine's page jobs (5-6b-1; G499, G500)":
     check w.answers[^1].codeOf == "invalid-request"
     check not w.has({cmPage})
 
-  when not defined(posix):
+  when not (defined(posix) or defined(windows)):
     test "[IMPL-DECISION G444] [IMPL-DECISION G500] off POSIX a list that matches and a reader's handoff of an installed package are MODULE_ERROR, and no page job is queued":
       # The engine's two refusals stand in front of the read-only worker, whose
       # installed-state jobs assert off POSIX; nothing else runs them (5-6).
@@ -1508,19 +1508,19 @@ suite "the engine's page jobs (5-6b-1; G499, G500)":
         w.e.listInstalled(1, a, Opt.none(string), Opt.none(string), Opt.none(uint16))
       )
       check w.last.answer.kind == oaModuleError
-      check w.last.answer.reason == "the installed state is POSIX only"
+      check w.last.answer.reason == "the installed state is POSIX or Windows only"
       w.emit(
         w.e.readerHandoff(2, a, PackageIdentity(package: "app", version: "1.0.0"), "m")
       )
       check w.last.answer.kind == oaModuleError
-      check w.last.answer.reason == "the installed state is POSIX only"
+      check w.last.answer.reason == "the installed state is POSIX or Windows only"
       check not w.has({cmPage})
       check w.e.pagesRunning == 0
       check w.e.heldSnapshots == held
 
 # The watch's hints and the operations' progress (5-6b-2) -------------------------------
 
-when defined(posix):
+when defined(posix) or defined(windows):
   proc progressOf(s: Scene, request: uint64): seq[Command] =
     s.w.queue.filterIt(it.kind == cmProgress and it.progressOf == request)
 

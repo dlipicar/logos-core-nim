@@ -31,10 +31,17 @@ import logos_sdk_common/crypto/blake3
 
 when defined(posix):
   import std/posix
+elif defined(windows):
+  import std/[os, winlean]
 
 export results, blake3
 
 const ChunkBytes* = 1 shl 20 ## [IMPL] one write, one hash update
+
+when defined(windows):
+  type DirHandle* = string
+else:
+  type DirHandle* = cint
 
 type
   StopFlag* = ptr Atomic[bool] ## nil: never stopped
@@ -51,14 +58,24 @@ type
 
   DirTree* = object
     ## The directories one extraction created below `root`, by relative path.
-    root: cint
+    root: DirHandle
     made: HashSet[string]
     order: seq[string] ## creation order
 
   FileWriter* = object
     ## One new file, written in pieces (`createFile`, `append`, `closeFile`).
-    fd: cint
+    when defined(posix):
+      fd: cint
+    elif defined(windows):
+      handle: Handle
+      fullPath: string
     path: string
+
+const InvalidDir*: DirHandle =
+  when defined(windows):
+    ""
+  else:
+    cint(-1)
 
 func stopped*(f: StopFlag): bool =
   not f.isNil and f[].load(moRelaxed)
@@ -344,6 +361,229 @@ when defined(posix):
       if data.len + n > maxBytes:
         return err(fail(efRead, path & " is larger than " & $maxBytes & " bytes"))
       data.add(buf.toOpenArray(0, n - 1))
+    ok(data)
+
+elif defined(windows):
+  const
+    WinInvalidAttrs = -1'i32
+    WinFileAttrReadonly = 0x1'i32
+    WinFileAttrNormal = 0x80'i32
+    WinErrFileExists = 80'i32
+    WinErrAlreadyExists = 183'i32
+
+  proc winCreateDirectoryW(
+    lpPathName: WideCString, lpSecurityAttributes: pointer
+  ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "CreateDirectoryW".}
+
+  proc winSetFileAttributesW(
+    lpFileName: WideCString, dwFileAttributes: DWORD
+  ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "SetFileAttributesW".}
+
+  func describe(what, path: string, e: int32): string =
+    what & " " & path & ": Windows error " & $e
+
+  proc isRealDir(path: string): bool =
+    let a = getFileAttributesW(newWideCString(path))
+    a != WinInvalidAttrs and (a and FILE_ATTRIBUTE_DIRECTORY) != 0 and
+      (a and FILE_ATTRIBUTE_REPARSE_POINT) == 0
+
+  proc closeFd*(fd: DirHandle) =
+    discard
+
+  proc openDir*(path: string): Result[DirHandle, string] =
+    let clean = path.strip(leading = false, chars = {'/', '\\'})
+    let a = getFileAttributesW(newWideCString(clean))
+    if a == WinInvalidAttrs:
+      return err(describe("cannot open directory", path, getLastError()))
+    if (a and FILE_ATTRIBUTE_REPARSE_POINT) != 0 or (a and FILE_ATTRIBUTE_DIRECTORY) == 0:
+      return
+        err("cannot open directory " & path & ": not a directory or is a reparse point")
+    ok(clean)
+
+  proc makeDirAt*(
+      parent: DirHandle, name: string, shown = ""
+  ): Result[DirHandle, ExtractError] =
+    let label = if shown.len > 0: shown else: name
+    if parent.len == 0 or not isRealDir(parent):
+      return err(fail(efExists, "not a directory of this extraction: " & label))
+    let full = parent / name
+    let wfull = newWideCString(full)
+    if winCreateDirectoryW(wfull, nil) == 0:
+      let e = getLastError()
+      if e in [WinErrAlreadyExists, WinErrFileExists]:
+        return err(fail(efExists, describe("already exists:", label, e)))
+      return err(fail(efWrite, describe("cannot create directory", label, e)))
+    if not isRealDir(full):
+      return err(fail(efExists, "not a directory of this extraction: " & label))
+    ok(full)
+
+  func initTree*(root: DirHandle): DirTree =
+    DirTree(root: root)
+
+  proc parentOf(
+      t: var DirTree, segs: openArray[string]
+  ): Result[DirHandle, ExtractError] =
+    var cur = t.root
+    if cur.len == 0 or not isRealDir(cur):
+      return err(fail(efExists, "extraction root is not a real directory"))
+    for i in 0 ..< segs.len - 1:
+      let prefix = segs[0 .. i].join("/")
+      if prefix in t.made:
+        let next = cur / segs[i]
+        if not isRealDir(next):
+          return err(fail(efExists, "not a directory of this extraction: " & prefix))
+        cur = next
+      else:
+        let next = ?makeDirAt(cur, segs[i], prefix)
+        t.made.incl(prefix)
+        t.order.add(prefix)
+        cur = next
+    ok(cur)
+
+  proc writeAll(
+      h: Handle, data: openArray[byte], path: string, stop: StopFlag
+  ): Result[void, ExtractError] =
+    var off = 0
+    while off < data.len:
+      if stop.stopped:
+        return err(fail(efStopped, "stopped while writing " & path))
+      let want = int32(min(ChunkBytes, data.len - off))
+      var put: int32 = 0
+      if writeFile(h, unsafeAddr data[off], want, addr put, nil) == 0:
+        return err(fail(efWrite, describe("cannot write", path, getLastError())))
+      off += int(put)
+    ok()
+
+  proc createFile*(
+      t: var DirTree, path: string, stop: StopFlag = nil
+  ): Result[FileWriter, ExtractError] =
+    if stop.stopped:
+      return err(fail(efStopped, "stopped before " & path))
+    let segs = path.split('/')
+    let dir = ?t.parentOf(segs)
+    let full = dir / segs[^1]
+    let wfull = newWideCString(full)
+    let existing = getFileAttributesW(wfull)
+    if existing != WinInvalidAttrs:
+      return err(fail(efExists, "already exists: " & path))
+    let h = createFileW(
+      wfull,
+      GENERIC_WRITE,
+      0,
+      nil,
+      CREATE_NEW,
+      WinFileAttrNormal or FILE_FLAG_OPEN_REPARSE_POINT,
+      0,
+    )
+    if h == INVALID_HANDLE_VALUE:
+      let e = getLastError()
+      if e in [WinErrAlreadyExists, WinErrFileExists]:
+        return err(fail(efExists, describe("already exists:", path, e)))
+      return err(fail(efWrite, describe("cannot create", path, e)))
+    ok(FileWriter(handle: h, fullPath: full, path: path))
+
+  proc append*(
+      w: var FileWriter, data: openArray[byte], stop: StopFlag = nil
+  ): Result[void, ExtractError] =
+    writeAll(w.handle, data, w.path, stop)
+
+  proc closeFile*(w: var FileWriter, sync: bool): Result[void, ExtractError] =
+    if w.handle == 0 or w.handle == INVALID_HANDLE_VALUE:
+      return ok()
+    var synced = Result[void, ExtractError].ok()
+    if sync and flushFileBuffers(w.handle) == 0:
+      synced = err(fail(efWrite, describe("cannot sync", w.path, getLastError())))
+    let h = w.handle
+    w.handle = INVALID_HANDLE_VALUE
+    if closeHandle(h) == 0 and synced.isOk:
+      return err(fail(efWrite, describe("cannot close", w.path, getLastError())))
+    if synced.isOk:
+      # Match POSIX 0400 read-only artifact files (G444).
+      discard
+        winSetFileAttributesW(newWideCString(w.fullPath), DWORD(WinFileAttrReadonly))
+    synced
+
+  proc abandon*(w: var FileWriter) =
+    if w.handle != 0 and w.handle != INVALID_HANDLE_VALUE:
+      discard closeHandle(w.handle)
+      w.handle = INVALID_HANDLE_VALUE
+
+  proc extractFile*(
+      t: var DirTree,
+      path: string,
+      data: openArray[byte],
+      sync: bool,
+      stop: StopFlag = nil,
+  ): Result[void, ExtractError] =
+    var w = ?t.createFile(path, stop)
+    let written = w.append(data, stop)
+    let closed = w.closeFile(written.isOk and sync)
+    ?written
+    closed
+
+  proc finish*(t: var DirTree, sync: bool): Result[void, ExtractError] =
+    ok()
+
+  proc openBelow(root: DirHandle, path: string): Result[Handle, ExtractError] =
+    if root.len == 0 or not isRealDir(root):
+      return err(fail(efRead, "root is not a real directory: " & path))
+    let segs = path.split('/')
+    var cur = root
+    for i in 0 ..< segs.len - 1:
+      cur = cur / segs[i]
+      if not isRealDir(cur):
+        return err(fail(efRead, "cannot open directory of " & path))
+    let full = cur / segs[^1]
+    let wfull = newWideCString(full)
+    let a = getFileAttributesW(wfull)
+    if a == WinInvalidAttrs or (a and FILE_ATTRIBUTE_REPARSE_POINT) != 0 or
+        (a and FILE_ATTRIBUTE_DIRECTORY) != 0:
+      return err(fail(efRead, path & " is not a regular file"))
+    let h = createFileW(
+      wfull, GENERIC_READ, FILE_SHARE_READ, nil, OPEN_EXISTING,
+      FILE_FLAG_OPEN_REPARSE_POINT, 0,
+    )
+    if h == INVALID_HANDLE_VALUE:
+      return err(fail(efRead, describe("cannot open", path, getLastError())))
+    ok(h)
+
+  proc hashBelow*(
+      root: DirHandle, path: string, stop: StopFlag = nil
+  ): Result[Blake3Digest, ExtractError] =
+    let h = ?openBelow(root, path)
+    defer:
+      discard closeHandle(h)
+    var hasher: Blake3Hasher
+    hasher.init()
+    var buf = newSeq[byte](ChunkBytes)
+    while true:
+      if stop.stopped:
+        return err(fail(efStopped, "stopped while hashing " & path))
+      var got: int32 = 0
+      if readFile(h, addr buf[0], int32(buf.len), addr got, nil) == 0:
+        return err(fail(efRead, describe("cannot read", path, getLastError())))
+      if got == 0:
+        break
+      hasher.update(buf.toOpenArray(0, int(got) - 1))
+    ok(hasher.finish())
+
+  proc readBelow*(
+      root: DirHandle, path: string, maxBytes: int
+  ): Result[seq[byte], ExtractError] =
+    let h = ?openBelow(root, path)
+    defer:
+      discard closeHandle(h)
+    var data: seq[byte]
+    var buf = newSeq[byte](min(ChunkBytes, maxBytes + 1))
+    while true:
+      var got: int32 = 0
+      if readFile(h, addr buf[0], int32(buf.len), addr got, nil) == 0:
+        return err(fail(efRead, describe("cannot read", path, getLastError())))
+      if got == 0:
+        break
+      if data.len + int(got) > maxBytes:
+        return err(fail(efRead, path & " is larger than " & $maxBytes & " bytes"))
+      data.add(buf.toOpenArray(0, int(got) - 1))
     ok(data)
 
 {.pop.}

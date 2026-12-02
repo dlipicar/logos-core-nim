@@ -66,7 +66,7 @@ when defined(posix):
     discard getThreadDispatcher().getIoHandler().close2()
 
 elif defined(windows):
-  import std/tables
+  import std/[monotimes, os, tables, times]
   import chronos/[asyncloop, osdefs]
 
   const
@@ -76,28 +76,60 @@ elif defined(windows):
     FdConnect = 16'i32
     FdClose = 32'i32
     DataMask = FdRead or FdWrite or FdClose
+    RetireHoldMs = 2_000
+      ## Chronos `closeWaitable` uses non-blocking `UnregisterWait`, so a
+      ## `waitableCallback` or queued IOCP packet may still reference
+      ## `WaitableHandle`'s `RefCustomOverlapped` briefly after `closeWaitable`.
+      ## Keeping retired handles rooted past this window prevents ORC
+      ## use-after-free in `asyncengine.poll`.
 
-  type WinWatch = ref object
-    id: uint64
-    fd: cint
-    ev: uint
-    wh: WaitableHandle
-    mask: cint
-    closed: bool
-    acceptCb, connectCb, readCb, writeCb: WatchCallback
-    acceptArg, connectArg, readArg, writeArg: pointer
-    acceptQueued, readQueued, writeQueued: bool
-    readPending: bool
-    closeSeen: bool
-    writeBlocked: bool
-    connectSeen: bool
-    connectErr: cint
+  type
+    WinWatch = ref object
+      id: uint64
+      fd: cint
+      ev: uint
+      wh: WaitableHandle
+      mask: cint
+      closed: bool
+      acceptCb, connectCb, readCb, writeCb: WatchCallback
+      acceptArg, connectArg, readArg, writeArg: pointer
+      acceptQueued, readQueued, writeQueued: bool
+      readPending: bool
+      closeSeen: bool
+      writeBlocked: bool
+      connectSeen: bool
+      connectErr: cint
+
+    RetiredWatch = object
+      wh: WaitableHandle
+      ev: uint
+      retiredAt: MonoTime
 
   var
     nextWatchId {.threadvar.}: uint64
     byFd {.threadvar.}: Table[cint, WinWatch]
     byId {.threadvar.}: Table[uint64, WinWatch]
     byWait {.threadvar.}: Table[pointer, WinWatch]
+    retired {.threadvar.}: seq[RetiredWatch]
+
+  proc sweepRetired(force = false) =
+    if retired.len == 0:
+      return
+    if force:
+      for r in retired:
+        if r.ev != 0:
+          discard winCloseHandle(r.ev)
+      retired.setLen(0)
+      return
+    let cutoff = getMonoTime() - initDuration(milliseconds = RetireHoldMs)
+    var keep: seq[RetiredWatch]
+    for r in retired:
+      if r.retiredAt <= cutoff:
+        if r.ev != 0:
+          discard winCloseHandle(r.ev)
+      else:
+        keep.add(r)
+    retired = keep
 
   proc mapWsaConnectErr(wsaErr: cint): cint =
     case wsaErr
@@ -194,6 +226,7 @@ elif defined(windows):
           return
 
   proc watchRegister*(fd: cint): bool =
+    sweepRetired()
     if fd in byFd:
       return true
     let ev = winCreateEvent()
@@ -229,12 +262,14 @@ elif defined(windows):
     if w.wh != nil:
       byWait.del(cast[pointer](w.wh))
     # Required G329 close order before closesocket():
-    # WSAEventSelect(s, NULL, 0) -> closeWaitable(wh) -> CloseHandle(ev)
+    # WSAEventSelect(s, NULL, 0) -> closeWaitable(wh) -> defer WaitableHandle/Event free
     discard winEventSelect(w.fd, 0, 0)
     if w.wh != nil:
       discard closeWaitable(w.wh)
+      retired.add(RetiredWatch(wh: w.wh, ev: w.ev, retiredAt: getMonoTime()))
       w.wh = nil
-    if w.ev != 0:
+      w.ev = 0
+    elif w.ev != 0:
       discard winCloseHandle(w.ev)
       w.ev = 0
 
@@ -242,6 +277,7 @@ elif defined(windows):
     let w = byFd.getOrDefault(fd)
     if not w.isNil:
       detachWatch(w)
+    sweepRetired()
 
   proc watchAddAccept*(fd: cint, cb: WatchCallback, arg: pointer): bool =
     let w = byFd.getOrDefault(fd)
@@ -338,3 +374,8 @@ elif defined(windows):
     byFd.clear()
     byId.clear()
     byWait.clear()
+    if retired.len > 0:
+      # Wait briefly for any in-flight UnregisterWait threadpool callback to
+      # finish posting before releasing WaitableHandles and event handles.
+      sleep(20)
+      sweepRetired(force = true)

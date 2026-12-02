@@ -6,6 +6,7 @@
 
 #define _WIN32_WINNT 0x0A00
 #define WIN32_LEAN_AND_MEAN
+#define FD_SETSIZE 1024
 
 #include "sock_win.h"
 
@@ -360,6 +361,12 @@ int lcn_win_shutdown_write(int fd) {
   return 0;
 }
 
+int lcn_win_shutdown_both(int fd) {
+  if (shutdown((SOCKET)(uintptr_t)fd, SD_BOTH) != 0)
+    return wsa_neg(WSAGetLastError());
+  return 0;
+}
+
 int lcn_win_close(int fd) {
   if (fd < 0) return 0;
   if (closesocket((SOCKET)(uintptr_t)fd) != 0)
@@ -450,6 +457,16 @@ uintptr_t lcn_win_create_event(void) {
   return (uintptr_t)ev;
 }
 
+int lcn_win_set_event(uintptr_t ev) {
+  if (ev == 0) return -EINVAL;
+  return SetEvent((HANDLE)ev) ? 0 : win32_neg(GetLastError());
+}
+
+int lcn_win_reset_event(uintptr_t ev) {
+  if (ev == 0) return -EINVAL;
+  return ResetEvent((HANDLE)ev) ? 0 : win32_neg(GetLastError());
+}
+
 int lcn_win_event_select(int fd, uintptr_t ev, int mask) {
   int r = ensure_wsa();
   if (r < 0) return r;
@@ -470,6 +487,170 @@ int lcn_win_enum_events(int fd, uintptr_t ev, int *err_connect, int *err_read,
   if (err_close) *err_close = ne.iErrorCode[FD_CLOSE_BIT];
   if (err_accept) *err_accept = ne.iErrorCode[FD_ACCEPT_BIT];
   return (int)ne.lNetworkEvents;
+}
+
+static int poll_select_once(const int *fds, int nfds, int write_mode, int timeout_ms,
+                            uint8_t *ready_out) {
+  if (nfds <= 0) return 0;
+  int lim = nfds > FD_SETSIZE ? FD_SETSIZE : nfds;
+  fd_set rwset, eset;
+  FD_ZERO(&rwset);
+  FD_ZERO(&eset);
+  for (int i = 0; i < lim; i++) {
+    if (fds[i] >= 0) {
+      SOCKET s = (SOCKET)(uintptr_t)fds[i];
+      FD_SET(s, &rwset);
+      FD_SET(s, &eset);
+    }
+  }
+  struct timeval tv;
+  struct timeval *tvp = NULL;
+  if (timeout_ms >= 0) {
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    tvp = &tv;
+  }
+  int r = write_mode ? select(0, NULL, &rwset, &eset, tvp)
+                     : select(0, &rwset, NULL, &eset, tvp);
+  if (r < 0) return wsa_neg(WSAGetLastError());
+  int count = 0;
+  if (r > 0) {
+    for (int i = 0; i < lim; i++) {
+      if (fds[i] >= 0) {
+        SOCKET s = (SOCKET)(uintptr_t)fds[i];
+        if (FD_ISSET(s, &rwset) || FD_ISSET(s, &eset)) {
+          if (ready_out) ready_out[i] = 1;
+          count++;
+        }
+      }
+    }
+  }
+  return count;
+}
+
+int lcn_win_poll_sockets(uintptr_t wake_ev, const int *fds, int nfds, int write_mode,
+                         int timeout_ms, uint8_t *ready_out, int *wake_out) {
+  int r = ensure_wsa();
+  if (r < 0) return r;
+  if (nfds < 0) return -EINVAL;
+  if (ready_out && nfds > 0) memset(ready_out, 0, (size_t)nfds);
+  if (wake_out) *wake_out = 0;
+
+  if (nfds == 0) {
+    if (wake_ev != 0) {
+      DWORD wait_ms = timeout_ms < 0 ? INFINITE : (DWORD)timeout_ms;
+      DWORD w = WaitForSingleObject((HANDLE)wake_ev, wait_ms);
+      if (w == WAIT_OBJECT_0) {
+        if (wake_out) *wake_out = 1;
+        return 1;
+      }
+      return w == WAIT_TIMEOUT ? 0 : -EIO;
+    }
+    if (timeout_ms > 0) Sleep((DWORD)timeout_ms);
+    return 0;
+  }
+
+  if (wake_ev == 0) {
+    return poll_select_once(fds, nfds, write_mode, timeout_ms, ready_out);
+  }
+
+  /* Fast non-blocking check first so already-buffered sockets or signaled wake return immediately */
+  int ready = 0;
+  if (WaitForSingleObject((HANDLE)wake_ev, 0) == WAIT_OBJECT_0) {
+    if (wake_out) *wake_out = 1;
+    ready++;
+  }
+  int sr = poll_select_once(fds, nfds, write_mode, 0, ready_out);
+  if (sr < 0) return sr;
+  ready += sr;
+  if (ready > 0 || timeout_ms == 0) return ready;
+
+  if (nfds <= 63) {
+    HANDLE hs[64];
+    WSAEVENT evs[63];
+    int map[63];
+    int nvalid = 0;
+    hs[0] = (HANDLE)wake_ev;
+    long mask = write_mode ? (FD_WRITE | FD_CLOSE) : (FD_READ | FD_CLOSE);
+    for (int i = 0; i < nfds; i++) {
+      if (fds[i] < 0) continue;
+      WSAEVENT ev = WSACreateEvent();
+      if (ev == WSA_INVALID_EVENT) {
+        for (int j = 0; j < nvalid; j++) {
+          WSAEventSelect((SOCKET)(uintptr_t)fds[map[j]], NULL, 0);
+          WSACloseEvent(evs[j]);
+        }
+        return -ENOMEM;
+      }
+      if (WSAEventSelect((SOCKET)(uintptr_t)fds[i], ev, mask) != 0) {
+        int e = WSAGetLastError();
+        WSACloseEvent(ev);
+        for (int j = 0; j < nvalid; j++) {
+          WSAEventSelect((SOCKET)(uintptr_t)fds[map[j]], NULL, 0);
+          WSACloseEvent(evs[j]);
+        }
+        return wsa_neg(e);
+      }
+      evs[nvalid] = ev;
+      map[nvalid] = i;
+      hs[1 + nvalid] = (HANDLE)ev;
+      nvalid++;
+    }
+
+    DWORD wait_ms = timeout_ms < 0 ? INFINITE : (DWORD)timeout_ms;
+    DWORD w = WaitForMultipleObjects((DWORD)(1 + nvalid), hs, FALSE, wait_ms);
+
+    int total = 0;
+    if (w == WAIT_OBJECT_0) {
+      if (wake_out) *wake_out = 1;
+      total++;
+    }
+    for (int j = 0; j < nvalid; j++) {
+      SOCKET s = (SOCKET)(uintptr_t)fds[map[j]];
+      WSANETWORKEVENTS ne;
+      memset(&ne, 0, sizeof ne);
+      if (WSAEnumNetworkEvents(s, evs[j], &ne) == 0 && ne.lNetworkEvents != 0) {
+        if (ready_out) ready_out[map[j]] = 1;
+      }
+      WSAEventSelect(s, NULL, 0);
+      WSACloseEvent(evs[j]);
+    }
+    /* Re-check level-triggered readiness via 0-timeout select as well */
+    uint8_t sel_ready[63];
+    memset(sel_ready, 0, sizeof sel_ready);
+    int sr2 = poll_select_once(fds, nfds, write_mode, 0, sel_ready);
+    if (sr2 > 0 && ready_out) {
+      for (int i = 0; i < nfds; i++) {
+        if (sel_ready[i]) ready_out[i] = 1;
+      }
+    }
+    if (ready_out) {
+      for (int i = 0; i < nfds; i++) {
+        if (ready_out[i]) total++;
+      }
+    }
+    return total;
+  }
+
+  /* Fallback for > 63 sockets: short select slices interleaved with wake_ev checks */
+  ULONGLONG start = GetTickCount64();
+  for (;;) {
+    int slice = 5;
+    if (timeout_ms >= 0) {
+      ULONGLONG elapsed = GetTickCount64() - start;
+      if (elapsed >= (ULONGLONG)timeout_ms) return 0;
+      int rem = (int)((ULONGLONG)timeout_ms - elapsed);
+      if (rem < slice) slice = rem;
+    }
+    int sr2 = poll_select_once(fds, nfds, write_mode, slice, ready_out);
+    if (sr2 < 0) return sr2;
+    int got = sr2;
+    if (WaitForSingleObject((HANDLE)wake_ev, 0) == WAIT_OBJECT_0) {
+      if (wake_out) *wake_out = 1;
+      got++;
+    }
+    if (got > 0) return got;
+  }
 }
 
 /* ---------------------------------------- G330 peer handle verification */
@@ -724,6 +905,461 @@ int lcn_win_assign_job(uintptr_t job, uintptr_t proc) {
 int lcn_win_terminate_job(uintptr_t job, uint32_t exit_code) {
   if (job == 0) return -EINVAL;
   return TerminateJobObject((HANDLE)job, (UINT)exit_code) ? 0 : win32_neg(GetLastError());
+}
+
+int lcn_win_job_active_count(uintptr_t job, uint32_t *out_count) {
+  if (job == 0 || !out_count) return -EINVAL;
+  *out_count = 0;
+  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION bai;
+  memset(&bai, 0, sizeof bai);
+  if (!QueryInformationJobObject((HANDLE)job, JobObjectBasicAccountingInformation, &bai,
+                                 sizeof bai, NULL))
+    return win32_neg(GetLastError());
+  *out_count = (uint32_t)bai.ActiveProcesses;
+  return 0;
+}
+
+static int has_env_key_ci(const char *const *entries, int nenv, const char *key) {
+  size_t klen = strlen(key);
+  for (int i = 0; i < nenv; i++) {
+    if (!entries[i]) continue;
+    if (_strnicmp(entries[i], key, klen) == 0 && entries[i][klen] == '=') return 1;
+  }
+  return 0;
+}
+
+static int build_wide_env(const char *const *entries, int nenv, WCHAR **out_block) {
+  *out_block = NULL;
+  if (nenv < 0) return 0;
+
+  /* Always preserve SystemRoot and PATH when passing a minimal environment so
+     Winsock, afunix.sys, Win32 system DLLs, and MinGW runtime DLLs (e.g.
+     libgcc_s_seh-1.dll for dynamically loaded module DLLs) can load cleanly. */
+  const WCHAR *auto_keys[2] = {L"SystemRoot", L"PATH"};
+  const char *auto_keys_a[2] = {"SystemRoot", "PATH"};
+  WCHAR *auto_vals[2] = {NULL, NULL};
+  DWORD auto_lens[2] = {0, 0};
+  for (int k = 0; k < 2; k++) {
+    if (!has_env_key_ci(entries, nenv, auto_keys_a[k])) {
+      DWORD need = GetEnvironmentVariableW(auto_keys[k], NULL, 0);
+      if (need > 1) {
+        WCHAR *v = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (size_t)need * sizeof(WCHAR));
+        if (!v) {
+          for (int j = 0; j < k; j++)
+            if (auto_vals[j]) HeapFree(GetProcessHeap(), 0, auto_vals[j]);
+          return -ENOMEM;
+        }
+        DWORD got = GetEnvironmentVariableW(auto_keys[k], v, need);
+        if (got > 0 && got < need) {
+          auto_vals[k] = v;
+          auto_lens[k] = got;
+        } else {
+          HeapFree(GetProcessHeap(), 0, v);
+        }
+      }
+    }
+  }
+
+  size_t total = 2; /* trailing double-NUL */
+  for (int i = 0; i < nenv; i++) {
+    if (!entries[i] || entries[i][0] == '\0') continue;
+    int need = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, entries[i], -1, NULL, 0);
+    if (need <= 0) {
+      DWORD e = GetLastError();
+      for (int k = 0; k < 2; k++)
+        if (auto_vals[k]) HeapFree(GetProcessHeap(), 0, auto_vals[k]);
+      return win32_neg(e);
+    }
+    total += (size_t)need;
+  }
+  for (int k = 0; k < 2; k++) {
+    if (auto_vals[k]) total += wcslen(auto_keys[k]) + 1 + (size_t)auto_lens[k] + 1;
+  }
+
+  WCHAR *buf = (WCHAR *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, total * sizeof(WCHAR));
+  if (!buf) {
+    for (int k = 0; k < 2; k++)
+      if (auto_vals[k]) HeapFree(GetProcessHeap(), 0, auto_vals[k]);
+    return -ENOMEM;
+  }
+
+  size_t pos = 0;
+  for (int i = 0; i < nenv; i++) {
+    if (!entries[i] || entries[i][0] == '\0') continue;
+    int w = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, entries[i], -1, buf + pos,
+                                (int)(total - pos));
+    if (w <= 0) {
+      DWORD e = GetLastError();
+      HeapFree(GetProcessHeap(), 0, buf);
+      for (int k = 0; k < 2; k++)
+        if (auto_vals[k]) HeapFree(GetProcessHeap(), 0, auto_vals[k]);
+      return win32_neg(e);
+    }
+    pos += (size_t)w;
+  }
+  for (int k = 0; k < 2; k++) {
+    if (auto_vals[k]) {
+      size_t klen = wcslen(auto_keys[k]);
+      memcpy(buf + pos, auto_keys[k], klen * sizeof(WCHAR));
+      pos += klen;
+      buf[pos++] = L'=';
+      memcpy(buf + pos, auto_vals[k], (size_t)auto_lens[k] * sizeof(WCHAR));
+      pos += (size_t)auto_lens[k];
+      buf[pos++] = L'\0';
+      HeapFree(GetProcessHeap(), 0, auto_vals[k]);
+    }
+  }
+  buf[pos++] = L'\0';
+  *out_block = buf;
+  return 0;
+}
+
+static int add_unique_handle(HANDLE *list, DWORD *saved_flags, int *count, int cap, HANDLE h) {
+  if (!h || h == INVALID_HANDLE_VALUE) return 0;
+  for (int i = 0; i < *count; i++) {
+    if (list[i] == h) return 0;
+  }
+  if (*count >= cap) return -EINVAL;
+  DWORD fl = 0;
+  if (!GetHandleInformation(h, &fl)) return -EBADF;
+  if (!SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT))
+    return win32_neg(GetLastError());
+  list[*count] = h;
+  saved_flags[*count] = fl;
+  (*count)++;
+  return 0;
+}
+
+int lcn_win_spawn_ex(const char *exe, const char *cmdline, const char *const *env_entries,
+                     int nenv, const char *workdir, const uintptr_t *handles,
+                     int nhandles, uintptr_t job, int use_std_handles, uintptr_t stdin_h,
+                     uintptr_t stdout_h, uintptr_t stderr_h, uint32_t extra_flags,
+                     uintptr_t *out_proc, uintptr_t *out_thread, uint32_t *out_pid) {
+  if (!cmdline || nhandles < 0 || nhandles > 60) return -EINVAL;
+  if (out_proc) *out_proc = 0;
+  if (out_thread) *out_thread = 0;
+  if (out_pid) *out_pid = 0;
+
+  WCHAR wexe[1024];
+  WCHAR *wexe_ptr = NULL;
+  if (exe && exe[0] != '\0') {
+    int r = utf8_to_wide(exe, wexe, (int)(sizeof wexe / sizeof wexe[0]));
+    if (r < 0) return r;
+    wexe_ptr = wexe;
+  }
+  WCHAR wdir[1024];
+  WCHAR *wdir_ptr = NULL;
+  if (workdir && workdir[0] != '\0') {
+    int r = utf8_to_wide(workdir, wdir, (int)(sizeof wdir / sizeof wdir[0]));
+    if (r < 0) return r;
+    wdir_ptr = wdir;
+  }
+  int cmd_need = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, cmdline, -1, NULL, 0);
+  if (cmd_need <= 0) return win32_neg(GetLastError());
+  WCHAR *wcmd = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (size_t)cmd_need * sizeof(WCHAR));
+  if (!wcmd) return -ENOMEM;
+  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, cmdline, -1, wcmd, cmd_need) <= 0) {
+    DWORD e = GetLastError();
+    HeapFree(GetProcessHeap(), 0, wcmd);
+    return win32_neg(e);
+  }
+
+  WCHAR *wenv = NULL;
+  int er = build_wide_env(env_entries, nenv, &wenv);
+  if (er < 0) {
+    HeapFree(GetProcessHeap(), 0, wcmd);
+    return er;
+  }
+
+  STARTUPINFOEXW si;
+  ZeroMemory(&si, sizeof si);
+  si.StartupInfo.cb = sizeof si;
+  PROCESS_INFORMATION pi;
+  ZeroMemory(&pi, sizeof pi);
+
+  HANDLE hlist[64];
+  DWORD saved_flags[64];
+  int hcount = 0;
+  HANDLE nul_in = INVALID_HANDLE_VALUE;
+  int rc = 0;
+
+  for (int i = 0; i < nhandles; i++) {
+    int ar = add_unique_handle(hlist, saved_flags, &hcount, 64, (HANDLE)handles[i]);
+    if (ar < 0) {
+      rc = ar;
+      goto cleanup_handles;
+    }
+  }
+
+  if (use_std_handles) {
+    HANDLE hi = (HANDLE)stdin_h;
+    HANDLE ho = (HANDLE)stdout_h;
+    HANDLE he = (HANDLE)stderr_h;
+    if (!hi || hi == INVALID_HANDLE_VALUE) {
+      SECURITY_ATTRIBUTES sa;
+      ZeroMemory(&sa, sizeof sa);
+      sa.nLength = sizeof sa;
+      sa.bInheritHandle = TRUE;
+      nul_in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                           OPEN_EXISTING, 0, NULL);
+      if (nul_in != INVALID_HANDLE_VALUE) hi = nul_in;
+    }
+    if (!ho || ho == INVALID_HANDLE_VALUE) ho = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!he || he == INVALID_HANDLE_VALUE) he = GetStdHandle(STD_ERROR_HANDLE);
+
+    si.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = (hi && hi != INVALID_HANDLE_VALUE) ? hi : NULL;
+    si.StartupInfo.hStdOutput = (ho && ho != INVALID_HANDLE_VALUE) ? ho : NULL;
+    si.StartupInfo.hStdError = (he && he != INVALID_HANDLE_VALUE) ? he : NULL;
+
+    /* Include valid inheritable std handles in HANDLE_LIST; ignore console pseudo-handles
+       whose GetHandleInformation / SetHandleInformation fails. */
+    if (si.StartupInfo.hStdInput) {
+      if (add_unique_handle(hlist, saved_flags, &hcount, 64, si.StartupInfo.hStdInput) < 0)
+        si.StartupInfo.hStdInput = NULL;
+    }
+    if (si.StartupInfo.hStdOutput) {
+      if (add_unique_handle(hlist, saved_flags, &hcount, 64, si.StartupInfo.hStdOutput) < 0)
+        si.StartupInfo.hStdOutput = NULL;
+    }
+    if (si.StartupInfo.hStdError) {
+      if (add_unique_handle(hlist, saved_flags, &hcount, 64, si.StartupInfo.hStdError) < 0)
+        si.StartupInfo.hStdError = NULL;
+    }
+  }
+
+  LPPROC_THREAD_ATTRIBUTE_LIST al = NULL;
+  BOOL inherit = FALSE;
+  DWORD flags = (DWORD)extra_flags;
+  if (wenv != NULL) flags |= CREATE_UNICODE_ENVIRONMENT;
+  if (job != 0) flags |= CREATE_SUSPENDED;
+
+  if (hcount > 0) {
+    inherit = TRUE;
+    flags |= EXTENDED_STARTUPINFO_PRESENT;
+    SIZE_T sz = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &sz);
+    al = (LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(), 0, sz);
+    if (!al) {
+      rc = -ENOMEM;
+      goto cleanup_handles;
+    }
+    if (!InitializeProcThreadAttributeList(al, 1, 0, &sz) ||
+        !UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, hlist,
+                                   (SIZE_T)hcount * sizeof(HANDLE), NULL, NULL)) {
+      DWORD e = GetLastError();
+      DeleteProcThreadAttributeList(al);
+      HeapFree(GetProcessHeap(), 0, al);
+      rc = win32_neg(e);
+      goto cleanup_handles;
+    }
+    si.lpAttributeList = al;
+  }
+
+  BOOL ok = CreateProcessW(wexe_ptr, wcmd, NULL, NULL, inherit, flags, wenv, wdir_ptr,
+                           &si.StartupInfo, &pi);
+  DWORD e = ok ? 0 : GetLastError();
+
+  if (al) {
+    DeleteProcThreadAttributeList(al);
+    HeapFree(GetProcessHeap(), 0, al);
+  }
+  for (int i = 0; i < hcount; i++) {
+    SetHandleInformation(hlist[i], HANDLE_FLAG_INHERIT,
+                         (saved_flags[i] & HANDLE_FLAG_INHERIT) ? HANDLE_FLAG_INHERIT : 0);
+  }
+  if (nul_in != INVALID_HANDLE_VALUE) CloseHandle(nul_in);
+  if (wenv) HeapFree(GetProcessHeap(), 0, wenv);
+  HeapFree(GetProcessHeap(), 0, wcmd);
+
+  if (!ok) return win32_neg(e);
+
+  if (job != 0) {
+    if (!AssignProcessToJobObject((HANDLE)job, pi.hProcess)) {
+      DWORD je = GetLastError();
+      TerminateProcess(pi.hProcess, 1);
+      CloseHandle(pi.hThread);
+      CloseHandle(pi.hProcess);
+      return win32_neg(je);
+    }
+    if (ResumeThread(pi.hThread) == (DWORD)-1) {
+      DWORD re = GetLastError();
+      TerminateProcess(pi.hProcess, 1);
+      CloseHandle(pi.hThread);
+      CloseHandle(pi.hProcess);
+      return win32_neg(re);
+    }
+  }
+
+  if (out_proc)
+    *out_proc = (uintptr_t)pi.hProcess;
+  else
+    CloseHandle(pi.hProcess);
+  if (out_thread)
+    *out_thread = (uintptr_t)pi.hThread;
+  else
+    CloseHandle(pi.hThread);
+  if (out_pid) *out_pid = (uint32_t)pi.dwProcessId;
+  return 0;
+
+cleanup_handles:
+  for (int i = 0; i < hcount; i++) {
+    SetHandleInformation(hlist[i], HANDLE_FLAG_INHERIT,
+                         (saved_flags[i] & HANDLE_FLAG_INHERIT) ? HANDLE_FLAG_INHERIT : 0);
+  }
+  if (nul_in != INVALID_HANDLE_VALUE) CloseHandle(nul_in);
+  if (wenv) HeapFree(GetProcessHeap(), 0, wenv);
+  HeapFree(GetProcessHeap(), 0, wcmd);
+  return rc;
+}
+
+int lcn_win_lock_exclusive_open(const char *path, int inherit, uintptr_t *out_handle) {
+  if (!path || !out_handle) return -EINVAL;
+  *out_handle = 0;
+  WCHAR wpath[1024];
+  int r = utf8_to_wide(path, wpath, (int)(sizeof wpath / sizeof wpath[0]));
+  if (r < 0) return r;
+  SECURITY_ATTRIBUTES sa;
+  ZeroMemory(&sa, sizeof sa);
+  sa.nLength = sizeof sa;
+  sa.bInheritHandle = inherit ? TRUE : FALSE;
+  /* dwShareMode = 0: kernel-enforced exclusive ownership, inherited across CreateProcess! */
+  HANDLE h = CreateFileW(wpath, GENERIC_READ | GENERIC_WRITE, 0, &sa, OPEN_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+  if (h == INVALID_HANDLE_VALUE) {
+    DWORD e = GetLastError();
+    if (e == ERROR_SHARING_VIOLATION) return -EAGAIN;
+    return win32_neg(e);
+  }
+  *out_handle = (uintptr_t)h;
+  return 0;
+}
+
+int lcn_win_lock_probe(const char *path) {
+  if (!path) return -EINVAL;
+  WCHAR wpath[1024];
+  int r = utf8_to_wide(path, wpath, (int)(sizeof wpath / sizeof wpath[0]));
+  if (r < 0) return r;
+  DWORD attrs = GetFileAttributesW(wpath);
+  if (attrs == INVALID_FILE_ATTRIBUTES) {
+    DWORD e = GetLastError();
+    if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return 1; /* free */
+    return 0;
+  }
+  HANDLE h = CreateFileW(wpath, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+  if (h != INVALID_HANDLE_VALUE) {
+    CloseHandle(h);
+    return 1; /* free */
+  }
+  DWORD e = GetLastError();
+  if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return 1;
+  return 0; /* held (ERROR_SHARING_VIOLATION) or inaccessible */
+}
+
+int lcn_win_tcp_bind_listen(const char *host, uint16_t port, int backlog, int *out_fd,
+                            uint16_t *out_port) {
+  int r = ensure_wsa();
+  if (r < 0) return r;
+  if (!out_fd) return -EINVAL;
+  *out_fd = -1;
+  if (out_port) *out_port = 0;
+
+  const char *node = (host && host[0] != '\0') ? host : "127.0.0.1";
+  char svc[16];
+  snprintf(svc, sizeof svc, "%u", (unsigned)port);
+
+  struct addrinfo hints;
+  memset(&hints, 0, sizeof hints);
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_protocol = IPPROTO_TCP;
+  hints.ai_flags = AI_PASSIVE;
+
+  struct addrinfo *res = NULL;
+  if (getaddrinfo(node, svc, &hints, &res) != 0 || !res) {
+    return -EINVAL;
+  }
+
+  int last_err = -EIO;
+  for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+    SOCKET s = WSASocketW(ai->ai_family, ai->ai_socktype, ai->ai_protocol, NULL, 0,
+                          WSA_FLAG_OVERLAPPED);
+    if (s == INVALID_SOCKET) {
+      last_err = wsa_neg(WSAGetLastError());
+      continue;
+    }
+    /* Windows SO_REUSEADDR allows simultaneous binds (socket hijacking);
+       SO_EXCLUSIVEADDRUSE matches POSIX SO_REUSEADDR semantics. */
+    BOOL one = TRUE;
+    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&one, sizeof one);
+    if (ai->ai_family == AF_INET6) {
+      DWORD v6only = 1;
+      setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&v6only, sizeof v6only);
+    }
+    if (bind(s, ai->ai_addr, (int)ai->ai_addrlen) == 0 && listen(s, backlog) == 0) {
+      int fd = fit_sock(s);
+      if (fd < 0) {
+        freeaddrinfo(res);
+        return fd;
+      }
+      int sr = setup_socket_flags(s);
+      if (sr < 0) {
+        closesocket(s);
+        freeaddrinfo(res);
+        return sr;
+      }
+      if (out_port) {
+        uint16_t bound = 0;
+        lcn_win_sock_local_port(fd, &bound);
+        *out_port = bound;
+      }
+      *out_fd = fd;
+      freeaddrinfo(res);
+      return 0;
+    }
+    last_err = wsa_neg(WSAGetLastError());
+    closesocket(s);
+  }
+  freeaddrinfo(res);
+  return last_err;
+}
+
+int lcn_win_tcp_accept_nodelay(int lfd) {
+  int r = ensure_wsa();
+  if (r < 0) return r;
+  SOCKET a = accept((SOCKET)(uintptr_t)lfd, NULL, NULL);
+  int fd = fit_sock(a);
+  if (fd < 0) return fd;
+  r = setup_socket_flags(a);
+  if (r < 0) {
+    closesocket(a);
+    return r;
+  }
+  BOOL one = TRUE;
+  setsockopt(a, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
+  return fd;
+}
+
+int lcn_win_sock_local_port(int fd, uint16_t *out_port) {
+  int r = ensure_wsa();
+  if (r < 0) return r;
+  if (!out_port) return -EINVAL;
+  *out_port = 0;
+  struct sockaddr_storage ss;
+  int len = (int)sizeof ss;
+  memset(&ss, 0, sizeof ss);
+  if (getsockname((SOCKET)(uintptr_t)fd, (struct sockaddr *)&ss, &len) != 0)
+    return wsa_neg(WSAGetLastError());
+  if (ss.ss_family == AF_INET) {
+    *out_port = ntohs(((struct sockaddr_in *)&ss)->sin_port);
+    return 0;
+  }
+  if (ss.ss_family == AF_INET6) {
+    *out_port = ntohs(((struct sockaddr_in6 *)&ss)->sin6_port);
+    return 0;
+  }
+  return -EAFNOSUPPORT;
 }
 
 int lcn_win_spawn_with_handles(const char *exe, const char *cmdline,
@@ -1381,6 +2017,115 @@ int lcn_win_remove_dir(const char *path) {
   return RemoveDirectoryW(wpath) ? 0 : win32_neg(GetLastError());
 }
 
+int lcn_win_check_program_file(const char *path, char *errbuf, int errcap) {
+  if (!path || path[0] == '\0') {
+    set_err(errbuf, errcap, "must be an absolute path");
+    return -EINVAL;
+  }
+  WCHAR wpath[1024];
+  int r = utf8_to_wide(path, wpath, (int)(sizeof wpath / sizeof wpath[0]));
+  if (r < 0) {
+    set_err(errbuf, errcap, "invalid UTF-8 path");
+    return r;
+  }
+  if (wcslen(wpath) >= 2 && wpath[0] == L'\\' && wpath[1] == L'\\') {
+    set_err(errbuf, errcap, "UNC/network paths are not supported");
+    return -EACCES;
+  }
+  HANDLE h = open_nofollow_w(wpath, FILE_READ_ATTRIBUTES | READ_CONTROL);
+  if (h == INVALID_HANDLE_VALUE) {
+    DWORD e = GetLastError();
+    if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND)
+      set_err(errbuf, errcap, "does not exist");
+    else
+      set_err(errbuf, errcap, "cannot be opened (err=%lu)", (unsigned long)e);
+    return win32_neg(e);
+  }
+  FILE_ATTRIBUTE_TAG_INFO ati;
+  memset(&ati, 0, sizeof ati);
+  if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &ati, sizeof ati)) {
+    DWORD e = GetLastError();
+    CloseHandle(h);
+    set_err(errbuf, errcap, "cannot read attributes (err=%lu)", (unsigned long)e);
+    return win32_neg(e);
+  }
+  if ((ati.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    CloseHandle(h);
+    set_err(errbuf, errcap, "is a symbolic link");
+    return -EACCES;
+  }
+  if ((ati.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    CloseHandle(h);
+    set_err(errbuf, errcap, "is not a regular file");
+    return -EINVAL;
+  }
+  PSID owner = NULL;
+  PACL dacl = NULL;
+  PSECURITY_DESCRIPTOR psd = NULL;
+  DWORD sr = GetSecurityInfo(h, SE_FILE_OBJECT,
+                             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                             &owner, NULL, &dacl, NULL, &psd);
+  CloseHandle(h);
+  if (sr != ERROR_SUCCESS) {
+    set_err(errbuf, errcap, "cannot read security descriptor (err=%lu)", (unsigned long)sr);
+    return win32_neg(sr);
+  }
+
+  PSID self_sid = NULL, sys_sid = NULL, adm_sid = NULL, ti_sid = NULL;
+  r = get_self_sid(&self_sid, NULL, 0);
+  if (r < 0) {
+    LocalFree(psd);
+    set_err(errbuf, errcap, "cannot read current user SID");
+    return r;
+  }
+  ConvertStringSidToSidA("S-1-5-18", &sys_sid);
+  ConvertStringSidToSidA("S-1-5-32-544", &adm_sid);
+  ConvertStringSidToSidA(k_trusted_installer_sid, &ti_sid);
+
+  int rc = 0;
+  if (!owner || !sid_is_trusted_ancestor_principal(owner, self_sid, sys_sid, adm_sid, ti_sid)) {
+    set_err(errbuf, errcap, "is owned by another user");
+    rc = -EACCES;
+  } else if (!dacl) {
+    set_err(errbuf, errcap, "is writable by its group or others");
+    rc = -EACCES;
+  } else {
+    ACL_SIZE_INFORMATION asi;
+    if (!GetAclInformation(dacl, &asi, sizeof asi, AclSizeInformation)) {
+      set_err(errbuf, errcap, "cannot inspect DACL");
+      rc = -EIO;
+    } else {
+      ACCESS_MASK risky = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA |
+                          FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC | WRITE_OWNER |
+                          GENERIC_WRITE | GENERIC_ALL;
+      for (DWORD i = 0; i < asi.AceCount; i++) {
+        LPVOID ace_ptr = NULL;
+        if (!GetAce(dacl, i, &ace_ptr)) continue;
+        ACE_HEADER *hdr = (ACE_HEADER *)ace_ptr;
+        if ((hdr->AceFlags & INHERIT_ONLY_ACE) != 0) continue;
+        if (hdr->AceType == ACCESS_ALLOWED_ACE_TYPE) {
+          ACCESS_ALLOWED_ACE *aa = (ACCESS_ALLOWED_ACE *)ace_ptr;
+          PSID sid = (PSID)&aa->SidStart;
+          if (!sid_is_trusted_ancestor_principal(sid, self_sid, sys_sid, adm_sid, ti_sid)) {
+            if ((aa->Mask & risky) != 0) {
+              set_err(errbuf, errcap, "is writable by its group or others");
+              rc = -EACCES;
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  LocalFree(psd);
+  if (self_sid) LocalFree(self_sid);
+  if (sys_sid) LocalFree(sys_sid);
+  if (adm_sid) LocalFree(adm_sid);
+  if (ti_sid) LocalFree(ti_sid);
+  return rc;
+}
+
 /* ------------------------------------------- G333 OS & driver build info */
 
 typedef struct {
@@ -1454,6 +2199,7 @@ int lcn_win_c_einprogress(void) { return EINPROGRESS; }
 int lcn_win_c_eaddrinuse(void) { return EADDRINUSE; }
 int lcn_win_c_eexist(void) { return EEXIST; }
 int lcn_win_c_enoent(void) { return ENOENT; }
+int lcn_win_c_econnreset(void) { return ECONNRESET; }
 int lcn_win_c_enametoolong(void) { return ENAMETOOLONG; }
 int lcn_win_c_sock_stream(void) { return SOCK_STREAM; }
 int lcn_win_c_af_unix(void) { return AF_UNIX; }

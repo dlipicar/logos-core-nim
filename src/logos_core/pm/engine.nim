@@ -113,7 +113,7 @@ import
     installed,
   ]
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import ./store
 
 export results, input, catalog, cursors, fetcher, vcache, driver, jobs, slots, responses
@@ -807,7 +807,7 @@ func packages*(s: Snapshot): seq[InstalledPackage] =
   for r in s.records:
     result.add(r.package)
 
-when defined(posix):
+when defined(posix) or defined(windows):
   proc snapshotOf*(store: InstalledStore): Snapshot =
     ## [G449] The installed state the store holds, as operations read it.
     result = Snapshot(sequence: store.sequence)
@@ -2036,7 +2036,7 @@ proc stageNext(e: var Engine, request: uint64, cmds: var seq[Command]) =
   if f.isNone:
     e.refetch(request, sel, cmds)
     return
-  when defined(posix):
+  when defined(posix) or defined(windows):
     let rid = newRecordId().valueOr:
       cmds.log("a record id could not be drawn: " & error)
       e.failModule(request, "the installed state could not be written", cmds)
@@ -2198,8 +2198,8 @@ proc install(
   ## [SPEC PM §15 l.1675-1691; plan §4.6] Root conflict, already installed, or each
   ## selected package not installed, staged and committed on its own in dependency order,
   ## the root last. A failure stops there: committed dependencies stay (PKG-0395 to 0398).
-  when not defined(posix):
-    e.failModule(request, "the installed state is POSIX only", cmds)
+  when not (defined(posix) or defined(windows)):
+    e.failModule(request, "the installed state is POSIX or Windows only", cmds)
     return
   let root = r.rootOf
   var snap: Snapshot
@@ -2233,8 +2233,8 @@ proc update(
   ## else `dependency-unavailable` (PKG-0536). Otherwise the dependencies install as in
   ## install, and the target's commit swaps it for the current root (PKG-0404, 0405,
   ## 0408). Any failure keeps the current root (PKG-0407).
-  when not defined(posix):
-    e.failModule(request, "the installed state is POSIX only", cmds)
+  when not (defined(posix) or defined(windows)):
+    e.failModule(request, "the installed state is POSIX or Windows only", cmds)
     return
   var snap: Snapshot
   var current: PackageIdentity
@@ -2746,8 +2746,10 @@ proc handoff*(
       responseOf(errorResult(pecPackageNotInstalled, $identity & " is not installed")),
     )
     return
-  when not defined(posix):
-    result.answer(request, moduleErrorOf("the installed state is POSIX only"))
+  when not (defined(posix) or defined(windows)):
+    result.answer(
+      request, moduleErrorOf("the installed state is POSIX or Windows only")
+    )
     return
   let r = e.snapshot.records[at]
   e.queries[request] = e.snapshot
@@ -3006,8 +3008,10 @@ proc listInstalled*(
       e.cursors.spend(cursor.get)
     result.answer(request, encodedOf(pageText("", 0, Opt.none(string))))
     return
-  when not defined(posix):
-    result.answer(request, moduleErrorOf("the installed state is POSIX only"))
+  when not (defined(posix) or defined(windows)):
+    result.answer(
+      request, moduleErrorOf("the installed state is POSIX or Windows only")
+    )
     return
   if not e.admitPage(request, origin, result):
     return
@@ -3057,8 +3061,10 @@ proc readerHandoff*(
       responseOf(errorResult(pecPackageNotInstalled, $identity & " is not installed")),
     )
     return
-  when not defined(posix):
-    result.answer(request, moduleErrorOf("the installed state is POSIX only"))
+  when not (defined(posix) or defined(windows)):
+    result.answer(
+      request, moduleErrorOf("the installed state is POSIX or Windows only")
+    )
     return
   if not e.admitPage(request, origin, result):
     return

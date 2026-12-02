@@ -16,9 +16,10 @@
 ## release waiting for a handler still running (G267). After every case no
 ## host of this build is left.
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import std/[atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads]
-  import std/posix except Time
+  when defined(posix):
+    import std/posix except Time
   import unittest2
   import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/engine
@@ -227,7 +228,8 @@ when defined(posix):
       # H-14 shows the spawn passes none).
       for name in lines(dir, "env"):
         check name in SanitizerEnv or
-          (defined(macosx) and name == "__CF_USER_TEXT_ENCODING")
+          (defined(macosx) and name == "__CF_USER_TEXT_ENCODING") or
+          (defined(windows) and name.toLowerAscii in ["systemroot", "path"])
       # [G442] All five, each with the value the Runtime's process has: a
       # sanitizer check's `log_path` reaches the host.
       check lines(dir, "envof") == want.mapIt(it[0] & "=" & it[1])
@@ -1450,7 +1452,7 @@ when defined(posix):
         e.finish()
       for held in [true, false]:
         crash(cfg.storeDir.get, ["p"])
-        var fd = cint(-1)
+        var fd = InvalidHostLock
         if held:
           # A stand-in for a host of the previous run: an open file holding it.
           let (taken, lock) = takeHostLock(cfg.workDir, "p")
@@ -1507,7 +1509,7 @@ when defined(posix):
             )
         s.write(x).tryGet
         s.close()
-      var fds: seq[cint]
+      var fds: seq[HostLock]
       for id in ["p", "q"]:
         let (taken, lock) = takeHostLock(cfg.workDir, id)
         check taken == loTaken

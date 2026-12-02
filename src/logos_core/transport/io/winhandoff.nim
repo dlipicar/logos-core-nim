@@ -58,10 +58,23 @@ when defined(windows):
       return err("TerminateJobObject failed: " & errText(r))
     ok()
 
+  proc jobActiveCount*(j: WinJob): Result[uint32, string] =
+    if j.handle == 0'u64:
+      return err("invalid job handle")
+    var cnt: uint32
+    let r = winJobActiveCount(uint(j.handle), addr cnt)
+    if r < 0:
+      return err("QueryInformationJobObject failed: " & errText(r))
+    ok(cnt)
+
   proc closeJob*(j: var WinJob) =
     if j.handle != 0'u64:
       discard winCloseHandle(uint(j.handle))
       j.handle = 0'u64
+
+  proc clearInherit*(h: uint64) =
+    if h != 0'u64:
+      discard winSetInherit(uint(h), 0'i32)
 
   proc duplicateRuntimeHandle*(
       srcProc = 0'u64, dstProc = 0'u64, inherit = false
@@ -100,6 +113,70 @@ when defined(windows):
       ptrList,
       cint(list.len),
       uint(job.handle),
+      addr ph,
+      addr th,
+      addr pid,
+    )
+    if r < 0:
+      return err("CreateProcessW failed: " & errText(r))
+    ok(WinSpawnedProcess(procHandle: uint64(ph), threadHandle: uint64(th), pid: pid))
+
+  proc spawnProcessEx*(
+      exe, cmdline: string,
+      env: openArray[string],
+      inheritEnv: bool,
+      handles: openArray[uint64],
+      job = WinJob(),
+      workdir = "",
+      useStdHandles = true,
+      stdinH = 0'u64,
+      stdoutH = 0'u64,
+      stderrH = 0'u64,
+      extraFlags = 0'u32,
+  ): Result[WinSpawnedProcess, string] =
+    ## [SPEC TRANSPORT §8.2.1; TRN-0357, TRN-0358; G331] Spawns `exe` with
+    ## `cmdline`, optional explicit environment (`inheritEnv = false`), optional
+    ## working directory, optional standard handles, optional Job Object, and
+    ## restricted `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
+    if not unixStreamSupported():
+      return err("unix-stream is not supported on this Windows build (§8.2.1)")
+    var list: seq[uint]
+    for h in handles:
+      if h != 0'u64:
+        list.add(uint(h))
+    let ptrList =
+      if list.len > 0:
+        addr list[0]
+      else:
+        nil
+    var envPtrs: seq[cstring]
+    var nenv: cint
+    var envArr: cstringArray = nil
+    if inheritEnv:
+      nenv = -1
+    else:
+      nenv = cint(env.len)
+      if env.len > 0:
+        envPtrs = newSeq[cstring](env.len)
+        for i in 0 ..< env.len:
+          envPtrs[i] = cstring(env[i])
+        envArr = cast[cstringArray](addr envPtrs[0])
+    var ph, th: uint
+    var pid: uint32
+    let r = winSpawnEx(
+      cstring(exe),
+      cstring(cmdline),
+      envArr,
+      nenv,
+      (if workdir.len > 0: cstring(workdir) else: nil),
+      ptrList,
+      cint(list.len),
+      uint(job.handle),
+      (if useStdHandles: 1'i32 else: 0'i32),
+      uint(stdinH),
+      uint(stdoutH),
+      uint(stderrH),
+      extraFlags,
       addr ph,
       addr th,
       addr pid,

@@ -67,6 +67,8 @@ import ./[admission, extract, handoff, installed]
 
 when defined(posix):
   import std/posix
+elif defined(windows):
+  import std/winlean
 
 export installed, extract, handoff, admission
 
@@ -126,7 +128,7 @@ type
     syncMode*: SyncMode
     sequence*: uint64 ## commits so far
     entries*: seq[IndexEntry] ## the committed set, in index order
-    rFd: cint
+    rFd: DirHandle
     broken: string ## why the store needs a restart: a commit whose outcome is unknown
     when defined(lcnTestHooks):
       crashAt*: CrashPoint
@@ -247,26 +249,100 @@ func find*(s: InstalledStore, identity: PackageIdentity): Opt[int] =
       return Opt.some(i)
   Opt.none(int)
 
-when defined(posix):
+when defined(posix) or defined(windows):
   # The probe and the sync mode ---------------------------------------------------------
+
+  when defined(windows):
+    const
+      WinInvalidAttrs = -1'i32
+      WinFileAttrNormal = 0x80'i32
+      WinFileAttrReadonly = 0x1'i32
+
+    proc winSetFileAttributesW(
+      lpFileName: WideCString, dwFileAttributes: DWORD
+    ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "SetFileAttributesW".}
+
+    proc winRmTree(path: string): Result[void, string] =
+      let wpath = newWideCString(path)
+      let attrs = getFileAttributesW(wpath)
+      if attrs == WinInvalidAttrs:
+        return ok()
+      if (attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
+        if (attrs and FILE_ATTRIBUTE_DIRECTORY) != 0:
+          if removeDirectoryW(wpath) == 0:
+            return err("cannot delete " & path & ": Windows error " & $getLastError())
+        else:
+          if (attrs and WinFileAttrReadonly) != 0:
+            discard winSetFileAttributesW(wpath, DWORD(WinFileAttrNormal))
+          if deleteFileW(wpath) == 0:
+            return err("cannot delete " & path & ": Windows error " & $getLastError())
+        return ok()
+      if (attrs and FILE_ATTRIBUTE_DIRECTORY) != 0:
+        var data: WIN32_FIND_DATA
+        let h = findFirstFileW(newWideCString(path & "\\*"), data)
+        if h != INVALID_HANDLE_VALUE:
+          defer:
+            findClose(h)
+          while true:
+            let name = $cast[WideCString](addr data.cFileName[0])
+            if name != "." and name != "..":
+              ?winRmTree(path / name)
+            if findNextFileW(h, data) == 0:
+              break
+        if (attrs and WinFileAttrReadonly) != 0:
+          discard winSetFileAttributesW(wpath, DWORD(WinFileAttrNormal))
+        if removeDirectoryW(wpath) == 0:
+          return err("cannot delete " & path & ": Windows error " & $getLastError())
+        return ok()
+      if (attrs and WinFileAttrReadonly) != 0:
+        discard winSetFileAttributesW(wpath, DWORD(WinFileAttrNormal))
+      if deleteFileW(wpath) == 0:
+        return err("cannot delete " & path & ": Windows error " & $getLastError())
+      ok()
 
   proc probeIgnoresCase(root: string): Result[bool, string] =
     ## [SPEC PM l.924; G444] Whether the root's filesystem finds `lcn-probe` by `Lcn-probe`.
     let a = root / ProbeName
     let b = root / ProbeFolded
-    discard posix.unlink(cstring(a))
-    discard posix.unlink(cstring(b))
-    let fd = posix.open(cstring(a), O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, 0o600)
-    if fd < 0:
-      return err("cannot create " & a & ": " & $strerror(errno))
-    discard posix.close(fd)
-    let other = posix.open(cstring(b), O_RDONLY or O_CLOEXEC)
-    let folds = other >= 0
-    if folds:
-      discard posix.close(other)
-    if posix.unlink(cstring(a)) != 0:
-      return err("cannot remove " & a & ": " & $strerror(errno))
-    ok(folds)
+    when defined(posix):
+      discard posix.unlink(cstring(a))
+      discard posix.unlink(cstring(b))
+      let fd = posix.open(cstring(a), O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, 0o600)
+      if fd < 0:
+        return err("cannot create " & a & ": " & $strerror(errno))
+      discard posix.close(fd)
+      let other = posix.open(cstring(b), O_RDONLY or O_CLOEXEC)
+      let folds = other >= 0
+      if folds:
+        discard posix.close(other)
+      if posix.unlink(cstring(a)) != 0:
+        return err("cannot remove " & a & ": " & $strerror(errno))
+      ok(folds)
+    elif defined(windows):
+      let wa = newWideCString(a)
+      let wb = newWideCString(b)
+      discard deleteFileW(wa)
+      discard deleteFileW(wb)
+      let h =
+        createFileW(wa, GENERIC_WRITE, 0, nil, CREATE_NEW, DWORD(WinFileAttrNormal), 0)
+      if h == INVALID_HANDLE_VALUE:
+        return err("cannot create " & a & ": Windows error " & $getLastError())
+      discard closeHandle(h)
+      let other = createFileW(
+        wb,
+        GENERIC_READ,
+        FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+        nil,
+        OPEN_EXISTING,
+        DWORD(WinFileAttrNormal),
+        0,
+      )
+      let folds = other != INVALID_HANDLE_VALUE
+      if folds:
+        discard closeHandle(other)
+      if deleteFileW(wa) == 0:
+        return err("cannot remove " & a & ": Windows error " & $getLastError())
+      ok(folds)
 
   when defined(linux):
     type StatFs {.importc: "struct statfs", header: "<sys/vfs.h>", bycopy.} = object
@@ -292,7 +368,7 @@ when defined(posix):
       except ValueError:
         false
 
-  proc syncModeOf(rFd: cint): SyncMode =
+  proc syncModeOf(rFd: DirHandle): SyncMode =
     ## [G445] `syncfs` where it was measured and reports write errors: Linux from 5.8 on ext4.
     when defined(linux):
       var st: StatFs
@@ -316,14 +392,17 @@ when defined(posix):
 
   proc removeTree(path: string): Result[void, string] =
     ## No directory below the root is ever read-only, so a plain recursive delete works (S4).
-    try:
-      if dirExists(path):
-        removeDir(path)
-      elif fileExists(path) or symlinkExists(path):
-        removeFile(path)
-      ok()
-    except CatchableError as e:
-      err("cannot delete " & path & ": " & e.msg)
+    when defined(windows):
+      winRmTree(path)
+    else:
+      try:
+        if dirExists(path):
+          removeDir(path)
+        elif fileExists(path) or symlinkExists(path):
+          removeFile(path)
+        ok()
+      except CatchableError as e:
+        err("cannot delete " & path & ": " & e.msg)
 
   proc reader*(i: Installed): ArtifactReader =
     ## [G451] The handoff's read of one artifact of `i`: below its `a/`, no link followed, at
@@ -527,7 +606,7 @@ when defined(posix):
   proc close*(f: var StoreFiles) =
     ## Releases the file half's descriptor (the worker's end).
     closeFd(f.rFd)
-    f.rFd = -1
+    f.rFd = InvalidDir
 
   proc close*(s: var InstalledStore) =
     ## Releases the root: its descriptor, if not handed over, and its lock.
@@ -539,7 +618,7 @@ when defined(posix):
     ## the file half, the descriptor with it, for the worker's `wjStart`. The store keeps the
     ## lock and no longer holds the records or their manifests.
     result = move s.files
-    s.files = StoreFiles(root: result.root, rFd: -1)
+    s.files = StoreFiles(root: result.root, rFd: InvalidDir)
     s.records.setLen(0)
 
   proc openStore*(stateDir: string): Result[InstalledStore, StoreError] =
@@ -556,7 +635,8 @@ when defined(posix):
         return err(refused.get)
     ensurePrivateDir(root).isOkOr:
       return err(storeError(sfWrite, error))
-    var s = InstalledStore(stateDir: stateDir, files: StoreFiles(root: root, rFd: -1))
+    var s =
+      InstalledStore(stateDir: stateDir, files: StoreFiles(root: root, rFd: InvalidDir))
     s.lock = acquire(root).valueOr:
       if "in use" in error:
         return err(storeError(sfInUse, root & ": " & error))
@@ -626,32 +706,39 @@ when defined(posix):
     ok()
 
   proc syncStaged(
-      f: StoreFiles, dirFd, metaFd: cint, identity: PackageIdentity
+      f: StoreFiles, dirFd, metaFd: DirHandle, identity: PackageIdentity
   ): Result[void, StoreError] =
     ## [G445] Step 1's end: what the record directory holds reaches the medium, or, on Darwin,
     ## the drive, whose flush is the index's `F_FULLFSYNC`.
-    case f.syncMode
-    of smSyncfs:
-      when defined(linux):
-        syncFs(f.rFd).isOkOr:
-          return err(
-            storeError(
-              sfWrite, "syncfs on " & f.root & ": " & error, Opt.some(identity)
+    when defined(windows):
+      # Each staged file was flushed with FlushFileBuffers in extract.nim; writeAtomic
+      # flushes the index file before atomic replacement.
+      ok()
+    else:
+      case f.syncMode
+      of smSyncfs:
+        when defined(linux):
+          syncFs(f.rFd).isOkOr:
+            return err(
+              storeError(
+                sfWrite, "syncfs on " & f.root & ": " & error, Opt.some(identity)
+              )
             )
-          )
-      else:
-        raiseAssert "syncfs is Linux's"
-    of smEachFile:
-      for (fd, what) in [(metaFd, "m/"), (dirFd, "the record directory"), (f.rFd, "r/")]:
-        if fd < 0:
-          continue
-        fsyncOnly(fd).isOkOr:
-          return err(
-            storeError(
-              sfWrite, "cannot sync " & what & ": " & error, Opt.some(identity)
+        else:
+          raiseAssert "syncfs is Linux's"
+      of smEachFile:
+        for (fd, what) in [
+          (metaFd, "m/"), (dirFd, "the record directory"), (f.rFd, "r/")
+        ]:
+          if fd < 0:
+            continue
+          fsyncOnly(fd).isOkOr:
+            return err(
+              storeError(
+                sfWrite, "cannot sync " & what & ": " & error, Opt.some(identity)
+              )
             )
-          )
-    ok()
+      ok()
 
   proc crashed(f: StoreFiles, at: CrashPoint): bool =
     when defined(lcnTestHooks):
@@ -664,8 +751,8 @@ when defined(posix):
       p: LgxPackage,
       archive: LgxSource,
       fileBytes: seq[byte],
-      dirFd: cint,
-      aFd, mFd: var cint,
+      dirFd: DirHandle,
+      aFd, mFd: var DirHandle,
       stop: StopFlag,
   ): Result[void, StoreError] =
     ## The record directory's contents: `a/` with the selected variant's files, from the
@@ -744,7 +831,7 @@ when defined(posix):
     let dir = f.recordDir(rid)
     let dirFd = makeDirAt(f.rFd, rid).valueOr:
       return err(error.toStore(m.identity))
-    var aFd, mFd = -1.cint
+    var aFd, mFd = InvalidDir
     let r = f.writeRecord(p, archive, fileBytes, dirFd, aFd, mFd, stop)
     closeFd(aFd)
     closeFd(mFd)
@@ -822,7 +909,7 @@ when defined(posix):
       if made.error.fault != efExists:
         discard removeTree(dir / MetaDir / name)
       return err(made.error.toStore(identity))
-    f.syncStaged(-1, mFd, identity).isOkOr:
+    f.syncStaged(InvalidDir, mFd, identity).isOkOr:
       discard removeTree(dir / MetaDir / name)
       return err(error)
     ok(StagedFiles(rid: rid, file: file, base: base))

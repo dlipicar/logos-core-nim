@@ -36,6 +36,31 @@ when defined(posix):
 
 elif defined(windows):
   import std/winlean
+  from ../transport/io/sock import winMkdirProtected
+
+  const
+    WinInvalidAttrs = -1'i32
+    WinFileAttrReadonly = 0x1'i32
+    WinFileAttrNormal = 0x80'i32
+
+  proc winGetDiskFreeSpaceExW(
+    lpDirectoryName: WideCString,
+    lpFreeBytesAvailableToCaller: ptr uint64,
+    lpTotalNumberOfBytes: ptr uint64,
+    lpTotalNumberOfFreeBytes: ptr uint64,
+  ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "GetDiskFreeSpaceExW".}
+
+  proc winSetFileAttributesW(
+    lpFileName: WideCString, dwFileAttributes: DWORD
+  ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "SetFileAttributesW".}
+
+  proc winCreateDirectoryW(
+    lpPathName: WideCString, lpSecurityAttributes: pointer
+  ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "CreateDirectoryW".}
+
+  proc winRemoveDirectoryW(
+    lpPathName: WideCString
+  ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "RemoveDirectoryW".}
 
 export results
 
@@ -62,6 +87,32 @@ proc entryKind*(path: string): EntryKind =
       var t: Stat
       if stat(cstring(path), t) == 0 and S_ISDIR(t.st_mode):
         return ekLinkToDir
+    ekOther
+  elif defined(windows):
+    let a = getFileAttributesW(newWideCString(path))
+    if a == WinInvalidAttrs:
+      let e = getLastError()
+      if e == 2'i32 or e == 3'i32: # ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND
+        return ekMissing
+      return ekOther
+    if (a and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
+      if (a and FILE_ATTRIBUTE_DIRECTORY) != 0:
+        # Verify target is actually an accessible directory (not a dangling junction/symlink)
+        let h = createFileW(
+          newWideCString(path),
+          0,
+          FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+          nil,
+          OPEN_EXISTING,
+          FILE_FLAG_BACKUP_SEMANTICS,
+          0,
+        )
+        if h != INVALID_HANDLE_VALUE:
+          discard closeHandle(h)
+          return ekLinkToDir
+      return ekOther
+    if (a and FILE_ATTRIBUTE_DIRECTORY) != 0:
+      return ekDir
     ekOther
   else:
     try:
@@ -460,6 +511,266 @@ when defined(posix):
     discard posix.close(pfd)
     ?r
     syncDir(parent)
+
+elif defined(windows):
+  func describe(what, path: string, e: int32): string =
+    what & " " & path & ": Windows error " & $e
+
+  func joinRel(rel, name: string): string =
+    if rel.len == 0:
+      name
+    else:
+      rel & "/" & name
+
+  proc listWinEntries(
+      dir: string
+  ): Result[seq[tuple[name: string, attrs: int32, size: uint64]], int32] =
+    var entries: seq[tuple[name: string, attrs: int32, size: uint64]] = @[]
+    var fd: WIN32_FIND_DATA
+    let h = findFirstFileW(newWideCString(dir / "*"), fd)
+    if h == INVALID_HANDLE_VALUE:
+      let e = getLastError()
+      if e == 2'i32 or e == 18'i32: # ERROR_FILE_NOT_FOUND / ERROR_NO_MORE_FILES
+        return ok(entries)
+      return err(e)
+    defer:
+      findClose(h)
+    while true:
+      let n = $(cast[WideCString](addr fd.cFileName[0]))
+      if n != "." and n != "..":
+        let sz =
+          (uint64(uint32(fd.nFileSizeHigh)) shl 32) or uint64(uint32(fd.nFileSizeLow))
+        entries.add((n, fd.dwFileAttributes, sz))
+      if findNextFileW(h, fd) == 0:
+        let e = getLastError()
+        if e != 18'i32: # ERROR_NO_MORE_FILES
+          return err(e)
+        break
+    ok(entries)
+
+  proc measureWinDir(
+      dir, rel: string, depth: int, maxBytes: uint64, size: var TreeSize
+  ): Result[void, TreeFailure] =
+    let items = listWinEntries(dir).valueOr:
+      return err(failure(tfSystem, describe("cannot read directory", rel, error)))
+    for it in items:
+      if depth == 0 and isProtectedInputName(it.name):
+        continue # [G400] never copied, so never counted
+      let path = joinRel(rel, it.name)
+      inc size.entries
+      if size.entries > MaxTransferFiles:
+        return err(
+          failure(
+            tfBound, "the source holds more than " & $MaxTransferFiles & " entries"
+          )
+        )
+      if (it.attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
+        return err(
+          failure(
+            tfContent,
+            "the source holds an entry other than a directory or a regular file: " & path,
+          )
+        )
+      elif (it.attrs and FILE_ATTRIBUTE_DIRECTORY) != 0:
+        if depth + 1 > MaxTransferDepth:
+          return err(
+            failure(
+              tfBound, "the source nests deeper than " & $MaxTransferDepth & " levels"
+            )
+          )
+        ?measureWinDir(dir / it.name, path, depth + 1, maxBytes, size)
+      else:
+        inc size.files
+        size.bytes += it.size
+        if size.bytes > maxBytes:
+          return err(
+            failure(tfBound, "the source holds more than max_bytes (" & $maxBytes & ")")
+          )
+    ok()
+
+  proc measureTree*(root: string, maxBytes: uint64): Result[TreeSize, TreeFailure] =
+    if entryKind(root) notin {ekDir, ekLinkToDir}:
+      return
+        err(failure(tfSystem, "cannot open directory " & root & ": not a directory"))
+    var size = TreeSize()
+    ?measureWinDir(root, "", 0, maxBytes, size)
+    ok(size)
+
+  proc freeBytes*(path: string): Result[uint64, string] =
+    var avail: uint64 = 0
+    if winGetDiskFreeSpaceExW(newWideCString(path), addr avail, nil, nil) == 0:
+      return err(describe("cannot inspect the file system of", path, getLastError()))
+    ok(avail)
+
+  proc copyWinFile(
+      src, dst, path: string, buf: var seq[byte], maxBytes: uint64, size: var TreeSize
+  ): Result[void, TreeFailure] =
+    let attrs = getFileAttributesW(newWideCString(src))
+    if attrs == WinInvalidAttrs or (attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0 or
+        (attrs and FILE_ATTRIBUTE_DIRECTORY) != 0:
+      return err(failure(tfContent, "the source changed while it was copied: " & path))
+    let sh = createFileW(
+      newWideCString(src),
+      GENERIC_READ,
+      FILE_SHARE_READ,
+      nil,
+      OPEN_EXISTING,
+      FILE_FLAG_OPEN_REPARSE_POINT,
+      0,
+    )
+    if sh == INVALID_HANDLE_VALUE:
+      return err(failure(tfSystem, describe("cannot open", path, getLastError())))
+    defer:
+      discard closeHandle(sh)
+    let dh = createFileW(
+      newWideCString(dst),
+      GENERIC_WRITE,
+      0,
+      nil,
+      CREATE_NEW,
+      WinFileAttrNormal or FILE_FLAG_OPEN_REPARSE_POINT,
+      0,
+    )
+    if dh == INVALID_HANDLE_VALUE:
+      return err(
+        failure(tfSystem, describe("cannot create the copy of", path, getLastError()))
+      )
+    var closedDst = false
+    defer:
+      if not closedDst:
+        discard closeHandle(dh)
+    while true:
+      var got: int32 = 0
+      if readFile(sh, addr buf[0], int32(buf.len), addr got, nil) == 0:
+        return err(failure(tfSystem, describe("cannot read", path, getLastError())))
+      if got == 0:
+        break
+      size.bytes += uint64(got)
+      if size.bytes > maxBytes:
+        return
+          err(failure(tfBound, "the source grew past max_bytes while it was copied"))
+      var off = 0
+      while off < int(got):
+        var put: int32 = 0
+        if writeFile(dh, addr buf[off], int32(int(got) - off), addr put, nil) == 0:
+          return err(
+            failure(
+              tfSystem, describe("cannot write the copy of", path, getLastError())
+            )
+          )
+        off += int(put)
+    if flushFileBuffers(dh) == 0:
+      return err(failure(tfSystem, describe("cannot flush", path, getLastError())))
+    closedDst = true
+    discard closeHandle(dh)
+    if (attrs and WinFileAttrReadonly) != 0:
+      discard winSetFileAttributesW(newWideCString(dst), DWORD(WinFileAttrReadonly))
+    inc size.files
+    ok()
+
+  proc copyWinDir(
+      srcDir, dstDir, rel: string,
+      buf: var seq[byte],
+      maxBytes: uint64,
+      size: var TreeSize,
+  ): Result[void, TreeFailure] =
+    let items = listWinEntries(srcDir).valueOr:
+      return err(failure(tfSystem, describe("cannot read directory", rel, error)))
+    for it in items:
+      if rel.len == 0 and isProtectedInputName(it.name):
+        continue
+      let path = joinRel(rel, it.name)
+      inc size.entries
+      if size.entries > MaxTransferFiles:
+        return err(
+          failure(
+            tfBound, "the source holds more than " & $MaxTransferFiles & " entries"
+          )
+        )
+      if (it.attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
+        return err(
+          failure(
+            tfContent,
+            "the source holds an entry other than a directory or a regular file: " & path,
+          )
+        )
+      elif (it.attrs and FILE_ATTRIBUTE_DIRECTORY) != 0:
+        let subDst = dstDir / it.name
+        if winCreateDirectoryW(newWideCString(subDst), nil) == 0:
+          return err(
+            failure(
+              tfSystem, describe("cannot create the copy of", path, getLastError())
+            )
+          )
+        ?copyWinDir(srcDir / it.name, subDst, path, buf, maxBytes, size)
+      else:
+        ?copyWinFile(srcDir / it.name, dstDir / it.name, path, buf, maxBytes, size)
+    ok()
+
+  proc copyTree*(
+      root, staging: string, maxBytes: uint64
+  ): Result[TreeSize, TreeFailure] =
+    if entryKind(root) notin {ekDir, ekLinkToDir}:
+      return
+        err(failure(tfSystem, "cannot open directory " & root & ": not a directory"))
+    var errBuf: array[256, char]
+    if winMkdirProtected(cstring(staging), addr errBuf[0], cint(errBuf.len)) < 0:
+      return err(
+        failure(
+          tfSystem, "cannot create " & staging & ": " & $cast[cstring](addr errBuf[0])
+        )
+      )
+    var buf = newSeq[byte](CopyBlock)
+    var size = TreeSize()
+    let r = copyWinDir(root, staging, "", buf, maxBytes, size)
+    secureZero(buf[0].addr, buf.len)
+    ?r
+    ok(size)
+
+  proc removeWinPath(path: string): Result[void, string] =
+    let wpath = newWideCString(path)
+    let a = getFileAttributesW(wpath)
+    if a == WinInvalidAttrs:
+      let e = getLastError()
+      if e == 2'i32 or e == 3'i32:
+        return ok()
+      return err(describe("cannot inspect", path, e))
+    if (a and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
+      if (a and FILE_ATTRIBUTE_DIRECTORY) != 0:
+        if winRemoveDirectoryW(wpath) == 0:
+          let e = getLastError()
+          if e != 2'i32 and e != 3'i32:
+            return err(describe("cannot remove", path, e))
+      else:
+        if (a and WinFileAttrReadonly) != 0:
+          discard winSetFileAttributesW(wpath, DWORD(WinFileAttrNormal))
+        if deleteFileW(wpath) == 0:
+          let e = getLastError()
+          if e != 2'i32 and e != 3'i32:
+            return err(describe("cannot remove", path, e))
+      return ok()
+    if (a and FILE_ATTRIBUTE_DIRECTORY) != 0:
+      if (a and WinFileAttrReadonly) != 0:
+        discard winSetFileAttributesW(wpath, DWORD(a and not WinFileAttrReadonly))
+      let items = listWinEntries(path).valueOr:
+        return err(describe("cannot read directory", path, error))
+      for it in items:
+        ?removeWinPath(path / it.name)
+      if winRemoveDirectoryW(wpath) == 0:
+        let e = getLastError()
+        if e != 2'i32 and e != 3'i32:
+          return err(describe("cannot remove", path, e))
+      return ok()
+    if (a and WinFileAttrReadonly) != 0:
+      discard winSetFileAttributesW(wpath, DWORD(WinFileAttrNormal))
+    if deleteFileW(wpath) == 0:
+      let e = getLastError()
+      if e != 2'i32 and e != 3'i32:
+        return err(describe("cannot remove", path, e))
+    ok()
+
+  proc removeTree*(parent, name: string): Result[void, string] =
+    removeWinPath(parent / name)
 
 else:
   proc measureTree*(root: string, maxBytes: uint64): Result[TreeSize, TreeFailure] =

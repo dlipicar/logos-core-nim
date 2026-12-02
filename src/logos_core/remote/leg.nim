@@ -36,6 +36,14 @@ import ../transport/framing
 import ../transport/io/sock
 import ../transport/tls/stream
 
+when defined(windows):
+  import ../transport/io/[watch, winasync]
+
+when defined(windows):
+  type LegTransport* = WinSocketStream
+else:
+  type LegTransport* = StreamTransport
+
 const
   LegConnectMs* = 10_000
     ## [IMPL] how long the leg's connect is waited for and a full backlog
@@ -65,11 +73,34 @@ when defined(posix):
       discard unregister2(afd)
     return done and connectResult(fd) == 0
 
+elif defined(windows):
+  proc waitConnected(
+      fd: cint, until: Moment
+  ): Future[bool] {.async: (raises: [CancelledError]).} =
+    if not watchRegister(fd):
+      return false
+    let ready = Future[void].Raising([CancelledError]).init("remote.leg.winConnect")
+    let onReady = proc(udata: pointer) {.gcsafe, raises: [].} =
+      if not ready.finished:
+        ready.complete()
+    if not watchAddConnect(fd, onReady, nil):
+      watchUnregister(fd)
+      return false
+    var done = false
+    var errCode: cint = -1
+    try:
+      done = await ready.withTimeout(until - Moment.now())
+      errCode = watchConnectError(fd)
+    finally:
+      watchRemoveConnect(fd)
+      watchUnregister(fd)
+    return done and errCode == 0
+
 proc openLeg*(
     path: string
-): Future[Result[StreamTransport, string]] {.async: (raises: [CancelledError]).} =
+): Future[Result[LegTransport, string]] {.async: (raises: [CancelledError]).} =
   ## [G414] The leg's connection to the provider's endpoint at `path`.
-  when defined(posix):
+  when defined(posix) or defined(windows):
     if not fitsSunPath(path):
       return err("the leg's endpoint does not fit sun_path")
     let until = Moment.fromNow(milliseconds(LegConnectMs))
@@ -94,16 +125,23 @@ proc openLeg*(
           return err("cannot connect the leg: " & errText(r))
         await sleepAsync(milliseconds(LegRetryMs))
         continue
-      let t = fromPipe2(AsyncFD(fd))
-      if t.isErr:
-        discard fdClose(fd)
-        return err("the dispatcher refused the leg")
-      return ok(t.get)
+      when defined(posix):
+        let t = fromPipe2(AsyncFD(fd))
+        if t.isErr:
+          discard fdClose(fd)
+          return err("the dispatcher refused the leg")
+        return ok(t.get)
+      else:
+        let t = adoptWinSocket(fd)
+        if t.isErr:
+          discard fdClose(fd)
+          return err("the dispatcher refused the leg: " & t.error)
+        return ok(t.get)
   else:
     return err("the unix-stream profile is not built on this platform")
 
 proc writeLeg*(
-    leg: StreamTransport, body: seq[byte]
+    leg: LegTransport, body: seq[byte]
 ): Future[bool] {.async: (raises: [CancelledError]).} =
   ## One frame on the leg; false once it cannot be written.
   var f = newSeqOfCap[byte](4 + body.len)
@@ -115,7 +153,7 @@ proc writeLeg*(
     return false
 
 proc readLeg*(
-    leg: StreamTransport, limit: uint32
+    leg: LegTransport, limit: uint32
 ): Future[Opt[seq[byte]]] {.async: (raises: [CancelledError]).} =
   ## The leg's next frame body; none at its end, a failure, or a length over
   ## `limit` (nothing of such a body is read).
@@ -134,7 +172,7 @@ proc readLeg*(
       return Opt.none(seq[byte])
   return Opt.some(body)
 
-proc up(s: TlsStream, leg: StreamTransport) {.async: (raises: []).} =
+proc up(s: TlsStream, leg: LegTransport) {.async: (raises: []).} =
   ## The connection's frames to the leg, until either ends.
   while true:
     var f: Result[Opt[TlsFrame], string]
@@ -154,7 +192,7 @@ proc up(s: TlsStream, leg: StreamTransport) {.async: (raises: []).} =
   await leg.closeWait()
   await s.close()
 
-proc down(s: TlsStream, leg: StreamTransport, limit: uint32) {.async: (raises: []).} =
+proc down(s: TlsStream, leg: LegTransport, limit: uint32) {.async: (raises: []).} =
   ## The leg's frames to the connection, its Hello answer first, until either
   ## ends.
   while true:
@@ -176,7 +214,7 @@ proc down(s: TlsStream, leg: StreamTransport, limit: uint32) {.async: (raises: [
   await leg.closeWait()
 
 proc relayStreams*(
-    s: TlsStream, leg: StreamTransport, limit: uint32
+    s: TlsStream, leg: LegTransport, limit: uint32
 ) {.async: (raises: []).} =
   ## [G414, G416] Relays frames both ways between `s` and `leg` until either
   ## side ends; both are closed when this returns.
@@ -186,7 +224,7 @@ proc relayStreams*(
   await d
 
 proc relay*(
-    s: TlsStream, leg: StreamTransport, hello: seq[byte], limit: uint32
+    s: TlsStream, leg: LegTransport, hello: seq[byte], limit: uint32
 ) {.async: (raises: []).} =
   ## [G414] Sends `hello` on the leg, then relays both ways until either side
   ## ends; both are closed when this returns. `limit` bounds a frame read

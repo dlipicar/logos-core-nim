@@ -618,15 +618,23 @@ proc storeBinding*(
 
 # Realize and release ----------------------------------------------------------
 
+when defined(windows):
+  from ../transport/io/sock import winProtectPath
+
 proc stateDirFor(r: Realizer, assignment: string): Result[string, LoaderError] =
   ## [SPEC LOADER §5.1] Established before native initialization [G143].
   if r.stateRoot.isNone:
     return fail(lecRealizationFailed, "no state root is configured")
   let dir = r.stateRoot.get / assignment
   try:
-    createDir(dir)
-    when defined(posix):
-      setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
+    when defined(windows):
+      createDir(dir)
+      var errBuf: array[256, char]
+      discard winProtectPath(cstring(dir), 1'i32, addr errBuf[0], cint(errBuf.len))
+    else:
+      createDir(dir)
+      when defined(posix):
+        setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
   except OSError, IOError:
     return fail(lecRealizationFailed, "the state directory cannot be established")
   ok(dir)

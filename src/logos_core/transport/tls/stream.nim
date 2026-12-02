@@ -19,6 +19,8 @@ import results
 import ../framing
 import logos_sdk_common/base/[testhooks, wipe]
 import ./[engine, params, signing]
+when defined(windows):
+  import ../io/[sock, watch, winasync]
 
 export chronos, results, engine, params, signing
 
@@ -36,6 +38,8 @@ type
   TlsStream* = ref object
     engine: TlsEngine
     tr: StreamTransport
+    when defined(windows):
+      winTr: WinSocketStream
     cfg: TlsConfig
     signer: Signer
     inEvent: AsyncEvent
@@ -143,7 +147,14 @@ proc pump(s: TlsStream) {.async: (raises: []).} =
         await s.spaceEvent.wait()
       if s.closed:
         break
-      let n = await s.tr.readOnce(addr buf[0], buf.len)
+      let n =
+        when defined(windows):
+          if s.winTr != nil:
+            await s.winTr.readOnce(addr buf[0], buf.len)
+          else:
+            await s.tr.readOnce(addr buf[0], buf.len)
+        else:
+          await s.tr.readOnce(addr buf[0], buf.len)
       if n == 0:
         break
       s.engine.feed(buf.toOpenArray(0, n - 1))
@@ -180,7 +191,13 @@ proc flush(s: TlsStream, wait = false) {.async: (raises: [CancelledError, TlsErr
       if chunk.len == 0:
         break
       s.inFlight = chunk.len
-      discard await s.tr.write(chunk)
+      when defined(windows):
+        if s.winTr != nil:
+          discard await s.winTr.write(chunk)
+        else:
+          discard await s.tr.write(chunk)
+      else:
+        discard await s.tr.write(chunk)
       s.inFlight = 0
   except TransportError as x:
     raise newException(TlsError, "write: " & x.msg)
@@ -238,7 +255,13 @@ proc release(s: TlsStream) {.async: (raises: []).} =
   s.closed = true
   s.registry.remove(s)
   s.spaceEvent.fire() # a reader held back by `readBound` has no input to end it
-  await s.tr.closeWait()
+  when defined(windows):
+    if s.winTr != nil:
+      await s.winTr.closeWait()
+    elif s.tr != nil:
+      await s.tr.closeWait()
+  else:
+    await s.tr.closeWait()
   if s.reader != nil and not s.reader.finished:
     try:
       discard await s.reader.withTimeout(milliseconds(s.cfg.closeWaitMs))
@@ -642,6 +665,97 @@ when defined(posix):
             l.removeTask(task)
         )
 
+elif defined(windows):
+  proc newStreamWin(
+      e: TlsEngine, tr: WinSocketStream, cfg: TlsConfig, signer: Signer
+  ): TlsStream =
+    TlsStream(
+      engine: e,
+      winTr: tr,
+      cfg: cfg,
+      signer: signer,
+      inEvent: newAsyncEvent(),
+      spaceEvent: newAsyncEvent(),
+      outLock: newAsyncLock(),
+      ready: initDeque[TlsFrame](),
+      readBuf: newSeq[byte](16 * 1024),
+      binding: @[],
+    )
+
+  proc serveOneWin(l: TlsListener, tr: WinSocketStream) {.async: (raises: []).} =
+    let er = newEngine(l.ctx, l.check)
+    if er.isErr:
+      inc l.failedHandshakes
+      l.lastFailure = er.error
+      l.report(HandshakeFailure(cause: fcLocal))
+      await tr.closeWait()
+      return
+    let s = newStreamWin(er.get, tr, l.cfg, l.signer)
+    l.handshaking.add(s)
+    var done = Result[void, string].err("cancelled")
+    var cancelled = false
+    try:
+      done = await s.establish()
+    except CancelledError:
+      cancelled = true
+    l.removeHandshaking(s)
+    if done.isErr:
+      inc l.failedHandshakes
+      l.lastFailure = done.error
+      if not cancelled:
+        l.report(s.failedAs)
+      return
+    if l.closing:
+      await s.close()
+      return
+    s.registry = l.registry
+    l.registry.add(s)
+    await l.onStream(s)
+    await s.close()
+
+  proc waitWinAccept(
+      fd: cint
+  ): Future[void] {.async: (raw: true, raises: [CancelledError]).} =
+    let f = Future[void].Raising([CancelledError]).init("tls.winAccept")
+    proc onAccept(udata: pointer) {.gcsafe, raises: [].} =
+      watchRemoveAccept(fd)
+      if not f.finished:
+        f.complete()
+
+    if not watchAddAccept(fd, onAccept, nil):
+      f.complete()
+    f.cancelCallback = proc(udata: pointer) {.gcsafe, raises: [].} =
+      watchRemoveAccept(fd)
+    f
+
+  proc acceptAdopted(l: TlsListener) {.async: (raises: []).} =
+    while not l.closing:
+      while not l.closing:
+        let c = winTcpAcceptNoDelay(l.adopted)
+        if c < 0:
+          break
+        if l.handshaking.len >= l.cfg.maxHandshakes or
+            l.tasks.len >= l.cfg.maxConnections:
+          inc l.refusedOverBound
+          l.report(HandshakeFailure(cause: fcOverBound))
+          discard fdClose(c)
+          continue
+        let tr = adoptWinSocket(c).valueOr:
+          discard fdClose(c)
+          continue
+        let task = l.serveOneWin(tr)
+        l.tasks.add(task)
+        task.addCallback(
+          proc(udata: pointer) {.gcsafe, raises: [].} =
+            l.removeTask(task)
+        )
+      if l.closing:
+        return
+      try:
+        await waitWinAccept(l.adopted)
+      except CancelledError:
+        return
+
 proc serveAdopted*(
     fd: cint,
     ctx: TlsContext,
@@ -665,6 +779,24 @@ proc serveAdopted*(
       return err("the listening socket is not usable")
     register2(AsyncFD(fd)).isOkOr:
       return err("the listening socket cannot be watched: " & $int(error))
+    let l = TlsListener(
+      adopted: fd,
+      ctx: ctx,
+      check: peerCheck,
+      signer: signer,
+      cfg: config,
+      onStream: onStream,
+      tasks: @[],
+      handshaking: @[],
+      registry: (if registry == nil: newStreamRegistry() else: registry),
+    )
+    l.acceptor = l.acceptAdopted()
+    ok(l)
+  elif defined(windows):
+    if fd < 0:
+      return err("the listening socket is not usable")
+    if not watchRegister(fd):
+      return err("the listening socket cannot be watched")
     let l = TlsListener(
       adopted: fd,
       ctx: ctx,
@@ -732,6 +864,10 @@ proc localPort*(l: TlsListener): uint16 =
         return px.ntohs(uint16(cast[ptr px.Sockaddr_in](addr a).sin_port))
       if cint(a.ss_family) == px.AF_INET6:
         return px.ntohs(uint16(cast[ptr px.Sockaddr_in6](addr a).sin6_port))
+    elif defined(windows):
+      var port: uint16 = 0
+      if l.adopted >= 0 and winSockLocalPort(l.adopted, addr port) == 0:
+        return port
     return 0
   uint16(l.server.localAddress().port)
 
@@ -806,6 +942,13 @@ proc close*(l: TlsListener) {.async: (raises: []).} =
       if l.acceptor != nil and not l.acceptor.finished:
         await l.acceptor.cancelAndWait()
       discard unregisterAndCloseFd(AsyncFD(l.adopted))
+    elif defined(windows):
+      if l.acceptor != nil and not l.acceptor.finished:
+        await l.acceptor.cancelAndWait()
+      if l.adopted >= 0:
+        watchUnregister(l.adopted)
+        discard fdClose(l.adopted)
+        l.adopted = -1
   if l.acceptor != nil and not l.acceptor.finished:
     try:
       discard await l.acceptor.withTimeout(milliseconds(l.cfg.closeWaitMs))

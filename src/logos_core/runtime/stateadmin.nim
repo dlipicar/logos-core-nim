@@ -187,7 +187,7 @@ proc purgeState*(
   ## assignment one of `configured` (the deployment's own) names, for a
   ## symbolic link, and while a state transfer from it is owed. Windows:
   ## MODULE_ERROR.
-  when not defined(posix):
+  when not (defined(posix) or defined(windows)):
     return err(stateError(ecModule, "purge is not supported on this platform"))
   else:
     if instance.isSome == assignment.isSome:

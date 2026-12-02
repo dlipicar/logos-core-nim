@@ -12,8 +12,12 @@
 ## is built without test hooks (plan R20), under this suite's memory manager
 ## and sanitizer.
 
-when defined(posix):
-  import std/[os, posix, sequtils, strutils]
+when defined(posix) or defined(windows):
+  import std/[os, sequtils, strutils]
+  when defined(posix):
+    import std/posix
+  elif defined(windows):
+    import std/osproc
   import unittest2
   import results
   import logos_sdk_common/abi/types
@@ -21,7 +25,11 @@ when defined(posix):
   import logos_sdk_common/base/parentwatch
   import ../src/logos_core/runtime/[carrier, hostio, hostsup]
   import ../src/logos_core/transport/io/endpoint
-  from ../src/logos_core/transport/io/sock import fdClose, socketPair
+  when defined(posix):
+    from ../src/logos_core/transport/io/sock import fdClose, socketPair
+  elif defined(windows):
+    from ../src/logos_core/transport/io/sock import fdClose, winMkdirProtected
+    from ../src/logos_core/transport/io/winhandoff import createCarrierPair
   from ../src/logos_core/host/state import ExitCarrierLost, ExitNotStartedByLoader
   import
     ../src/logos_core/testing/[childbuild, modulehostbuild, shortdir],
@@ -94,10 +102,19 @@ when defined(posix):
 
   suite "host.module: startup (plan §2.2)":
     test "[IMPL] H-1 started without a carrier on fd 3, or with fd 3 not a socket: exit 2":
-      # `$PPID` is this process: `sh` execs the host in its own place.
-      let named = quoteShell(host) & " --parent=$PPID"
-      check shellStatus("exec 3<&- ; exec " & named & " 2>/dev/null") == 2
-      check shellStatus("exec " & named & " 3</dev/null 2>/dev/null") == 2
+      when defined(posix):
+        # `$PPID` is this process: `sh` execs the host in its own place.
+        let named = quoteShell(host) & " --parent=$PPID"
+        check shellStatus("exec 3<&- ; exec " & named & " 2>/dev/null") == 2
+        check shellStatus("exec " & named & " 3</dev/null 2>/dev/null") == 2
+      elif defined(windows):
+        let (_, c1) = execCmdEx(quoteShell(host))
+        check c1 == 2
+        let (_, c2) = execCmdEx(
+          quoteShell(host) & " --parent=" & $getCurrentProcessId() &
+            " --parent-handle=1 --carrier=999999"
+        )
+        check c2 == 2
 
     test "[IMPL-DECISION G264] H-16 started with a carrier but no valid --parent=<pid>: exit 2":
       for args in [
@@ -113,8 +130,13 @@ when defined(posix):
         check r.waitExit() and r.exitedWith == ExitNotStartedByLoader
 
     test "[IMPL-DECISION G264] H-17 a --parent that is not the host's parent, as when the Runtime ended before the host set its watch and the host was adopted: exit 70":
-      # This suite's own parent: a live process, never the host's.
-      var r = startHost(host, args = Opt.some(@[ParentFlag & $getppid()]))
+      # A live pid that is never the host's parent.
+      let wrongPid =
+        when defined(posix):
+          $getppid()
+        else:
+          "4"
+      var r = startHost(host, args = Opt.some(@[ParentFlag & wrongPid]))
       defer:
         r.stop()
       check r.waitExit() and r.exitedWith == ExitCarrierLost
@@ -224,8 +246,19 @@ when defined(posix):
     ## An endpoint as the Runtime makes one, under a fresh private base.
     inc endpoints
     let base = shortBase / ("e" & $endpoints)
-    doAssert posix.mkdir(cstring(base), 0o700) == 0
+    when defined(posix):
+      doAssert posix.mkdir(cstring(base), 0o700) == 0
+    elif defined(windows):
+      var errBuf: array[256, char]
+      doAssert winMkdirProtected(cstring(base), addr errBuf[0], cint(errBuf.len)) == 0,
+        "mkdir protected: " & $cast[cstring](addr errBuf[0])
     createEndpoint(base, "meter_module").tryGet
+
+  proc makePair(ep: Endpoint): array[2, cint] =
+    when defined(posix):
+      doAssert socketPair(addr result) == 0
+    elif defined(windows):
+      result = createCarrierPair(ep.dir.path).expect("carrier pair")
 
   proc kinds(r: var HostRun, until: LcnCarrierMessageKind): seq[LcnCarrierMessageKind] =
     ## The host's messages up to and including the first `until`.
@@ -271,7 +304,8 @@ when defined(posix):
         check got.count(K.lcn_Carrier_initialized) == 1
         check got.count(K.lcn_Carrier_io_hello) == 1
         # It serves the path it was given and binds nothing else.
-        check toSeq(walkDirRec(ep.dir.path)) == @[ep.path]
+        check toSeq(walkDirRec(ep.dir.path, yieldFilter = {pcFile, pcLinkToFile})) ==
+          @[ep.path]
         check r.send(toMessage(LcnCarrierRelease(id: 9)))
         check K.lcn_Carrier_released in r.kinds(K.lcn_Carrier_released)
         check r.waitExit() and r.exitedWith == 0
@@ -300,8 +334,7 @@ when defined(posix):
 
     test "[TRN-0186] [LDR-0089] H-6 a provider's init with no listener on fd 4, or a socket that is not listening: init_failed realization-failed, the module destroyed":
       let ep = newEndpoint()
-      var pair: array[2, cint]
-      check socketPair(addr pair) == 0
+      let pair = makePair(ep)
       for listener in [cint(-1), pair[0]]:
         var r = startHost(host, listener = listener)
         defer:
@@ -319,8 +352,7 @@ when defined(posix):
 
     test "[TRN-0186] [IMPL-DECISION G492] H-6b the marked provider's init naming a system-service endpoint, with no listener on fd 6, or a socket there that is not listening: init_failed realization-failed, the module destroyed":
       let ep = newEndpoint()
-      var pair: array[2, cint]
-      check socketPair(addr pair) == 0
+      let pair = makePair(ep)
       for system in [cint(-1), pair[0]]:
         # fd 4 is the endpoint's own listener: only fd 6 is wrong.
         var r = startHost(host, listener = ep.listener, system = system)
@@ -437,138 +469,147 @@ when defined(posix):
         check r.waitExit() and r.exitedWith == ExitCarrierLost
         check toSeq(walkDir(dir)).len == 1 # `probe.cmd` alone: no init ran
 
-  suite "host.module: spawn (plan §2.3, R4, R5)":
-    test "[IMPL] [IMPL-DECISION G492] H-14 the child starts with --parent=<the Runtime's pid> as its one argument, an empty signal mask, default actions, only the allow-listed environment, /dev/null on fd 0, the lock on fd 5 and nothing above it, not even the daemon's own fd 6 left open and inheritable":
-      # Built without Nim's own signal handlers, which would replace the
-      # dispositions the spawn set before the probe could read them.
-      let program = buildChild(
-        "tests/support/spawnprobe.nim", "spawnprobe", "spawnprobe", @["noSignalHandler"]
-      )
-      putEnv("LCN_SPAWN_PASSED", "yes")
-      putEnv("LCN_SPAWN_SECRET", "no")
-      # The supervision thread starts on this thread's first spawn and inherits
-      # its mask; SIGPIPE ignored is this process's.
-      var blocked, old: Sigset
-      discard sigemptyset(blocked)
-      discard sigaddset(blocked, SIGINT)
-      discard sigaddset(blocked, SIGTERM)
-      discard pthread_sigmask(SIG_BLOCK, blocked, old)
-      discard signal(SIGPIPE, SIG_IGN)
-      let lockPath = work / "h14.lock"
-      writeFile(lockPath, "")
-      let lockFd = posix.open(cstring(lockPath), O_RDWR or O_CLOEXEC)
-      var lockStat: Stat
-      discard fstat(lockFd, lockStat)
-      let want = deliverySettings()
-      # [G492] This process's fd 6, open and inheritable during the spawn: a host given no
-      # system endpoint must not keep it. Where the spawn closes inherited descriptors
-      # (Darwin's flag, glibc's closefrom); bionic relies on close-on-exec alone.
-      const inheritedSix = defined(macosx) or (defined(linux) and not defined(android))
-      let sixFlags = fcntl(6, F_GETFD)
-      when inheritedSix:
-        if sixFlags < 0:
-          let f = posix.open(cstring(lockPath), O_RDONLY)
-          check f >= 0 and dup2(f, 6) == 6
-          discard posix.close(f)
-        else:
-          discard fcntl(6, F_SETFD, sixFlags and not FD_CLOEXEC)
-        check fcntl(6, F_GETFD) == 0
-      let s =
-        newSupervisor(program, @["LCN_SPAWN_PASSED", "LCN_SPAWN_UNSET"] & @SanitizerEnv)
-      let h = s.newHost(nil, nil, nil, 1024).get
-      check h.spawn(lock = lockFd).isOk
-      when inheritedSix:
-        if sixFlags < 0:
-          discard posix.close(6)
-        else:
-          discard fcntl(6, F_SETFD, sixFlags)
-      discard pthread_sigmask(SIG_SETMASK, old, blocked)
-      discard posix.close(lockFd)
-      let m = h.awaitLane0()
-      check m.isSome and m.get.kind == LcnCarrierMessageKind.lcn_Carrier_fatal
-      let report =
-        if m.isSome and m.get.kind == LcnCarrierMessageKind.lcn_Carrier_fatal:
-          m.get.arm_lcn_Carrier_fatal.message.splitLines.filterIt(it.len > 0)
-        else:
-          @[]
-      check report.filterIt(it.startsWith("arg ")) == @["arg --parent=" & $getpid()]
-      check "mask 0" in report
-      for sig in ["pipe", "term", "int", "hup"]:
-        check (sig & " dfl") in report
-      check report.filterIt(it.startsWith("env LCN_")) == @["env LCN_SPAWN_PASSED"]
-      for (name, _) in want:
-        check ("env " & name) in report
-      check "fd0 null" in report
-      check ("fd5 " & $lockStat.st_dev & ":" & $lockStat.st_ino) in report
-      check "fd6 closed" in report
-      let e = h.awaitEnd()
-      check e.exited and e.status == 0
-      h.dropHost()
-      s.closeSupervisor()
+  when defined(posix):
+    suite "host.module: spawn (plan §2.3, R4, R5)":
+      test "[IMPL] [IMPL-DECISION G492] H-14 the child starts with --parent=<the Runtime's pid> as its one argument, an empty signal mask, default actions, only the allow-listed environment, /dev/null on fd 0, the lock on fd 5 and nothing above it, not even the daemon's own fd 6 left open and inheritable":
+        # Built without Nim's own signal handlers, which would replace the
+        # dispositions the spawn set before the probe could read them.
+        let program = buildChild(
+          "tests/support/spawnprobe.nim",
+          "spawnprobe",
+          "spawnprobe",
+          @["noSignalHandler"],
+        )
+        putEnv("LCN_SPAWN_PASSED", "yes")
+        putEnv("LCN_SPAWN_SECRET", "no")
+        # The supervision thread starts on this thread's first spawn and inherits
+        # its mask; SIGPIPE ignored is this process's.
+        var blocked, old: Sigset
+        discard sigemptyset(blocked)
+        discard sigaddset(blocked, SIGINT)
+        discard sigaddset(blocked, SIGTERM)
+        discard pthread_sigmask(SIG_BLOCK, blocked, old)
+        discard signal(SIGPIPE, SIG_IGN)
+        let lockPath = work / "h14.lock"
+        writeFile(lockPath, "")
+        let lockFd = posix.open(cstring(lockPath), O_RDWR or O_CLOEXEC)
+        var lockStat: Stat
+        discard fstat(lockFd, lockStat)
+        let want = deliverySettings()
+        # [G492] This process's fd 6, open and inheritable during the spawn: a host given no
+        # system endpoint must not keep it. Where the spawn closes inherited descriptors
+        # (Darwin's flag, glibc's closefrom); bionic relies on close-on-exec alone.
+        const inheritedSix =
+          defined(macosx) or (defined(linux) and not defined(android))
+        let sixFlags = fcntl(6, F_GETFD)
+        when inheritedSix:
+          if sixFlags < 0:
+            let f = posix.open(cstring(lockPath), O_RDONLY)
+            check f >= 0 and dup2(f, 6) == 6
+            discard posix.close(f)
+          else:
+            discard fcntl(6, F_SETFD, sixFlags and not FD_CLOEXEC)
+          check fcntl(6, F_GETFD) == 0
+        let s = newSupervisor(
+          program, @["LCN_SPAWN_PASSED", "LCN_SPAWN_UNSET"] & @SanitizerEnv
+        )
+        let h = s.newHost(nil, nil, nil, 1024).get
+        check h.spawn(lock = lockFd).isOk
+        when inheritedSix:
+          if sixFlags < 0:
+            discard posix.close(6)
+          else:
+            discard fcntl(6, F_SETFD, sixFlags)
+        discard pthread_sigmask(SIG_SETMASK, old, blocked)
+        discard posix.close(lockFd)
+        let m = h.awaitLane0()
+        check m.isSome and m.get.kind == LcnCarrierMessageKind.lcn_Carrier_fatal
+        let report =
+          if m.isSome and m.get.kind == LcnCarrierMessageKind.lcn_Carrier_fatal:
+            m.get.arm_lcn_Carrier_fatal.message.splitLines.filterIt(it.len > 0)
+          else:
+            @[]
+        check report.filterIt(it.startsWith("arg ")) == @["arg --parent=" & $getpid()]
+        check "mask 0" in report
+        for sig in ["pipe", "term", "int", "hup"]:
+          check (sig & " dfl") in report
+        check report.filterIt(it.startsWith("env LCN_")) == @["env LCN_SPAWN_PASSED"]
+        for (name, _) in want:
+          check ("env " & name) in report
+        check "fd0 null" in report
+        check ("fd5 " & $lockStat.st_dev & ":" & $lockStat.st_ino) in report
+        check "fd6 closed" in report
+        let e = h.awaitEnd()
+        check e.exited and e.status == 0
+        h.dropHost()
+        s.closeSupervisor()
 
-    test "[IMPL-DECISION I147] a spawn that reports success with its pid left at -1 (what a stale declaration of hostspawn.c's spawn gave) fails cleanly, the host suites' spawn and the supervisor's alike, and signals nothing; a group signal to a pid of 1 or less is refused unsent":
-      let sent = groupSignalsSent()
-      failNextSpawnPid()
-      # [G442] sanitizer-env: the hook starts no process
-      let direct = spawnProcess(host, @[], -1)
-      check direct.isErr
-      if direct.isErr:
-        check direct.error == "the spawn reported no process id"
-      let s = newSupervisor(host, @SanitizerEnv)
-      let h = s.newHost(nil, nil, nil, 1024).get
-      failNextSpawnPid()
-      let spawned = h.spawn()
-      check spawned.isErr
-      if spawned.isErr:
-        check spawned.error ==
-          "the Module Host cannot be started: the spawn reported no process id"
-      check h.pidOf() <= 0
-      h.dropHost()
-      s.closeSupervisor()
-      for leader in [cint(-1), 0, 1]:
-        check signalGroup(leader, 0) == gsRefused
-      check groupSignalsSent() == sent
-      # A real group is still signalled.
-      var r = startHost(host)
-      check signalGroup(cint(r.pid), 0) == gsSent
-      check groupSignalsSent() == sent + 1
-      r.stop()
+      test "[IMPL-DECISION I147] a spawn that reports success with its pid left at -1 (what a stale declaration of hostspawn.c's spawn gave) fails cleanly, the host suites' spawn and the supervisor's alike, and signals nothing; a group signal to a pid of 1 or less is refused unsent":
+        let sent = groupSignalsSent()
+        failNextSpawnPid()
+        # [G442] sanitizer-env: the hook starts no process
+        let direct = spawnProcess(host, @[], -1)
+        check direct.isErr
+        if direct.isErr:
+          check direct.error == "the spawn reported no process id"
+        let s = newSupervisor(host, @SanitizerEnv)
+        let h = s.newHost(nil, nil, nil, 1024).get
+        failNextSpawnPid()
+        let spawned = h.spawn()
+        check spawned.isErr
+        if spawned.isErr:
+          check spawned.error ==
+            "the Module Host cannot be started: the spawn reported no process id"
+        check h.pidOf() <= 0
+        h.dropHost()
+        s.closeSupervisor()
+        for leader in [cint(-1), 0, 1]:
+          check signalGroup(leader, 0) == gsRefused
+        check groupSignalsSent() == sent
+        # A real group is still signalled.
+        var r = startHost(host)
+        check signalGroup(cint(r.pid), 0) == gsSent
+        check groupSignalsSent() == sent + 1
+        r.stop()
 
   suite "host.module: sanitizer reports from a host (DECISIONS G442)":
     test "[IMPL-DECISION G442] the canary checker: a file of one stack trace moves to the canary directory once its process is reaped; anything else stays, so the check fails on it":
-      let reports = work / "checker" / "sanitizer-reports"
-      removeDir(reports)
-      createDir(reports)
-      check logDirOf("halt_on_error=1:log_path=" & reports / "report:log_exe_name=1") ==
-        reports
-      check logDirOf("log_path=/a/report:log_path=" & reports / "report") == reports
-      check logDirOf("log_path=stderr") == ""
-      check logDirOf("halt_on_error=1") == ""
-      const
-        trace =
-          "    #0 0x1 in __sanitizer_print_stack_trace\n" &
-          "    #1 0x2 (h1.so+0xef521)\n    #2 0x3 in main\n\n"
-        report =
-          "WARNING: ThreadSanitizer: data race\n    #0 f\n" &
-          "SUMMARY: ThreadSanitizer: data race a.nim:1 in f\n"
-      check isOneTrace(trace)
-      check isOneTrace("#0 f\n")
-      check not isOneTrace("")
-      check not isOneTrace(trace & trace) # two traces: a report came after
-      check not isOneTrace(trace & report)
-      check not isOneTrace("    #1 0x2 in f\n") # not from #0
-      check not isOneTrace("    #0f\n")
-      writeFile(reports / "report.logos_module_host.41", trace)
-      writeFile(reports / "report.logos_module_host.42", trace & report)
-      writeFile(reports / "report.logos_module_host.431", trace)
-      check reportFileOf(reports, 43) == ""
-      check takeCanary(reports, 43) == coMissing
-      check takeCanary(reports, 42) == coNotATrace
-      check fileExists(reports / "report.logos_module_host.42")
-      check takeCanary(reports, 41) == coMoved
-      check not fileExists(reports / "report.logos_module_host.41")
-      check readFile(reports / CanaryDir / "report.logos_module_host.41") == trace
-      removeDir(work / "checker")
+      when not defined(posix):
+        skip()
+      else:
+        let reports = work / "checker" / "sanitizer-reports"
+        removeDir(reports)
+        createDir(reports)
+        check logDirOf("halt_on_error=1:log_path=" & reports / "report:log_exe_name=1") ==
+          reports
+        check logDirOf("log_path=/a/report:log_path=" & reports / "report") == reports
+        check logDirOf("log_path=stderr") == ""
+        check logDirOf("halt_on_error=1") == ""
+        const
+          trace =
+            "    #0 0x1 in __sanitizer_print_stack_trace\n" &
+            "    #1 0x2 (h1.so+0xef521)\n    #2 0x3 in main\n\n"
+          report =
+            "WARNING: ThreadSanitizer: data race\n    #0 f\n" &
+            "SUMMARY: ThreadSanitizer: data race a.nim:1 in f\n"
+        check isOneTrace(trace)
+        check isOneTrace("#0 f\n")
+        check not isOneTrace("")
+        check not isOneTrace(trace & trace) # two traces: a report came after
+        check not isOneTrace(trace & report)
+        check not isOneTrace("    #1 0x2 in f\n") # not from #0
+        check not isOneTrace("    #0f\n")
+        writeFile(reports / "report.logos_module_host.41", trace)
+        writeFile(reports / "report.logos_module_host.42", trace & report)
+        writeFile(reports / "report.logos_module_host.431", trace)
+        check reportFileOf(reports, 43) == ""
+        check takeCanary(reports, 43) == coMissing
+        check takeCanary(reports, 42) == coNotATrace
+        check fileExists(reports / "report.logos_module_host.42")
+        check takeCanary(reports, 41) == coMoved
+        check not fileExists(reports / "report.logos_module_host.41")
+        check readFile(reports / CanaryDir / "report.logos_module_host.41") == trace
+        removeDir(work / "checker")
 
     test "[IMPL-DECISION G442] a direct host's stack trace lands in the sanitizer check's report directory (the canary)":
       when not Sanitized:

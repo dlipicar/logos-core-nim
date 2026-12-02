@@ -9,13 +9,9 @@ srcDir = "src"
 # dependent's suites build from the installed package.
 installExt = @["nim", "nims", "c", "h", "cddl", "exports", "map"]
 installFiles = @["logos_core/crypto/slhdsa/LICENSE", "logos_core/crypto/slhdsa/VERSION"]
-bin = @["lcn_pkg", "logos_module_host"]
+bin = @["lcn_pkg", "logos_module_host", "logos_remote"]
 namedBin["lcn_pkg"] = "lcn-pkg"
 namedBin["logos_module_host"] = "logos-module-host"
-# The remote program (DECISIONS G411), which logosd starts: POSIX hosts only, as logosd (I95).
-# logosd, logosctl and the key holder are the daemon's (daemon/logos_daemon.nimble).
-when not defined(windows):
-  bin.add ["logos_remote"]
 
 # [DECISIONS G436] Nimble 0.26.2 or later: 0.20.1 empties or crashes on a lock made over an existing
 # one, and on macOS crashes without --useSystemNim. Every Nimble command passes --useSystemNim, so

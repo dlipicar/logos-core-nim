@@ -1911,7 +1911,19 @@ proc materialize*(
         conn: l.num,
         kind: IoCommandKind.cmdConnect,
         path: legPath,
-        expected: PeerIdentity(uid: a.uid),
+        expected:
+          when defined(windows):
+            PeerIdentity(
+              uid: 0,
+              runtimeHandle: hs.parentHandle,
+              expectedSid:
+                if a.uid == 0:
+                  $cast[cstring](addr hs.selfSid[0])
+                else:
+                  "S-1-0-0",
+            )
+          else:
+            PeerIdentity(uid: a.uid),
         module: a.module,
         ticket: legTicket,
         selected: ContractInput(root: root, schema: input, system: true),

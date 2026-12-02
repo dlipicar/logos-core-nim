@@ -36,6 +36,7 @@ when defined(posix):
   import std/posix
 elif defined(windows):
   import std/winlean
+  import ./transport/io/sock except OsError
 
 export results
 
@@ -127,15 +128,20 @@ proc syncDir*(dir: string): Result[void, string] =
     ok()
 
 proc ensurePrivateDir*(path: string): Result[void, string] =
-  ## [IMPL] Creates `path` with mode 0700 when it is missing (its parents get
-  ## the usual mode). An existing directory that group or other may access is
-  ## refused.
+  ## [IMPL] Creates `path` with mode 0700 (Windows: protected self-only DACL)
+  ## when it is missing (its parents get the usual mode). An existing directory
+  ## that group or other may access is refused.
   try:
     if not dirExists(path):
       createDir(path.parentDir)
       when defined(posix):
         if mkdir(cstring(path), 0o700) != 0 and errno != EEXIST:
           return err(describe("cannot create", path, errno))
+      elif defined(windows):
+        var errBuf: array[256, char]
+        let r = winMkdirProtected(cstring(path), addr errBuf[0], cint(errBuf.len))
+        if r < 0 and cint(-r) != EEXIST:
+          return err("cannot create " & path & ": " & $cast[cstring](addr errBuf[0]))
       else:
         createDir(path)
   except CatchableError as e:
@@ -150,6 +156,24 @@ proc ensurePrivateDir*(path: string): Result[void, string] =
       return err(path & " is accessible to group or other")
     if s.st_uid != getuid():
       return err(path & " is owned by another user")
+  elif defined(windows):
+    var info: WinFileInfo
+    let r = winFileInfo(cstring(path), addr info)
+    if r < 0:
+      return err("cannot inspect " & path & ": " & errText(r))
+    if info.is_reparse != 0:
+      return err(path & " is a reparse point")
+    if info.is_dir == 0:
+      return err(path & " is not a directory")
+    if info.is_owner_self == 0:
+      return err(path & " is owned by another user")
+    if info.dacl_protected_self_only == 0:
+      var errBuf: array[256, char]
+      let ar = winCheckAncestors(cstring(path), 1'i32, addr errBuf[0], cint(errBuf.len))
+      if ar < 0:
+        return err(
+          path & " is accessible to group or other: " & $cast[cstring](addr errBuf[0])
+        )
   ok()
 
 proc fileNames*(dir: string): seq[string] =

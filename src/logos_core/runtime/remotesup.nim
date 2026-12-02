@@ -58,7 +58,7 @@ import logos_sdk_common/iface/outcome
 import ../remote/carrier
 import ../transport/tls/params
 import ./plumbing except Request
-when not defined(posix):
+when not (defined(posix) or defined(windows)):
   from ./hostsup import nil # compiles hostspawn.c, whose spawn this module calls
 from ./sanitizervars import SanitizerVars # [G442, G560] the one list
 
@@ -70,6 +70,10 @@ when defined(posix):
   import ../transport/io/endpoint
 
   proc flock(fd: cint, op: cint): cint {.importc, header: "<sys/file.h>".}
+elif defined(windows):
+  from std/os import `/`, getEnv, getCurrentProcessId, getTempDir, removeDir
+  import ../transport/io/[endpoint, sock, winhandoff]
+  import ../durable
 
 const
   RemoteProgramName* = "logos_remote"
@@ -225,6 +229,11 @@ type
     listenFd: cint ## the bound socket, kept while the record is enabled
     ctl: cint ## the supervisor's end of the control channel; -1 once closed
     pid: cint
+    when defined(windows):
+      winProc: WinSpawnedProcess
+      winJob: WinJob
+      winRunning: bool
+      winKillSent: bool
     state: ProcState
     reader: FrameReader
     outq: seq[byte]
@@ -242,11 +251,16 @@ type
     runtime: string ## 36-byte remote Runtime UUIDv4 sent in `target_init`
     facadeProvider: string ## non-empty for a dedicated facade process
     pinned: bool ## true while facade is locally started (no idle exit)
-    when defined(posix):
+    when defined(posix) or defined(windows):
       ep: Endpoint
     hasEp: bool
     ctl: cint
     pid: cint
+    when defined(windows):
+      winProc: WinSpawnedProcess
+      winJob: WinJob
+      winRunning: bool
+      winKillSent: bool
     state: ProcState
     reader: FrameReader
     outq: seq[byte]
@@ -262,7 +276,11 @@ type
     thread: Thread[ptr RemoteSupervisorObj]
     signThread: Thread[ptr RemoteSupervisorObj]
     closing: Atomic[bool]
-    wakeR, wakeW: cint
+    when defined(posix):
+      wakeR, wakeW: cint
+    elif defined(windows):
+      wakeEv: uint
+      carrierDir: string
     jobs: Channel[Job]
     signJobs: Channel[SignJob]
     signed: Channel[SignDone]
@@ -290,6 +308,9 @@ proc wake(s: RemoteSupervisor) =
   when defined(posix):
     var b = 1'u8
     discard posix.write(s.wakeW, addr b, 1)
+  elif defined(windows):
+    if s.wakeEv != 0:
+      discard winSetEvent(s.wakeEv)
 
 func lockFileName*(key: openArray[byte]): string =
   ## [G275's mechanism; plan §3.1 item 3] A fixed-length name for the
@@ -314,7 +335,7 @@ func targetLockFileName*(runtime: string): string =
   result.add(".lock")
 
 func remoteLockDir*(workDir: string): string =
-  when defined(posix):
+  when defined(posix) or defined(windows):
     workDir / "remote"
   else:
     workDir
@@ -358,6 +379,12 @@ when defined(posix):
     if p.pid > 0 and signalGroup(p.pid, SIGKILL) == GroupSignal.gsRefused:
       s.note("refused to signal the process group of pid " & $p.pid & " (" & why & ")")
 
+elif defined(windows):
+  proc killGroup(s: RemoteSupervisor, p: RemoteProc, why: string) =
+    if p.winJob.handle != 0:
+      p.winKillSent = true
+      discard terminateJob(p.winJob, 1'u32)
+
 # The sign thread ---------------------------------------------------------------------
 
 proc signMain(s: RemoteSupervisor) {.thread.} =
@@ -378,65 +405,110 @@ proc signMain(s: RemoteSupervisor) {.thread.} =
 
 # The supervision thread -----------------------------------------------------------------
 
-when defined(posix):
-  proc cloexec(fd: cint) =
-    discard fcntl(fd, F_SETFD, FD_CLOEXEC)
+when defined(posix) or defined(windows):
+  when defined(posix):
+    proc cloexec(fd: cint) =
+      discard fcntl(fd, F_SETFD, FD_CLOEXEC)
 
-  proc nonblocking(fd: cint) =
-    let f = fcntl(fd, F_GETFL)
-    if f >= 0:
-      discard fcntl(fd, F_SETFL, f or O_NONBLOCK)
+    proc nonblocking(fd: cint) =
+      let f = fcntl(fd, F_GETFL)
+      if f >= 0:
+        discard fcntl(fd, F_SETFL, f or O_NONBLOCK)
 
-  proc bindListener(host: string, port: uint16): Result[cint, string] =
-    ## [SPEC RUNTIME l.3291, l.3299] The address bound and listening.
-    var hints: AddrInfo
-    hints.ai_family = AF_UNSPEC
-    hints.ai_socktype = SOCK_STREAM
-    hints.ai_flags = AI_PASSIVE
-    var res: ptr AddrInfo
-    let service = $port
-    let g = getaddrinfo(cstring(host), cstring(service), addr hints, res)
-    if g != 0:
-      return err("cannot resolve " & host & ": " & $gai_strerror(g))
-    defer:
-      freeAddrInfo(res)
-    var why = "no address"
-    var ai = res
-    while ai != nil:
-      let fd = cint(socket(ai.ai_family, ai.ai_socktype, ai.ai_protocol))
+    proc closeSock(fd: cint) =
       if fd >= 0:
-        cloexec(fd)
-        var one: cint = 1
-        discard setsockopt(
-          SocketHandle(fd), SOL_SOCKET, SO_REUSEADDR, addr one, SockLen(sizeof(one))
-        )
-        if bindSocket(SocketHandle(fd), ai.ai_addr, ai.ai_addrlen) == 0 and
-            listen(SocketHandle(fd), 128) == 0:
-          return ok(fd)
-        why = $strerror(errno)
         discard posix.close(fd)
-      else:
-        why = $strerror(errno)
-      ai = ai.ai_next
-    err("cannot listen at " & host & ":" & $port & ": " & why)
 
-  proc takeLock(s: RemoteSupervisor, key: openArray[byte]): Result[cint, string] =
-    let dir = remoteLockDir(s.workDir)
-    try:
-      createDir(dir)
-      setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
-    except OSError, IOError:
-      return err("cannot make " & dir)
-    let path = dir / lockFileName(key)
-    let fd = posix.open(cstring(path), O_RDWR or O_CREAT or O_CLOEXEC, 0o600)
-    if fd < 0:
-      return err("cannot open " & path & ": " & $strerror(errno))
-    if flock(fd, 2 or 4) != 0: # LOCK_EX | LOCK_NB
-      discard posix.close(fd)
-      return err(
-        "the restart lock " & path & " is held: a process of an earlier run is alive"
-      )
-    ok(fd)
+    proc bindListener(host: string, port: uint16): Result[cint, string] =
+      ## [SPEC RUNTIME l.3291, l.3299] The address bound and listening.
+      var hints: AddrInfo
+      hints.ai_family = AF_UNSPEC
+      hints.ai_socktype = SOCK_STREAM
+      hints.ai_flags = AI_PASSIVE
+      var res: ptr AddrInfo
+      let service = $port
+      let g = getaddrinfo(cstring(host), cstring(service), addr hints, res)
+      if g != 0:
+        return err("cannot resolve " & host & ": " & $gai_strerror(g))
+      defer:
+        freeAddrInfo(res)
+      var why = "no address"
+      var ai = res
+      while ai != nil:
+        let fd = cint(socket(ai.ai_family, ai.ai_socktype, ai.ai_protocol))
+        if fd >= 0:
+          cloexec(fd)
+          var one: cint = 1
+          discard setsockopt(
+            SocketHandle(fd), SOL_SOCKET, SO_REUSEADDR, addr one, SockLen(sizeof(one))
+          )
+          if bindSocket(SocketHandle(fd), ai.ai_addr, ai.ai_addrlen) == 0 and
+              listen(SocketHandle(fd), 128) == 0:
+            return ok(fd)
+          why = $strerror(errno)
+          discard posix.close(fd)
+        else:
+          why = $strerror(errno)
+        ai = ai.ai_next
+      err("cannot listen at " & host & ":" & $port & ": " & why)
+
+    proc takeLock(s: RemoteSupervisor, key: openArray[byte]): Result[cint, string] =
+      let dir = remoteLockDir(s.workDir)
+      try:
+        createDir(dir)
+        setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
+      except OSError, IOError:
+        return err("cannot make " & dir)
+      let path = dir / lockFileName(key)
+      let fd = posix.open(cstring(path), O_RDWR or O_CREAT or O_CLOEXEC, 0o600)
+      if fd < 0:
+        return err("cannot open " & path & ": " & $strerror(errno))
+      if flock(fd, 2 or 4) != 0: # LOCK_EX | LOCK_NB
+        discard posix.close(fd)
+        return err(
+          "the restart lock " & path & " is held: a process of an earlier run is alive"
+        )
+      ok(fd)
+
+  elif defined(windows):
+    var winCarrierSeq: Atomic[int]
+
+    proc closeSock(fd: cint) =
+      if fd >= 0:
+        discard fdClose(fd)
+
+    proc ensureCarrierDir(s: RemoteSupervisor): Result[string, string] =
+      if s.carrierDir.len > 0:
+        return ok(s.carrierDir)
+      let seqId = winCarrierSeq.fetchAdd(1)
+      let dir = getTempDir() / ("lcn-rs-" & $getCurrentProcessId() & "-" & $seqId)
+      ensurePrivateDir(dir).isOkOr:
+        return err("cannot create carrier dir: " & error)
+      s.carrierDir = dir
+      ok(dir)
+
+    proc bindListener(host: string, port: uint16): Result[cint, string] =
+      var fd: cint = -1
+      var boundPort: uint16 = 0
+      let r = winTcpBindListen(cstring(host), port, 128, addr fd, addr boundPort)
+      if r < 0:
+        return err("cannot listen at " & host & ":" & $port & ": " & errText(r))
+      ok(fd)
+
+    proc takeLockWin(s: RemoteSupervisor, fileName: string): Result[uint, string] =
+      let dir = remoteLockDir(s.workDir)
+      ensurePrivateDir(dir).isOkOr:
+        return err("cannot make " & dir & ": " & error)
+      let path = dir / fileName
+      var h: uint = 0
+      let r = winLockExclusiveOpen(cstring(path), 1, addr h)
+      if r == -EAGAIN:
+        return err(
+          "the restart lock " & path & " is held: a process of an earlier run is alive"
+        )
+      if r < 0:
+        return err("cannot open " & path & ": " & errText(r))
+      ok(h)
 
   proc childEnv(): seq[string] =
     for name in SanitizerVars:
@@ -473,40 +545,84 @@ when defined(posix):
       s: RemoteSupervisor, p: RemoteProc, nextId: var uint64
   ): Result[void, string] =
     ## One run of `p`'s process on its bound socket.
-    let lockFd = ?s.takeLock(p.key)
-    var pair: array[2, cint]
-    if socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0:
+    when defined(posix):
+      let lockFd = ?s.takeLock(p.key)
+      var pair: array[2, cint]
+      if socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0:
+        discard posix.close(lockFd)
+        return err("no socket pair: " & $strerror(errno))
+      cloexec(pair[0])
+      cloexec(pair[1])
+      let parent = ParentFlag & $getpid()
+      var argv = [cstring(RemoteProgramName), cstring("listener"), cstring(parent), nil]
+      let env = childEnv()
+      var envp = newSeq[cstring](env.len + 1)
+      for i, v in env:
+        envp[i] = cstring(v)
+      var pid: cint = -1
+      let r = lcnHostSpawn(
+        cstring(s.program),
+        cast[cstringArray](addr argv[0]),
+        cast[cstringArray](addr envp[0]),
+        pair[1],
+        p.listenFd,
+        lockFd,
+        -1, # no system endpoint: that is a Module Host's (G492)
+        addr pid,
+      )
+      discard posix.close(pair[1])
       discard posix.close(lockFd)
-      return err("no socket pair: " & $strerror(errno))
-    cloexec(pair[0])
-    cloexec(pair[1])
-    let parent = ParentFlag & $getpid()
-    var argv = [cstring(RemoteProgramName), cstring("listener"), cstring(parent), nil]
-    let env = childEnv()
-    var envp = newSeq[cstring](env.len + 1)
-    for i, v in env:
-      envp[i] = cstring(v)
-    var pid: cint = -1
-    let r = lcnHostSpawn(
-      cstring(s.program),
-      cast[cstringArray](addr argv[0]),
-      cast[cstringArray](addr envp[0]),
-      pair[1],
-      p.listenFd,
-      lockFd,
-      -1, # no system endpoint: that is a Module Host's (G492)
-      addr pid,
-    )
-    discard posix.close(pair[1])
-    discard posix.close(lockFd)
-    if r != 0:
-      discard posix.close(pair[0])
-      return err("cannot start " & s.program & ": " & spawnErrorText(r))
-    nonblocking(pair[0])
+      if r != 0:
+        discard posix.close(pair[0])
+        return err("cannot start " & s.program & ": " & spawnErrorText(r))
+      nonblocking(pair[0])
+      p.ctl = pair[0]
+      p.pid = pid
+    elif defined(windows):
+      let cdir = ?s.ensureCarrierDir()
+      let lockH = ?s.takeLockWin(lockFileName(p.key))
+      let pair = createCarrierPair(cdir).valueOr:
+        discard winCloseHandle(lockH)
+        return err("no socket pair: " & error)
+      var job = createKillOnCloseJob().valueOr:
+        discard fdClose(pair[0])
+        discard fdClose(pair[1])
+        discard winCloseHandle(lockH)
+        return err("cannot create job: " & error)
+      let rh = duplicateRuntimeHandle(inherit = true).valueOr:
+        closeJob(job)
+        discard fdClose(pair[0])
+        discard fdClose(pair[1])
+        discard winCloseHandle(lockH)
+        return err("cannot duplicate runtime handle: " & error)
+      let cmdline =
+        "\"" & s.program & "\" listener " & ParentFlag & $getCurrentProcessId() &
+        " --parent-handle=" & $rh & " --ctl=" & $uint64(pair[1]) & " --listen=" &
+        $uint64(p.listenFd) & " --lock=" & $uint64(lockH)
+      let inheritHandles = @[rh, uint64(pair[1]), uint64(p.listenFd), uint64(lockH)]
+      let sp = spawnProcessEx(
+        s.program,
+        cmdline,
+        childEnv(),
+        inheritEnv = false,
+        handles = inheritHandles,
+        job = job,
+      )
+      discard fdClose(pair[1])
+      discard winCloseHandle(lockH)
+      discard winCloseHandle(uint(rh))
+      if sp.isErr:
+        closeJob(job)
+        discard fdClose(pair[0])
+        return err("cannot start " & s.program & ": " & sp.error)
+      p.ctl = pair[0]
+      p.pid = cint(sp.get.pid)
+      p.winProc = sp.get
+      p.winJob = job
+      p.winRunning = true
+      p.winKillSent = false
     inc nextId
     p.id = nextId
-    p.ctl = pair[0]
-    p.pid = pid
     p.reader = newRchReader()
     p.outq.setLen(0)
     p.state = psStarting
@@ -523,14 +639,14 @@ when defined(posix):
 
   proc closeCtl(p: RemoteProc) =
     if p.ctl >= 0:
-      discard posix.close(p.ctl)
+      closeSock(p.ctl)
       p.ctl = -1
 
   proc beginStop(p: RemoteProc, closeNow: bool) =
     ## [SPEC RUNTIME l.3303] No new connection at the address: the socket
     ## closes now; the process ends in order, or is killed after the grace.
     if p.listenFd >= 0:
-      discard posix.close(p.listenFd)
+      closeSock(p.listenFd)
       p.listenFd = -1
     if p.pid > 0:
       if closeNow:
@@ -544,12 +660,20 @@ when defined(posix):
   proc flush(p: RemoteProc): bool =
     ## Writes what is queued; false when the channel failed.
     while p.outq.len > 0 and p.ctl >= 0:
-      let n = posix.write(p.ctl, addr p.outq[0], p.outq.len)
-      if n < 0:
-        if errno == EAGAIN or errno == EWOULDBLOCK or errno == EINTR:
-          return true
-        return false
-      p.outq.delete(0 ..< n)
+      when defined(posix):
+        let n = posix.write(p.ctl, addr p.outq[0], p.outq.len)
+        if n < 0:
+          if errno == EAGAIN or errno == EWOULDBLOCK or errno == EINTR:
+            return true
+          return false
+        p.outq.delete(0 ..< n)
+      elif defined(windows):
+        let n = sockSend(p.ctl, addr p.outq[0], csize_t(p.outq.len))
+        if n < 0:
+          if wouldBlock(n):
+            return true
+          return false
+        p.outq.delete(0 ..< int(n))
     true
 
   proc handleFrame(s: RemoteSupervisor, p: RemoteProc, body: seq[byte]): bool =
@@ -596,14 +720,23 @@ when defined(posix):
     ## Reads what the process sent; false at EOF or a fault.
     var buf: array[16 * 1024, byte]
     while p.ctl >= 0:
-      let n = posix.read(p.ctl, addr buf[0], buf.len)
-      if n < 0:
-        if errno == EAGAIN or errno == EWOULDBLOCK or errno == EINTR:
-          return true
-        return false
-      if n == 0:
-        return false
-      let frames = p.reader.feed(buf.toOpenArray(0, n - 1)).valueOr:
+      when defined(posix):
+        let n = posix.read(p.ctl, addr buf[0], buf.len)
+        if n < 0:
+          if errno == EAGAIN or errno == EWOULDBLOCK or errno == EINTR:
+            return true
+          return false
+        if n == 0:
+          return false
+      elif defined(windows):
+        let n = sockRecv(p.ctl, addr buf[0], csize_t(buf.len))
+        if n < 0:
+          if wouldBlock(n):
+            return true
+          return false
+        if n == 0:
+          return false
+      let frames = p.reader.feed(buf.toOpenArray(0, int(n) - 1)).valueOr:
         return false
       for body in frames:
         if not s.handleFrame(p, body):
@@ -617,18 +750,24 @@ when defined(posix):
     if s.inbound.ended != nil:
       s.inbound.ended(s.inbound.data, p.key, p.id)
     let how =
-      if WIFEXITED(status):
-        "exited with status " & $WEXITSTATUS(status)
-      elif WIFSIGNALED(status):
-        "ended by signal " & $WTERMSIG(status)
+      when defined(posix):
+        if WIFEXITED(status):
+          "exited with status " & $WEXITSTATUS(status)
+        elif WIFSIGNALED(status):
+          "ended by signal " & $WTERMSIG(status)
+        else:
+          "ended"
       else:
-        "ended"
+        if p.winKillSent and status == 1:
+          "ended by termination"
+        else:
+          "exited with status " & $status
     case p.state
     of psStarting:
       s.note("the listener at " & p.name & " " & how & " before it listened")
       p.reply(ecTransport, "the listener process " & how & " before it listened")
       if p.listenFd >= 0:
-        discard posix.close(p.listenFd)
+        closeSock(p.listenFd)
         p.listenFd = -1
       p.state = psStopping
     of psListening:
@@ -649,26 +788,34 @@ when defined(posix):
   # Target processes (G416, G572) --------------------------------------------------------
 
   proc killTargetGroup(s: RemoteSupervisor, p: TargetProc, why: string) =
-    if p.pid > 0 and signalGroup(p.pid, SIGKILL) == GroupSignal.gsRefused:
-      s.note("refused to signal the process group of pid " & $p.pid & " (" & why & ")")
+    when defined(posix):
+      if p.pid > 0 and signalGroup(p.pid, SIGKILL) == GroupSignal.gsRefused:
+        s.note(
+          "refused to signal the process group of pid " & $p.pid & " (" & why & ")"
+        )
+    elif defined(windows):
+      if p.winJob.handle != 0:
+        p.winKillSent = true
+        discard terminateJob(p.winJob, 1'u32)
 
-  proc takeTargetLock(s: RemoteSupervisor, runtime: string): Result[cint, string] =
-    let dir = remoteLockDir(s.workDir)
-    try:
-      createDir(dir)
-      setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
-    except OSError, IOError:
-      return err("cannot make " & dir)
-    let path = dir / targetLockFileName(runtime)
-    let fd = posix.open(cstring(path), O_RDWR or O_CREAT or O_CLOEXEC, 0o600)
-    if fd < 0:
-      return err("cannot open " & path & ": " & $strerror(errno))
-    if flock(fd, 2 or 4) != 0: # LOCK_EX | LOCK_NB
-      discard posix.close(fd)
-      return err(
-        "the restart lock " & path & " is held: a process of an earlier run is alive"
-      )
-    ok(fd)
+  when defined(posix):
+    proc takeTargetLock(s: RemoteSupervisor, runtime: string): Result[cint, string] =
+      let dir = remoteLockDir(s.workDir)
+      try:
+        createDir(dir)
+        setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
+      except OSError, IOError:
+        return err("cannot make " & dir)
+      let path = dir / targetLockFileName(runtime)
+      let fd = posix.open(cstring(path), O_RDWR or O_CREAT or O_CLOEXEC, 0o600)
+      if fd < 0:
+        return err("cannot open " & path & ": " & $strerror(errno))
+      if flock(fd, 2 or 4) != 0: # LOCK_EX | LOCK_NB
+        discard posix.close(fd)
+        return err(
+          "the restart lock " & path & " is held: a process of an earlier run is alive"
+        )
+      ok(fd)
 
   proc queueTarget(p: TargetProc, m: LcnRchMessage) =
     let f = frameOf(m)
@@ -698,7 +845,7 @@ when defined(posix):
 
   proc closeTargetCtl(p: TargetProc) =
     if p.ctl >= 0:
-      discard posix.close(p.ctl)
+      closeSock(p.ctl)
       p.ctl = -1
 
   proc cleanupTargetEp(p: TargetProc) =
@@ -711,11 +858,15 @@ when defined(posix):
   ): Result[void, string] =
     ## [G416, G572] One run of a target process for `p.runtime` with its own
     ## local-leg unix-stream endpoint on fd 4 and restart lock on fd 5.
-    try:
-      createDir(s.endpointDir)
-      setFilePermissions(s.endpointDir, {fpUserRead, fpUserWrite, fpUserExec})
-    except OSError, IOError:
-      return err("cannot create target local-leg endpoint dir: " & s.endpointDir)
+    when defined(posix):
+      try:
+        createDir(s.endpointDir)
+        setFilePermissions(s.endpointDir, {fpUserRead, fpUserWrite, fpUserExec})
+      except OSError, IOError:
+        return err("cannot create target local-leg endpoint dir: " & s.endpointDir)
+    elif defined(windows):
+      ensurePrivateDir(s.endpointDir).isOkOr:
+        return err("cannot create target local-leg endpoint dir: " & error)
     let epRes = createEndpoint(s.endpointDir, TargetModuleName)
     if epRes.isErr:
       return err("cannot create target local-leg endpoint: " & epRes.error.msg)
@@ -724,46 +875,98 @@ when defined(posix):
     if val.isErr:
       discard removeEndpoint(ep)
       return err("target local-leg endpoint failed validation: " & val.error.msg)
-    let lockFd = s.takeTargetLock(p.key).valueOr:
-      discard removeEndpoint(ep)
-      return err(error)
-    var pair: array[2, cint]
-    if socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0:
+    when defined(posix):
+      let lockFd = s.takeTargetLock(p.key).valueOr:
+        discard removeEndpoint(ep)
+        return err(error)
+      var pair: array[2, cint]
+      if socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0:
+        discard posix.close(lockFd)
+        discard removeEndpoint(ep)
+        return err("no socket pair: " & $strerror(errno))
+      cloexec(pair[0])
+      cloexec(pair[1])
+      let parent = ParentFlag & $getpid()
+      var argv = [cstring(RemoteProgramName), cstring("target"), cstring(parent), nil]
+      let env = childEnv()
+      var envp = newSeq[cstring](env.len + 1)
+      for i, v in env:
+        envp[i] = cstring(v)
+      var pid: cint = -1
+      let r = lcnHostSpawn(
+        cstring(s.program),
+        cast[cstringArray](addr argv[0]),
+        cast[cstringArray](addr envp[0]),
+        pair[1],
+        ep.listener,
+        lockFd,
+        -1,
+        addr pid,
+      )
+      discard posix.close(pair[1])
       discard posix.close(lockFd)
-      discard removeEndpoint(ep)
-      return err("no socket pair: " & $strerror(errno))
-    cloexec(pair[0])
-    cloexec(pair[1])
-    let parent = ParentFlag & $getpid()
-    var argv = [cstring(RemoteProgramName), cstring("target"), cstring(parent), nil]
-    let env = childEnv()
-    var envp = newSeq[cstring](env.len + 1)
-    for i, v in env:
-      envp[i] = cstring(v)
-    var pid: cint = -1
-    let r = lcnHostSpawn(
-      cstring(s.program),
-      cast[cstringArray](addr argv[0]),
-      cast[cstringArray](addr envp[0]),
-      pair[1],
-      ep.listener,
-      lockFd,
-      -1,
-      addr pid,
-    )
-    discard posix.close(pair[1])
-    discard posix.close(lockFd)
-    if r != 0:
-      discard posix.close(pair[0])
-      discard removeEndpoint(ep)
-      return err("cannot start " & s.program & ": " & spawnErrorText(r))
-    nonblocking(pair[0])
+      if r != 0:
+        discard posix.close(pair[0])
+        discard removeEndpoint(ep)
+        return err("cannot start " & s.program & ": " & spawnErrorText(r))
+      nonblocking(pair[0])
+      p.ctl = pair[0]
+      p.pid = pid
+    elif defined(windows):
+      let cdir = s.ensureCarrierDir().valueOr:
+        discard removeEndpoint(ep)
+        return err(error)
+      let lockH = s.takeLockWin(targetLockFileName(p.key)).valueOr:
+        discard removeEndpoint(ep)
+        return err(error)
+      let pair = createCarrierPair(cdir).valueOr:
+        discard winCloseHandle(lockH)
+        discard removeEndpoint(ep)
+        return err("no socket pair: " & error)
+      var job = createKillOnCloseJob().valueOr:
+        discard fdClose(pair[0])
+        discard fdClose(pair[1])
+        discard winCloseHandle(lockH)
+        discard removeEndpoint(ep)
+        return err("cannot create job: " & error)
+      let rh = duplicateRuntimeHandle(inherit = true).valueOr:
+        closeJob(job)
+        discard fdClose(pair[0])
+        discard fdClose(pair[1])
+        discard winCloseHandle(lockH)
+        discard removeEndpoint(ep)
+        return err("cannot duplicate runtime handle: " & error)
+      let cmdline =
+        "\"" & s.program & "\" target " & ParentFlag & $getCurrentProcessId() &
+        " --parent-handle=" & $rh & " --ctl=" & $uint64(pair[1]) & " --listen=" &
+        $uint64(ep.listener) & " --lock=" & $uint64(lockH)
+      let inheritHandles = @[rh, uint64(pair[1]), uint64(ep.listener), uint64(lockH)]
+      let sp = spawnProcessEx(
+        s.program,
+        cmdline,
+        childEnv(),
+        inheritEnv = false,
+        handles = inheritHandles,
+        job = job,
+      )
+      discard fdClose(pair[1])
+      discard winCloseHandle(lockH)
+      discard winCloseHandle(uint(rh))
+      if sp.isErr:
+        closeJob(job)
+        discard fdClose(pair[0])
+        discard removeEndpoint(ep)
+        return err("cannot start " & s.program & ": " & sp.error)
+      p.ctl = pair[0]
+      p.pid = cint(sp.get.pid)
+      p.winProc = sp.get
+      p.winJob = job
+      p.winRunning = true
+      p.winKillSent = false
     inc nextId
     p.id = nextId
     p.ep = ep
     p.hasEp = true
-    p.ctl = pair[0]
-    p.pid = pid
     p.reader = newRchReader()
     p.outq.setLen(0)
     p.state = psStarting
@@ -794,12 +997,20 @@ when defined(posix):
 
   proc flushTarget(p: TargetProc): bool =
     while p.outq.len > 0 and p.ctl >= 0:
-      let n = posix.write(p.ctl, addr p.outq[0], p.outq.len)
-      if n < 0:
-        if errno == EAGAIN or errno == EWOULDBLOCK or errno == EINTR:
-          return true
-        return false
-      p.outq.delete(0 ..< n)
+      when defined(posix):
+        let n = posix.write(p.ctl, addr p.outq[0], p.outq.len)
+        if n < 0:
+          if errno == EAGAIN or errno == EWOULDBLOCK or errno == EINTR:
+            return true
+          return false
+        p.outq.delete(0 ..< n)
+      elif defined(windows):
+        let n = sockSend(p.ctl, addr p.outq[0], csize_t(p.outq.len))
+        if n < 0:
+          if wouldBlock(n):
+            return true
+          return false
+        p.outq.delete(0 ..< int(n))
     true
 
   proc handleTargetFrame(s: RemoteSupervisor, p: TargetProc, body: seq[byte]): bool =
@@ -837,14 +1048,23 @@ when defined(posix):
   proc readFromTarget(s: RemoteSupervisor, p: TargetProc): bool =
     var buf: array[16 * 1024, byte]
     while p.ctl >= 0:
-      let n = posix.read(p.ctl, addr buf[0], buf.len)
-      if n < 0:
-        if errno == EAGAIN or errno == EWOULDBLOCK or errno == EINTR:
-          return true
-        return false
-      if n == 0:
-        return false
-      let frames = p.reader.feed(buf.toOpenArray(0, n - 1)).valueOr:
+      when defined(posix):
+        let n = posix.read(p.ctl, addr buf[0], buf.len)
+        if n < 0:
+          if errno == EAGAIN or errno == EWOULDBLOCK or errno == EINTR:
+            return true
+          return false
+        if n == 0:
+          return false
+      elif defined(windows):
+        let n = sockRecv(p.ctl, addr buf[0], csize_t(buf.len))
+        if n < 0:
+          if wouldBlock(n):
+            return true
+          return false
+        if n == 0:
+          return false
+      let frames = p.reader.feed(buf.toOpenArray(0, int(n) - 1)).valueOr:
         return false
       for body in frames:
         if not s.handleTargetFrame(p, body):
@@ -858,12 +1078,18 @@ when defined(posix):
     if s.outbound.ended != nil:
       s.outbound.ended(s.outbound.data, p.key, p.id)
     let how =
-      if WIFEXITED(status):
-        "exited with status " & $WEXITSTATUS(status)
-      elif WIFSIGNALED(status):
-        "ended by signal " & $WTERMSIG(status)
+      when defined(posix):
+        if WIFEXITED(status):
+          "exited with status " & $WEXITSTATUS(status)
+        elif WIFSIGNALED(status):
+          "ended by signal " & $WTERMSIG(status)
+        else:
+          "ended"
       else:
-        "ended"
+        if p.winKillSent and status == 1:
+          "ended by termination"
+        else:
+          "exited with status " & $status
     if p.state == psStarting:
       s.note("the target process for " & p.key & " " & how & " before it was ready")
       p.replyTargets(ecTransport, "the target process " & how & " before it was ready")
@@ -986,7 +1212,7 @@ when defined(posix):
           )
           let spawned = s.spawnProc(p, nextId)
           if spawned.isErr:
-            discard posix.close(p.listenFd)
+            closeSock(p.listenFd)
             j.reply.answer(ecTransport, spawned.error)
             continue
           p.waiter = j.reply
@@ -1052,54 +1278,106 @@ when defined(posix):
             for f in d.frames:
               t.outq.add(f)
       # Wait.
-      var fds = @[TPollfd(fd: s.wakeR, events: POLLIN)]
       var order: seq[RemoteProc]
       var torder: seq[TargetProc]
-      for p in procs.values:
-        if p.ctl >= 0:
-          var ev = POLLIN
-          if p.outq.len > 0:
-            ev = ev or POLLOUT
-          fds.add(TPollfd(fd: p.ctl, events: ev))
-          order.add(p)
-      for t in targets.values:
-        if t.ctl >= 0:
-          var ev = POLLIN
-          if t.outq.len > 0:
-            ev = ev or POLLOUT
-          fds.add(TPollfd(fd: t.ctl, events: ev))
-          torder.add(t)
-      discard poll(addr fds[0], Tnfds(fds.len), TickMs)
-      if (fds[0].revents and POLLIN) != 0:
-        var drain: array[64, byte]
-        while posix.read(s.wakeR, addr drain[0], drain.len) > 0:
-          discard
-      for i, p in order:
-        let ev = fds[i + 1].revents
-        if ev == 0:
-          continue
-        var ok = true
-        if (ev and (POLLIN or POLLHUP or POLLERR)) != 0:
-          ok = s.readFrom(p)
-        if ok and (ev and POLLOUT) != 0:
-          ok = p.flush()
-        if not ok:
-          # A fault or the channel's end: the process is ended.
-          p.closeCtl()
-          s.killGroup(p, "its channel failed")
-      let tbase = 1 + order.len
-      for i, t in torder:
-        let ev = fds[tbase + i].revents
-        if ev == 0:
-          continue
-        var ok = true
-        if (ev and (POLLIN or POLLHUP or POLLERR)) != 0:
-          ok = s.readFromTarget(t)
-        if ok and (ev and POLLOUT) != 0:
-          ok = t.flushTarget()
-        if not ok:
-          t.closeTargetCtl()
-          s.killTargetGroup(t, "its channel failed")
+      when defined(posix):
+        var fds = @[TPollfd(fd: s.wakeR, events: POLLIN)]
+        for p in procs.values:
+          if p.ctl >= 0:
+            var ev = POLLIN
+            if p.outq.len > 0:
+              ev = ev or POLLOUT
+            fds.add(TPollfd(fd: p.ctl, events: ev))
+            order.add(p)
+        for t in targets.values:
+          if t.ctl >= 0:
+            var ev = POLLIN
+            if t.outq.len > 0:
+              ev = ev or POLLOUT
+            fds.add(TPollfd(fd: t.ctl, events: ev))
+            torder.add(t)
+        discard poll(addr fds[0], Tnfds(fds.len), TickMs)
+        if (fds[0].revents and POLLIN) != 0:
+          var drain: array[64, byte]
+          while posix.read(s.wakeR, addr drain[0], drain.len) > 0:
+            discard
+        for i, p in order:
+          let ev = fds[i + 1].revents
+          if ev == 0:
+            continue
+          var ok = true
+          if (ev and (POLLIN or POLLHUP or POLLERR)) != 0:
+            ok = s.readFrom(p)
+          if ok and (ev and POLLOUT) != 0:
+            ok = p.flush()
+          if not ok:
+            # A fault or the channel's end: the process is ended.
+            p.closeCtl()
+            s.killGroup(p, "its channel failed")
+        let tbase = 1 + order.len
+        for i, t in torder:
+          let ev = fds[tbase + i].revents
+          if ev == 0:
+            continue
+          var ok = true
+          if (ev and (POLLIN or POLLHUP or POLLERR)) != 0:
+            ok = s.readFromTarget(t)
+          if ok and (ev and POLLOUT) != 0:
+            ok = t.flushTarget()
+          if not ok:
+            t.closeTargetCtl()
+            s.killTargetGroup(t, "its channel failed")
+      elif defined(windows):
+        # Flush any newly queued outbound frames before sleeping on readability.
+        for p in procs.values:
+          if p.outq.len > 0 and p.ctl >= 0:
+            if not p.flush():
+              p.closeCtl()
+              s.killGroup(p, "its channel failed")
+        for t in targets.values:
+          if t.outq.len > 0 and t.ctl >= 0:
+            if not t.flushTarget():
+              t.closeTargetCtl()
+              s.killTargetGroup(t, "its channel failed")
+        var sockFds: seq[cint]
+        var anyOut = false
+        for p in procs.values:
+          if p.ctl >= 0:
+            if p.outq.len > 0:
+              anyOut = true
+            sockFds.add(p.ctl)
+            order.add(p)
+        for t in targets.values:
+          if t.ctl >= 0:
+            if t.outq.len > 0:
+              anyOut = true
+            sockFds.add(t.ctl)
+            torder.add(t)
+        var ready = newSeq[uint8](sockFds.len)
+        var woke: cint = 0
+        let waitMs: cint = if anyOut: 1'i32 else: TickMs
+        discard winPollSockets(
+          s.wakeEv,
+          (if sockFds.len > 0: addr sockFds[0] else: nil),
+          cint(sockFds.len),
+          0'i32,
+          waitMs,
+          (if ready.len > 0: addr ready[0] else: nil),
+          addr woke,
+        )
+        for i, p in order:
+          if ready[i] == 0:
+            continue
+          if not s.readFrom(p):
+            p.closeCtl()
+            s.killGroup(p, "its channel failed")
+        let tbase = order.len
+        for i, t in torder:
+          if ready[tbase + i] == 0:
+            continue
+          if not s.readFromTarget(t):
+            t.closeTargetCtl()
+            s.killTargetGroup(t, "its channel failed")
       for p in procs.values:
         if p.outq.len > 0 and p.ctl >= 0:
           if not p.flush():
@@ -1115,23 +1393,47 @@ when defined(posix):
       var gone: seq[seq[byte]]
       for key, p in procs.mpairs:
         if p.pid > 0:
-          var status: cint
-          let r = waitpid(Pid(p.pid), status, WNOHANG)
-          if r == Pid(p.pid):
-            s.killGroup(p, "what it left in its group") # [R3]
-            s.ended(p, status)
-          elif p.state == psStarting and now >= p.deadline:
-            s.note("the listener at " & p.name & " did not listen within 10 s")
-            p.reply(ecTransport, "the listener process did not listen in time")
-            s.killGroup(p, "it did not listen in time")
-            p.closeCtl()
-            if p.listenFd >= 0:
-              discard posix.close(p.listenFd)
-              p.listenFd = -1
-            p.state = psStopping
-            p.killAt = now
-          elif p.state == psStopping and now >= p.killAt:
-            s.killGroup(p, "it is stopping")
+          when defined(posix):
+            var status: cint
+            let r = waitpid(Pid(p.pid), status, WNOHANG)
+            if r == Pid(p.pid):
+              s.killGroup(p, "what it left in its group") # [R3]
+              s.ended(p, status)
+            elif p.state == psStarting and now >= p.deadline:
+              s.note("the listener at " & p.name & " did not listen within 10 s")
+              p.reply(ecTransport, "the listener process did not listen in time")
+              s.killGroup(p, "it did not listen in time")
+              p.closeCtl()
+              if p.listenFd >= 0:
+                closeSock(p.listenFd)
+                p.listenFd = -1
+              p.state = psStopping
+              p.killAt = now
+            elif p.state == psStopping and now >= p.killAt:
+              s.killGroup(p, "it is stopping")
+          elif defined(windows):
+            var code: uint32 = 0
+            if p.winRunning and
+                winWaitProcess(uint(p.winProc.procHandle), 0'u32, addr code) == 0:
+              if not p.winKillSent and p.winJob.handle != 0:
+                discard terminateJob(p.winJob, 1'u32)
+              if jobActiveCount(p.winJob).get(0'u32) == 0'u32:
+                closeProcess(p.winProc)
+                closeJob(p.winJob)
+                p.winRunning = false
+                s.ended(p, cint(code))
+            elif p.state == psStarting and now >= p.deadline:
+              s.note("the listener at " & p.name & " did not listen within 10 s")
+              p.reply(ecTransport, "the listener process did not listen in time")
+              s.killGroup(p, "it did not listen in time")
+              p.closeCtl()
+              if p.listenFd >= 0:
+                closeSock(p.listenFd)
+                p.listenFd = -1
+              p.state = psStopping
+              p.killAt = now
+            elif p.state == psStopping and now >= p.killAt:
+              s.killGroup(p, "it is stopping")
         if p.pid <= 0:
           if p.state == psStopping:
             gone.add(key)
@@ -1147,31 +1449,61 @@ when defined(posix):
       for key in gone:
         let p = procs.getOrDefault(key)
         if p != nil and p.listenFd >= 0:
-          discard posix.close(p.listenFd)
+          closeSock(p.listenFd)
         procs.del(key)
       var goneTargets: seq[string]
       for rt, t in targets.mpairs:
         if t.pid > 0:
-          var status: cint
-          let r = waitpid(Pid(t.pid), status, WNOHANG)
-          if r == Pid(t.pid):
-            s.killTargetGroup(t, "what it left in its group")
-            s.endedTarget(t, status)
-          elif t.state == psStarting and now >= t.deadline:
-            s.note("the target process for " & rt & " did not become ready within 10 s")
-            t.replyTargets(
-              ecTransport, "the target process did not become ready in time"
-            )
-            s.killTargetGroup(t, "it did not become ready in time")
-            t.closeTargetCtl()
-            t.state = psStopping
-            t.killAt = now
-          elif t.state == psListening and not t.pinned and t.uses == 0 and
-              now >= t.idleAt:
-            # [G572] 2 s idle grace elapsed after last binding/session/once-only.
-            t.beginTargetStop(closeNow = false)
-          elif t.state == psStopping and now >= t.killAt:
-            s.killTargetGroup(t, "it is stopping")
+          when defined(posix):
+            var status: cint
+            let r = waitpid(Pid(t.pid), status, WNOHANG)
+            if r == Pid(t.pid):
+              s.killTargetGroup(t, "what it left in its group")
+              s.endedTarget(t, status)
+            elif t.state == psStarting and now >= t.deadline:
+              s.note(
+                "the target process for " & rt & " did not become ready within 10 s"
+              )
+              t.replyTargets(
+                ecTransport, "the target process did not become ready in time"
+              )
+              s.killTargetGroup(t, "it did not become ready in time")
+              t.closeTargetCtl()
+              t.state = psStopping
+              t.killAt = now
+            elif t.state == psListening and not t.pinned and t.uses == 0 and
+                now >= t.idleAt:
+              # [G572] 2 s idle grace elapsed after last binding/session/once-only.
+              t.beginTargetStop(closeNow = false)
+            elif t.state == psStopping and now >= t.killAt:
+              s.killTargetGroup(t, "it is stopping")
+          elif defined(windows):
+            var code: uint32 = 0
+            if t.winRunning and
+                winWaitProcess(uint(t.winProc.procHandle), 0'u32, addr code) == 0:
+              if not t.winKillSent and t.winJob.handle != 0:
+                discard terminateJob(t.winJob, 1'u32)
+              if jobActiveCount(t.winJob).get(0'u32) == 0'u32:
+                closeProcess(t.winProc)
+                closeJob(t.winJob)
+                t.winRunning = false
+                s.endedTarget(t, cint(code))
+            elif t.state == psStarting and now >= t.deadline:
+              s.note(
+                "the target process for " & rt & " did not become ready within 10 s"
+              )
+              t.replyTargets(
+                ecTransport, "the target process did not become ready in time"
+              )
+              s.killTargetGroup(t, "it did not become ready in time")
+              t.closeTargetCtl()
+              t.state = psStopping
+              t.killAt = now
+            elif t.state == psListening and not t.pinned and t.uses == 0 and
+                now >= t.idleAt:
+              t.beginTargetStop(closeNow = false)
+            elif t.state == psStopping and now >= t.killAt:
+              s.killTargetGroup(t, "it is stopping")
         if t.pid <= 0 and t.state == psStopping:
           t.cleanupTargetEp()
           goneTargets.add(rt)
@@ -1188,19 +1520,29 @@ proc newRemoteSupervisor*(
     program, workDir: string, snapshot: seq[byte], hooks: RemoteHooks, endpointDir = ""
 ): RemoteSupervisor =
   ## Starts the supervision thread, which spawns every remote process. Nil on
-  ## Windows, or when the threads cannot start.
-  when defined(posix):
-    var pipeFds: array[2, cint]
-    if pipe(pipeFds) != 0:
-      return nil
-    for fd in pipeFds:
-      cloexec(fd)
-      nonblocking(fd)
+  ## unqualified Windows builds, or when the threads cannot start.
+  when defined(posix) or defined(windows):
+    when defined(posix):
+      var pipeFds: array[2, cint]
+      if pipe(pipeFds) != 0:
+        return nil
+      for fd in pipeFds:
+        cloexec(fd)
+        nonblocking(fd)
+    elif defined(windows):
+      if not unixStreamSupported():
+        return nil
+      let wakeEv = winCreateEvent()
+      if wakeEv == 0:
+        return nil
     let s = createShared(RemoteSupervisorObj)
     initLock(s.lock)
     initCond(s.cond)
-    s.wakeR = pipeFds[0]
-    s.wakeW = pipeFds[1]
+    when defined(posix):
+      s.wakeR = pipeFds[0]
+      s.wakeW = pipeFds[1]
+    elif defined(windows):
+      s.wakeEv = wakeEv
     s.jobs.open()
     s.signJobs.open()
     s.signed.open()
@@ -1462,6 +1804,15 @@ proc closeRemoteSupervisor*(s: RemoteSupervisor) =
   when defined(posix):
     discard posix.close(s.wakeR)
     discard posix.close(s.wakeW)
+  elif defined(windows):
+    if s.wakeEv != 0:
+      discard winCloseHandle(s.wakeEv)
+      s.wakeEv = 0
+    if s.carrierDir.len > 0:
+      try:
+        removeDir(s.carrierDir)
+      except CatchableError:
+        discard
   s.jobs.close()
   s.signJobs.close()
   s.signed.close()

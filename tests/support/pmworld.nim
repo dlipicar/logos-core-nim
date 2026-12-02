@@ -14,7 +14,7 @@ import ../../src/logos_core/package/resolver
 import ../../src/logos_core/pm/engine
 import ../../src/logos_core/testing/pmfixture
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import ../../src/logos_core/pm/store
 
 export engine, tables
@@ -182,7 +182,7 @@ proc newWorld*(
   )
   result.emit(cmds)
 
-when defined(posix):
+when defined(posix) or defined(windows):
   proc attachStore*(w: var World, store: var InstalledStore) =
     ## [5-5-4] The installed state `store` opened: the engine's snapshot is built from it,
     ## and its file half goes to the inline worker, as the shell's open does.

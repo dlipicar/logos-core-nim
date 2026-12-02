@@ -11,6 +11,9 @@
 import std/[algorithm, atomics, monotimes, os, sequtils, strutils, times, typedthreads]
 when defined(posix):
   import std/posix
+elif defined(windows):
+  import std/osproc
+  import ../src/logos_core/transport/io/sock except OsError
 import unittest2
 import
   ../src/logos_core/runtime/[artifact, engine, store, store_types, hostlock, statexfer]
@@ -643,7 +646,7 @@ suite "run.transfer: a replacement instance filled by move (I96; RUNTIME l.3411-
     e.finish()
 
   test "[RUN-0998] [RUN-0927] a hosted source whose restart lock file is absent is refused":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
     let base = freshBase()
@@ -687,7 +690,7 @@ suite "run.transfer: a replacement instance filled by move (I96; RUNTIME l.3411-
     e.finish()
 
   test "[RUN-0998] [RUN-0927] a hosted source whose lock is held is refused until the holder ends":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
     let base = freshBase()
@@ -816,8 +819,7 @@ suite "run.transfer: a replacement instance filled by copy (I96; RUNTIME l.3411-
     leftover()
 
   test "[RUN-0998] [RUN-1020] copy: the source's directory is unchanged; a copy from the retired source rolls back":
-    when not defined(posix):
-      # [I96] `copy` is not supported on Windows: MODULE_ERROR, nothing changed.
+    when not (defined(posix) or defined(windows)):
       let base = freshBase()
       var e = seeded(base)
       e.restart(base)
@@ -837,6 +839,8 @@ suite "run.transfer: a replacement instance filled by copy (I96; RUNTIME l.3411-
       setFilePermissions(
         stateOf(base, "a-state") / "sub" / "deeper" / "leaf", {fpUserRead}
       )
+      let leafPerms =
+        getFilePermissions(stateOf(base, "a-state") / "sub" / "deeper" / "leaf")
       let before = contents(stateOf(base, "a-state"))
       e.restart(base)
       let b = BootstrapInstance(instance: "b", record: holder("b-state"))
@@ -848,7 +852,7 @@ suite "run.transfer: a replacement instance filled by copy (I96; RUNTIME l.3411-
       check contents(stateOf(base, "a-state")) == before
       check contents(stateOf(base, "b-state")) == before
       check getFilePermissions(stateOf(base, "b-state") / "sub" / "deeper" / "leaf") ==
-        {fpUserRead}
+        leafPerms
       let x = xferOn(base, "b").get
       check x.mode == tmCopy
       check x.files == 4 # data, inits, empty, leaf
@@ -872,7 +876,7 @@ suite "run.transfer: a replacement instance filled by copy (I96; RUNTIME l.3411-
       e.finish()
 
   test "[IMPL-DECISION I96] copy refusals: other entries are INVALID_PARAMS, bounds MODULE_ERROR; nothing is staged":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
     let base = freshBase()
@@ -892,19 +896,32 @@ suite "run.transfer: a replacement instance filled by copy (I96; RUNTIME l.3411-
       if not result:
         echo "refused: ", r
 
-    # A symbolic link inside, named by its relative path.
+    # A symbolic link (or Windows directory junction) inside, named by its relative path.
     createDir(stateOf(base, "a-state") / "sub")
-    createSymlink(
-      stateOf(base, "a-state") / "data", stateOf(base, "a-state") / "sub" / "ln"
-    )
+    when defined(windows):
+      createDir(base / "target-dir")
+      doAssert execCmd(
+        "cmd /c mklink /J " & quoteShell(stateOf(base, "a-state") / "sub" / "ln") & " " &
+          quoteShell(base / "target-dir")
+      ) == 0
+    else:
+      createSymlink(
+        stateOf(base, "a-state") / "data", stateOf(base, "a-state") / "sub" / "ln"
+      )
     check refused(
       cp("a", "b"), ecInvalidParams, "other than a directory or a regular file: sub/ln"
     )
-    removeFile(stateOf(base, "a-state") / "sub" / "ln")
-    # A FIFO.
-    makeFifo(stateOf(base, "a-state") / "sub" / "pipe")
-    check refused(cp("a", "b"), ecInvalidParams, "sub/pipe")
-    removeFile(stateOf(base, "a-state") / "sub" / "pipe")
+    when defined(windows):
+      doAssert execCmd(
+        "cmd /c rmdir " & quoteShell(stateOf(base, "a-state") / "sub" / "ln")
+      ) == 0
+    else:
+      removeFile(stateOf(base, "a-state") / "sub" / "ln")
+    when defined(posix):
+      # A FIFO.
+      makeFifo(stateOf(base, "a-state") / "sub" / "pipe")
+      check refused(cp("a", "b"), ecInvalidParams, "sub/pipe")
+      removeFile(stateOf(base, "a-state") / "sub" / "pipe")
     # Over `max_bytes`: `data` and `inits` hold 14 bytes.
     check refused(cp("a", "b", 13), ecModule, "more than max_bytes (13)")
     # Deeper than `MaxTransferDepth`.
@@ -923,17 +940,23 @@ suite "run.transfer: a replacement instance filled by copy (I96; RUNTIME l.3411-
     e.finish()
 
   test "[IMPL-DECISION I96] a copy that cannot read a file: the staging is removed, nothing is committed, MODULE_ERROR":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
-    if asRoot():
-      skip()
-      break
+    when defined(posix):
+      if asRoot():
+        skip()
+        break
     let base = freshBase()
     var e = seeded(base)
     e.finish()
-    writeFile(stateOf(base, "a-state") / "secret", "unreadable")
-    setMode(stateOf(base, "a-state") / "secret", 0)
+    let secret = stateOf(base, "a-state") / "secret"
+    writeFile(secret, "unreadable")
+    when defined(windows):
+      var holdH: uint = 0
+      doAssert winLockExclusiveOpen(cstring(secret), 0, addr holdH) == 0
+    else:
+      setMode(secret, 0)
     let b = BootstrapInstance(instance: "b", record: holder("b-state"))
     e = openAt(base)
     let before = storeBytes(base)
@@ -947,14 +970,17 @@ suite "run.transfer: a replacement instance filled by copy (I96; RUNTIME l.3411-
     check xferOn(base, "b").isNone
     e.finish()
     # Readable again, the next start applies it.
-    setMode(stateOf(base, "a-state") / "secret", 0o600)
+    when defined(windows):
+      discard winCloseHandle(holdH)
+    else:
+      setMode(secret, 0o600)
     e = openAt(base)
     check e.boot(@[b], @[cp("a", "b")]).isOk
     check readFile(stateOf(base, "b-state") / "secret") == "unreadable"
     e.finish()
 
   test "[IMPL-DECISION I96] crash completion for copy: a committed staging is renamed; an uncommitted one and a purge's are removed; other names are kept":
-    when not defined(posix):
+    when not (defined(posix) or defined(windows)):
       skip()
       break
     let base = freshBase()

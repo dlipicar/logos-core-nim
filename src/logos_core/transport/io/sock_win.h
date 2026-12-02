@@ -32,6 +32,7 @@ int lcn_win_accept(int lfd);
 long lcn_win_send(int fd, const void *p, size_t n);
 long lcn_win_recv(int fd, void *p, size_t n);
 int lcn_win_shutdown_write(int fd);
+int lcn_win_shutdown_both(int fd);
 int lcn_win_close(int fd);
 int lcn_win_dup_socket(int fd);
 int lcn_win_sock_info(int fd, int *type, int *domain, int *listening);
@@ -42,9 +43,13 @@ int lcn_win_fionread(int fd, uint32_t *avail);
 
 /* G329: WSAEventSelect readiness helpers */
 uintptr_t lcn_win_create_event(void);
+int lcn_win_set_event(uintptr_t ev);
+int lcn_win_reset_event(uintptr_t ev);
 int lcn_win_event_select(int fd, uintptr_t ev, int mask);
 int lcn_win_enum_events(int fd, uintptr_t ev, int *err_connect, int *err_read,
                         int *err_write, int *err_close, int *err_accept);
+int lcn_win_poll_sockets(uintptr_t wake_ev, const int *fds, int nfds, int write_mode,
+                         int timeout_ms, uint8_t *ready_out, int *wake_out);
 
 /* G330: Peer verification via independently held process handle (NO OpenProcess) */
 int lcn_win_peer_pid(int fd, uint32_t *pid);
@@ -62,11 +67,24 @@ int lcn_win_set_inherit(uintptr_t h, int inherit);
 int lcn_win_create_job(uintptr_t *out_job);
 int lcn_win_assign_job(uintptr_t job, uintptr_t proc);
 int lcn_win_terminate_job(uintptr_t job, uint32_t exit_code);
+int lcn_win_job_active_count(uintptr_t job, uint32_t *out_count);
 int lcn_win_spawn_with_handles(const char *exe, const char *cmdline,
                                const uintptr_t *handles, int nhandles, uintptr_t job,
                                uintptr_t *out_proc, uintptr_t *out_thread,
                                uint32_t *out_pid);
+int lcn_win_spawn_ex(const char *exe, const char *cmdline, const char *const *env_entries,
+                     int nenv, const char *workdir, const uintptr_t *handles,
+                     int nhandles, uintptr_t job, int use_std_handles, uintptr_t stdin_h,
+                     uintptr_t stdout_h, uintptr_t stderr_h, uint32_t extra_flags,
+                     uintptr_t *out_proc, uintptr_t *out_thread, uint32_t *out_pid);
 int lcn_win_wait_process(uintptr_t proc, uint32_t timeout_ms, uint32_t *out_exit_code);
+int lcn_win_lock_exclusive_open(const char *path, int inherit, uintptr_t *out_handle);
+int lcn_win_lock_probe(const char *path);
+int lcn_win_check_program_file(const char *path, char *errbuf, int errcap);
+int lcn_win_tcp_bind_listen(const char *host, uint16_t port, int backlog, int *out_fd,
+                            uint16_t *out_port);
+int lcn_win_tcp_accept_nodelay(int lfd);
+int lcn_win_sock_local_port(int fd, uint16_t *out_port);
 int lcn_win_protocol_info_size(void);
 int lcn_win_duplicate_socket_for_handle(int sock_fd, uintptr_t target_proc_handle,
                                         void *proto_info_out, int proto_info_cap);
@@ -97,6 +115,7 @@ int lcn_win_c_einprogress(void);
 int lcn_win_c_eaddrinuse(void);
 int lcn_win_c_eexist(void);
 int lcn_win_c_enoent(void);
+int lcn_win_c_econnreset(void);
 int lcn_win_c_enametoolong(void);
 int lcn_win_c_sock_stream(void);
 int lcn_win_c_af_unix(void);

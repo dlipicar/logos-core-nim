@@ -19,7 +19,11 @@
 
 {.push raises: [], gcsafe.}
 
-import std/[atomics, locks, posix]
+import std/[atomics, locks]
+when defined(posix):
+  import std/posix
+elif defined(windows):
+  proc exitnow*(code: cint) {.importc: "_exit", header: "<stdlib.h>", noreturn.}
 import results
 import logos_sdk_common/iface/outcome
 import ../runtime/carrier
@@ -73,7 +77,10 @@ type
   Slot* = ptr SlotObj
 
   HostShared* = object
-    fd*: cint ## the carrier, moved above 64
+    fd*: cint ## the carrier, moved above 64 on POSIX
+    when defined(windows):
+      parentHandle*: uint64
+      selfSid*: array[256, char]
     writer*: CarrierWriter
     nextId: Atomic[uint64]
     lock: Lock
@@ -84,9 +91,15 @@ type
 var hs*: ptr HostShared
 var hostOwned {.threadvar.}: bool
 
-proc initHostShared*(fd: cint) =
+proc initHostShared*(fd: cint, parentHandle = 0'u64, selfSid = "") =
   hs = createShared(HostShared)
   hs.fd = fd
+  when defined(windows):
+    hs.parentHandle = parentHandle
+    let n = min(selfSid.len, hs.selfSid.len - 1)
+    for i in 0 ..< n:
+      hs.selfSid[i] = selfSid[i]
+    hs.selfSid[n] = '\0'
   hs.writer.initWriter(fd)
   initLock(hs.lock)
 

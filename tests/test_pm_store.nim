@@ -8,8 +8,12 @@ import unittest2
 import logos_sdk/testing/kitbuild
 import ./support/lgxbuild
 
-when defined(posix):
-  import std/posix
+when defined(posix) or defined(windows):
+  when defined(posix):
+    import std/posix
+  elif defined(windows):
+    import std/osproc
+    import ../src/logos_core/transport/io/sock except OsError
   import logos_sdk_common/cbor
   import ../src/logos_core/pm/store
 
@@ -75,10 +79,11 @@ when defined(posix):
     discard s.commit([st], []).get
     s.records[s.find(st.file.record.identity).get]
 
-  proc modeOf(path: string): int =
-    var st: Stat
-    doAssert lstat(cstring(path), st) == 0, path
-    int(st.st_mode) and 0o7777
+  when defined(posix):
+    proc modeOf(path: string): int =
+      var st: Stat
+      doAssert lstat(cstring(path), st) == 0, path
+      int(st.st_mode) and 0o7777
 
   proc entries(dir: string): seq[string] =
     if dirExists(dir):
@@ -91,9 +96,14 @@ when defined(posix):
       result.add(byte(c))
 
   proc writable(path: string, body: proc()) =
-    doAssert chmod(cstring(path), 0o600) == 0
-    body()
-    doAssert chmod(cstring(path), 0o400) == 0
+    when defined(posix):
+      doAssert chmod(cstring(path), 0o600) == 0
+      body()
+      doAssert chmod(cstring(path), 0o400) == 0
+    else:
+      setFilePermissions(path, {fpUserRead, fpUserWrite})
+      body()
+      setFilePermissions(path, {fpUserRead})
 
   proc flip(path: string) =
     writable(path) do():
@@ -110,8 +120,16 @@ when defined(posix):
       check s.records.len == 0
       check s.sequence == 0
       check fileExists(dir / "install" / "index")
-      check modeOf(dir / "install") == 0o700
-      check modeOf(dir / "install" / "r") == 0o700
+      when defined(posix):
+        check modeOf(dir / "install") == 0o700
+        check modeOf(dir / "install" / "r") == 0o700
+      else:
+        var info: WinFileInfo
+        check winFileInfo(cstring(dir / "install"), addr info) == 0 and info.is_dir == 1 and
+          info.is_owner_self == 1 and info.dacl_protected_self_only == 1
+        check winFileInfo(cstring(dir / "install" / "r"), addr info) == 0 and
+          info.is_dir == 1 and info.is_owner_self == 1 and
+          info.dacl_protected_self_only == 1
       let second = openStore(dir)
       check second.isErr
       check second.error.fault == sfInUse
@@ -169,11 +187,15 @@ when defined(posix):
         check fileBytes(st.base & path) == data
       for path in walkDirRec(rdir, yieldFilter = {pcFile, pcDir}, relative = true):
         let full = rdir / path
-        if dirExists(full):
-          check modeOf(full) == 0o700
+        when defined(posix):
+          if dirExists(full):
+            check modeOf(full) == 0o700
+          else:
+            # [PKG-0499] nothing executable
+            check modeOf(full) == 0o400
         else:
-          # [PKG-0499] nothing executable
-          check modeOf(full) == 0o400
+          if not dirExists(full):
+            check fpUserWrite notin getFilePermissions(full)
       discard s.commit([st], []).get
       let i = s.records[0]
       for a in i.file.record.artifacts:
@@ -194,19 +216,32 @@ when defined(posix):
       let dir = fresh("planted")
       createDir(dir / "a")
       createDir(dir / "outside")
-      createSymlink(dir / "outside", dir / "a" / "lib")
-      createSymlink(dir / "outside" / "x", dir / "a" / "x")
+      when defined(windows):
+        doAssert execCmd(
+          "cmd /c mklink /J " & quoteShell(dir / "a" / "lib") & " " &
+            quoteShell(dir / "outside")
+        ) == 0
+      else:
+        createSymlink(dir / "outside", dir / "a" / "lib")
+        createSymlink(dir / "outside" / "x", dir / "a" / "x")
       createDir(dir / "a" / "made")
       let root = openDir(dir / "a").get
       defer:
         closeFd(root)
       var tree = initTree(root)
-      for path in ["lib/libalpha.so", "x", "made/y"]:
+      let planted =
+        when defined(windows):
+          @["lib/libalpha.so", "made/y"]
+        else:
+          @["lib/libalpha.so", "x", "made/y"]
+      for path in planted:
         let r = tree.extractFile(path, bytesOf("payload"), sync = true)
         check r.isErr
         check r.error.fault == efExists
       check entries(dir / "outside").len == 0
       check entries(dir / "a" / "made").len == 0
+      when defined(windows):
+        doAssert execCmd("cmd /c rmdir " & quoteShell(dir / "a" / "lib")) == 0
       # A name this tree made is used again; a file is never written twice.
       check tree.extractFile("new/one", bytesOf("1"), sync = true).isOk
       check tree.extractFile("new/two", bytesOf("2"), sync = true).isOk
@@ -394,8 +429,12 @@ when defined(posix):
         s.close()
       let i = s.installed(plain)
       let lib = i.base & "lib/libalpha.so"
-      var before: Stat
-      doAssert stat(cstring(lib), before) == 0
+      when defined(posix):
+        var before: Stat
+        doAssert stat(cstring(lib), before) == 0
+      else:
+        var before: WinFileInfo
+        doAssert winFileInfo(cstring(lib), addr before) == 0
       # A committed file is never written again.
       let root = openDir(i.base).get
       var tree = initTree(root)
@@ -408,12 +447,17 @@ when defined(posix):
       let signer = PackageSigner(profile: signingProfile(), key: otherPub)
       let st = s.stageSigner(0, signer).get
       check s.commit([st], []).get == 2
-      var after: Stat
-      doAssert stat(cstring(lib), after) == 0
+      when defined(posix):
+        var after: Stat
+        doAssert stat(cstring(lib), after) == 0
+        check after.st_ino == before.st_ino
+      else:
+        var after: WinFileInfo
+        doAssert winFileInfo(cstring(lib), addr after) == 0
+        check after.vol_serial == before.vol_serial and after.file_id == before.file_id
       check s.records[0].rid == i.rid
       check s.records[0].file.generation == 2
       check s.records[0].file.record.signer == signer
-      check after.st_ino == before.st_ino
       check checkRetained(s.records[0]).isOk
       s.close()
       s = openStore(dir).get
@@ -599,17 +643,30 @@ when defined(posix):
       copyFile(lib, dir / "copy.so")
       removeFile(lib)
       check checkRetained(i).error.fault == sfIntegrity
-      createSymlink(dir / "copy.so", lib)
-      check checkRetained(i).error.fault == sfIntegrity
-      removeFile(lib)
+      when defined(posix):
+        createSymlink(dir / "copy.so", lib)
+        check checkRetained(i).error.fault == sfIntegrity
+        removeFile(lib)
       copyFile(dir / "copy.so", lib)
       check checkRetained(i).isOk
       moveDir(i.base & "lib", i.base & "lib.real")
-      createSymlink("lib.real", i.base & "lib")
+      when defined(windows):
+        let linkPath = (i.base & "lib").replace('/', '\\')
+        let realPath = (i.base & "lib.real").replace('/', '\\')
+        doAssert execCmd(
+          "cmd /c mklink /J " & quoteShell(linkPath) & " " & quoteShell(realPath)
+        ) == 0
+      else:
+        createSymlink("lib.real", i.base & "lib")
       check checkRetained(i).error.fault == sfIntegrity
       var flag: Atomic[bool]
       flag.store(true)
-      removeFile(i.base & "lib")
+      when defined(windows):
+        doAssert execCmd(
+          "cmd /c rmdir " & quoteShell((i.base & "lib").replace('/', '\\'))
+        ) == 0
+      else:
+        removeFile(i.base & "lib")
       moveDir(i.base & "lib.real", i.base & "lib")
       check checkRetained(i, addr flag).error.fault == sfStopped
 

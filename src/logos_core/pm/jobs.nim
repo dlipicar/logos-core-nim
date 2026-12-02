@@ -63,7 +63,7 @@ import ../package/[errors, lgx, manifest, records, reffree, resolver, trustdoc]
 import ./[installed, responses, spool, vcache]
 from ./listing import fits
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import ./store
   export store
 
@@ -91,7 +91,7 @@ type
     hasAbi*: bool
     limits*: LgxLimits
     pathRules*: PathRules
-    when defined(posix):
+    when defined(posix) or defined(windows):
       store*: StoreFiles ## [5-5-4] the store's file half, the worker's from `wjStart`
       hasStore*: bool
     readOnly*: bool ## [5-6b-1; G500] the read-only worker: `wjPage`, `wjReaderHandoff`
@@ -208,7 +208,7 @@ type
     platform: Platform
     writing: Table[uint64, SpoolWriter]
     written: Table[uint64, string] ## finished files, by id: their paths
-    when defined(posix):
+    when defined(posix) or defined(windows):
       store: StoreFiles
       storeHeld: bool ## `store` came in `wjStart`
     when defined(lcnTestHooks):
@@ -335,13 +335,13 @@ proc start(w: var WorkerState, c: sink WorkerConfig) =
     raiseAssert "the worker's copy of the accepted trust input is refused: " & error
   w.trust = acceptedSigning(file).valueOr:
     raiseAssert "the worker's copy of the accepted trust input is refused: " & error
-  when defined(posix):
+  when defined(posix) or defined(windows):
     if w.config.hasStore:
       w.store = move w.config.store
       w.config.hasStore = false
       w.storeHeld = true
 
-when defined(posix):
+when defined(posix) or defined(windows):
   proc faulted(r: var WorkerResult, e: StoreError) =
     r.hasFault = true
     r.fault = e.fault
@@ -659,26 +659,26 @@ proc runJob*(
   of wjRetained:
     # [G448] Hashed at each use (Q6 (a)); the run memoizes the answer for its operation.
     let failure =
-      when defined(posix):
+      when defined(posix) or defined(windows):
         let r = checkRetainedFiles(job.base, job.identity, job.artifacts, stop)
         if r.isErr: r.error.detail else: ""
       else:
-        "the installed state is POSIX only"
+        "the installed state is POSIX or Windows only"
     return Opt.some(
       WorkerResult(
         kind: wrRetained, request: job.request, record: job.record, failure: failure
       )
     )
   of wjStage, wjStageSigner, wjAbandon, wjCommit, wjCollect, wjReply, wjHandoff:
-    when defined(posix):
+    when defined(posix) or defined(windows):
       return w.storeJob(job, stop)
     else:
-      raiseAssert "the installed state is POSIX only"
+      raiseAssert "the installed state is POSIX or Windows only"
   of wjPage, wjReaderHandoff:
-    when defined(posix):
+    when defined(posix) or defined(windows):
       return Opt.some(w.readJob(job, stop))
     else:
-      raiseAssert "the installed state is POSIX only"
+      raiseAssert "the installed state is POSIX or Windows only"
   of wjQuit:
     discard
   Opt.none(WorkerResult)
@@ -691,7 +691,7 @@ proc close*(w: var WorkerState) =
   for _, path in w.written:
     discard removeSpool(path)
   w.written.clear()
-  when defined(posix):
+  when defined(posix) or defined(windows):
     if w.storeHeld:
       w.store.close()
       w.storeHeld = false

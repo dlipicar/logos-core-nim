@@ -4,6 +4,7 @@
 #
 #   windows.ps1 toolchain [-ToolDir D]   pinned Nim and MinGW-w64 into D, hashes checked, on PATH
 #   windows.ps1 setup                    Nimble's package list, then `nimble setup -l`
+#   windows.ps1 build                    `nimble build` (`lcn-pkg`, `logos-module-host`, `logos_remote`)
 #   windows.ps1 test                     `nimble test`, sharded by LCN_SHARD as on Linux and macOS
 #   windows.ps1 probe [-OutDir O]        tools/winprobe on this build, compared with the committed facts
 #
@@ -15,7 +16,7 @@
 
 param(
   [Parameter(Mandatory = $true, Position = 0)]
-  [ValidateSet('toolchain', 'setup', 'test', 'probe')]
+  [ValidateSet('toolchain', 'setup', 'build', 'test', 'probe')]
   [string]$Step,
   [string]$ToolDir = '',
   [string]$OutDir = 'build\winprobe',
@@ -172,6 +173,18 @@ function Step-Setup {
   Invoke-Native 'check_installs' { nim r --hints:off tools/check_installs.nim }
 }
 
+function Step-Build {
+  Use-Toolchain
+  Set-Location $Repo
+  Assert-NimPin
+  Invoke-Native 'nimble build' { nimble --useSystemNim build }
+  foreach ($bin in @('lcn-pkg.exe', 'logos-module-host.exe', 'logos_remote.exe')) {
+    if (-not (Test-Path (Join-Path $Repo $bin))) {
+      throw "the build did not produce $bin"
+    }
+  }
+}
+
 function Step-Test {
   Use-Toolchain
   Set-Location $Repo
@@ -288,6 +301,7 @@ try {
   switch ($Step) {
     'toolchain' { Step-Toolchain }
     'setup' { Step-Setup }
+    'build' { Step-Build }
     'test' { Step-Test }
     'probe' { Step-Probe }
   }

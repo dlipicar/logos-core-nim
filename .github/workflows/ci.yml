@@ -307,15 +307,15 @@ jobs:
   # compare their facts with the committed ones for that build; they never fail the job. The leg
   # blocks since a run on master was green (44452740346 on 152fd1f; 5-4c, G123 as revised).
   windows:
-    name: windows (${{ matrix.os }}, ${{ matrix.shard == 0 && 'probes' || format('{0}/4', matrix.shard) }})
+    name: windows (${{ matrix.os }}, ${{ matrix.shard == 0 && 'probes' || format('{0}/6', matrix.shard) }})
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2025]
-        # The 4 is the number of shards, here, in the name and in LCN_SHARD; 0 is the probes
-        # alone. All 77 suites under orc took 161 minutes on winvm.lan (2 vCPUs; 69 compiling, 92
-        # running); round-robin over four gives 32 to 48 minutes there per shard (5-4, I100).
-        shard: [1, 2, 3, 4]
+        # The 6 is the number of shards, here, in the name and in LCN_SHARD; 0 is the probes
+        # alone. Expanded from 4 to 6 with M12 (92 suites including hosted, PM, transfer,
+        # stateadmin, local-transport, and remote suites on Windows) to stay comfortably under 90m.
+        shard: [1, 2, 3, 4, 5, 6]
         include:
           - os: windows-2022
             shard: 0
@@ -325,7 +325,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      LCN_SHARD: ${{ matrix.shard }}/4
+      LCN_SHARD: ${{ matrix.shard }}/6
     steps:
       - uses: actions/checkout@v4
 
@@ -346,6 +346,10 @@ jobs:
 
       - name: nimble setup
         run: ./tools/ci/windows.ps1 setup
+
+      - name: nimble build
+        if: matrix.shard == 1
+        run: ./tools/ci/windows.ps1 build
 
       - name: Windows probes (informational)
         if: matrix.shard <= 1

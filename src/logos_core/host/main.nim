@@ -32,7 +32,17 @@
 
 {.push raises: [], gcsafe.}
 
-import std/[atomics, posix, strutils]
+import std/[atomics, strutils]
+when defined(posix):
+  import std/posix
+elif defined(windows):
+  import std/winlean
+  import ../transport/io/winhandoff
+
+  proc winGetProcessId(
+    hProcess: Handle
+  ): DWORD {.stdcall, dynlib: "kernel32", importc: "GetProcessId".}
+
 import results
 import logos_sdk_common/abi/[checks, types]
 import logos_sdk_common/base/[perthread, wipe]
@@ -56,6 +66,13 @@ const
   LockFd* = cint(5)
   SystemFd* = cint(6) ## [G492] the system-service listener
   FirstHighFd = cint(64)
+
+when defined(windows):
+  var
+    winListenerFd: cint = -1
+    winSystemFd: cint = -1
+    winLockHandle: uint64 = 0
+    parentWatchThread: Thread[uint64]
 
 type
   Phase = enum
@@ -198,15 +215,17 @@ proc initialize(life: var Lifecycle, m: LcnCarrierInit) =
         Result[void, string].err("the endpoint's transport limits are missing")
       else:
         # [G492; TRN-0330] The marked Package Manager's system-service
-        # listener, fd 6, is served beside it.
+        # listener, fd 6 (or `--system` on Windows), is served beside it.
+        let useListener = when defined(windows): winListenerFd else: ListenerFd
+        let useSystem = when defined(windows): winSystemFd else: SystemFd
         let system =
           if m.system_endpoint.isSome:
-            Opt.some((path: m.system_endpoint.get, listener: SystemFd))
+            Opt.some((path: m.system_endpoint.get, listener: useSystem))
           else:
             Opt.none(tuple[path: string, listener: cint])
         serveEndpoint(
           b, ctx, access.state, m.module, m.endpoint.get, m.runtime_id.get,
-          m.transport.get, ListenerFd, maxPayloadDepth, system,
+          m.transport.get, useListener, maxPayloadDepth, system,
         )
     if served.isErr:
       suppressReports() # [M5]
@@ -370,8 +389,13 @@ proc carrierLoop() {.noreturn.} =
   var reader = newCarrierReader()
   var frames: seq[seq[byte]]
   while true:
-    var p = TPollfd(fd: hs.fd, events: POLLIN)
-    discard posix.poll(addr p, 1, -1)
+    when defined(posix):
+      var p = TPollfd(fd: hs.fd, events: POLLIN)
+      discard posix.poll(addr p, 1, -1)
+    elif defined(windows):
+      var fd = hs.fd
+      var ready: uint8
+      discard winPollSockets(0, addr fd, 1, 0, -1, addr ready, nil)
     let (outcome, why) = readFrames(hs.fd, reader, frames)
     for f in frames.mitems:
       route(f)
@@ -395,58 +419,132 @@ proc notStarted(why: string) {.noreturn.} =
     discard
   exitnow(ExitNotStartedByLoader)
 
-proc carrierFd(): cint =
-  ## [plan §2.2 step 3] fd 3, a connected local stream socket, moved to a
-  ## close-on-exec descriptor above 64.
-  var typ, domain, listening: cint
-  if sockInfo(CarrierFd, addr typ, addr domain, addr listening) != 0:
-    notStarted("fd 3 is not a socket")
-  if typ != sock.SockStream or domain != sock.AfUnix or listening != 0:
-    notStarted("fd 3 is not a connected local stream socket")
-  result = fcntl(CarrierFd, F_DUPFD_CLOEXEC, FirstHighFd)
-  if result < 0:
-    notStarted("fd 3 cannot be moved")
-  discard posix.close(CarrierFd)
-  if setNonblock(result) < 0:
-    notStarted("the carrier cannot be made non-blocking")
+when defined(posix):
+  proc carrierFd(): cint =
+    ## [plan §2.2 step 3] fd 3, a connected local stream socket, moved to a
+    ## close-on-exec descriptor above 64.
+    var typ, domain, listening: cint
+    if sockInfo(CarrierFd, addr typ, addr domain, addr listening) != 0:
+      notStarted("fd 3 is not a socket")
+    if typ != sock.SockStream or domain != sock.AfUnix or listening != 0:
+      notStarted("fd 3 is not a connected local stream socket")
+    result = fcntl(CarrierFd, F_DUPFD_CLOEXEC, FirstHighFd)
+    if result < 0:
+      notStarted("fd 3 cannot be moved")
+    discard posix.close(CarrierFd)
+    if setNonblock(result) < 0:
+      notStarted("the carrier cannot be made non-blocking")
 
-proc keepPrivate(fd: cint) =
-  ## [plan §2.2 steps 4-5] Kept, and not inherited by a module's children. A
-  ## number the Runtime left closed is held on /dev/null, so no descriptor the
-  ## host opens later takes it and is served as the listener or kept as the
-  ## lock [IMPL].
-  if fcntl(fd, F_GETFD) >= 0:
-    discard fcntl(fd, F_SETFD, FD_CLOEXEC)
-    return
-  let n = posix.open("/dev/null", O_RDONLY or O_CLOEXEC)
-  if n < 0:
-    notStarted("fd " & $fd & " cannot be held")
-  if n != fd:
-    let d = dup2(n, fd)
-    discard posix.close(n)
-    if d < 0:
+  proc keepPrivate(fd: cint) =
+    ## [plan §2.2 steps 4-5] Kept, and not inherited by a module's children. A
+    ## number the Runtime left closed is held on /dev/null, so no descriptor the
+    ## host opens later takes it and is served as the listener or kept as the
+    ## lock [IMPL].
+    if fcntl(fd, F_GETFD) >= 0:
+      discard fcntl(fd, F_SETFD, FD_CLOEXEC)
+      return
+    let n = posix.open("/dev/null", O_RDONLY or O_CLOEXEC)
+    if n < 0:
       notStarted("fd " & $fd & " cannot be held")
-    discard fcntl(fd, F_SETFD, FD_CLOEXEC)
+    if n != fd:
+      let d = dup2(n, fd)
+      discard posix.close(n)
+      if d < 0:
+        notStarted("fd " & $fd & " cannot be held")
+      discard fcntl(fd, F_SETFD, FD_CLOEXEC)
+
+elif defined(windows):
+  proc parseU64Flag(args: openArray[string], prefix: string): Opt[uint64] =
+    for a in args:
+      if a.startsWith(prefix):
+        let tail = a[prefix.len .. ^1]
+        if tail.len == 0:
+          return Opt.none(uint64)
+        try:
+          return Opt.some(parseBiggestUInt(tail))
+        except ValueError:
+          return Opt.none(uint64)
+    Opt.none(uint64)
+
+  proc parentWatcherMain(h: uint64) {.thread.} =
+    discard winWaitProcess(uint(h), 0xFFFFFFFF'u32, nil)
+    exitnow(ExitCarrierLost)
 
 from std/cmdline import commandLineParams
 from logos_sdk_common/base/parentwatch import bindToParent, parentArg
 
 proc runHost*() {.noreturn.} =
   ## The whole program.
-  discard signal(SIGPIPE, SIG_IGN)
-  # [G264, amended 2026-11-21] The parent watch first, then the parent the
-  # Runtime named compared with this process's: a Runtime that ended before
-  # the watch was set is noticed here.
-  let parent = parentArg(commandLineParams()).valueOr:
-    notStarted("no --parent=<pid> argument")
-  let bound = bindToParent(parent)
-  if bound.isErr:
-    carrierLost(bound.error)
-  keepPrivate(ListenerFd)
-  keepPrivate(LockFd)
-  keepPrivate(SystemFd)
-  let fd = carrierFd()
-  initHostShared(fd)
+  when defined(posix):
+    discard signal(SIGPIPE, SIG_IGN)
+    # [G264, amended 2026-11-21] The parent watch first, then the parent the
+    # Runtime named compared with this process's: a Runtime that ended before
+    # the watch was set is noticed here.
+    let parent = parentArg(commandLineParams()).valueOr:
+      notStarted("no --parent=<pid> argument")
+    let bound = bindToParent(parent)
+    if bound.isErr:
+      carrierLost(bound.error)
+    keepPrivate(ListenerFd)
+    keepPrivate(LockFd)
+    keepPrivate(SystemFd)
+    let fd = carrierFd()
+    initHostShared(fd)
+  elif defined(windows):
+    if not unixStreamSupported():
+      notStarted("hosted placement is not supported on this Windows build")
+    discard disableBackupPrivileges()
+    let args = commandLineParams()
+    let parent = parentArg(args).valueOr:
+      notStarted("no --parent=<pid> argument")
+    let parentH = parseU64Flag(args, "--parent-handle=").valueOr:
+      notStarted("no --parent-handle=<handle> argument")
+    if parentH == 0'u64:
+      notStarted("invalid --parent-handle")
+    clearInherit(parentH)
+    let carrierU = parseU64Flag(args, "--carrier=").valueOr:
+      notStarted("no --carrier=<handle> argument")
+    if carrierU > uint64(high(cint)):
+      notStarted("invalid --carrier handle")
+    let fd = cint(carrierU)
+    clearInherit(carrierU)
+    var typ, domain, listening: cint
+    if sockInfo(fd, addr typ, addr domain, addr listening) != 0:
+      notStarted("carrier is not a socket")
+    if typ != sock.SockStream or domain != sock.AfUnix or listening != 0:
+      notStarted("carrier is not a connected local stream socket")
+    if setNonblock(fd) < 0:
+      notStarted("the carrier cannot be made non-blocking")
+    let lOpt = parseU64Flag(args, "--listener=")
+    if lOpt.isSome and lOpt.get <= uint64(high(cint)):
+      winListenerFd = cint(lOpt.get)
+      clearInherit(lOpt.get)
+      discard setFlags(winListenerFd)
+    let kOpt = parseU64Flag(args, "--lock=")
+    if kOpt.isSome and kOpt.get != 0'u64:
+      winLockHandle = kOpt.get
+      clearInherit(winLockHandle)
+    let sOpt = parseU64Flag(args, "--system=")
+    if sOpt.isSome and sOpt.get <= uint64(high(cint)):
+      winSystemFd = cint(sOpt.get)
+      clearInherit(sOpt.get)
+      discard setFlags(winSystemFd)
+    # Verify parent handle identity & liveness before proceeding (TRN-0360..0365, G264)
+    let handlePid = winGetProcessId(Handle(parentH))
+    if handlePid == 0 or handlePid != DWORD(parent):
+      carrierLost("the parent " & $parent & " is gone or does not match parent handle")
+    if not wouldBlock(winWaitProcess(uint(parentH), 0'u32, nil)):
+      carrierLost("the parent " & $parent & " is gone")
+    try:
+      createThread(parentWatchThread, parentWatcherMain, parentH)
+    except Exception:
+      carrierLost("the parent watcher thread cannot start")
+    var sidBuf: array[256, char]
+    let sidLen = winSelfSidRaw(addr sidBuf[0], cint(sidBuf.len))
+    if sidLen <= 0:
+      carrierLost("cannot read current user SID")
+    let selfSid = $cast[cstring](addr sidBuf[0])
+    initHostShared(fd, parentHandle = parentH, selfSid = selfSid)
   initBinding()
   initConsumer()
   lifeCh = createShared(Channel[seq[byte]])

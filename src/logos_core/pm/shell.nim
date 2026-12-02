@@ -86,7 +86,7 @@ import ../package/[errors, resolver]
 import ./[engine, linelimit, worker]
 from ./listing import PageBudget
 
-when defined(posix):
+when defined(posix) or defined(windows):
   import ./store
 else:
   const
@@ -152,7 +152,7 @@ type
     changeCount: uint64 ## [G501] the commits that landed this start
     changed: AsyncEvent ## [G501] fired at each, and when the shell closes
     sinks: Table[uint64, ProgressSink] ## [G502] by request, until its answer
-    when defined(posix):
+    when defined(posix) or defined(windows):
       store: InstalledStore ## [G444] held from `_init` to `_destroy`
 
   LinkStatus* = object
@@ -656,18 +656,18 @@ proc openShell*(
     refuse(moduleError("the kept catalog could not be read: " & error))
   # [G444, G445] The installation root: its lock, its index, and the start's cleanup,
   # the spool's included, before the worker writes there (G447).
-  when defined(posix):
+  when defined(posix) or defined(windows):
     var store = openStore(dir).valueOr:
       refuse(moduleError("the installation root could not be opened: " & error.detail))
     for note in store.notes:
       log("package-manager: " & oneLine(note))
   let spoolDir = dir / InstallDir / SpoolDir
   ensurePrivateDir(spoolDir).isOkOr:
-    when defined(posix):
+    when defined(posix) or defined(windows):
       store.close()
     refuse(moduleError("the spool directory could not be made: " & error))
   let routeSet = newRouteSet(init.services).valueOr:
-    when defined(posix):
+    when defined(posix) or defined(windows):
       store.close()
     refuse(error)
   let budget =
@@ -696,7 +696,7 @@ proc openShell*(
   var readConfig = config
   readConfig.readOnly = true
   readConfig.root = dir / InstallDir
-  when defined(posix):
+  when defined(posix) or defined(windows):
     s.store = move store
     s.engine.setSnapshot(snapshotOf(s.store))
     # [Fable's 5-5-4 check §1.2] The file half, the descriptor with it, is the worker's
@@ -707,7 +707,7 @@ proc openShell*(
     startWorker(init.services.poster, cast[pointer](s), onWorkerResult, move config)
   if started.isErr:
     discard s.routeSet.close()
-    when defined(posix):
+    when defined(posix) or defined(windows):
       s.store.close()
     refuse(moduleError(started.error))
   s.worker = started.get
@@ -716,7 +716,7 @@ proc openShell*(
   if reading.isErr:
     discard s.routeSet.close()
     abandonWorker(s.worker)
-    when defined(posix):
+    when defined(posix) or defined(windows):
       s.store.close()
     refuse(moduleError(reading.error))
   s.reader = reading.get
@@ -946,7 +946,7 @@ proc closeShell*(s: Shell): Future[void] {.async: (raises: []).} =
   if not s.reader.isNil:
     await stopWorker(s.reader)
     s.reader = nil
-  when defined(posix):
+  when defined(posix) or defined(windows):
     s.store.close()
   # [§17.7] The counts of the limited lines not written yet.
   for l in s.lines.flush():

@@ -9841,7 +9841,7 @@ proc sweepTransfers(st: State): Opt[EngineError] =
       "the state directory of " & id & " is missing: " & dirOf(root, assignment) &
         "; it is not realized until the directory exists"
     )
-  when defined(posix):
+  when defined(posix) or defined(windows):
     # [I96; plan §2.6 step 2] What no committed transfer owes: an uncommitted
     # copy's staging, an interrupted purge. `+` is never an assignment's.
     var reserved: seq[string] = @[]
@@ -9958,7 +9958,7 @@ proc checkTransfers(
         )
       )
     if y != nil:
-      when defined(posix):
+      when defined(posix) or defined(windows):
         if y.record.strategy == stHostedDynamic and
             not fileExists(lockPath(st.cfg.workDir, y.id)):
           # 8a [owner's condition 1; G275] An absent restart lock is no
@@ -10001,7 +10001,7 @@ proc checkTransfers(
             )
           )
     if t.mode == tmCopy:
-      when not defined(posix):
+      when not (defined(posix) or defined(windows)):
         # 11 [IMPL]
         return err(transferError(ecModule, t, "copy is not supported on this platform"))
       else:

@@ -14,6 +14,8 @@
 import std/[os, sets, strutils, tables, times]
 when defined(posix):
   import std/posix
+elif defined(windows):
+  from ../transport/io/sock import winCheckProgramFile
 import results
 import logos_sdk_common/cbor
 import logos_sdk_common/iface/outcome
@@ -793,6 +795,13 @@ proc checkProgramFile*(field, path: string): Result[void, string] =
       return err(field & " is writable by its group or others")
     if (mode and 0o100'u32) == 0:
       return err(field & " is not executable")
+    ok()
+  elif defined(windows):
+    if not unixStreamSupported():
+      return err(field & " is not supported on this platform")
+    var errBuf: array[256, char]
+    if winCheckProgramFile(cstring(path), addr errBuf[0], cint(errBuf.len)) != 0:
+      return err(field & " " & $cast[cstring](addr errBuf[0]))
     ok()
   else:
     # [plan §2.1] Nothing is started as a separate program here.

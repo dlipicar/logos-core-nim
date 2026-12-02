@@ -210,18 +210,43 @@ when defined(windows):
       check waitProcess(child, 10_000).isOk
 
     test "[TRN-0352] [LDR-0033] unsupported hosted placements and forced unqualified Windows build fail closed with zero files or sockets":
-      # No Module Host supervisor exists on Windows yet (M12); Loader advertises direct only.
-      check newSupervisor(getAppFilename(), []).isNil
-      var h = openHarness(@[], work / "harness", hosted = false).expect("the Loader")
-      defer:
-        h.close()
-      let c = h.at.typed(
-        "list_capabilities",
-        LogosNSModuleLoaderListCapabilitiesRequest(),
-        LogosNSModuleLoaderListCapabilitiesResponse,
-      ).get.capabilities
-      check c.direct_static == Opt.some(true) and c.direct_dynamic == Opt.some(true)
-      check c.hosted_dynamic.isNone and c.force_release.isNone
+      # On a G333-qualified Windows build, HostSupervisor is available and Loader
+      # advertises hosted_dynamic["process"] (never sandbox/container) when hosted=true.
+      let sup = newSupervisor(getAppFilename(), [])
+      check not sup.isNil
+      sup.closeSupervisor()
+
+      block:
+        var hDirect = openHarness(@[], work / "harness-direct", hosted = false).expect(
+            "the direct Loader"
+          )
+        defer:
+          hDirect.close()
+        let cd = hDirect.at.typed(
+          "list_capabilities",
+          LogosNSModuleLoaderListCapabilitiesRequest(),
+          LogosNSModuleLoaderListCapabilitiesResponse,
+        ).get.capabilities
+        check cd.direct_static == Opt.some(true) and cd.direct_dynamic == Opt.some(true)
+        check cd.hosted_dynamic.isNone and cd.force_release.isNone
+
+      block:
+        var hHosted = openHarness(@[], work / "harness-hosted", hosted = true).expect(
+            "the hosted Loader"
+          )
+        defer:
+          hHosted.close()
+        let ch = hHosted.at.typed(
+          "list_capabilities",
+          LogosNSModuleLoaderListCapabilitiesRequest(),
+          LogosNSModuleLoaderListCapabilitiesResponse,
+        ).get.capabilities
+        check ch.direct_static == Opt.some(true) and ch.direct_dynamic == Opt.some(true)
+        check ch.hosted_dynamic.isSome
+        if ch.hosted_dynamic.isSome:
+          check ch.hosted_dynamic.get.process == Opt.some(true)
+          check ch.hosted_dynamic.get.sandbox.isNone
+          check ch.hosted_dynamic.get.container.isNone
 
       let marker = work / "marker"
       removeFile(marker)
@@ -258,6 +283,21 @@ when defined(windows):
       defer:
         setForceUnsupportedBuildForTests(false)
       check not unixStreamSupported()
+      check newSupervisor(getAppFilename(), []).isNil
+      var hUnsup = openHarness(
+          @[],
+          work / "harness-unsup",
+          hosted = not newSupervisor(getAppFilename(), []).isNil,
+        )
+        .expect("the unqualified Loader")
+      defer:
+        hUnsup.close()
+      let cu = hUnsup.at.typed(
+        "list_capabilities",
+        LogosNSModuleLoaderListCapabilitiesRequest(),
+        LogosNSModuleLoaderListCapabilitiesResponse,
+      ).get.capabilities
+      check cu.hosted_dynamic.isNone
       let chk = checkEndpointBase(unsupBase)
       check chk.isErr and chk.error.kind == eeUnsupported
       let made = makeEndpointDir(unsupBase)
