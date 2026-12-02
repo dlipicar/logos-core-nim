@@ -13794,7 +13794,7 @@ their history.
   time (connections may have come before), or when an FD_ACCEPT arrived while no callback was registered
   (`acceptPending`). Winsock records FD_ACCEPT again after each `accept`, so no other connection is missed.
 - **Measured on winvm.lan (2 cores), CPU time of one idle process in 2 s:** 1984 ms before
-  for the listener and the target alike, @@ after. The watch alone: 37,225 calls in 300 ms before, @@ after.
+  for the listener and the target alike, 0 after. The watch alone: 37,225 calls in 300 ms before, 0 after.
 - **Tests:** `test_remote_source` (the target and the listener process, both idle); `test_windows_profile` (no
   calls on an idle listener, and an event that found no callback is reported at the next registration).
 - **Status:** built (branch `review-windows`).
