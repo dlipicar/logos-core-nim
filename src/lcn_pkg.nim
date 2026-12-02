@@ -27,6 +27,7 @@ import logos_sdk_common/codegen/describe
 import logos_sdk_common/contracts/rc_types
 import logos_sdk_common/crypto/blake3
 import logos_sdk_common/iface/[accept, surface]
+import ./logos_core/coredumps
 import ./logos_core/package/[lgx, records]
 import ./logos_core/permissions
 import ./logos_core/pm/catalog
@@ -1201,4 +1202,5 @@ proc main(): int =
     fail(usage.strip)
 
 when isMainModule:
+  guardCoreDumps("lcn-pkg") # [G795] before any key
   quit(main())

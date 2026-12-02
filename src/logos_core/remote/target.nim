@@ -12,7 +12,8 @@
 ## Descriptors (`hostspawn.c`): fd 3 the control channel (a socket pair), fd 4
 ## the unix-stream local-leg listener logosd bound, fd 5 the restart lock,
 ## into which the process writes its pid. Arguments:
-## `target --parent=<logosd's pid>`.
+## `target --parent=<logosd's pid>`, and `--allow-core-dumps` when the
+## configuration allows them (G795).
 ##
 ## Messages, in order: `snapshot`, `test_key` (tests only: `-d:logosTestSigning`
 ## and `-d:lcnTestHooks`), `target_init`; the process adopts fd 4, begins
