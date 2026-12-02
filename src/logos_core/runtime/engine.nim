@@ -6240,7 +6240,9 @@ proc lifecycleCall(st: State, q: Request, x: Inst) =
       f.procRun = 0
       f.reflected = ReflectedState()
       if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
-        st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, f.providerId)
+        st.shared.remoteSrcHooks.endFacadeRoutes(
+          st.shared.remoteSrc, f.providerId, $rfProviderUnavailable
+        )
       st.emitFacadeState(f)
       let bytes = st.facadeLifecycleResponse(rmStopModule, f).valueOr:
         q.reply.answerError(ecModule, "the response cannot be encoded")
@@ -6310,7 +6312,9 @@ proc facadeProcEnded(st: State, provider: string, run: uint64, how: string) =
   f.procFailReason = Opt.some("facade process " & how)
   f.procRun = 0
   if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
-    st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, f.providerId)
+    st.shared.remoteSrcHooks.endFacadeRoutes(
+      st.shared.remoteSrc, f.providerId, $rfFacadeFailed
+    )
   st.emitFacadeState(f)
 
 func rcState(s: ModuleState): LogosNSRuntimeControlState =
@@ -6947,7 +6951,11 @@ proc facadeRefreshCommit(st: State, q: Request) =
       st.shared.remoteSrcHooks.endFacadeRoutes != nil:
     # [RUN-0610, RUN-1176] Terminate existing directly-backed routes when fresh
     # reflection shows the target became unusable.
-    st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, f.providerId)
+    st.shared.remoteSrcHooks.endFacadeRoutes(
+      st.shared.remoteSrc,
+      f.providerId,
+      $toRouteFailureCode(f.reflected.failure.get(ffRemoteStateUnknown)),
+    )
   st.emitFacadeState(f)
   q.reply.answer(Reply(ready: c.ready))
 
@@ -11238,9 +11246,15 @@ proc materializeRemote(st: State, q: Request) =
 
 proc closeRemoteRoute(st: State, q: Request) =
   ## [G416] Marks a source-side remote route closed and ends its links.
+  ## [SPEC RUNTIME l.3121, l.2444; G697] One that ended with its facade is
+  ## failed, with the cause (`q.reason`).
   let r = st.srcRoutes.getOrDefault((q.origin.instance, q.route))
   if r != nil and not r.isTerminal:
-    st.endSrcRoute(r, rtClosed, Opt.none(RouteFailureCode))
+    var failure = Opt.none(RouteFailureCode)
+    for f in RouteFailureCode:
+      if $f == q.reason:
+        failure = Opt.some(f)
+    st.endSrcRoute(r, (if failure.isSome: rtFailed else: rtClosed), failure)
   q.reply.answer(Reply())
 
 proc materialize(st: State, q: Request) =
@@ -12845,6 +12859,15 @@ when defined(lcnTestHooks):
         f.reflected = ReflectedState()
         st.emitFacadeState(f)
       q.reply.answer(Reply())
+    of "src-route":
+      # [G697] `srcRouteForTests`: the state and failure of a remote route.
+      let r = st.srcRoutes.getOrDefault((q.instance, q.route))
+      var text = ""
+      if r != nil:
+        text = $r.state
+        if r.failure.isSome:
+          text.add(" " & $r.failure.get)
+      q.reply.answer(Reply(id: text))
     of "facade-remove":
       # [5-7b; RUN-1047] `removeFacadeForTests`: removes facade record and ends
       # directly-backed routes (never continuation-resolved routes).
@@ -12854,7 +12877,9 @@ when defined(lcnTestHooks):
         if not st.cfg.facts.isNil:
           discard st.cfg.facts.removeFacade(q.instance)
         if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
-          st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, q.instance)
+          st.shared.remoteSrcHooks.endFacadeRoutes(
+            st.shared.remoteSrc, q.instance, $rfProviderUnavailable
+          )
         st.hintRc(InvKind.Modules, instanceSubject(f.module, "", f.providerId))
       q.reply.answer(Reply())
     else:
@@ -15955,6 +15980,15 @@ when defined(lcnTestHooks):
         generation: uint64(newPort),
       )
     )
+
+  proc srcRouteForTests*(e: Engine, consumer, route: string): string =
+    ## A test hook (G697): the engine's record of `consumer`'s remote route, as
+    ## its state and its failure code; empty without one.
+    e.call(
+      Request(
+        kind: rqTransportHook, reason: "src-route", instance: consumer, route: route
+      )
+    ).id
 
   proc removeFacadeForTests*(e: Engine, provider: string) =
     ## A test hook (5-7b; RUN-1047): removes a facade record and ends directly-

@@ -986,9 +986,9 @@ proc hookBindingTarget(
     $st.targetRuntime
 
 proc hookEndFacadeRoutes(
-    src: pointer, provider: string
+    src: pointer, provider, failure: string
 ) {.nimcall, gcsafe, raises: [].} =
-  cast[RemoteSrc](src).endFacadeRoutes(provider)
+  cast[RemoteSrc](src).endFacadeRoutes(provider, failure)
 
 proc hookResolveFacades(
     src: pointer, work: FacadeEstablishWork

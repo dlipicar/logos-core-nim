@@ -184,7 +184,7 @@ type
     subId: LogosSubscriptionId
     code: ErrorCode
     intercept: bool
-    consumer, attempt, targetRuntime, host, bare: string
+    consumer, attempt, targetRuntime, host, bare, why: string
     port: uint16
     expectedRoot: Digest
     reqBytes: seq[byte]
@@ -431,6 +431,7 @@ proc cbMain(r: RemoteSrc) {.thread.} =
             origin: moduleOrigin(j.consumer),
             attempt: j.attempt,
             route: j.bare,
+            reason: j.why,
             code: ecNotReady,
           )
         )
@@ -2171,10 +2172,11 @@ proc nextFacadeKey(): Result[string, InvocationFailure] =
     key.add(toHex(int(b), 2).toLowerAscii)
   ok(key)
 
-proc endFacadeRoutes*(r: RemoteSrc, provider: string) =
+proc endFacadeRoutes*(r: RemoteSrc, provider, failure: string) =
   ## [5-7b; RUN-0610, TXT-0187] Terminates remote routes directly backed by
-  ## facade `provider` (never continuation-resolved routes). Safe to call from
-  ## the Runtime thread: notifies engine asynchronously via `cbThread`.
+  ## facade `provider` (never continuation-resolved routes), with their
+  ## `route_failure.code`. Safe to call from the Runtime thread: notifies engine
+  ## asynchronously via `cbThread`.
   if r == nil or r.closing.load:
     return
   let ans = r.ask(SrcMsg(kind: smEndFacadeRoutes, textA: provider))
@@ -2182,7 +2184,13 @@ proc endFacadeRoutes*(r: RemoteSrc, provider: string) =
     let parts = entry.split('\x1F')
     if parts.len == 3:
       r.postCb(
-        CbJob(kind: cbCloseRoute, consumer: parts[0], attempt: parts[1], bare: parts[2])
+        CbJob(
+          kind: cbCloseRoute,
+          consumer: parts[0],
+          attempt: parts[1],
+          bare: parts[2],
+          why: failure,
+        )
       )
 
 proc commitFacadeRefresh(e: Engine, c: FacadeRefreshCommit): bool {.discardable.} =

@@ -620,9 +620,10 @@ type
       nimcall, gcsafe, raises: []
     .}
     endFacadeRoutes*:
-      proc(src: pointer, provider: string) {.nimcall, gcsafe, raises: [].}
+      proc(src: pointer, provider, failure: string) {.nimcall, gcsafe, raises: [].}
       ## [5-7b; RUN-0610, TXT-0187] Terminates remote routes directly backed by
-      ## facade `provider` (never continuation-resolved routes).
+      ## facade `provider` (never continuation-resolved routes), with their
+      ## `route_failure.code`.
     resolveFacades*: proc(src: pointer, work: FacadeEstablishWork): FacadeResolveResult {.
       nimcall, gcsafe, raises: []
     .}

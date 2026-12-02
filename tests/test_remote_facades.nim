@@ -1027,6 +1027,56 @@ when defined(posix) or defined(windows):
         sleep(20)
       check stateNow() == LogosNSRuntimeControlStateKind.Ready
 
+    test "[RUN-1049] [SPEC RUNTIME l.3121, l.2444] [IMPL-DECISION G697] a materialized route that ends with its facade is failed, with the cause":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFacades: @[mkFacadeCfg("fac-cause", partyB.id, dstPort, root)],
+        ),
+      )
+      defer:
+        p.finish()
+
+      proc endsWith(key, record: string, stop: proc()) =
+        let est = establishFacade(p.c1Rc, key, root, Opt.some("fac-cause"))
+        require est.code == ecOk
+        let route = est.resp.routes[0].route
+        var h: LogosRouteHandle
+        require materializeOn(p.c1Rc, route, root, p.meterSchema, h).code == ecOk
+        check p.src.srcRouteForTests("c1", route) == "ready"
+        stop()
+        let dl = getMonoTime() + initDuration(milliseconds = 5_000 * Slow)
+        while p.src.srcRouteForTests("c1", route) == "ready" and getMonoTime() < dl:
+          sleep(10)
+        check p.src.srcRouteForTests("c1", route) == record
+        h.vtable.release(addr h)
+
+      proc stopFacade() =
+        require stopFacadeRc(p.c1Rc, MeterModule).code == ecOk
+
+      proc killFacade() =
+        p.srcSup.killFacadeForTest("fac-cause")
+
+      proc stopTarget() =
+        require p.dst.stop(MeterId).tryGet.state == msUnloaded
+        check establishFacade(p.c1Rc, "cs-4", root, Opt.some("fac-cause")).code ==
+          ecNotReady
+
+      endsWith("cs-1", "failed provider-unavailable", stopFacade)
+      require startFacadeRc(p.c1Rc, MeterModule).code == ecOk
+      endsWith("cs-2", "failed facade-failed", killFacade)
+      require startFacadeRc(p.c1Rc, MeterModule).code == ecOk
+      endsWith("cs-3", "failed remote-stopped", stopTarget)
+
     test "[RUN-1048] [IMPL-DECISION G697] a stop that finishes after a later start leaves the started facade's process alone":
       let (w, s) = nextCaseDir()
       let dstPort = freePort()
