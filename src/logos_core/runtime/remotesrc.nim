@@ -1611,13 +1611,15 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       return true
     # [RUN-1167] Check collision against both local routes (`m.list`) and
     # already-held remote routes (`st.routes`).
-    if rec.route in m.list or (consumer, rec.route) in st.routes:
+    let held = st.routes.getOrDefault((consumer, rec.route))
+    if rec.route in m.list or held != nil:
       var tk = v.ticket
       wipe(tk)
       answer(
         m.reply,
         SrcReply(
           ok: false,
+          flag: held != nil and held.targetRuntime == targetRuntime,
           code: ecTransport,
           failure: InvocationFailure(
             code: ecTransport,
@@ -2432,8 +2434,16 @@ proc fetchRemoteSurface(
     return (true, @[], @[])
   (false, resp.surface, roots)
 
+proc closeUnreturned(r: RemoteSrc, bid: uint64, route: string, timeoutMs: int) =
+  ## Asks the Runtime that owns `route` to close it, over the connection that
+  ## established it; best effort.
+  let params = encode(LogosNSRuntimeControlCloseRouteRequest(route: route)).valueOr:
+    return
+  discard r.callSyncTimed(bid, "close_route", params, timeoutMs)
+
 proc retainResolved(
     r: RemoteSrc,
+    bid: uint64,
     work: FacadeEstablishWork,
     t: FacadeEstablishTarget,
     targetRuntime, rcHost: string,
@@ -2441,6 +2451,7 @@ proc retainResolved(
     rcRoot: Digest,
     facadeProvider, targetKey: string,
     rec: LogosNSRuntimeControlRouteRecord,
+    timeoutMs: int,
 ): Result[void, InvocationFailure] =
   let recBytes = encode(rec).valueOr:
     return err(
@@ -2468,6 +2479,11 @@ proc retainResolved(
       # [RUN-0605] The Runtime's descriptor is not one this consumer can use.
       # A collision (TRANSPORT_ERROR) says nothing of the facade.
       r.commitFailure(t, "remote-state-unknown", ans.failure.message)
+    if not ans.flag:
+      # [G698; IMPL] The consumer never gets this route, so nobody else would
+      # close it at its Runtime. One it already holds there under the same
+      # identifier is its own, and stays.
+      r.closeUnreturned(bid, rec.route, timeoutMs)
     return err(ans.failure)
   ok()
 
@@ -2596,6 +2612,7 @@ proc resolveOneFacade(
         )
       )
     ?r.retainResolved(
+      bid,
       work,
       t,
       t.targetRuntime,
@@ -2605,6 +2622,7 @@ proc resolveOneFacade(
       t.providerId,
       fKey,
       rec,
+      refreshTimeoutMs,
     )
     commitFacadeRefresh(
       r.engine,
@@ -2754,7 +2772,17 @@ proc resolveOneFacade(
       # [TXT-0186, TXT-0187] Retain with `facadeProvider = ""` and `targetKey = ""`
       # so stopping or removing any traversed intermediate facade never ends it!
       ?r.retainResolved(
-        work, t, nextRt, nextTcp.host, uint16(nextTcp.port), rcRoot, "", "", rec
+        hopBid,
+        work,
+        t,
+        nextRt,
+        nextTcp.host,
+        uint16(nextTcp.port),
+        rcRoot,
+        "",
+        "",
+        rec,
+        refreshTimeoutMs,
       )
       commitFacadeRefresh(
         r.engine,
@@ -2799,10 +2827,9 @@ proc resolveFacades*(r: RemoteSrc, work: FacadeEstablishWork): FacadeResolveResu
       if not work.all:
         return FacadeResolveResult(ok: true, routes: routes, partial: false)
     else:
-      # [RUN-1167] A route-ID collision MUST fail resolution with TRANSPORT_ERROR.
-      if res.error.code == ecTransport and
-          (not work.all or "collides" in res.error.message.get("")):
-        return FacadeResolveResult(ok: false, failure: res.error)
+      # [SPEC RUNTIME l.3026-3029; RUN-1167; G698] A route-ID collision fails
+      # that resolution with TRANSPORT_ERROR: the answer to a single request,
+      # an omission from an `all-runtime-visible` one.
       omitted = true
       lastErr = Opt.some(res.error)
   if routes.len == 0 and work.localRoutes.len == 0:

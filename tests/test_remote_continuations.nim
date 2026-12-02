@@ -3,7 +3,7 @@
 ## (Tier 5 step 5-7b; DECISIONS G356, B7; RUNTIME §9.3.13, §9.3.14).
 
 when defined(posix) or defined(windows):
-  import std/[monotimes, os, strutils, times]
+  import std/[atomics, monotimes, os, strutils, times]
   import unittest2
   import results
   import logos_sdk_common/abi/types
@@ -1390,7 +1390,7 @@ when defined(posix) or defined(windows):
       let estAfter = establishReq(p.c1Rc, "k-rt2", mRoot, Opt.some("fac-retarget"))
       check estAfter.code == ecNotAuthorised
 
-    test "[RUN-1167] route-ID collision with an existing local or remote route fails resolution with TRANSPORT_ERROR":
+    test "[RUN-1167] [IMPL-DECISION G698] a route-ID collision with an existing local or remote route fails that resolution with TRANSPORT_ERROR, is an omission from an all-runtime-visible request, and leaves no route open at its Runtime":
       let (w, s) = nextCaseDir()
       let (mRoot, _) = meterContract()
 
@@ -1420,6 +1420,18 @@ when defined(posix) or defined(windows):
       )
       defer:
         stopScriptedTarget(t2)
+      let t3 = startScriptedTarget(
+        ScriptConfig(
+          server: partyC,
+          client: partyA,
+          mode: smOkRc,
+          providerName: MeterModule,
+          providerRoot: mRoot,
+          routeId: "route-colliding-42",
+        )
+      )
+      defer:
+        stopScriptedTarget(t3)
 
       let p = newRemotePair(
         w,
@@ -1428,10 +1440,12 @@ when defined(posix) or defined(windows):
         partyB,
         partyC,
         PairOpts(
+          srcEnrolled: @[partyB, partyC],
           srcWithLocalMeter: true,
           srcFacades: @[
             mkFacadeCfg("fac-r1", partyB.id, t1.port, mRoot, started = true),
             mkFacadeCfg("fac-r2", partyB.id, t2.port, mRoot, started = true),
+            mkFacadeCfg("fac-r3", partyC.id, t3.port, mRoot, started = true),
           ],
         ),
       )
@@ -1449,10 +1463,20 @@ when defined(posix) or defined(windows):
       check dupSingle.code == ecTransport
       check dupSingle.resp.routes.len == 0
 
-      # 3) [RUN-1167] all-runtime-visible resolution hitting the colliding route id -> TRANSPORT_ERROR
+      # The same identifier at the same Runtime may be the route c1 holds: kept.
+      check t2.closeRequests.load == 0
+
+      # 3) [SPEC RUNTIME l.3029] An all-runtime-visible request follows its
+      # omission and `partial` rules: the local provider's route is returned.
       let dupAll = establishReq(p.c1Rc, "k-col-3", mRoot, allRuntime = true)
-      check dupAll.code == ecTransport
-      check dupAll.resp.routes.len == 0
+      require dupAll.code == ecOk
+      check dupAll.resp.partial
+      require dupAll.resp.routes.len == 1
+      check dupAll.resp.routes[0].target_provider.provider == p.localMeterP
+      check t1.closeRequests.load == 0
+      check t2.closeRequests.load == 0
+      # Another Runtime's route of that identifier is nobody's: closed there.
+      check t3.closeRequests.load == 1
 
       # 4) Collision with a LOCAL route id held by c1 -> TRANSPORT_ERROR
       let loc = establishReq(p.c1Rc, "k-loc-1", mRoot, Opt.some(p.localMeterP))
@@ -1477,6 +1501,7 @@ when defined(posix) or defined(windows):
       let dupLocal = establishReq(p.c1Rc, "k-col-4", mRoot, Opt.some("fac-r2"))
       check dupLocal.code == ecTransport
       check dupLocal.resp.routes.len == 0
+      check tLocDup.closeRequests.load == 1
 
   for p in [partyA, partyB, partyC]:
     p.free()

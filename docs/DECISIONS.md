@@ -13757,6 +13757,10 @@ their history.
 - **Amended 2026-12-02 (review B5; `RUN-0529`, `RUN-1175`):** the provider id a facade learns from continuations is the
   first one's `provider`, when that names the facade's own target Runtime: the later ones name providers of other
   Runtimes.
+- **Amended 2026-12-02 (review B6; RUNTIME l.3026-3029; `RUN-1167`):** a collision fails that resolution only. A `single`
+  request answers TRANSPORT_ERROR; an `all-runtime-visible` one omits that provider, sets `partial` and returns the
+  others (TRANSPORT_ERROR if none is left). [IMPL] A resolved route that is not returned is closed at the Runtime that
+  owns it, best effort, unless the route the consumer holds under that identifier is of the same Runtime.
 
 ### G699 — Remote Runtime Control event subscriptions (lifting G413 interim)
 - **Kind:** FREE · **Specs:** RUNTIME §9.3.14 l.3184, §9.3.15 (`RUN-0676`, `RUN-0677`).

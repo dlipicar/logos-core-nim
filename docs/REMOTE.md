@@ -416,8 +416,9 @@ as local execution intent (`RUN-0286`, `RUN-0628`, `RUN-0992`, `RUN-1050`).
   unexported, unauthorized, or stopped facades are hidden. For a local consumer, the Runtime transparently
   follows continuations within `max_continuation_hops` (default 4) with `(runtimeId, providerId)` cycle detection
   (`RUN-0562`) and enrolled-target authentication at every hop (`RUN-0868`, `RUN-0937`). A resolved route whose
-  identifier collides with any route the consumer already holds (local or remote) fails resolution with
-  `TRANSPORT_ERROR` (`RUN-1167`). Final resolved routes carry the final provider's route id, `target_provider`,
+  identifier collides with any route the consumer already holds (local or remote) fails that resolution with
+  `TRANSPORT_ERROR` (`RUN-1167`); an `all-runtime-visible` request omits it. Final resolved routes carry the final
+  provider's route id, `target_provider`,
   and descriptor bound to the original consumer (`TXT-0182`–`TXT-0185`), are materializable, renewable, and
   closable directly on the consumer's local Runtime Control binding (direct and hosted), and stay independent of
   traversed intermediate facades (`TXT-0186`, `TXT-0187`). Over a `connect_remote` binding, `resp.continuations`

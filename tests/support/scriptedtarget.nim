@@ -98,6 +98,7 @@ when defined(posix) or defined(windows):
       ticketOffers*: Atomic[int]
       activeConns*: Atomic[int]
       lastHelloTokenLen*: Atomic[int]
+      closeRequests*: Atomic[int]
       establishCount: Atomic[int]
       establishes: Channel[EstablishSeen]
       thread: Thread[ptr ScriptedTargetObj]
@@ -370,6 +371,20 @@ when defined(posix) or defined(windows):
             rid = "route-scripted-" & $nth
           let resp = buildScriptedEstablishResp(t, cfg, rid)
           await sendOkResponse(s, rcB, req.id, "establish_route", resp)
+      elif req.methodName == "close_route":
+        discard t.closeRequests.fetchAdd(1)
+        let cr = LogosNSRuntimeControlCloseRouteRequest.decode(encodeCbor(req.params)).valueOr:
+          return
+        let resp = encode(
+            LogosNSRuntimeControlCloseRouteResponse(
+              route: cr.route,
+              state: LogosNSRuntimeControlRouteState(
+                kind: LogosNSRuntimeControlRouteStateKind.Closed
+              ),
+            )
+          )
+          .get(@[])
+        await sendOkResponse(s, rcB, req.id, "close_route", resp)
       elif req.methodName == "list_modules" and cfg.mode == smNotReadyState:
         let rec = LogosNSRuntimeControlModuleRecord(
           module: (if cfg.providerName.len > 0: cfg.providerName else: "meter_module"),
