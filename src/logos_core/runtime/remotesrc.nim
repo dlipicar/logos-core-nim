@@ -2229,10 +2229,33 @@ proc callSyncTimed(
     return err(ans.failure)
   ok(ans.bytes)
 
+proc commitFailure(
+    r: RemoteSrc, t: FacadeEstablishTarget, code: string, reason: Opt[string]
+) =
+  commitFacadeRefresh(
+    r.engine,
+    FacadeRefreshCommit(
+      providerId: t.providerId,
+      configGen: t.configGen,
+      ready: false,
+      failureCode: code,
+      reason: reason,
+    ),
+  )
+
+proc unresolved(
+    r: RemoteSrc, t: FacadeEstablishTarget, failureCode, why: string, code = ecNotReady
+): InvocationFailure =
+  ## [RUN-0605, RUN-0609, RUN-1176] The facade is not usable now for any
+  ## consumer: its state says so before the caller is answered.
+  r.commitFailure(t, failureCode, Opt.some(why))
+  InvocationFailure(code: code, message: Opt.some(why))
+
 proc probeRemoteReadiness(
     r: RemoteSrc,
     bid: uint64,
-    t: FacadeEstablishTarget,
+    provider: Opt[string],
+    modName: string,
     contract: Digest,
     timeoutMs: int,
 ): tuple[code: string, reason: Opt[string], shown: bool] =
@@ -2241,7 +2264,6 @@ proc probeRemoteReadiness(
   ## to classify why `establish_route` was refused. `shown` is false where the
   ## answer itself does not show the provider unusable: the consumer may not
   ## see it, or it is ready.
-  let modName = t.targetModule.get(t.module)
   let listReq =
     encode(LogosNSRuntimeControlListModulesRequest(module: Opt.some(modName))).get(@[])
   let lr = r.callSyncTimed(bid, "list_modules", listReq, timeoutMs)
@@ -2254,8 +2276,8 @@ proc probeRemoteReadiness(
       ("remote-state-unknown", Opt.some("malformed remote list_modules response"), true)
   var matched = Opt.none(LogosNSRuntimeControlModuleRecord)
   for rec in resp.modules:
-    if t.targetProvider.isSome:
-      if rec.provider.isSome and rec.provider.get.provider == t.targetProvider.get:
+    if provider.isSome:
+      if rec.provider.isSome and rec.provider.get.provider == provider.get:
         matched = Opt.some(rec)
         break
     else:
@@ -2299,6 +2321,57 @@ proc probeRemoteReadiness(
     return
       ("remote-not-ready", Opt.some("remote provider is not ready for routing"), false)
 
+proc establishRefused(
+    r: RemoteSrc,
+    bid: uint64,
+    t: FacadeEstablishTarget,
+    provider: Opt[string],
+    modName: string,
+    contract: Digest,
+    e: InvocationFailure,
+    timeoutMs: int,
+): InvocationFailure =
+  ## The failure `establish_route` gave at the facade's target, or at a
+  ## continuation's: what it says of the facade is committed, and the caller's
+  ## own failure is returned.
+  if e.code in {ecTimeout, ecTransport}:
+    # [RUN-1054, RUN-1058] Timeout or lost remote observation MUST NOT assert
+    # failure of the remote realization; `remote-state-unknown` reports it.
+    r.commitFailure(t, "remote-state-unknown", e.message)
+    return InvocationFailure(
+      code: ecNotReady, message: Opt.some(e.message.get("remote state unknown"))
+    )
+  if e.code in {ecNotAuthorised, ecInvalidParams}:
+    # [SPEC RUNTIME l.3050, l.3063, l.3202-3204; G697] The target judged this
+    # consumer or its request, not the provider: only the caller gets the
+    # refusal. The facade and the other consumers' routes stay as they are.
+    return InvocationFailure(code: e.code, message: e.message)
+  let (fcode, freason, shown) =
+    r.probeRemoteReadiness(bid, provider, modName, contract, timeoutMs)
+  if e.code == ecNotReady or shown:
+    # [SPEC RUNTIME l.3064] NOT_READY is about the provider; any other code
+    # says nothing of it, so only what the probe shows is committed.
+    r.commitFailure(t, fcode, freason)
+  InvocationFailure(
+    code: ecNotReady,
+    message: Opt.some(freason.get("remote facade provider is not ready")),
+  )
+
+proc connectRefused(
+    r: RemoteSrc, t: FacadeEstablishTarget, e: InvocationFailure
+): InvocationFailure =
+  ## The facade's target, or a continuation's, could not be connected to.
+  let msg = e.message.get("")
+  r.commitFailure(
+    t,
+    (if "timed out" in msg: "remote-state-unknown" else: "remote-unreachable"),
+    Opt.some(if msg.len > 0: msg else: "remote Runtime unreachable"),
+  )
+  InvocationFailure(
+    code: (if e.code == ecNotAuthorised: ecNotAuthorised else: ecNotReady),
+    message: e.message,
+  )
+
 proc fetchRemoteSurface(
     r: RemoteSrc,
     bid: uint64,
@@ -2337,6 +2410,7 @@ proc fetchRemoteSurface(
 proc retainResolved(
     r: RemoteSrc,
     work: FacadeEstablishWork,
+    t: FacadeEstablishTarget,
     targetRuntime, rcHost: string,
     rcPort: uint16,
     rcRoot: Digest,
@@ -2365,6 +2439,10 @@ proc retainResolved(
     )
   )
   if not ans.ok:
+    if ans.failure.code != ecTransport:
+      # [RUN-0605] The Runtime's descriptor is not one this consumer can use.
+      # A collision (TRANSPORT_ERROR) says nothing of the facade.
+      r.commitFailure(t, "remote-state-unknown", ans.failure.message)
     return err(ans.failure)
   ok()
 
@@ -2379,36 +2457,14 @@ proc resolveOneFacade(
   let enr = r.ask(SrcMsg(kind: smCheckEnroll, textA: t.targetRuntime))
   let localRuntimeId = enr.textA
   if not enr.ok:
-    commitFacadeRefresh(
-      r.engine,
-      FacadeRefreshCommit(
-        providerId: t.providerId,
-        configGen: t.configGen,
-        ready: false,
-        failureCode: "remote-unreachable",
-        reason: Opt.some("target Runtime is not enrolled"),
-      ),
-    )
     return err(
-      InvocationFailure(
-        code: ecNotAuthorised, message: Opt.some("target Runtime is not enrolled")
+      r.unresolved(
+        t, "remote-unreachable", "target Runtime is not enrolled", ecNotAuthorised
       )
     )
   if t.targetAddress.isQuic:
-    commitFacadeRefresh(
-      r.engine,
-      FacadeRefreshCommit(
-        providerId: t.providerId,
-        configGen: t.configGen,
-        ready: false,
-        failureCode: "remote-unreachable",
-        reason: Opt.some("quic remote transport is not supported"),
-      ),
-    )
     return err(
-      InvocationFailure(
-        code: ecNotReady, message: Opt.some("quic remote transport is not supported")
-      )
+      r.unresolved(t, "remote-unreachable", "quic remote transport is not supported")
     )
   let tcp = t.targetAddress.tlsTcp
   let fKey = facadeTargetKey(t.providerId)
@@ -2422,27 +2478,7 @@ proc resolveOneFacade(
     fKey,
   )
   if bidRes.isErr:
-    let e = bidRes.error
-    let msg = e.message.get("")
-    let failCode =
-      if "timed out" in msg:
-        "remote-state-unknown"
-      elif e.code == ecNotAuthorised:
-        "remote-unreachable"
-      else:
-        "remote-unreachable"
-    commitFacadeRefresh(
-      r.engine,
-      FacadeRefreshCommit(
-        providerId: t.providerId,
-        configGen: t.configGen,
-        ready: false,
-        failureCode: failCode,
-        reason: Opt.some(if msg.len > 0: msg else: "remote Runtime unreachable"),
-      ),
-    )
-    let retCode = if e.code == ecNotAuthorised: ecNotAuthorised else: ecNotReady
-    return err(InvocationFailure(code: retCode, message: e.message))
+    return err(r.connectRefused(t, bidRes.error))
   let bid = bidRes.get
   var released = false
   defer:
@@ -2471,65 +2507,21 @@ proc resolveOneFacade(
     )
   let estAns = r.callSyncTimed(bid, "establish_route", estBytes, refreshTimeoutMs)
   if estAns.isErr:
-    let e = estAns.error
-    if e.code in {ecTimeout, ecTransport}:
-      # [RUN-1054, RUN-1058] Timeout or lost remote observation MUST NOT assert
-      # failure of the remote realization; `remote-state-unknown` reports it.
-      commitFacadeRefresh(
-        r.engine,
-        FacadeRefreshCommit(
-          providerId: t.providerId,
-          configGen: t.configGen,
-          ready: false,
-          failureCode: "remote-state-unknown",
-          reason: e.message,
-        ),
-      )
-      return err(
-        InvocationFailure(
-          code: ecNotReady, message: Opt.some(e.message.get("remote state unknown"))
-        )
-      )
-    if e.code in {ecNotAuthorised, ecInvalidParams}:
-      # [SPEC RUNTIME l.3050, l.3063, l.3202-3204; G697] The target judged this
-      # consumer or its request, not the provider: only the caller gets the
-      # refusal. The facade and the other consumers' routes stay as they are.
-      return err(InvocationFailure(code: e.code, message: e.message))
-    let (fcode, freason, shown) =
-      r.probeRemoteReadiness(bid, t, work.contract, refreshTimeoutMs)
-    if e.code == ecNotReady or shown:
-      # [SPEC RUNTIME l.3064] NOT_READY is about the provider; any other code
-      # says nothing of it, so only what the probe shows is committed.
-      commitFacadeRefresh(
-        r.engine,
-        FacadeRefreshCommit(
-          providerId: t.providerId,
-          configGen: t.configGen,
-          ready: false,
-          failureCode: fcode,
-          reason: freason,
-        ),
-      )
     return err(
-      InvocationFailure(
-        code: ecNotReady,
-        message: Opt.some(freason.get("remote facade provider is not ready")),
+      r.establishRefused(
+        bid,
+        t,
+        t.targetProvider,
+        t.targetModule.get(t.module),
+        work.contract,
+        estAns.error,
+        refreshTimeoutMs,
       )
     )
   let resp = LogosNSRuntimeControlEstablishRouteResponse.decode(estAns.get).valueOr:
-    commitFacadeRefresh(
-      r.engine,
-      FacadeRefreshCommit(
-        providerId: t.providerId,
-        configGen: t.configGen,
-        ready: false,
-        failureCode: "remote-state-unknown",
-        reason: Opt.some("malformed remote establish_route response"),
-      ),
-    )
     return err(
-      InvocationFailure(
-        code: ecModule, message: Opt.some("malformed remote establish_route response")
+      r.unresolved(
+        t, "remote-state-unknown", "malformed remote establish_route response", ecModule
       )
     )
   if resp.routes.len > 0:
@@ -2539,20 +2531,9 @@ proc resolveOneFacade(
       toDigest(rec.expected_contract.get.schema_root) == Opt.some(work.contract) and
       (t.targetModule.isNone or rec.module == t.targetModule.get)
     if not contractOk:
-      commitFacadeRefresh(
-        r.engine,
-        FacadeRefreshCommit(
-          providerId: t.providerId,
-          configGen: t.configGen,
-          ready: false,
-          failureCode: "contract-mismatch",
-          reason: Opt.some("remote route contract does not match facade"),
-        ),
-      )
       return err(
-        InvocationFailure(
-          code: ecNotReady,
-          message: Opt.some("remote route contract does not match facade"),
+        r.unresolved(
+          t, "contract-mismatch", "remote route contract does not match facade"
         )
       )
     let surf = r.fetchRemoteSurface(
@@ -2560,25 +2541,22 @@ proc resolveOneFacade(
       refreshTimeoutMs,
     )
     if surf.mismatch:
-      commitFacadeRefresh(
-        r.engine,
-        FacadeRefreshCommit(
-          providerId: t.providerId,
-          configGen: t.configGen,
-          ready: false,
-          failureCode: "contract-mismatch",
-          reason: Opt.some("remote provider surface does not satisfy selected contract"),
-        ),
-      )
       return err(
-        InvocationFailure(
-          code: ecNotReady,
-          message:
-            Opt.some("remote provider surface does not satisfy selected contract"),
+        r.unresolved(
+          t, "contract-mismatch",
+          "remote provider surface does not satisfy selected contract",
         )
       )
     ?r.retainResolved(
-      work, t.targetRuntime, tcp.host, uint16(tcp.port), rcRoot, t.providerId, fKey, rec
+      work,
+      t,
+      t.targetRuntime,
+      tcp.host,
+      uint16(tcp.port),
+      rcRoot,
+      t.providerId,
+      fKey,
+      rec,
     )
     commitFacadeRefresh(
       r.engine,
@@ -2593,18 +2571,11 @@ proc resolveOneFacade(
     )
     return ok(rec)
   if resp.continuations.len == 0:
-    commitFacadeRefresh(
-      r.engine,
-      FacadeRefreshCommit(
-        providerId: t.providerId,
-        configGen: t.configGen,
-        ready: false,
-        failureCode: "remote-not-ready",
-        reason: Opt.some("remote Runtime returned neither a route nor a continuation"),
-      ),
-    )
     return err(
-      InvocationFailure(code: ecNotReady, message: Opt.some("no route or continuation"))
+      r.unresolved(
+        t, "remote-not-ready",
+        "remote Runtime returned neither a route nor a continuation",
+      )
     )
   # [5-7b; B7; RUN-0554, RUN-0562, RUN-0868, RUN-0937, RUN-0941, RUN-1167,
   # TXT-0182..0187] Follow continuations within `work.maxHops`, with cycle
@@ -2620,48 +2591,40 @@ proc resolveOneFacade(
   while curConts.len > 0:
     inc hops
     if hops > int(work.maxHops):
-      return err(
-        InvocationFailure(
-          code: ecNotReady, message: Opt.some("continuation hop limit exceeded")
-        )
-      )
+      # [SPEC RUNTIME l.3058, l.3194; IMPL] No path to the provider within the
+      # bounds, as for a cycle, an address or a Runtime this one cannot use.
+      return
+        err(r.unresolved(t, "remote-unreachable", "continuation hop limit exceeded"))
     let cont = curConts[0]
     if cont.target.runtime.runtime_instance_id.isNone or cont.target.provider.isNone:
       return err(
-        InvocationFailure(
-          code: ecNotReady, message: Opt.some("continuation target is incomplete")
-        )
+        r.unresolved(t, "remote-state-unknown", "continuation target is incomplete")
       )
     let nextRt = cont.target.runtime.runtime_instance_id.get
     let nextProv = cont.target.provider.get
     let nextAddrOpt = remoteAddress(cont.target.runtime.address)
     if nextAddrOpt.isNone or nextAddrOpt.get.isQuic or nextAddrOpt.get.mismatching:
       return err(
-        InvocationFailure(
-          code: ecNotReady,
-          message: Opt.some("continuation target address is unsupported"),
+        r.unresolved(
+          t, "remote-unreachable", "continuation target address is unsupported"
         )
       )
     if (nextRt, nextProv) in visited:
-      return err(
-        InvocationFailure(
-          code: ecNotReady, message: Opt.some("continuation cycle detected")
-        )
-      )
+      return err(r.unresolved(t, "remote-unreachable", "continuation cycle detected"))
     visited.incl((nextRt, nextProv))
     # [RUN-0868, RUN-0937] Authenticate continuation target against enrolled set.
     let nextEnr = r.ask(SrcMsg(kind: smCheckEnroll, textA: nextRt))
     if not nextEnr.ok:
       return err(
-        InvocationFailure(
-          code: ecNotAuthorised,
-          message: Opt.some("continuation target Runtime is not enrolled"),
+        r.unresolved(
+          t, "remote-unreachable", "continuation target Runtime is not enrolled",
+          ecNotAuthorised,
         )
       )
     let nextTcp = nextAddrOpt.get.tlsTcp
     # [TXT-0186, TXT-0187] Open directly to `nextRt` using `nextRt`'s own target
     # process (targetKey = ""), independent of traversed intermediate facades.
-    let hopBid = ?r.openOnceFacadeRc(
+    let hopBid = r.openOnceFacadeRc(
       work.consumer,
       work.attempt,
       nextRt,
@@ -2669,7 +2632,8 @@ proc resolveOneFacade(
       uint16(nextTcp.port),
       rcRoot,
       "",
-    )
+    ).valueOr:
+      return err(r.connectRefused(t, error))
     defer:
       r.releaseBinding(hopBid)
     let hopReq = encode(
@@ -2695,11 +2659,21 @@ proc resolveOneFacade(
       )
     let hopAns = r.callSyncTimed(hopBid, "establish_route", hopReq, refreshTimeoutMs)
     if hopAns.isErr:
-      return err(hopAns.error)
+      return err(
+        r.establishRefused(
+          hopBid,
+          t,
+          Opt.some(nextProv),
+          cont.target.module.get(t.targetModule.get(t.module)),
+          work.contract,
+          hopAns.error,
+          refreshTimeoutMs,
+        )
+      )
     let hopResp = LogosNSRuntimeControlEstablishRouteResponse.decode(hopAns.get).valueOr:
       return err(
-        InvocationFailure(
-          code: ecModule, message: Opt.some("malformed continuation establish_route")
+        r.unresolved(
+          t, "remote-state-unknown", "malformed continuation establish_route", ecModule
         )
       )
     if hopResp.routes.len > 0:
@@ -2707,37 +2681,23 @@ proc resolveOneFacade(
       if rec.expected_contract.isNone or
           toDigest(rec.expected_contract.get.schema_root) != Opt.some(work.contract):
         return err(
-          InvocationFailure(
-            code: ecNotReady, message: Opt.some("continuation route contract mismatch")
-          )
+          r.unresolved(t, "contract-mismatch", "continuation route contract mismatch")
         )
       let surf = r.fetchRemoteSurface(
         hopBid, nextRt, rec.target_provider.provider, rec.module, work.contract,
         refreshTimeoutMs,
       )
       if surf.mismatch:
-        commitFacadeRefresh(
-          r.engine,
-          FacadeRefreshCommit(
-            providerId: t.providerId,
-            configGen: t.configGen,
-            ready: false,
-            failureCode: "contract-mismatch",
-            reason:
-              Opt.some("remote provider surface does not satisfy selected contract"),
-          ),
-        )
         return err(
-          InvocationFailure(
-            code: ecNotReady,
-            message:
-              Opt.some("remote provider surface does not satisfy selected contract"),
+          r.unresolved(
+            t, "contract-mismatch",
+            "remote provider surface does not satisfy selected contract",
           )
         )
       # [TXT-0186, TXT-0187] Retain with `facadeProvider = ""` and `targetKey = ""`
       # so stopping or removing any traversed intermediate facade never ends it!
       ?r.retainResolved(
-        work, nextRt, nextTcp.host, uint16(nextTcp.port), rcRoot, "", "", rec
+        work, t, nextRt, nextTcp.host, uint16(nextTcp.port), rcRoot, "", "", rec
       )
       commitFacadeRefresh(
         r.engine,
@@ -2755,9 +2715,9 @@ proc resolveOneFacade(
       curConts = hopResp.continuations
     else:
       return err(
-        InvocationFailure(
-          code: ecNotReady,
-          message: Opt.some("continuation returned neither a route nor a continuation"),
+        r.unresolved(
+          t, "remote-not-ready",
+          "continuation returned neither a route nor a continuation",
         )
       )
   err(InvocationFailure(code: ecNotReady, message: Opt.some("continuation unresolved")))

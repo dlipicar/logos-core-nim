@@ -40,6 +40,7 @@ when defined(posix) or defined(windows):
       smNotReadyState ## establish_route -> NOT_READY; list_modules returns `moduleState`
       smContinuation
         ## establish_route returns a route_continuation to `contRuntimeId`/`contPort`
+      smNoResult ## establish_route returns neither a route nor a continuation
 
     ScriptConfig* = object
       server*: Party ## identity presented in TLS handshake
@@ -54,8 +55,10 @@ when defined(posix) or defined(windows):
       moduleReason*: string ## for smNotReadyState
       contRuntimeId*: string ## for smContinuation
       contPort*: uint16 ## for smContinuation
-      contProvider*: string ## for smContinuation
+      contProvider*: string ## for smContinuation; empty: the target names none
       contFacadeProvider*: string ## for smContinuation
+      contQuic*: bool ## for smContinuation: the target has a quic address
+      refusal*: ErrorCode ## for smNotReadyState: `establish_route`'s code, if not OK
 
     WireConfig = object
       ## Value-only copy sent across `cfgChan` so no `P256Key` ref crosses
@@ -78,6 +81,8 @@ when defined(posix) or defined(windows):
       contPort: uint16
       contProvider: string
       contFacadeProvider: string
+      contQuic: bool
+      refusal: ErrorCode
 
     ScriptedTargetObj = object
       cfgChan: Channel[WireConfig]
@@ -285,7 +290,7 @@ when defined(posix) or defined(windows):
                   id: req.id,
                   ok: false,
                   failure: InvocationFailure(
-                    code: ecNotReady,
+                    code: (if cfg.refusal == ecOk: ecNotReady else: cfg.refusal),
                     message: Opt.some(
                       if cfg.moduleReason.len > 0:
                         cfg.moduleReason
@@ -301,28 +306,47 @@ when defined(posix) or defined(windows):
         elif cfg.mode == smContinuation:
           let fp =
             if cfg.contFacadeProvider.len > 0: cfg.contFacadeProvider else: "fac-hop"
+          let address =
+            if cfg.contQuic:
+              LogosNSRuntimeControlRuntimeAddress(
+                kind:
+                  LogosNSRuntimeControlRuntimeAddressKind.logos_NS_runtime_control_Quic_runtime_address,
+                arm_logos_NS_runtime_control_Quic_runtime_address: LogosNSRuntimeControlQuicRuntimeAddress(
+                  host: "127.0.0.1",
+                  port: cfg.contPort,
+                  profile: Opt.some("logos.remote.quic"),
+                  alpn: Opt.some("logos.remote.quic"),
+                ),
+              )
+            else:
+              LogosNSRuntimeControlRuntimeAddress(
+                kind:
+                  LogosNSRuntimeControlRuntimeAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
+                arm_logos_NS_runtime_control_Tls_tcp_runtime_address: LogosNSRuntimeControlTlsTcpRuntimeAddress(
+                  host: "127.0.0.1", port: cfg.contPort
+                ),
+              )
           let cont = LogosNSRuntimeControlRouteContinuation(
             provider: LogosNSRuntimeModuleProviderAddress(
               runtime_instance_id: Opt.some(cfg.serverId), provider: fp
             ),
             target: LogosNSRuntimeControlRemoteProviderTarget(
               runtime: LogosNSRuntimeControlRuntimeEndpoint(
-                runtime_instance_id: Opt.some(cfg.contRuntimeId),
-                address: LogosNSRuntimeControlRuntimeAddress(
-                  kind:
-                    LogosNSRuntimeControlRuntimeAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
-                  arm_logos_NS_runtime_control_Tls_tcp_runtime_address: LogosNSRuntimeControlTlsTcpRuntimeAddress(
-                    host: "127.0.0.1", port: cfg.contPort
-                  ),
-                ),
+                runtime_instance_id: Opt.some(cfg.contRuntimeId), address: address
               ),
-              provider: Opt.some(cfg.contProvider),
+              provider: (
+                if cfg.contProvider.len > 0: Opt.some(cfg.contProvider)
+                else: Opt.none(string)
+              ),
             ),
           )
           let resp = encode(
               LogosNSRuntimeControlEstablishRouteResponse(continuations: @[cont])
             )
             .get(@[])
+          await sendOkResponse(s, rcB, req.id, "establish_route", resp)
+        elif cfg.mode == smNoResult:
+          let resp = encode(LogosNSRuntimeControlEstablishRouteResponse()).get(@[])
           await sendOkResponse(s, rcB, req.id, "establish_route", resp)
         else:
           let rid = (if cfg.routeId.len > 0: cfg.routeId else: "route-scripted-1")
@@ -430,6 +454,8 @@ when defined(posix) or defined(windows):
       contPort: cfg.contPort,
       contProvider: cfg.contProvider,
       contFacadeProvider: cfg.contFacadeProvider,
+      contQuic: cfg.contQuic,
+      refusal: cfg.refusal,
     )
     let t = createShared(ScriptedTargetObj)
     t.cfgChan.open()

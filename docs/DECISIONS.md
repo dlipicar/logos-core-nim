@@ -13740,6 +13740,13 @@ their history.
   - Final resolved routes preserve the final provider's route id, `target_provider`, and `remote-transport` descriptor bound to the original consumer (`TXT-0182`–`TXT-0185`), are materializable/renewable/closable directly on the consumer's local RC binding (both direct and hosted Module Host consumers), and are retained with `facadeProvider = ""` and `targetKey = ""` so stopping or removing any traversed intermediate facade never ends them (`TXT-0186`, `TXT-0187`).
   - `connect_remote` bindings pass `resp.continuations` through unchanged (`TXT-0188`).
 - **Status:** built in Step 5-7b Phase A (I174).
+- **Amended 2026-12-02 (review B4; `RUN-0605`, `RUN-0607`, `RUN-0609`, `RUN-1176`):** every failure past a continuation
+  commits its classification to the facade before the caller is answered: `remote-unreachable` for a connection that
+  fails and, [IMPL], for the hop limit, a cycle, an unsupported address and a Runtime that is not enrolled;
+  `remote-state-unknown` for a timeout, an incomplete continuation, a malformed answer and a route descriptor this
+  Runtime cannot use; `contract-mismatch` for a route of another contract; `remote-not-ready` for neither a route nor
+  a continuation; and for a refused `establish_route` what G697 commits at the facade's own target, probed at the
+  Runtime that refused it. A refusal of the consumer itself commits nothing (G697).
 
 ### G699 — Remote Runtime Control event subscriptions (lifting G413 interim)
 - **Kind:** FREE · **Specs:** RUNTIME §9.3.14 l.3184, §9.3.15 (`RUN-0676`, `RUN-0677`).

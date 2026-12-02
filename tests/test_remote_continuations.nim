@@ -262,6 +262,38 @@ when defined(posix) or defined(windows):
       started: started,
     )
 
+  proc facadeStatus(
+      rc: ptr LogosRuntimeControlBinding, provider: string
+  ): tuple[state: LogosNSRuntimeControlStateKind, failure: string] =
+    ## A facade's `state` and `failure` ("" if none), from `get_readiness`.
+    let r = rcCall(
+      rc,
+      "get_readiness",
+      encode(
+        LogosNSRuntimeControlGetReadinessRequest(
+          module: MeterModule,
+          provider:
+            Opt.some(rc_types.LogosNSRuntimeModuleProviderAddress(provider: provider)),
+        )
+      ).tryGet,
+    )
+    doAssert r.code == ecOk, "get_readiness: " & r.msg
+    let resp = LogosNSRuntimeControlGetReadinessResponse.decode(r.bytes).tryGet
+    (resp.state.kind, resp.failure.get(""))
+
+  proc setReady(e: plumbing.Engine, provider: string) =
+    ## The facade as an earlier, successful refresh leaves it.
+    discard e.call(
+      plumbing.Request(
+        kind: rqFacadeRefreshCommit,
+        facadeRefresh: FacadeRefreshCommit(
+          providerId: provider,
+          configGen: e.facadeConfigGenForTests(provider),
+          ready: true,
+        ),
+      )
+    )
+
   # Direct static client for 3-Runtime chain (separate slot array from remotepair)
   type ChainClient = object
     rc: ptr LogosRuntimeControlBinding
@@ -996,6 +1028,220 @@ when defined(posix) or defined(windows):
       let hopRes = establishReq(p.c1Rc, "k-hop", mRoot, Opt.some("fac-hops"))
       check hopRes.code == ecNotReady
       check "hop limit" in hopRes.msg
+
+    test "[RUN-0605] [RUN-0609] [RUN-1176] [IMPL-DECISION G698] a facade whose final provider, behind a continuation, stops is no longer ready":
+      let (w, s) = nextCaseDir()
+      let ch = newChain3(w, s)
+      defer:
+        ch.finish()
+      require establishReq(ch.aRc, "st-1", ch.meterRoot, Opt.some("fac-via-b")).code ==
+        ecOk
+      check facadeStatus(ch.aRc, "fac-via-b") ==
+        (LogosNSRuntimeControlStateKind.Ready, "")
+      require ch.rtC.stop(MeterId).tryGet.state == msUnloaded
+      check establishReq(ch.aRc, "st-2", ch.meterRoot, Opt.some("fac-via-b")).code ==
+        ecNotReady
+      check facadeStatus(ch.aRc, "fac-via-b") ==
+        (LogosNSRuntimeControlStateKind.Loaded, "remote-stopped")
+      require ch.rtC.start(MeterId).tryGet.state == msReady
+      check establishReq(ch.aRc, "st-3", ch.meterRoot, Opt.some("fac-via-b")).code ==
+        ecOk
+      check facadeStatus(ch.aRc, "fac-via-b") ==
+        (LogosNSRuntimeControlStateKind.Ready, "")
+
+    test "[RUN-0605] [RUN-0607] [RUN-0609] [RUN-1058] [RUN-1176] [IMPL-DECISION G698] every failure past a continuation is committed to the facade, with its classification":
+      let (w, s) = nextCaseDir()
+      let (mRoot, _) = meterContract()
+      var otherRoot: Digest
+      otherRoot[0] = 0x55'u8
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          srcEnrolled: @[partyB, partyC],
+          srcMaxContinuationHops: 1,
+          srcFacades: @[mkFacadeCfg("fac-hop", partyB.id, freePort(), mRoot)],
+        ),
+      )
+      defer:
+        p.finish()
+
+      var n = 0
+
+      proc refused(
+          what: string,
+          hop: ScriptConfig,
+          code: ErrorCode,
+          state: LogosNSRuntimeControlStateKind,
+          failure: string,
+          next = Opt.none(ScriptConfig),
+      ) =
+        ## `hop` is the first target's continuation, to the scripted target
+        ## `next` if one is given.
+        checkpoint(what)
+        inc n
+        var t2: ScriptedTarget
+        var first = hop
+        first.server = partyB
+        first.client = partyA
+        first.mode = smContinuation
+        if next.isSome:
+          var c = next.get
+          c.server = partyC
+          c.client = partyA
+          c.providerName = MeterModule
+          t2 = startScriptedTarget(c)
+          first.contRuntimeId = partyC.id
+          first.contPort = t2.port
+          first.contProvider = "p-scripted"
+        let t1 = startScriptedTarget(first)
+        p.src.reconfigureFacadeForTests("fac-hop", partyB.id, t1.port)
+        p.src.setReady("fac-hop")
+        check facadeStatus(p.c1Rc, "fac-hop") ==
+          (LogosNSRuntimeControlStateKind.Ready, "")
+        check establishReq(p.c1Rc, "hop-" & $n, mRoot, Opt.some("fac-hop")).code == code
+        check facadeStatus(p.c1Rc, "fac-hop") == (state, failure)
+        stopScriptedTarget(t1)
+        stopScriptedTarget(t2)
+
+      const
+        Failed = LogosNSRuntimeControlStateKind.Error
+        Loaded = LogosNSRuntimeControlStateKind.Loaded
+        Ready = LogosNSRuntimeControlStateKind.Ready
+      let dead = freePort()
+      refused(
+        "cycle",
+        ScriptConfig(contRuntimeId: partyA.id, contPort: dead, contProvider: "fac-hop"),
+        ecNotReady,
+        Failed,
+        "remote-unreachable",
+      )
+      refused(
+        "unenrolled Runtime",
+        ScriptConfig(
+          contRuntimeId: "11111111-2222-4333-8444-555555555555",
+          contPort: dead,
+          contProvider: "p-scripted",
+        ),
+        ecNotAuthorised,
+        Failed,
+        "remote-unreachable",
+      )
+      refused(
+        "unsupported address",
+        ScriptConfig(
+          contRuntimeId: partyC.id,
+          contPort: dead,
+          contProvider: "p-scripted",
+          contQuic: true,
+        ),
+        ecNotReady,
+        Failed,
+        "remote-unreachable",
+      )
+      refused(
+        "incomplete target",
+        ScriptConfig(contRuntimeId: partyC.id, contPort: dead),
+        ecNotReady,
+        Failed,
+        "remote-state-unknown",
+      )
+      refused(
+        "no connection",
+        ScriptConfig(
+          contRuntimeId: partyC.id, contPort: dead, contProvider: "p-scripted"
+        ),
+        ecNotReady,
+        Failed,
+        "remote-unreachable",
+      )
+      refused(
+        "hop limit",
+        ScriptConfig(),
+        ecNotReady,
+        Failed,
+        "remote-unreachable",
+        Opt.some(
+          ScriptConfig(
+            mode: smContinuation,
+            contRuntimeId: partyC.id,
+            contPort: dead,
+            contProvider: "p-scripted-2",
+          )
+        ),
+      )
+      refused(
+        "no answer",
+        ScriptConfig(),
+        ecNotReady,
+        Failed,
+        "remote-state-unknown",
+        Opt.some(ScriptConfig(mode: smUnresponsiveRc)),
+      )
+      refused(
+        "provider not ready",
+        ScriptConfig(),
+        ecNotReady,
+        Loaded,
+        "remote-not-ready",
+        Opt.some(
+          ScriptConfig(mode: smNotReadyState, providerRoot: mRoot, moduleState: Loaded)
+        ),
+      )
+      refused(
+        "provider failed",
+        ScriptConfig(),
+        ecNotReady,
+        Failed,
+        "remote-failed",
+        Opt.some(
+          ScriptConfig(mode: smNotReadyState, providerRoot: mRoot, moduleState: Failed)
+        ),
+      )
+      refused(
+        "another contract",
+        ScriptConfig(),
+        ecNotReady,
+        Failed,
+        "contract-mismatch",
+        Opt.some(ScriptConfig(mode: smOkRc, providerRoot: otherRoot)),
+      )
+      refused(
+        "a descriptor of another Runtime",
+        ScriptConfig(),
+        ecNotAuthorised,
+        Failed,
+        "remote-state-unknown",
+        Opt.some(
+          ScriptConfig(
+            mode: smBadDescWrongRuntime, providerRoot: mRoot, wrongRuntimeId: partyB.id
+          )
+        ),
+      )
+      refused(
+        "neither a route nor a continuation",
+        ScriptConfig(),
+        ecNotReady,
+        Loaded,
+        "remote-not-ready",
+        Opt.some(ScriptConfig(mode: smNoResult)),
+      )
+      # [IMPL-DECISION G697] A refusal of this consumer is its own.
+      refused(
+        "consumer denied",
+        ScriptConfig(),
+        ecNotAuthorised,
+        Ready,
+        "",
+        Opt.some(
+          ScriptConfig(
+            mode: smNotReadyState, refusal: ecNotAuthorised, moduleState: Ready
+          )
+        ),
+      )
 
     test "[RUN-0868] [RUN-0936] [RUN-0937] unenrolled continuation target is refused and routing updates never retarget established routes":
       let (w, s) = nextCaseDir()
