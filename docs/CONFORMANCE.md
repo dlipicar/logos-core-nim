@@ -7,10 +7,10 @@ of its units. `tools/spectrace/spectrace.py` does the bookkeeping. In the dev sh
 
 ## Requirement ledger
 
-Each spec's ledger sits under the conformance tree of the package that owns it: `sdk/conformance/` for the
-SDK (CDE, CMT, HSH and IFC) and `conformance/` for core (the rest); the daemon owns none. `<tree>/requirements/<PFX>.jsonl` holds one line per unit. The first line records the spec file,
-the spec revision and the next free ID. The SDK also carries an extract of core's lines for the units it
-claims or cites (G671; "One gate per package" below).
+Each spec's ledger sits under `conformance/` of the repository that owns it: logos-sdk-common (CDE, CMT, HSH
+and IFC) or core (the rest). `conformance/requirements/<PFX>.jsonl` holds one line per unit. The first line
+records the spec file, the spec revision and the next free ID. logos-sdk-common and the SDK also carry an
+extract of core's lines for the units they claim or cite (G671; "One gate per package" below).
 
 | Prefix | Spec | Prefix | Spec |
 |---|---|---|---|
@@ -2106,59 +2106,60 @@ monorepo it is the implementation gate over all three packages; each package als
 
 ## One gate per package
 
-Each package gates its own claims from its own root, so that each repository can after the lift (G670).
-`--package` names the package and `--root` its root; `--sdk-root` and `--core-root` name its upstreams'
-roots, which it reads and never writes. A command that reads the upstreams requires them, and an option
-naming a root that is not the package's upstream is refused. `--src-dir`, `--sdk-src-dir` and
-`--core-src-dir` name each package's source directory, relative to its root, as its tree declares it
-(G676): `src` by default, `.` for the SDK and the daemon after the lift, never guessed from the files. Without
-`--package` every command sees the monorepo's three packages, at `sdk`, `.` and `daemon`, as before.
+Each package gates its own claims from its own repository (G670). `--package` names the package and `--root`
+its root; `--common-root`, `--sdk-root` and `--core-root` name its upstreams' roots, which it reads and never
+writes. A command that reads the upstreams requires them, and an option naming a root that is not the
+package's upstream is refused. `--src-dir`, `--common-src-dir`, `--sdk-src-dir` and `--core-src-dir` name each
+package's source directory, relative to its root, as its tree declares it (G676): `src` by default, `.` for
+logos-sdk-common, the SDK and the daemon, never guessed from the files. Without `--package` spectrace reads the
+monorepo this repository was before the lift, its three packages at `sdk`, `.` and `daemon`; the self-tests
+still do.
 
-| Package | Root in the monorepo | Upstream roots | Ledgers it holds |
+| Package | Repository | Upstreams | Ledgers it holds |
 |---|---|---|---|
-| `sdk` | `sdk` | none | CDE, CMT, HSH, IFC, and its extract of BCP, CFG and RUN |
-| `core` | `.` | `--sdk-root sdk` | BCP, CAP, CFG, LDR, PKG, RUN, SEC, TRN |
-| `daemon` | `daemon` | `--sdk-root sdk --core-root .` | none |
+| `common` | logos-sdk-common | none | CDE, CMT, HSH, IFC, and its extract of BCP and RUN |
+| `sdk` | logos-sdk-nim | `common` | its extract of BCP, CFG and RUN |
+| `core` | logos-core-nim | `common`, `sdk` | BCP, CAP, CFG, LDR, PKG, RUN, SEC, TRN |
+| `daemon` | logosd-nim | `common`, `sdk`, `core` | none |
 
-Inside the monorepo the spec data stays at its root, so a package's run passes `--spec-dir spec`; the
-lift map plans no move now, so it needs no `--lift-map`. For example:
+With the four repositories side by side, from this one and from the daemon's:
 
 ```bash
-spectrace --package core --root . --sdk-root sdk --spec-dir spec gate
-spectrace --package daemon --root daemon --sdk-root sdk --core-root . --spec-dir spec implementation
+spectrace --package core --root . --src-dir src \
+  --common-root ../logos-sdk-common --common-src-dir . \
+  --sdk-root ../logos-sdk-nim --sdk-src-dir . gate
+spectrace --package daemon --root . --src-dir . \
+  --common-root ../logos-sdk-common --common-src-dir . \
+  --sdk-root ../logos-sdk-nim --sdk-src-dir . \
+  --core-root ../logos-core-nim --core-src-dir src implementation
 ```
 
-- `sync` and `check` act on the package's own ledgers. The SDK's `check` also holds each line of its
-  extract against its own fingerprint and the pinned spec text.
-- `mirror` and `pins` act on the entries tagged with the package and on its own generated modules
-  (`src/logos_<package>/…`, or for the SDK after the lift `logos_sdk/…` at its root). Core's run holds its
-  sets against the SDK's (G459): once the two are apart, the SDK's spec data given as `--base-spec`, then
-  the whole base set, or else its own `spec/` under `--sdk-root` (G676); the SDK's tags in the shared
-  `spec/` before. A core run that sees the SDK's set nowhere fails.
+- `sync` and `check` act on the package's own ledgers. In logos-sdk-common and the SDK, `check` also holds
+  each line of the extract against its own fingerprint and the pinned spec text.
+- `mirror` and `pins` act on the package's own spec data and generated modules: logos-sdk-common's and core's
+  (the SDK and the daemon hold none). Core's run holds its sets against logos-sdk-common's, given as
+  `--base-spec` (G459). A core run that sees that set nowhere fails.
 - `owners` holds X0.4's and X0.5's rules, as G674 narrows them, over the packages it sees. Each file is
-  checked where it is seen, against the owner's file for its ledger. A double claim across the SDK and
-  the daemon fails in the run that sees both: core's run when core's file names the daemon and the SDK
-  claims, the daemon's run when core's file names the SDK and the daemon claims too. The pending list is
-  core's; the daemon suite each entry names is checked where the daemon's tree is seen, and the core suite
-  to come must be a file (G677).
+  checked where it is seen, against the owner's file for its ledger. A double claim across two packages
+  fails in the first run that sees both. The pending list is core's; the daemon suite each entry names is
+  checked where the daemon's tree is seen, and the core suite to come must be a file (G677).
 - `gate` checks the package's own claims, with evidence from its own tree only. Its tests and inspection
-  items may name units only of the specs it can see: its own ledgers, its upstreams' and, for the SDK, its
-  extract. Its ledgers, its extract and its upstreams' ledgers name one spec revision. Its own tree has a
-  runnable case (a test in a suite, not skipped, not under `when false`) of each unit listed in
-  `sdk/conformance/every-package.toml`, today BCP-0104: the SDK claims it, and each package checks its
-  own names (G672). Core's gate also checks the SDK's extract.
-- `implementation` is the daemon's (G672): every package's gate over all three trees, each read from its
-  own root; the owners and pending rules in full; the SDK's extract; and the every-package units in all
-  three trees.
+  items may name units only of the specs it can see: its own ledgers, its upstreams' and its extract. Its
+  ledgers, its extract and its upstreams' ledgers name one spec revision. Its own tree has a runnable case (a
+  test in a suite, not skipped, not under `when false`) of each unit listed in logos-sdk-common's
+  `conformance/every-package.toml`, today BCP-0104: logos-sdk-common claims it, and each package checks its
+  own names (G672). Core's gate also checks the two extracts.
+- `implementation` is the daemon's (G672): every package's gate over the four trees, each read from its
+  own root; the owners and pending rules in full; the extracts; and the every-package units in all four
+  trees.
 - `deploydoc` is the daemon's (G673): `docs/DEPLOYMENT.md` under its root, with the ledgers, claims and
-  evidence of all three packages.
-- `extract` runs from core with `--sdk-root`, or in the monorepo: it checks the SDK's extract against
-  core's ledgers, and `--write` rewrites it.
+  evidence of the four packages.
+- `extract` runs from core: it checks the extracts against core's ledgers, and `--write` rewrites them.
 - `pending`, the re-pin's list, is core's record (G675): its files stay in core's `spec/` and name suites
   and code sites in their monorepo form, resolved through the roots (a path under a package's `src/` under
   its declared source directory, G676). Every site names a file, guard or not (G677). Core's run checks
-  the files and what core and the SDK hold, and counts the entries that rest on the daemon's tree; the
-  daemon's run judges every entry. The SDK's run is refused.
+  the files and what core and the SDKs hold, and counts the entries that rest on the daemon's tree; the
+  daemon's run judges every entry. The runs of logos-sdk-common and the SDK are refused.
 
 **In the flake** (G670). Each repository's flake runs its own checks, over its own spec tree:
 - logos-sdk-common's `spec-mirrors`, `spec-pins`, `spec-ledger`, `spec-owners` and `spec-gate`, with its
@@ -2219,8 +2220,8 @@ It is the one place where the bottom package waits for the middle one.
 entries tagged with that package (see "One gate per package"). The tests recompute those values from
 the mirrors. The flake check `oracle-selftest` cross-checks the vectors with independent implementations:
 - in logos-sdk-common, `oracle/selftest.py` (the normative vectors and the CBOR ones), and `--check` of
-  `oracle/gen_cddl_vectors.py`, `gen_hash_vectors.py` and `gen_nfc_tables.py`, which fail when a vector file
-  or the NFC tables are not what the generator writes;
+  `oracle/gen_cbor_vectors.py`, `gen_cddl_vectors.py`, `gen_hash_vectors.py` and `gen_nfc_tables.py`, which
+  fail when a vector file or the NFC tables are not what the generator writes;
 - in core, `oracle/selftest.py` (the SLH-DSA oracle, `oracle/slhdsa.py`, against the NIST ACVP cases in
   `tests/vectors/slhdsa/`), and `oracle/gen_cose_vectors.py --check` (the COSE_Sign1 vectors,
   `tests/vectors/package/cose.json`).

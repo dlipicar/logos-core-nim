@@ -13776,12 +13776,21 @@ their history.
     matches": `nimble lock` from scratch, the same file byte for byte. The one difference accepted is in the entry
     of a package of ours, whose newest tag Nimble would take (G457). It needs the network, so it is a step of the
     workflow and no flake check. It is not in logos-sdk-nim or logos-sdk-common: the first re-solves to other
-    bearssl, stew and httputils than its D-5 pins, and that question is open.
+    bearssl, stew and httputils than its D-5 pins. Planning accepted that on 2026-12-02, because those locks hold
+    revisions chosen on purpose (D-5).
   - **`oracle-selftest`** is logos-sdk-common's (the CBOR, cdCDDLe and hash oracles, and `--check` of
-    `gen_cddl_vectors.py`, `gen_hash_vectors.py` and `gen_nfc_tables.py`) and core's (the SLH-DSA oracle against the
-    ACVP cases, and `--check` of `gen_cose_vectors.py`, which was in no repository). Nothing is skipped when absent.
-- **Status:** built 2026-12-02 (the review's section E). logos-sdk-common's half reaches core's CI with its next
-  release; `lint-xpkg` still runs nowhere.
+    `gen_cbor_vectors.py`, `gen_cddl_vectors.py`, `gen_hash_vectors.py` and `gen_nfc_tables.py`) and core's (the
+    SLH-DSA oracle against the ACVP cases, and `--check` of `gen_cose_vectors.py`, which was in no repository).
+    Nothing is skipped when absent. `gen_cbor_vectors.py` had no `--check`: `selftest.py` compares its vectors'
+    bytes, and a changed diagnostic text passed it.
+  - **`lint-xpkg`** (G506) is one of logos-sdk-common's `repoChecks`, so every repository has it. A repository now
+    holds one package, and a read of another package's file fails where it is built or run. What the lint still finds
+    is installed code that works only in its own repository: a tracked path read from the working directory, and a
+    climb from a file out of its package's source root (`xpkg.py --package`). Core, logos-sdk-nim and the daemon have
+    no finding; logos-sdk-common has eight, in four entries of its `tools/lint/xpkg.toml`, each with its reason.
+    Core's `tools/lint/xpkg.toml`, eight entries about the monorepo's edges that nothing read, is removed.
+- **Status:** built 2026-12-02 (the review's section E). logos-sdk-common's half, `lint-xpkg` included, reaches
+  core's and the daemon's CI with its next release.
 
 ### G766 — An inspection item and a document name files that exist
 - **Kind:** IMPL · **Specs:** none (the gate's own rule; DECISIONS G461, G670, G673); the review of 2026-12-02, E4, E5, E9.
@@ -13798,8 +13807,8 @@ their history.
     a file of that tree where the run sees it; a fragment names a heading.
   - The gate's line is "claimed units with evidence", followed by how many rest on an inspection item alone.
 - **Status:** built 2026-12-02. It takes effect in core and the daemon at their next bump of logos-sdk-common; the
-  daemon's bump needs a core revision with this row, since its `implementation` reads core's items. logos-sdk-nim
-  has three items to prefix and three links to fix at its own bump.
+  daemon's bump needs a core revision with this row, since its `implementation` reads core's items. logos-sdk-nim's
+  items are prefixed and its links fixed (its commit `118994f`), so its bump needs nothing more for this.
 
 ### G767 — PKG-0453, PKG-0460, PKG-0466, PKG-0467 and PKG-0518 bind without the provenance profile (corrects G702)
 - **Kind:** Reading · **Specs:** PACKAGE MANAGER l.655, l.669, l.733-737, l.1308, l.1510.
@@ -14246,7 +14255,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G700 | dedicated system-service isolation in hosted endpoints and transport output pools (resolves G504; `PKG-0559`) | IMPL | 12 |
 | G701 | Runtime Control method-vs-event deny containment (resolves G161) and `no-test-hooks` C library scan (`liblogos-runtime`) | IMPL | 12 |
 | G702 | Tier 5 close (Batch E1–E3): complete-system claim for `logosd` (Linux/macOS), `TF-43` interim confirmed, dropped optional profiles (`nix`: `PKG-0017`, `PKG-0273`, §7.3, `BCP-0034`; SLSA provenance: §4.5, `PKG-0515`..`PKG-0518`; `quic`: §8.4.2, `TRN-0401`, `TRN-0402`, `TRN-0403`, `BCP-0032`) relabelled `out-of-scope` | SCOPE / Choice | 12 |
-| G765 | the checks the lift dropped, each in its repository again: `lint-cimports`, `lint-sanitizer-env`, the `nimble.lock` comparison, `oracle-selftest`'s generators | IMPL | 12 |
+| G765 | the checks the lift dropped, each in its repository again: `lint-cimports`, `lint-sanitizer-env`, the `nimble.lock` comparison, `oracle-selftest`'s generators, `lint-xpkg` | IMPL | 12 |
 | G766 | an inspection item and a document name files that exist; the gate counts inspection-only units apart | IMPL | 12 |
 | G767 | `PKG-0453`, `PKG-0460`, `PKG-0466`, `PKG-0467` and `PKG-0518` bind without the provenance profile (corrects G702) | Reading | 12 |
 | G768 | the complete-system claim holds for a session with a `package_manager` section, on Linux and macOS (narrows G702) | SCOPE | 12 |
