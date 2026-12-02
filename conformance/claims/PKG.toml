@@ -336,6 +336,13 @@ default = "claimed"
 # by step 5-3b-1: a source's provenance_object is never read and changes no inspection or
 # resolution (DECISIONS G402; tests [PKG-0167]).
 "PKG-0167" = "claimed"
+# §4.5, the provenance section's continuity (PM l.735-736) binds without a provenance profile too: the
+# protected state covers "the absence of a selected profile" (DECISIONS G767, correcting G702). The trust
+# file states each selection under its one revision (PKG-0466, PKG-0467: tests/test_trustdoc.nim;
+# logosd's decision over it, logosd-nim/tests/test_daemon_config.nim). The signers, builders, bindings
+# and source-evidence requirements have no object until a profile is built.
+"PKG-0466" = "claimed"
+"PKG-0467" = "claimed"
 # §5: the identity, the installed record and the source (PKG-0172, PKG-0177, PKG-0178) and the
 # admission bound's check (PKG-0468, PKG-0469) are claimed through "§5" by step 5-5-1 (DECISIONS
 # G445, G452; tests/test_pm_records.nim). Retention (PKG-0181), one commitment per identity
@@ -421,7 +428,9 @@ default = "claimed"
 # §14: the error codes are built (PKG-0358). Step 5-5-1 builds the method results (DECISIONS G450;
 # tests/test_pm_records.nim): success and error variants, the package error, invalid-request,
 # messages, and package errors kept apart from authorization and from invocation failures.
-# The four SLSA provenance error-code units (PKG-0515..PKG-0518) are out of scope with §4.5 (DECISIONS G702).
+# Three SLSA provenance error-code units (PKG-0515..PKG-0517) are out of scope with §4.5 (DECISIONS G702).
+# PKG-0518 (l.1510) names no profile: a protected input the Package Manager refuses fails its
+# initialization, so no method answers a package error (DECISIONS G767; tests/test_pm_hosted.nim).
 "PKG-0356" = "claimed"
 "PKG-0357" = "claimed"
 "PKG-0358" = "claimed"
@@ -432,7 +441,7 @@ default = "claimed"
 "PKG-0515" = "out-of-scope:optional SLSA provenance profile not implemented (DECISIONS G702)"
 "PKG-0516" = "out-of-scope:optional SLSA provenance profile not implemented (DECISIONS G702)"
 "PKG-0517" = "out-of-scope:optional SLSA provenance profile not implemented (DECISIONS G702)"
-"PKG-0518" = "out-of-scope:optional SLSA provenance profile not implemented (DECISIONS G702)"
+"PKG-0518" = "claimed"
 
 # stepW2-X-plan §4.2, X0.4 (G461): claimed by the daemon, which implements it, in
 # daemon/conformance/claims/PKG.toml.

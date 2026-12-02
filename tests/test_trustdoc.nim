@@ -155,7 +155,7 @@ suite "pkg.trustdoc: the package trust file's schema [IMPL-DECISION G396]":
         LcnPackageTrust(revision: revision, development: development)
     check decodeTrust(LcnTrustFile(revision: 1).encode.get).get == floorTrust()
 
-  test "[PKG-0418] one revision orders the whole file: the profile selection, every anchor's key and exact names and both selections are under the top-level revision, which no part repeats and the file cannot omit":
+  test "[PKG-0418] [PKG-0466] one revision orders the whole file: the profile selection, every anchor's key and exact names and both selections are under the top-level revision, which no part repeats and the file cannot omit":
     # Core's half (stepW2-X-plan §4.2, X0.4): the format the revision covers. Keeping the
     # high-water state across starts is logosd's (logos_daemon/trustfile.nim; PKG-0419 to PKG-0421).
     proc revisions(v: CborValue, path: string, found: var seq[string]) =
@@ -189,7 +189,10 @@ suite "pkg.trustdoc: the package trust file's schema [IMPL-DECISION G396]":
     renamed.signing.anchors[1].packages = @["logos.storage"]
     var rekeyed = full()
     rekeyed.signing.anchors[0].public_key[0] = 9
-    for changed in [renamed, rekeyed]:
+    # [PKG-0466] The provenance selection made or withdrawn is one of them (PM l.735-737).
+    var selecting = full()
+    selecting.provenance.selected = Opt.some("logos.package-provenance.slsa-v1.2")
+    for changed in [renamed, rekeyed, selecting]:
       check changed.revision == full().revision
       check changed.encode.get != full().encode.get
     let missing = full().toCbor
