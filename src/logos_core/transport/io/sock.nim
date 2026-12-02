@@ -358,6 +358,10 @@ elif defined(windows):
     path: cstring, info: ptr WinFileInfo
   ): cint {.importc: "lcn_win_file_info", header: winHeader.}
 
+  proc winCheckPrivateDir*(
+    path: cstring, errbuf: ptr char, errcap: cint
+  ): cint {.importc: "lcn_win_check_private_dir", header: winHeader.}
+
   proc winFinalPathRaw*(
     path: cstring, buf: ptr char, cap: cint
   ): cint {.importc: "lcn_win_final_path", header: winHeader.}

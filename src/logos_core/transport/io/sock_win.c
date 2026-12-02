@@ -255,49 +255,6 @@ static int get_self_sid(PSID *out_sid, char *str_buf, int str_cap) {
   return r;
 }
 
-static int get_self_owner_sid(PSID *out_sid) {
-  if (!out_sid) return -EINVAL;
-  HANDLE tok = NULL;
-  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok))
-    return win32_neg(GetLastError());
-  DWORD need = 0;
-  GetTokenInformation(tok, TokenOwner, NULL, 0, &need);
-  if (need == 0) {
-    DWORD e = GetLastError();
-    CloseHandle(tok);
-    return win32_neg(e);
-  }
-  TOKEN_OWNER *to = (TOKEN_OWNER *)HeapAlloc(GetProcessHeap(), 0, need);
-  if (!to) {
-    CloseHandle(tok);
-    return -ENOMEM;
-  }
-  if (!GetTokenInformation(tok, TokenOwner, to, need, &need) || !to->Owner) {
-    DWORD e = GetLastError();
-    HeapFree(GetProcessHeap(), 0, to);
-    CloseHandle(tok);
-    return win32_neg(e);
-  }
-  DWORD sid_len = GetLengthSid(to->Owner);
-  PSID copy = (PSID)LocalAlloc(LMEM_FIXED, sid_len);
-  if (!copy) {
-    HeapFree(GetProcessHeap(), 0, to);
-    CloseHandle(tok);
-    return -ENOMEM;
-  }
-  if (!CopySid(sid_len, copy, to->Owner)) {
-    DWORD e = GetLastError();
-    LocalFree(copy);
-    HeapFree(GetProcessHeap(), 0, to);
-    CloseHandle(tok);
-    return win32_neg(e);
-  }
-  HeapFree(GetProcessHeap(), 0, to);
-  CloseHandle(tok);
-  *out_sid = copy;
-  return 0;
-}
-
 /* ---------------------------------------------- core socket operations */
 
 int lcn_win_sun_path_max(void) { return LCN_UNIX_PATH_MAX; }
@@ -1766,6 +1723,32 @@ int lcn_win_mkdir_protected(const char *path, char *errbuf, int errcap) {
   return 0;
 }
 
+/* What entry i of a file's DACL grants: 1 with the principal and its rights, 0 for a deny
+   entry, which grants nothing, and -1 for an entry this code does not read (an object or
+   compound entry, an unknown type): its callers take that as access for others. */
+static int ace_grant(PACL dacl, DWORD i, BYTE *flags, PSID *sid, ACCESS_MASK *mask) {
+  LPVOID p = NULL;
+  if (!GetAce(dacl, i, &p)) return -1;
+  ACE_HEADER *hdr = (ACE_HEADER *)p;
+  *flags = hdr->AceFlags;
+  switch (hdr->AceType) {
+  case ACCESS_ALLOWED_ACE_TYPE:
+  case ACCESS_ALLOWED_CALLBACK_ACE_TYPE: { /* the same start; a condition follows the SID */
+    ACCESS_ALLOWED_ACE *aa = (ACCESS_ALLOWED_ACE *)p;
+    *sid = (PSID)&aa->SidStart;
+    *mask = aa->Mask;
+    return 1;
+  }
+  case ACCESS_DENIED_ACE_TYPE:
+  case ACCESS_DENIED_OBJECT_ACE_TYPE:
+  case ACCESS_DENIED_CALLBACK_ACE_TYPE:
+  case ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE:
+    return 0;
+  default:
+    return -1;
+  }
+}
+
 static int check_dacl_protected_self_only(PSECURITY_DESCRIPTOR psd, PACL dacl,
                                           PSID self_sid) {
   if (!psd || !dacl || !self_sid) return 0;
@@ -1829,21 +1812,16 @@ int lcn_win_file_info(const char *path, lcn_win_file_info_t *out) {
 
   PSID self_sid = NULL;
   if (get_self_sid(&self_sid, NULL, 0) == 0) {
-    PSID owner_sid = NULL;
-    (void)get_self_owner_sid(&owner_sid);
     PSID owner = NULL;
     PACL dacl = NULL;
     PSECURITY_DESCRIPTOR psd = NULL;
     if (GetSecurityInfo(h, SE_FILE_OBJECT,
                         OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
                         NULL, &dacl, NULL, &psd) == ERROR_SUCCESS) {
-      if (owner &&
-          (EqualSid(owner, self_sid) || (owner_sid && EqualSid(owner, owner_sid))))
-        out->is_owner_self = 1;
+      if (owner && EqualSid(owner, self_sid)) out->is_owner_self = 1;
       out->dacl_protected_self_only = check_dacl_protected_self_only(psd, dacl, self_sid);
       LocalFree(psd);
     }
-    if (owner_sid) LocalFree(owner_sid);
     LocalFree(self_sid);
   }
   CloseHandle(h);
@@ -1884,6 +1862,105 @@ static int sid_is_trusted_ancestor_principal(PSID sid, PSID self_sid, PSID sys_s
   if (adm_sid && EqualSid(sid, adm_sid)) return 1;
   if (ti_sid && EqualSid(sid, ti_sid)) return 1;
   return 0;
+}
+
+/* [G742] A private directory of this user's (`durable.ensurePrivateDir`), the counterpart of
+   POSIX's "mode 0700, owned by the user": a real directory, owned by this user or by a
+   principal that has every right anyway (an elevated process of the user makes directories
+   owned by Administrators), whose DACL gives nobody else any right. An inherit-only entry
+   counts: it would give others the files made in it, which they can open by their full path
+   without any right on the directory. */
+int lcn_win_check_private_dir(const char *path, char *errbuf, int errcap) {
+  WCHAR wpath[1024];
+  int r = utf8_to_wide(path, wpath, (int)(sizeof wpath / sizeof wpath[0]));
+  if (r < 0) {
+    set_err(errbuf, errcap, "is not a valid UTF-8 path");
+    return r;
+  }
+  HANDLE h = open_nofollow_w(wpath, FILE_READ_ATTRIBUTES | READ_CONTROL);
+  if (h == INVALID_HANDLE_VALUE) {
+    DWORD e = GetLastError();
+    set_err(errbuf, errcap, "cannot be inspected (err=%lu)", (unsigned long)e);
+    return win32_neg(e);
+  }
+  FILE_ATTRIBUTE_TAG_INFO ati;
+  memset(&ati, 0, sizeof ati);
+  PSID owner = NULL;
+  PACL dacl = NULL;
+  PSECURITY_DESCRIPTOR psd = NULL;
+  DWORD e = 0;
+  if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &ati, sizeof ati))
+    e = GetLastError();
+  else
+    e = GetSecurityInfo(h, SE_FILE_OBJECT,
+                        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
+                        NULL, &dacl, NULL, &psd);
+  CloseHandle(h);
+  if (e != ERROR_SUCCESS) {
+    set_err(errbuf, errcap, "cannot be inspected (err=%lu)", (unsigned long)e);
+    return win32_neg(e);
+  }
+  if ((ati.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    LocalFree(psd);
+    set_err(errbuf, errcap, "is a reparse point");
+    return -EACCES;
+  }
+  if ((ati.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+    LocalFree(psd);
+    set_err(errbuf, errcap, "is not a directory");
+    return -EINVAL;
+  }
+
+  /* self, then SYSTEM, Administrators and TrustedInstaller; in the DACL also the two names
+     for whoever owns the object: OWNER RIGHTS and, for what is made in it, CREATOR OWNER */
+  const char *const names[5] = {"S-1-5-18", "S-1-5-32-544", k_trusted_installer_sid,
+                                "S-1-3-4", "S-1-3-0"};
+  PSID known[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
+  int rc = get_self_sid(&known[0], NULL, 0);
+  for (int i = 0; i < 5 && rc == 0; i++)
+    if (!ConvertStringSidToSidA(names[i], &known[i + 1])) rc = win32_neg(GetLastError());
+  if (rc < 0) {
+    set_err(errbuf, errcap, "cannot be inspected: no SID to compare with");
+  } else {
+    int trusted = 0;
+    for (int i = 0; i < 4 && owner; i++)
+      if (EqualSid(owner, known[i])) trusted = 1;
+    ACL_SIZE_INFORMATION asi;
+    if (!trusted) {
+      set_err(errbuf, errcap, "is owned by another user");
+      rc = -EACCES;
+    } else if (!dacl) {
+      set_err(errbuf, errcap, "is accessible to group or other: it has no DACL");
+      rc = -EACCES;
+    } else if (!GetAclInformation(dacl, &asi, sizeof asi, AclSizeInformation)) {
+      set_err(errbuf, errcap, "cannot be inspected: its DACL cannot be read");
+      rc = -EIO;
+    } else {
+      for (DWORD i = 0; i < asi.AceCount && rc == 0; i++) {
+        BYTE flags = 0;
+        PSID sid = NULL;
+        ACCESS_MASK mask = 0;
+        int g = ace_grant(dacl, i, &flags, &sid, &mask);
+        if (g == 0 || (g == 1 && mask == 0)) continue;
+        int ours = 0;
+        for (int k = 0; k < 6 && g == 1; k++)
+          if (EqualSid(sid, known[k])) ours = 1;
+        if (ours) continue;
+        LPSTR text = NULL;
+        if (g == 1) ConvertSidToStringSidA(sid, &text);
+        set_err(errbuf, errcap,
+                "is accessible to group or other: its DACL gives %s rights 0x%08lx%s",
+                text ? text : "an unknown principal", (unsigned long)mask,
+                (flags & INHERITED_ACE) != 0 ? " (inherited)" : "");
+        if (text) LocalFree(text);
+        rc = -EACCES;
+      }
+    }
+  }
+  LocalFree(psd);
+  for (int i = 0; i < 6; i++)
+    if (known[i]) LocalFree(known[i]);
+  return rc;
 }
 
 int lcn_win_check_ancestors(const char *path, int check_leaf_write, char *errbuf,

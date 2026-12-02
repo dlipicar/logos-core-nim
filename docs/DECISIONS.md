@@ -1589,7 +1589,8 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   alias; the runners' `TEMP` is an 8.3 path), and every ancestor from the trusted root down not a
   reparse point and giving delete, delete-child, change-security or ownership rights to no one but
   SYSTEM, Administrators, TrustedInstaller and the Runtime's user. Paths are compared by object, never
-  as strings. logosd and Module Hosts do not run with SeBackup or SeRestore enabled, which bypass every
+  as strings. (`3feff154` took the token's default owner for the user here; undone by G742, 2026-12-02.)
+  logosd and Module Hosts do not run with SeBackup or SeRestore enabled, which bypass every
   DACL check. **T l.1156 reading (i)** (owner): one OS user is not a security boundary (G58's non-claim);
   a consumer that is the Runtime's own user holds the other rights as that user, not through the entry
   that grants use, and CONFORMANCE's same-identity non-claim covers Windows in the same words.
@@ -13790,9 +13791,36 @@ their history.
 - **Decision:** a registration queues the callback only when it selects FD_ACCEPT on the socket for the first
   time (connections may have come before), or when an FD_ACCEPT arrived while no callback was registered
   (`acceptPending`). Winsock records FD_ACCEPT again after each `accept`, so no other connection is missed.
-- **Measured on winvm.lan (2 cores), CPU time of one idle process in 2 s:** @@
+- **Measured on winvm.lan (2 cores), CPU time of one idle process in 2 s:** 1984 ms before
+  for the listener and the target alike, @@ after. The watch alone: 37,225 calls in 300 ms before, @@ after.
 - **Tests:** `test_remote_source` (the target and the listener process, both idle); `test_windows_profile` (no
   calls on an idle listener, and an event that found no callback is reported at the next registration).
+- **Status:** built (branch `review-windows`).
+
+### G742 — What a private directory is on Windows (amends G332; `durable.ensurePrivateDir`)
+- **Kind:** IMPL · **Specs:** none for the state directories themselves; G332 for the endpoints.
+- **What was wrong (review 2026-12-02, D1, D7):** `30cbc2a9` refused a directory owned by anyone but the token
+  user. An elevated process makes directories owned by BUILTIN\Administrators, so a v0.4.x store, a restored
+  copy or a directory made by hand could not be reopened. `3feff154` then took the token's default owner as
+  self in `lcn_win_file_info`. That helped an elevated process only, and it loosened the endpoint checks that
+  read the same field, against G332 ("the owner equal to the Runtime's user under any token"). And where the
+  DACL was not the protected self-only one, only write rights were looked at: others could read.
+- **Decision:** two questions, two answers.
+  - `lcn_win_file_info.is_owner_self` is the token user again, for the endpoints (G332).
+  - `lcn_win_check_private_dir` is POSIX's "0700, owned by the user": a real directory, no reparse point; owned
+    by the user, Administrators, SYSTEM or TrustedInstaller; and a DACL that gives a right, of any kind, to
+    nobody but those four, OWNER RIGHTS and CREATOR OWNER. An inherit-only entry counts, because files made in
+    the directory would carry it, and Windows lets everyone open a file by its full path without a right on its
+    directories. A null DACL, an unreadable entry or an entry of an unknown type is access for others.
+  - `ensurePrivateDir` asks the second, and still walks the ancestors of every directory that is not a protected
+    self-only one of the user's.
+- **What an operator sees:** a directory under `D:\`, or one made in a folder others may use, is refused with the
+  principal and the rights. `icacls <dir> /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"` makes it private.
+- **Tests make a copied directory private themselves** (`winProtectPath`), as they `chmod 0700` on POSIX:
+  `copyDir` and `setFilePermissions` change no DACL. That is how the CAP-0298 case passes on the GitHub
+  runners, whose `D:\` lets Users write by inheritance; the check was right.
+- **Tests:** `test_windows_profile` (each case elevated, and with the same user's unelevated token),
+  `test_store`, `test_authority` (CAP-0298).
 - **Status:** built (branch `review-windows`).
 
 ## 13. Implementation defaults chosen without a separate question
@@ -14197,6 +14225,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G702 | Tier 5 close (Batch E1–E3): complete-system claim for `logosd` (Linux/macOS), `TF-43` interim confirmed, dropped optional profiles (`nix`: `PKG-0017`, `PKG-0273`, §7.3, `BCP-0034`; SLSA provenance: §4.5, `PKG-0515`..`PKG-0518`; `quic`: §8.4.2, `TRN-0401`, `TRN-0402`, `TRN-0403`, `BCP-0032`) relabelled `out-of-scope` | SCOPE / Choice | 12 |
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
+| G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |
 
 ---
 

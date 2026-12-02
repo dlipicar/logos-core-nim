@@ -13,6 +13,7 @@ when defined(windows):
   import logos_sdk_common/cbor
   import logos_sdk_common/crypto/blake3
   import logos_sdk_common/pins
+  from ../src/logos_core/durable import ensurePrivateDir
   import ../src/logos_core/loader/logos_module_loader_types
   import ../src/logos_core/runtime/[engine, hostsup]
   from ../src/logos_core/runtime/artifact import ArtifactRecord
@@ -849,6 +850,78 @@ when defined(windows):
           inc answered
       check answered == N
 
+    test "[IMPL-DECISION G742] ensurePrivateDir: a directory an elevated process made is accepted, elevated and unelevated; one that gives others a right, or that another principal owns, is refused; an endpoint's owner stays the user":
+      proc judged(dir: string, unelevated: bool): string =
+        ## What `ensurePrivateDir` says in a process of this user.
+        let outFile = work / "private.txt"
+        removeFile(outFile)
+        let (output, rc) = execCmdEx(
+          quoteShell(winPeerExe) & (if unelevated: " unelevated" else: "") &
+            " private-dir " & quoteShell(dir) & " " & quoteShell(outFile)
+        )
+        doAssert rc == 0, "winpeer private-dir: " & $rc & " " & output
+        readFile(outFile)
+
+      proc icacls(dir, what: string): bool =
+        runCmdOk("icacls " & quoteShell(dir) & " " & what)
+
+      const
+        Admins = "*S-1-5-32-544"
+        Users = "*S-1-5-32-545"
+        LocalService = "*S-1-5-19"
+      let old = work / "elevated-store"
+      createDir(old)
+      if not icacls(old, "/setowner " & Admins):
+        # Only an elevated process can give a directory to Administrators.
+        skip()
+      else:
+        # As v0.4 made it: a plain directory, its DACL inherited.
+        check judged(old, unelevated = false) == "accepted"
+        check judged(old, unelevated = true) == "accepted"
+        # The entries a user profile's directories have.
+        check icacls(
+          old,
+          "/inheritance:r /grant " & quoteShell(getEnv("USERNAME") & ":(OI)(CI)F") &
+            " *S-1-5-18:(OI)(CI)F " & Admins & ":(OI)(CI)F *S-1-3-0:(OI)(CI)(IO)F " &
+            "*S-1-3-4:(OI)(CI)F",
+        )
+        for unelevated in [false, true]:
+          check judged(old, unelevated) == "accepted"
+        # What others may not have: any right on it, or on what is made in it.
+        for grant in ["(RX)", "(AD)", "(OI)(CI)(IO)(R)", "(CI)(IO)(RX)"]:
+          checkpoint grant
+          let dir = work / "shared-store"
+          check ensurePrivateDir(dir).isOk
+          check icacls(dir, "/grant " & Users & ":" & grant)
+          for unelevated in [false, true]:
+            check "accessible to group or other" in judged(dir, unelevated)
+          check icacls(dir, "/remove:g " & Users)
+          check judged(dir, unelevated = false) == "accepted"
+          removeDir(dir)
+        # The same rights through inheritance, as under `D:\` (2026-12-02's CI).
+        let open = work / "open-parent"
+        createDir(open)
+        check icacls(open, "/grant " & Users & ":(OI)(CI)(M)")
+        createDir(open / "copied")
+        check "accessible to group or other" in
+          judged(open / "copied", unelevated = false)
+        # Another owner.
+        check icacls(old, "/setowner " & LocalService)
+        for unelevated in [false, true]:
+          check "owned by another user" in judged(old, unelevated)
+
+        # [G332] An endpoint's directory and socket: the owner is the Runtime's
+        # user under any token, never Administrators.
+        let ep = createEndpoint(epBase, Provider).expect("ep")
+        defer:
+          discard removeEndpoint(ep)
+        check validateEndpoint(ep).isOk
+        for path in [ep.path, ep.dir.path]:
+          check icacls(path, "/setowner " & Admins)
+          check validateEndpoint(ep).error.kind == eeInvalid
+          check icacls(path, "/setowner " & quoteShell(getEnv("USERNAME")))
+          check validateEndpoint(ep).isOk
+
     test "[IMPL-DECISION G741] a one-shot accept watch on an idle listener is not called again and again, and an accept event that came without a callback is not lost":
       var calls {.global.}: int
       let ep = createEndpoint(epBase, Provider).expect("ep")
@@ -878,7 +951,7 @@ when defined(windows):
         result = unixSocket()
         doAssert result >= 0 and setFlags(result) == 0
         let r = sockConnect(result, cstring(ep.path))
-        doAssert r == 0 or wouldBlock(r), $r
+        doAssert r == 0 or r == -EINPROGRESS, $r
 
       let arg = cast[pointer](int(fd))
       check watchAddAccept(fd, again, arg)

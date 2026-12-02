@@ -1569,8 +1569,11 @@ identity, and every configured instance is new.
   created with mode 0700 and refused at `start` (`LOGOS_ERR_MODULE`) if group or other may access it
   or another user owns it; the files are created 0600. Each change is written to a temporary file,
   flushed to the medium (`F_FULLFSYNC` on macOS), renamed over the old file and the directory flushed,
-  so after a crash the file holds either the old state or the new one. On Windows the store inherits
-  the directory's ACL: give the directory an owner-only ACL yourself. The state is at most
+  so after a crash the file holds either the old state or the new one. On Windows (DECISIONS G742) the
+  directory is created with its user as owner and a protected access list for that user alone, which the
+  files inherit. One that exists is refused when someone other than that user, SYSTEM, Administrators or
+  TrustedInstaller owns it or has any right in its access list, or may replace it through a directory above it;
+  `icacls <dir> /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"` makes it private. The state is at most
   `MaxStoreBytes` (64 MiB); a change that would exceed it fails like a write.
 - **One Runtime per store.** The Runtime holds an exclusive lock on `lock` from `start` until
   `destroy`. A second `start` on the same store, in this process or another, returns

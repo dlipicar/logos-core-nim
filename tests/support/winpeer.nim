@@ -11,12 +11,30 @@
 ##   raw-accept <listenerFd> <carrierFd> <outFile>
 ##   rogue-listener <sockPath> <carrierFd> <outFile>
 ##   sleep <ms>
+##   private-dir <path> <outFile>
+##   unelevated <role> <args...>: runs that role with this user's unelevated
+##     token (Administrators deny-only, no administrative privileges), and ends
+##     with its exit code
 
 when defined(windows):
-  import std/[monotimes, os, strutils, times]
+  import std/[monotimes, os, strutils, times, widestrs]
   import logos_sdk_common/base/hex
+  import ../../src/logos_core/durable
   import ../../src/logos_core/transport/io/[endpoint, sock, winhandoff]
   import ./trnowner
+
+  type
+    StartupInfoW = object ## STARTUPINFOW
+      cb: uint32
+      reserved, desktop, title: pointer
+      x, y, xSize, ySize, xChars, yChars, fill, flags: uint32
+      showWindow, cbReserved2: uint16
+      reserved2: pointer
+      stdIn, stdOut, stdErr: uint
+
+    ProcessInformation = object ## PROCESS_INFORMATION
+      process, thread: uint
+      pid, tid: uint32
 
   type ObjectBasicInformation = object
     attributes: uint32
@@ -273,6 +291,75 @@ when defined(windows):
     discard fdClose(lfd)
     rc
 
+  proc rolePrivateDir(): int =
+    let r = ensurePrivateDir(paramStr(2))
+    writeFile(paramStr(3), (if r.isOk: "accepted" else: r.error))
+    0
+
+  proc currentProcess(): uint {.
+    importc: "GetCurrentProcess", stdcall, dynlib: "kernel32"
+  .}
+
+  proc openProcessToken(
+    p: uint, access: uint32, tok: ptr uint
+  ): cint {.importc: "OpenProcessToken", stdcall, dynlib: "advapi32".}
+
+  proc createRestrictedToken(
+    tok: uint,
+    flags, nDisable: uint32,
+    disable: pointer,
+    nDelete: uint32,
+    delete: pointer,
+    nRestrict: uint32,
+    restrict: pointer,
+    restricted: ptr uint,
+  ): cint {.importc: "CreateRestrictedToken", stdcall, dynlib: "advapi32".}
+
+  proc createProcessAsUserW(
+    tok: uint,
+    app, cmdline: WideCString,
+    procAttr, threadAttr: pointer,
+    inherit: cint,
+    flags: uint32,
+    env: pointer,
+    dir: WideCString,
+    si: ptr StartupInfoW,
+    pi: ptr ProcessInformation,
+  ): cint {.importc: "CreateProcessAsUserW", stdcall, dynlib: "advapi32".}
+
+  proc roleUnelevated(): int =
+    const LuaToken = 0x4'u32
+    var tok, restricted: uint
+    # TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT
+    if openProcessToken(currentProcess(), 0x8B'u32, addr tok) == 0:
+      return 90
+    if createRestrictedToken(tok, LuaToken, 0, nil, 0, nil, 0, nil, addr restricted) == 0:
+      return 91
+    var args: seq[string]
+    for i in 2 .. paramCount():
+      args.add(paramStr(i))
+    let cmdline = quoteShell(getAppFilename()) & " " & quoteShellCommand(args)
+    var si: StartupInfoW
+    si.cb = uint32(sizeof(si))
+    var pi: ProcessInformation
+    if createProcessAsUserW(
+      restricted,
+      newWideCString(getAppFilename()),
+      newWideCString(cmdline),
+      nil,
+      nil,
+      0,
+      0x08000000'u32, # CREATE_NO_WINDOW
+      nil,
+      nil,
+      addr si,
+      addr pi,
+    ) == 0:
+      return 92
+    var code: uint32 = 93
+    discard winWaitProcess(pi.process, 30_000, addr code)
+    int(code)
+
   proc main() =
     if paramCount() < 1:
       quit(1)
@@ -298,6 +385,10 @@ when defined(windows):
       of "sleep":
         sleep(parseInt(paramStr(2)))
         0
+      of "private-dir":
+        rolePrivateDir()
+      of "unelevated":
+        roleUnelevated()
       else:
         2
     quit(rc)

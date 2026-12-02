@@ -21,8 +21,10 @@
 ##   exclusively, 0600, with the directory flushed; each append is written whole
 ##   and flushed to the medium before it returns.
 ## - **Modes.** A directory is created 0700; one that group or other may access
-##   is refused. Files are created 0600. Windows: the directory's ACL is
-##   inherited, nothing is checked (docs/HOST-CONFIG.md).
+##   is refused. Files are created 0600. Windows [G742]: a directory is created
+##   with a protected DACL for its user alone; one whose DACL gives anyone but
+##   the user, SYSTEM, Administrators and TrustedInstaller a right is refused.
+##   Files inherit the directory's DACL.
 ##
 ## Everything is a plain system call checked by its return value, so every
 ## proc here is `raises: []`.
@@ -157,20 +159,18 @@ proc ensurePrivateDir*(path: string): Result[void, string] =
     if s.st_uid != getuid():
       return err(path & " is owned by another user")
   elif defined(windows):
+    # [G742] The directory itself; a directory others may read is refused, as
+    # POSIX refuses 0750. Then, for one this process did not make with its own
+    # protected DACL, who may write it or replace it through its ancestors.
+    var errBuf: array[512, char]
+    if winCheckPrivateDir(cstring(path), addr errBuf[0], cint(errBuf.len)) < 0:
+      return err(path & " " & $cast[cstring](addr errBuf[0]))
     var info: WinFileInfo
     let r = winFileInfo(cstring(path), addr info)
     if r < 0:
       return err("cannot inspect " & path & ": " & errText(r))
-    if info.is_reparse != 0:
-      return err(path & " is a reparse point")
-    if info.is_dir == 0:
-      return err(path & " is not a directory")
-    if info.is_owner_self == 0:
-      return err(path & " is owned by another user")
-    if info.dacl_protected_self_only == 0:
-      var errBuf: array[256, char]
-      let ar = winCheckAncestors(cstring(path), 1'i32, addr errBuf[0], cint(errBuf.len))
-      if ar < 0:
+    if info.is_owner_self == 0 or info.dacl_protected_self_only == 0:
+      if winCheckAncestors(cstring(path), 1'i32, addr errBuf[0], cint(errBuf.len)) < 0:
         return err(
           path & " is accessible to group or other: " & $cast[cstring](addr errBuf[0])
         )
