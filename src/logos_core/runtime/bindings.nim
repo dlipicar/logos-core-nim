@@ -31,7 +31,7 @@ import logos_sdk_common/contracts/rc_types
 import
   ./[
     asynccall, callside, events, hostsup, invoke, plumbing, rcaddress, rcevents,
-    remotesrc, subend,
+    rccallbacks, remotesrc, subend,
   ]
 import ./transported
 
@@ -541,6 +541,7 @@ type
     src: RemoteSrc
     engine: Engine
     bid: uint64
+    gate: ptr CbGate ## [G710] its handlers and reports
     consumer: FixedText
     attempt: FixedText
     targetRuntime: FixedText
@@ -548,6 +549,7 @@ type
   RemoteAsyncState = object
     src: RemoteSrc
     aid: uint64
+    gate: ptr CbGate ## [G710] its completion
 
 var
   remoteRcVtable: LogosRuntimeControlVtable
@@ -631,7 +633,7 @@ proc remoteAsyncReleaseOp(call: ptr LogosAsyncCall) {.cdecl.} =
   if call == nil or call.state == nil:
     return
   let st = cast[ptr RemoteAsyncState](call.state)
-  st.src.releaseAsync(st.aid)
+  st.src.releaseAsync(st.aid, st.gate)
   call.state = nil
   freeShared(st)
 
@@ -771,7 +773,7 @@ proc remoteReleaseOp(binding: ptr LogosRuntimeControlBinding) {.cdecl.} =
   let st = remoteStateOf(binding)
   if st == nil:
     return
-  st.src.releaseBinding(st.bid)
+  st.src.releaseBinding(st.bid, st.gate)
   binding.state = nil
   freeShared(st)
 
@@ -804,14 +806,18 @@ proc remotePrepareCallOp(
     else:
       view(params, paramsLen)
   let timeoutMs =
-    if options != nil and options.hasTimeout: options.timeoutMs else: 0'u64
-  let aid = st.src.prepareAsync(
+    if options.hasTimeout:
+      Opt.some(options.timeoutMs)
+    else:
+      Opt.none(uint64)
+  let call = st.src.prepareAsync(
     st.bid, $`method`, bytes, timeoutMs, callbacks.complete, callbacks.userData
   ).valueOr:
     return status(error)
   let ast = createShared(RemoteAsyncState)
   ast.src = st.src
-  ast.aid = aid
+  ast.aid = call.aid
+  ast.gate = call.gate
   outCall.vtable = addr remoteAsyncVtable
   outCall.state = ast
   LogosResult()
@@ -877,14 +883,15 @@ proc hookConnectRemote(
     outBinding: ptr LogosRuntimeControlBinding,
 ): LogosResult {.nimcall, gcsafe, raises: [].} =
   let r = cast[RemoteSrc](src)
-  let bid = r.acquireBinding(
+  let opened = r.acquireBinding(
     consumer, attempt, targetRuntime, host, port, isQuic, expectedRoot
   ).valueOr:
     return status(error)
   let st = createShared(RemoteBindingState)
   st.src = r
   st.engine = r.engineOf
-  st.bid = bid
+  st.bid = opened.bid
+  st.gate = opened.gate
   st.consumer = fixed(consumer)
   st.attempt = fixed(attempt)
   st.targetRuntime = fixed(targetRuntime)

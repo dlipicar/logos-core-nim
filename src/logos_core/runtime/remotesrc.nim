@@ -10,9 +10,10 @@
 ## (`bindings`, `byConn`, `openWaiters`, `routes`, `asyncs`, `enrolled`) lives
 ## exclusively on one dedicated actor thread (`actorMain`), reached via
 ## `Channel[SrcMsg]` and answered via pooled `Channel[SrcReply]` slots (closed
-## only after `actorMain` joins). Module
-## callbacks run on `cbMain` via `Channel[CbJob]`. No GC-managed value ever
-## crosses thread heaps outside Nim's `Channel` deep-copy boundary.
+## only after `actorMain` joins). Module callbacks run on their consumer's own
+## lanes (`rccallbacks.nim`, G710), engine calls the actor cannot make itself on
+## `engineMain`. No GC-managed value ever crosses thread heaps outside Nim's
+## `Channel` deep-copy boundary.
 ##
 ## No module payload crosses this module or the control channel: provider
 ## sessions go directly between the consumer (direct or Module Host) and the
@@ -26,14 +27,15 @@ import
   ]
 import results
 import logos_sdk_common/abi/types
-import logos_sdk_common/base/[entry, perthread, wipe]
+import logos_sdk_common/base/[perthread, wipe]
 import logos_sdk_common/cbor
 import logos_sdk_common/contracts/rc_types
 import logos_sdk_common/hash/hashinput
 import logos_sdk_common/iface/[accept, outcome, payload, provider, surface]
 import ../remote/carrier
 import ../transport/[boundary, envelope, hello, limits, session]
-import ./[plumbing, rcaddress, remotemarked, remoterecords, remotesup, routes]
+import
+  ./[plumbing, rcaddress, rccallbacks, remotemarked, remoterecords, remotesup, routes]
 from ./routing import RuntimeControlModule
 
 type RcOutcome = outcome.Outcome
@@ -41,6 +43,7 @@ type RcOutcome = outcome.Outcome
 const
   OpenTimeoutMs = 15_000 ## [IMPL] bound waiting for target open_rc / open_session
   StopPollMs = 5 ## [IMPL] poll interval while deadlines are active
+  LaneStopMs = 2_000 ## [IMPL] for running callbacks when the Runtime closes
 
 type
   BindingPhase = enum
@@ -81,16 +84,12 @@ type
     root: Digest
     access: LogosNSRuntimeControlRouteAccess
     expiresAt: Opt[uint64]
+    gate: ptr CbGate ## a reference the caller drops
 
   PendingCall = ref object
     id: uint64 ## Transport request id on `CallerConn`
     done: bool
-    asyncMode: bool
-    asyncId: uint64
-    bare: string
-    reqBytes: seq[byte]
-    complete: LogosAsyncCompleteFn
-    userData: pointer
+    asyncId: Opt[uint64] ## a prepared call's entry; none: `reply` waits
     cancelled: bool
     closing: bool ## `closeAtTarget`'s: not cancelled at the consumer's stop
     deadline: Opt[MonoTime] ## [5-7b] optional timeout for facade refresh RPCs
@@ -100,6 +99,7 @@ type
     id: uint64
     done: bool
     ok: bool
+    gate: ptr CbGate
     handler: LogosEventHandler
     userData: pointer
     reply: ptr Channel[SrcReply]
@@ -116,20 +116,31 @@ type
     run: uint64
     connId: uint64
     conn: CallerConn
+    connOpen: bool ## the target process still has the connection
+    targetHeld: bool ## one use of the target process
     phase: BindingPhase
+    released: bool
+      ## [SPEC INTERFACE l.2000-2005; G710] given back by its consumer; the
+      ## connection stays for the prepared calls that hold it
+    holds: int ## prepared calls without a completion
     failCode: ErrorCode
     failMsg: string
     failCause: FailCause
     calls: Table[uint64, PendingCall]
     subs: Table[uint64, PendingSub]
+    ended: Table[uint64, ptr CbGate] ## the subscriptions the binding ended
     nextSubId: uint64
+    gate: ptr CbGate ## every handler and report of the binding
     subEndHandler: LogosSubscriptionEndHandler
     subEndData: pointer
     stopDeadline: Opt[MonoTime]
     once: bool
 
   OpenWaiter = ref object
+    consumer, attempt: string
+    binding: RemoteBindingObj ## what `rc_opened` makes; nil for a session
     deadline: MonoTime
+    cause: FailCause ## what its expiry shows
     reply: ptr Channel[SrcReply]
 
   RemoteSourceRoute* = ref object
@@ -168,42 +179,35 @@ type
     connId*: uint64
 
   AsyncEntry = ref object
+    ## [SPEC INTERFACE §2.9.1; G710] One prepared call. The actor thread orders
+    ## its outcomes: the first one decides.
     id: uint64
-    bid: uint64
+    binding: RemoteBindingObj
     bare: string
     params: seq[byte]
-    timeoutMs: uint64
+    timeoutMs: Opt[uint64]
     complete: LogosAsyncCompleteFn
     userData: pointer
+    gate: ptr CbGate
     submitted: bool
-    cancelled: bool
+    cancelled: bool ## before it was submitted
+    decided: bool
+    posted: bool ## its completion was handed over
     released: bool
-    reqId: uint64
+    reqId: Opt[uint64]
+    deadline: Opt[MonoTime]
+    response: seq[byte] ## a closed route's, until the engine closed it too
 
-  CbKind = enum
-    cbComplete
-    cbEvent
-    cbSubEnd
-    cbCloseRoute ## [5-7b] asynchronously notifies engine of ended facade route
-    cbStop
+  LaneKind = enum
+    lkEvents
+    lkCompletions
 
-  CbJob = object
-    kind: CbKind
-    complete: LogosAsyncCompleteFn
-    eventFn: LogosEventHandler
-    subEndFn: LogosSubscriptionEndHandler
-    userData: pointer
-    ok: bool
-    bytes: seq[byte]
-    failure: InvocationFailure
-    eventName: string
-    subId: LogosSubscriptionId
-    code: ErrorCode
-    intercept: bool
-    consumer, attempt, targetRuntime, host, bare, why: string
-    port: uint16
-    expectedRoot: Digest
-    reqBytes: seq[byte]
+  EngineJob = object
+    ## What only another thread than the actor and the Runtime thread may ask
+    ## the engine.
+    stop: bool
+    consumer, attempt, route, why: string
+    asyncId: uint64 ## the call whose completion waits for it; 0: none
 
   SrcMsgKind = enum
     smInit
@@ -213,7 +217,7 @@ type
     smCheckEnroll
     smOpenRcWait
     smOpenSessionWait
-    smRegisterBinding
+    smRouteClosed
     smBindingTarget
     smBindingConsumer
     smCallSync
@@ -272,6 +276,11 @@ type
     sessionRunByConn: Table[(uint64, uint64), string] ## (run, connId) -> targetRuntime
     routes: Table[(string, string), RemoteSourceRoute] ## (consumer, routeId)
     asyncs: Table[uint64, AsyncEntry]
+    lanes: Table[(string, string), array[LaneKind, ptr CbLane]]
+      ## [G710] by (consumer, attempt)
+    stopping: Table[(string, string), MonoTime]
+      ## [G575] attempts whose consumer stops, and until when: they open only
+      ## what a forwarded `close_route` or `renew_route` needs, and no longer
 
   SrcReplySlot = object
     ch: Channel[SrcReply]
@@ -282,15 +291,18 @@ type
     engine: Engine
     sup: RemoteSupervisor
     inbox: Channel[SrcMsg]
-    cbChan: Channel[CbJob]
+    engineJobs: Channel[EngineJob]
+    stopped: ptr CbLane ## stopped lanes not reaped; the actor thread's
+    eventBound: int ## [G710] events waiting for one subscription's handler
     slotLock: Lock
     freeSlots: ptr SrcReplySlot
     allSlots: ptr SrcReplySlot
     actorThread: Thread[ptr RemoteSrcObj]
-    cbThread: Thread[ptr RemoteSrcObj]
+    engineThread: Thread[ptr RemoteSrcObj]
     actorStarted: bool
-    cbStarted: bool
+    engineStarted: bool
     closing: Atomic[bool]
+    users: Atomic[int] ## threads inside an operation
 
   RemoteSrc* = ptr RemoteSrcObj
 
@@ -303,10 +315,6 @@ proc rcBoundaryOf(): Boundary =
   b.get
 
 perThread(srcRcBoundary, Boundary, rcBoundaryOf())
-
-proc ownerReleaseShared(state: pointer) {.lcnCallback.} =
-  if state != nil:
-    deallocShared(state)
 
 proc answer(rep: var ptr Channel[SrcReply], ans: sink SrcReply) =
   if rep != nil:
@@ -343,26 +351,52 @@ proc closeSlots(r: RemoteSrc) =
   r.allSlots = nil
   r.freeSlots = nil
 
+proc refusal(code: ErrorCode, msg: string, cause = flRemote): SrcReply =
+  SrcReply(
+    ok: false,
+    cause: cause,
+    code: code,
+    msg: msg,
+    failure: InvocationFailure(code: code, message: Opt.some(msg)),
+  )
+
+proc closingRefusal(): SrcReply =
+  refusal(ecNotReady, "the Runtime is closing", flOwn)
+
+proc enter(r: RemoteSrc): bool =
+  ## [G714] Counts the calling thread as inside an operation, which
+  ## `stopRemoteSrc` waits for; false once it closes.
+  if r == nil:
+    return false
+  discard r.users.fetchAdd(1)
+  if r.closing.load:
+    discard r.users.fetchSub(1)
+    return false
+  true
+
+proc leave(r: RemoteSrc) =
+  discard r.users.fetchSub(1)
+
 proc ask(r: RemoteSrc, m: sink SrcMsg): SrcReply =
-  if r == nil or r.closing.load:
-    let f =
-      InvocationFailure(code: ecNotReady, message: Opt.some("the Runtime is closing"))
-    return SrcReply(
-      ok: false,
-      cause: flOwn,
-      code: ecNotReady,
-      msg: "the Runtime is closing",
-      failure: f,
-    )
+  if not r.enter():
+    return closingRefusal()
+  defer:
+    r.leave()
   let slot = r.takeSlot()
   m.reply = addr slot.ch
   r.inbox.send(m)
   result = slot.ch.recv()
   r.giveSlot(slot)
 
-proc postCb(r: RemoteSrc, j: sink CbJob) =
-  if r.cbStarted:
-    r.cbChan.send(j)
+proc tell(r: RemoteSrc, m: sink SrcMsg) =
+  ## A message without an answer.
+  if r.enter():
+    r.inbox.send(m)
+    r.leave()
+
+proc postEngine(r: RemoteSrc, j: sink EngineJob) =
+  if r.engineStarted:
+    r.engineJobs.send(j)
 
 proc randomBytes(n: int): Result[seq[byte], string] =
   var buf = newSeq[byte](n)
@@ -379,83 +413,24 @@ func toErrorCode(v: uint8): ErrorCode =
   else:
     ecTransport
 
-proc interceptRcResponse(
-  r: RemoteSrc,
-  consumer, attempt, targetRuntime, rcHost: string,
-  rcPort: uint16,
-  rcRoot: Digest,
-  bare: string,
-  reqBytes: openArray[byte],
-  respBytes: seq[byte],
-  viaLocalRenew = false,
-): Result[seq[byte], InvocationFailure]
-
-proc cbMain(r: RemoteSrc) {.thread.} =
+proc engineMain(r: RemoteSrc) {.thread.} =
   while true:
-    let j = r.cbChan.recv()
-    case j.kind
-    of cbStop:
+    let j = r.engineJobs.recv()
+    if j.stop:
       return
-    of cbComplete:
-      if not j.complete.isNil:
-        var okRes = j.ok
-        var respBytes = j.bytes
-        var failure = j.failure
-        if okRes and j.intercept:
-          let kept = r.interceptRcResponse(
-            j.consumer,
-            j.attempt,
-            j.targetRuntime,
-            j.host,
-            j.port,
-            j.expectedRoot,
-            j.bare,
-            j.reqBytes,
-            respBytes,
-            viaLocalRenew = false,
-          )
-          if kept.isOk:
-            respBytes = kept.get
-          else:
-            okRes = false
-            failure = kept.error
-        if okRes:
-          let n = respBytes.len
-          var buf: ptr UncheckedArray[uint8] = nil
-          if n > 0:
-            buf = cast[ptr UncheckedArray[uint8]](allocShared0(n))
-            copyMem(buf, unsafeAddr respBytes[0], n)
-          let owner = LogosResponseOwner(state: buf, release: ownerReleaseShared)
-          j.complete(j.userData, LogosResult(), buf, csize_t(n), owner)
-        else:
-          var msg = failure.message.get("")
-          var st = LogosResult(code: CErrorCode(ord(failure.code)))
-          if msg.len > 0:
-            st.message = cstring(msg)
-          j.complete(j.userData, st, nil, 0, LogosResponseOwner())
-    of cbEvent:
-      if not j.eventFn.isNil:
-        let p =
-          if j.bytes.len == 0:
-            nil
-          else:
-            cast[ptr UncheckedArray[uint8]](unsafeAddr j.bytes[0])
-        j.eventFn(cstring(j.eventName), p, csize_t(j.bytes.len), j.userData)
-    of cbSubEnd:
-      if not j.subEndFn.isNil:
-        j.subEndFn(j.subId, CErrorCode(ord(j.code)), j.userData)
-    of cbCloseRoute:
-      if r.engine != nil:
-        discard r.engine.call(
-          plumbing.Request(
-            kind: rqCloseRemoteRoute,
-            origin: moduleOrigin(j.consumer),
-            attempt: j.attempt,
-            route: j.bare,
-            reason: j.why,
-            code: ecNotReady,
-          )
+    if r.engine != nil:
+      discard r.engine.call(
+        plumbing.Request(
+          kind: rqCloseRemoteRoute,
+          origin: moduleOrigin(j.consumer),
+          attempt: j.attempt,
+          route: j.route,
+          reason: j.why,
+          code: ecNotReady,
         )
+      )
+    if j.asyncId != 0:
+      r.tell(SrcMsg(kind: smRouteClosed, u64: j.asyncId))
 
 # Route descriptor validation (pure) ---------------------------------------------------------
 
@@ -557,6 +532,179 @@ proc encodeCallFrame(
 
 # Actor-thread state operations (actorThread ONLY) -------------------------------------------
 
+proc laneOf(st: var ActorState, consumer, attempt: string, kind: LaneKind): ptr CbLane =
+  ## The attempt's lane, made when first needed; nil when it cannot start.
+  let k = (consumer, attempt)
+  var lanes = st.lanes.getOrDefault(k)
+  if lanes[kind] == nil:
+    lanes[kind] = newLane()
+    if lanes[kind] != nil:
+      st.lanes[k] = lanes
+  lanes[kind]
+
+proc reapLanes(r: RemoteSrc) =
+  var left: ptr CbLane = nil
+  while r.stopped != nil:
+    let l = r.stopped
+    r.stopped = l.next
+    if not l.reap():
+      l.next = left
+      left = l
+  r.stopped = left
+
+proc stopLanes(r: RemoteSrc, st: var ActorState, consumer, attempt: string) =
+  let k = (consumer, attempt)
+  if k notin st.lanes:
+    return
+  for l in st.lanes.getOrDefault(k):
+    if l != nil:
+      l.stop()
+      l.next = r.stopped
+      r.stopped = l
+  st.lanes.del(k)
+
+proc settleLanes(r: RemoteSrc, st: var ActorState, consumer, attempt: string) =
+  ## The lanes go with the attempt's last binding and prepared call.
+  r.reapLanes()
+  if (consumer, attempt) notin st.lanes:
+    return
+  for b in st.bindings.values:
+    if b.consumer == consumer and b.attempt == attempt:
+      return
+  for a in st.asyncs.values:
+    if a.binding.consumer == consumer and a.binding.attempt == attempt:
+      return
+  r.stopLanes(st, consumer, attempt)
+
+proc dropConn(r: RemoteSrc, st: var ActorState, b: RemoteBindingObj) =
+  ## [RUN-0341; A4] The target process closes the connection too, once.
+  if b.connOpen:
+    b.connOpen = false
+    r.sup.post(b.run, [toMessage(LcnRchCloseConn(id: b.connId))])
+  st.byConn.del((b.run, b.connId))
+
+proc dropBinding(r: RemoteSrc, st: var ActorState, b: RemoteBindingObj) =
+  ## Nothing of the binding is left: its connection, its use of the target
+  ## process and its record go.
+  b.phase = bpReleased
+  discard b.conn.close()
+  r.dropConn(st, b)
+  if b.targetHeld:
+    b.targetHeld = false
+    r.sup.releaseTarget(b.targetRuntime, b.run, key = b.targetKey)
+  for ps in b.subs.values:
+    drop(ps.gate)
+  b.subs.clear()
+  for g in b.ended.values:
+    drop(g)
+  b.ended.clear()
+  drop(b.gate)
+  b.gate = nil
+  st.bindings.del(b.id)
+  r.settleLanes(st, b.consumer, b.attempt)
+
+proc unhold(r: RemoteSrc, st: var ActorState, b: RemoteBindingObj) =
+  dec b.holds
+  if b.released and b.holds == 0 and b.phase != bpReleased:
+    r.dropBinding(st, b)
+
+proc forget(r: RemoteSrc, st: var ActorState, a: AsyncEntry) =
+  ## A released call whose completion, if it owes one, was handed over.
+  st.asyncs.del(a.id)
+  drop(a.gate)
+  a.gate = nil
+  r.settleLanes(st, a.binding.consumer, a.binding.attempt)
+
+proc decide(a: AsyncEntry): bool =
+  ## [SPEC INTERFACE l.2019-2021] Whether this outcome is the call's first.
+  result = not a.decided
+  a.decided = true
+  a.deadline = Opt.none(MonoTime)
+  if result and a.reqId.isSome:
+    a.binding.calls.del(a.reqId.get)
+
+proc complete(
+    r: RemoteSrc,
+    st: var ActorState,
+    a: AsyncEntry,
+    outcome: Result[seq[byte], InvocationFailure],
+) =
+  ## Hands the decided call's one completion over.
+  a.posted = true
+  let b = a.binding
+  let l = st.laneOf(b.consumer, b.attempt, lkCompletions)
+  if l == nil:
+    a.gate.shut() # [IMPL] no thread is left to run it on
+  else:
+    var j = CbJob(
+      kind: ckComplete,
+      gate: a.gate,
+      complete: a.complete,
+      userData: a.userData,
+      ok: outcome.isOk,
+    )
+    if outcome.isOk:
+      j.bytes = outcome.get
+    else:
+      j.failure = outcome.error
+    l.post(j)
+  r.unhold(st, b)
+  if a.released:
+    r.forget(st, a)
+
+proc giveUp(r: RemoteSrc, b: RemoteBindingObj, reqId: uint64) =
+  ## [SPEC TRANSPORT §3.4, §6; INTERFACE l.2031-2034] The target is asked to
+  ## cancel, and its late answer is still correlated.
+  let frame = b.conn.cancel(reqId)
+  discard b.conn.abandon(reqId)
+  if frame.isSome and b.connOpen:
+    r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: frame.get))])
+
+proc endCall(
+    r: RemoteSrc, st: var ActorState, a: AsyncEntry, code: ErrorCode, why: string
+) =
+  ## [SPEC INTERFACE l.2022-2030] A cancellation, a timeout or a binding
+  ## failure, unless the call already has an outcome. Nothing waits for the
+  ## target.
+  if not a.decide():
+    return
+  if a.reqId.isSome and a.binding.phase in {bpOpen, bpStopping}:
+    r.giveUp(a.binding, a.reqId.get)
+  r.complete(
+    st,
+    a,
+    Result[seq[byte], InvocationFailure].err(
+      InvocationFailure(code: code, message: Opt.some(why))
+    ),
+  )
+
+proc endSub(
+    r: RemoteSrc, st: var ActorState, b: RemoteBindingObj, id: uint64, code: ErrorCode
+) =
+  ## [SPEC INTERFACE l.1474-1481] The binding ends an active subscription: no
+  ## handler begins from now on, and the registration, if there is one, hears
+  ## of it once.
+  let ps = b.subs.getOrDefault(id)
+  if ps == nil:
+    return
+  b.subs.del(id)
+  ps.gate.shut()
+  b.ended[id] = ps.gate
+  if b.subEndHandler.isNil:
+    return
+  let l = st.laneOf(b.consumer, b.attempt, lkEvents)
+  if l != nil:
+    l.post(
+      CbJob(
+        kind: ckSubEnd,
+        gate: b.gate,
+        subEndFn: b.subEndHandler,
+        userData: b.subEndData,
+        subId: LogosSubscriptionId(id),
+        code: code,
+      )
+    )
+
 proc failBinding(
     r: RemoteSrc,
     st: var ActorState,
@@ -571,44 +719,77 @@ proc failBinding(
   b.failCode = code
   b.failMsg = msg
   b.failCause = cause
-  let evs = b.conn.close()
-  discard evs
-  let f = InvocationFailure(code: code, message: Opt.some(msg))
-  for id, pc in b.calls:
-    if not pc.done:
-      pc.done = true
-      if pc.asyncMode:
-        r.postCb(
-          CbJob(
-            kind: cbComplete,
-            complete: pc.complete,
-            userData: pc.userData,
-            ok: false,
-            failure: f,
-          )
-        )
-      else:
-        answer(
-          pc.reply, SrcReply(ok: false, cause: cause, code: code, msg: msg, failure: f)
-        )
+  discard b.conn.close()
+  r.dropConn(st, b)
+  inc b.holds # it outlives the calls completed here
+  var calls: seq[PendingCall]
+  for pc in b.calls.values:
+    calls.add(pc)
   b.calls.clear()
-  for id, ps in b.subs:
-    if not ps.done:
+  for pc in calls:
+    if pc.done:
+      continue
+    pc.done = true
+    if pc.asyncId.isSome:
+      let a = st.asyncs.getOrDefault(pc.asyncId.get)
+      if a != nil:
+        r.endCall(st, a, code, msg)
+    else:
+      answer(pc.reply, refusal(code, msg, cause))
+  var subs: seq[PendingSub]
+  for ps in b.subs.values:
+    subs.add(ps)
+  for ps in subs:
+    if ps.done:
+      r.endSub(st, b, ps.id, ecModule)
+    else:
       ps.done = true
-      ps.ok = false
-      answer(ps.reply, SrcReply(ok: false, code: code, msg: msg, failure: f))
-    elif not b.subEndHandler.isNil:
-      r.postCb(
-        CbJob(
-          kind: cbSubEnd,
-          subEndFn: b.subEndHandler,
-          userData: b.subEndData,
-          subId: LogosSubscriptionId(id),
-          code: ecModule,
-        )
+      b.subs.del(ps.id)
+      drop(ps.gate)
+      answer(ps.reply, refusal(code, msg))
+  r.unhold(st, b)
+
+proc intercept(
+  r: RemoteSrc,
+  st: var ActorState,
+  b: tuple[consumer, attempt, targetRuntime, host: string, port: uint16, root: Digest],
+  bare: string,
+  reqBytes, respBytes: seq[byte],
+  viaLocalRenew: bool,
+): SrcReply
+
+proc handleAsyncResponse(
+    r: RemoteSrc,
+    st: var ActorState,
+    a: AsyncEntry,
+    outcome: Result[seq[byte], InvocationFailure],
+) =
+  if not a.decide():
+    return
+  if outcome.isErr:
+    r.complete(st, a, outcome)
+    return
+  let b = a.binding
+  let kept = r.intercept(
+    st,
+    (b.consumer, b.attempt, b.targetRuntime, b.host, b.port, b.expectedRoot),
+    a.bare,
+    a.params,
+    outcome.get,
+    viaLocalRenew = false,
+  )
+  if not kept.ok:
+    r.complete(st, a, Result[seq[byte], InvocationFailure].err(kept.failure))
+  elif kept.flag and r.engineStarted:
+    # The engine closes its own record of the route before the completion.
+    a.response = outcome.get
+    r.postEngine(
+      EngineJob(
+        consumer: b.consumer, attempt: b.attempt, route: kept.textA, asyncId: a.id
       )
-  b.subs.clear()
-  st.byConn.del((b.run, b.connId))
+    )
+  else:
+    r.complete(st, a, outcome)
 
 proc handleRcFrame(
     r: RemoteSrc, st: var ActorState, b: RemoteBindingObj, frame: seq[byte]
@@ -621,65 +802,44 @@ proc handleRcFrame(
       if pc != nil and not pc.done:
         pc.done = true
         b.calls.del(ev.id)
-        if ev.outcome.ok:
-          let respBytes = encodeCbor(ev.outcome.response)
-          if pc.asyncMode:
-            r.postCb(
-              CbJob(
-                kind: cbComplete,
-                complete: pc.complete,
-                userData: pc.userData,
-                ok: true,
-                bytes: respBytes,
-                intercept: pc.bare in ["establish_route", "renew_route", "close_route"],
-                consumer: b.consumer,
-                attempt: b.attempt,
-                targetRuntime: b.targetRuntime,
-                host: b.host,
-                port: b.port,
-                expectedRoot: b.expectedRoot,
-                bare: pc.bare,
-                reqBytes: pc.reqBytes,
-              )
+        if pc.asyncId.isSome:
+          let a = st.asyncs.getOrDefault(pc.asyncId.get)
+          if a != nil:
+            r.handleAsyncResponse(
+              st,
+              a,
+              if ev.outcome.ok:
+                Result[seq[byte], InvocationFailure].ok(encodeCbor(ev.outcome.response))
+              else:
+                Result[seq[byte], InvocationFailure].err(ev.outcome.failure),
             )
-          else:
-            answer(
-              pc.reply,
-              SrcReply(
-                ok: true,
-                bytes: respBytes,
-                textA: b.consumer,
-                textB: b.attempt,
-                textC: b.targetRuntime,
-                textD: b.host,
-                port: b.port,
-                root: b.expectedRoot,
-              ),
-            )
+        elif ev.outcome.ok:
+          answer(
+            pc.reply,
+            SrcReply(
+              ok: true,
+              bytes: encodeCbor(ev.outcome.response),
+              textA: b.consumer,
+              textB: b.attempt,
+              textC: b.targetRuntime,
+              textD: b.host,
+              port: b.port,
+              root: b.expectedRoot,
+            ),
+          )
         else:
           let f = ev.outcome.failure
-          if pc.asyncMode:
-            r.postCb(
-              CbJob(
-                kind: cbComplete,
-                complete: pc.complete,
-                userData: pc.userData,
-                ok: false,
-                failure: f,
-              )
-            )
-          else:
-            answer(
-              pc.reply,
-              SrcReply(
-                ok: false,
-                # The answer to this Runtime's own Cancel.
-                cause: (if pc.cancelled: flOwn else: flRemote),
-                code: f.code,
-                msg: f.message.get(""),
-                failure: f,
-              ),
-            )
+          answer(
+            pc.reply,
+            SrcReply(
+              ok: false,
+              # The answer to this Runtime's own Cancel.
+              cause: (if pc.cancelled: flOwn else: flRemote),
+              code: f.code,
+              msg: f.message.get(""),
+              failure: f,
+            ),
+          )
     of ceSubscription:
       let ps = b.subs.getOrDefault(ev.id)
       if ps != nil and not ps.done:
@@ -688,6 +848,7 @@ proc handleRcFrame(
         if ev.failure.isSome:
           let f = ev.failure.get
           b.subs.del(ev.id)
+          drop(ps.gate)
           answer(
             ps.reply,
             SrcReply(ok: false, code: f.code, msg: f.message.get(""), failure: f),
@@ -696,33 +857,34 @@ proc handleRcFrame(
           answer(ps.reply, SrcReply(ok: true, u64: ev.id))
     of ceEvent:
       let ps = b.subs.getOrDefault(ev.id)
-      if ps != nil and ps.done and ps.ok and not ps.handler.isNil:
-        r.postCb(
-          CbJob(
-            kind: cbEvent,
-            eventFn: ps.handler,
-            userData: ps.userData,
-            eventName: ev.event,
-            bytes: encodeCbor(ev.data),
+      if ps != nil and ps.done and ps.ok:
+        let l = st.laneOf(b.consumer, b.attempt, lkEvents)
+        if l != nil and ps.gate.admitEvent(r.eventBound):
+          l.post(
+            CbJob(
+              kind: ckEvent,
+              gate: ps.gate,
+              outer: b.gate,
+              eventFn: ps.handler,
+              userData: ps.userData,
+              eventName: ev.event,
+              bytes: encodeCbor(ev.data),
+            )
           )
-        )
+        else:
+          # [SPEC INTERFACE l.1471-1481; G710] Its pending deliveries reached
+          # their bound: no event is dropped from a subscription that goes on.
+          let fr = b.conn.unsubscribe(ev.id)
+          if fr.isOk:
+            r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: fr.get))])
+          r.endSub(st, b, ev.id, ecModule)
     of ceSubscriptionEnd:
-      b.subs.del(ev.id)
-      if not b.subEndHandler.isNil:
-        let code =
-          if ev.failure.isSome and ev.failure.get.code == ecNotAuthorised:
-            ecNotAuthorised
-          else:
-            ecModule
-        r.postCb(
-          CbJob(
-            kind: cbSubEnd,
-            subEndFn: b.subEndHandler,
-            userData: b.subEndData,
-            subId: LogosSubscriptionId(ev.id),
-            code: code,
-          )
-        )
+      let code =
+        if ev.failure.isSome and ev.failure.get.code == ecNotAuthorised:
+          ecNotAuthorised
+        else:
+          ecModule
+      r.endSub(st, b, ev.id, code)
     of ceClose:
       r.failBinding(st, b, ecTransport, "the remote Runtime Control connection closed")
 
@@ -741,7 +903,7 @@ proc closeAtTarget(r: RemoteSrc, st: var ActorState, sr: RemoteSourceRoute) =
   ## [IMPL] No connection is opened for it and nobody waits: without one, the
   ## route ends there at its expiry or with the consumer's own `close_route`.
   for b in st.bindings.values:
-    if b.phase == bpOpen and b.consumer == sr.consumer and
+    if b.phase == bpOpen and not b.released and b.consumer == sr.consumer and
         b.attempt == sr.consumerAttempt and b.targetRuntime == sr.targetRuntime:
       let params = encode(LogosNSRuntimeControlCloseRouteRequest(route: sr.routeId)).valueOr:
         return
@@ -838,16 +1000,17 @@ proc keepReplayed(
     rcPort: uint16,
     rcRoot: Digest,
     rec: LogosNSRuntimeControlRouteRecord,
-) =
+): Result[void, InvocationFailure] =
   ## [SPEC RUNTIME l.3079-3082; G573] A replayed record omits `invocation`. The
   ## consumer gets it as it is. A route held here stays as it is, an ended one
   ## ended; one not held is kept without a ticket, so that `renew_route` can be
   ## forwarded for its next descriptor.
   let k = (consumer, rec.route)
-  if k in st.routes or rec.expected_contract.isNone:
-    return
+  let held = st.routes.getOrDefault(k)
+  if held != nil or rec.expected_contract.isNone:
+    return ok()
   let root = toDigest(rec.expected_contract.get.schema_root).valueOr:
-    return
+    return ok()
   st.routes[k] = RemoteSourceRoute(
     routeId: rec.route,
     consumer: consumer,
@@ -865,17 +1028,89 @@ proc keepReplayed(
     ticketSpent: true,
     state: rtReady,
   )
+  ok()
+
+proc intercept(
+    r: RemoteSrc,
+    st: var ActorState,
+    b: tuple[consumer, attempt, targetRuntime, host: string, port: uint16, root: Digest],
+    bare: string,
+    reqBytes, respBytes: seq[byte],
+    viaLocalRenew: bool,
+): SrcReply =
+  ## What a response of `establish_route`, `renew_route` or `close_route` says
+  ## of the consumer's routes is kept before the consumer gets it. `flag`: the
+  ## engine's record of route `textA` closes too.
+  var routes: seq[LogosNSRuntimeControlRouteRecord]
+  case bare
+  of "establish_route":
+    let resp = LogosNSRuntimeControlEstablishRouteResponse.decode(respBytes).valueOr:
+      return SrcReply(ok: true)
+    routes = resp.routes
+  of "renew_route":
+    let resp = LogosNSRuntimeControlRenewRouteResponse.decode(respBytes).valueOr:
+      return SrcReply(ok: true)
+    routes = @[resp.route]
+  of "close_route":
+    let req = LogosNSRuntimeControlCloseRouteRequest.decode(reqBytes).valueOr:
+      return SrcReply(ok: true)
+    let sr = st.routes.getOrDefault((b.consumer, req.route))
+    # [SPEC RUNTIME l.3350] Closing a terminal route changes nothing.
+    if sr != nil and sr.state == rtReady:
+      sr.state = rtClosed
+      sr.ticketSpent = true
+      wipe(sr.ticket)
+      for (srun, sconn) in sr.sessions:
+        r.sup.post(srun, [toMessage(LcnRchCloseConn(id: sconn))])
+      sr.sessions.setLen(0)
+    return SrcReply(ok: true, flag: true, textA: req.route)
+  else:
+    discard
+  for rec in routes:
+    if rec.state.kind != LogosNSRuntimeControlRouteStateKind.Ready:
+      continue
+    let kept =
+      if rec.invocation.isNone:
+        st.keepReplayed(
+          b.consumer, b.attempt, b.targetRuntime, b.host, b.port, b.root, rec
+        )
+      else:
+        st.retainRoute(
+          b.consumer, b.attempt, b.targetRuntime, b.host, b.port, b.root, rec,
+          viaLocalRenew,
+        )
+    if kept.isErr:
+      return SrcReply(ok: false, failure: kept.error)
+  SrcReply(ok: true)
 
 proc hasActiveDeadlines(st: ActorState): bool =
   if st.openWaiters.len > 0:
     return true
   for b in st.bindings.values:
-    if b.phase == bpStopping and b.stopDeadline.isSome:
+    if b.phase in {bpOpen, bpStopping} and b.stopDeadline.isSome:
       return true
     for pc in b.calls.values:
       if not pc.done and pc.deadline.isSome:
         return true
+  for a in st.asyncs.values:
+    if a.deadline.isSome:
+      return true
   false
+
+proc endWaiter(
+    r: RemoteSrc, st: var ActorState, k: (uint64, uint64), ans: sink SrcReply
+) =
+  ## Nobody waits for connection `k` any more: one that opens late is closed
+  ## (`lateOpen`).
+  let w = st.openWaiters.getOrDefault(k)
+  if w != nil:
+    st.openWaiters.del(k)
+    answer(w.reply, ans)
+
+proc lateOpen(r: RemoteSrc, k: (uint64, uint64)) =
+  ## [RUN-0341; G575] A connection whose waiter gave up is closed as it opens:
+  ## the target process knows it only then.
+  r.sup.post(k[0], [toMessage(LcnRchCloseConn(id: k[1]))])
 
 proc tickDeadlines(r: RemoteSrc, st: var ActorState) =
   let now = getMonoTime()
@@ -885,23 +1120,17 @@ proc tickDeadlines(r: RemoteSrc, st: var ActorState) =
       if now >= w.deadline:
         expired.add(k)
     for k in expired:
-      let w = st.openWaiters.getOrDefault(k)
-      if w != nil:
-        let f = InvocationFailure(
-          code: ecTransport, message: Opt.some("timed out opening remote connection")
-        )
-        answer(
-          w.reply,
-          SrcReply(
-            ok: false,
-            cause: flTimedOut,
-            code: ecTransport,
-            msg: f.message.get,
-            failure: f,
-          ),
-        )
-      st.openWaiters.del(k)
-  var toClose: seq[tuple[run, connId: uint64]]
+      let cause = st.openWaiters.getOrDefault(k).cause
+      r.endWaiter(
+        st, k, refusal(ecTransport, "timed out opening remote connection", cause)
+      )
+  var late: seq[AsyncEntry]
+  for a in st.asyncs.values:
+    if a.deadline.isSome and now >= a.deadline.get:
+      late.add(a)
+  for a in late:
+    r.endCall(st, a, ecTimeout, "the call timed out")
+  var stopped: seq[RemoteBindingObj]
   for b in st.bindings.values:
     var timedOut: seq[uint64]
     for reqId, pc in b.calls:
@@ -912,23 +1141,69 @@ proc tickDeadlines(r: RemoteSrc, st: var ActorState) =
       if pc != nil and not pc.done:
         pc.done = true
         b.calls.del(reqId)
-        let fr = b.conn.cancel(reqId)
-        if fr.isSome:
-          r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: fr.get))])
-        let msg = "timed out waiting for remote Runtime Control response"
-        let f = InvocationFailure(code: ecTimeout, message: Opt.some(msg))
+        r.giveUp(b, reqId)
         answer(
           pc.reply,
-          SrcReply(ok: false, cause: flTimedOut, code: ecTimeout, msg: msg, failure: f),
+          refusal(
+            ecTimeout, "timed out waiting for remote Runtime Control response",
+            flTimedOut,
+          ),
         )
-    if b.phase == bpStopping and b.stopDeadline.isSome and now >= b.stopDeadline.get:
-      toClose.add((b.run, b.connId))
-      r.failBinding(
-        st, b, ecTransport,
-        "the remote call exceeded the instance stop deadline (G575)", flOwn,
-      )
-  for (run, connId) in toClose:
-    r.sup.post(run, [toMessage(LcnRchCloseConn(id: connId))])
+    if b.phase in {bpOpen, bpStopping} and b.stopDeadline.isSome and
+        now >= b.stopDeadline.get:
+      stopped.add(b)
+  for b in stopped:
+    r.failBinding(
+      st, b, ecTransport, "the remote call exceeded the instance stop deadline (G575)",
+      flOwn,
+    )
+
+proc notUsable(b: RemoteBindingObj): Opt[SrcReply] =
+  ## Why binding `b` admits no new operation; none: it does.
+  if b == nil or b.released or b.phase == bpReleased:
+    return Opt.some(refusal(ecNotReady, "the remote binding is released", flOwn))
+  case b.phase
+  of bpStopping:
+    Opt.some(refusal(ecNotReady, "the consumer is stopping", flOwn))
+  of bpFailed:
+    Opt.some(refusal(b.failCode, b.failMsg, b.failCause))
+  else:
+    Opt.none(SrcReply)
+
+proc endDials(r: RemoteSrc, st: var ActorState, consumer, attempt, why: string) =
+  var dials: seq[(uint64, uint64)]
+  for k, w in st.openWaiters:
+    if w.consumer == consumer and w.attempt == attempt:
+      dials.add(k)
+  for k in dials:
+    r.endWaiter(st, k, refusal(ecNotReady, why, flOwn))
+
+proc endBindings(r: RemoteSrc, st: var ActorState, consumer, attempt, why: string) =
+  ## [SPEC RUNTIME l.594; INTERFACE l.1960-1962, l.3898-3900] The execution
+  ## envelope of `attempt` ended: none of its bindings and prepared calls
+  ## remains, and no callback of them begins. Who gives one back later still
+  ## waits for a running callback through its gate.
+  r.endDials(st, consumer, attempt, why)
+  var calls: seq[AsyncEntry]
+  for a in st.asyncs.values:
+    if a.binding.consumer == consumer and a.binding.attempt == attempt:
+      calls.add(a)
+  for a in calls:
+    a.gate.shut()
+    discard a.decide()
+    st.asyncs.del(a.id)
+    drop(a.gate)
+    a.gate = nil
+  var bindings: seq[RemoteBindingObj]
+  for b in st.bindings.values:
+    if b.consumer == consumer and b.attempt == attempt:
+      bindings.add(b)
+  for b in bindings:
+    b.gate.shut()
+    for ps in b.subs.values:
+      ps.gate.shut()
+    r.failBinding(st, b, ecNotReady, why, flOwn)
+    r.dropBinding(st, b)
 
 proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
   ## Processes one `SrcMsg`. Returns `false` on `smStop`.
@@ -937,27 +1212,18 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     st.localRuntimeId = m.textA
     st.enrolled = m.list
   of smStop:
-    let f =
-      InvocationFailure(code: ecNotReady, message: Opt.some("the Runtime is closing"))
     for w in st.openWaiters.values:
-      answer(
-        w.reply,
-        SrcReply(
-          ok: false, cause: flOwn, code: ecNotReady, msg: f.message.get, failure: f
-        ),
-      )
+      answer(w.reply, closingRefusal())
     st.openWaiters.clear()
-    var bs: seq[RemoteBindingObj]
+    var ended: seq[(string, string)]
     for b in st.bindings.values:
-      bs.add(b)
-    for b in bs:
-      r.failBinding(st, b, ecNotReady, "the Runtime is closing", flOwn)
-    st.bindings.clear()
-    st.byConn.clear()
+      if (b.consumer, b.attempt) notin ended:
+        ended.add((b.consumer, b.attempt))
+    for (consumer, attempt) in ended:
+      r.endBindings(st, consumer, attempt, "the Runtime is closing")
     for sr in st.routes.values:
       wipe(sr.ticket)
     st.routes.clear()
-    st.asyncs.clear()
     st.sessionRunByConn.clear()
     return false
   of smOutboundFrame:
@@ -969,39 +1235,43 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     of K.lcn_Rch_rc_opened:
       let k = (run, decoded.arm_lcn_Rch_rc_opened.id)
       let w = st.openWaiters.getOrDefault(k)
-      if w != nil:
-        st.openWaiters.del(k)
-        answer(w.reply, SrcReply(ok: true, u64: k[1]))
+      if w == nil or w.binding == nil:
+        r.lateOpen(k)
+        return true
+      # The binding is there before anything else of the connection is read.
+      st.openWaiters.del(k)
+      let b = w.binding
+      inc st.nextBindingId
+      b.id = st.nextBindingId
+      b.gate = newGate()
+      b.connOpen = true
+      b.targetHeld = true
+      st.bindings[b.id] = b
+      st.byConn[k] = b
+      answer(
+        w.reply,
+        SrcReply(ok: true, u64: b.id, gate: (if b.once: nil else: retain(b.gate))),
+      )
     of K.lcn_Rch_session_ready:
       let k = (run, decoded.arm_lcn_Rch_session_ready.id)
-      let w = st.openWaiters.getOrDefault(k)
-      if w != nil:
-        st.openWaiters.del(k)
-        answer(w.reply, SrcReply(ok: true, u64: k[1]))
+      if st.openWaiters.getOrDefault(k) == nil:
+        r.lateOpen(k)
+      else:
+        r.endWaiter(st, k, SrcReply(ok: true, u64: k[1]))
     of K.lcn_Rch_open_failed:
       let f = decoded.arm_lcn_Rch_open_failed
-      let k = (run, f.id)
-      let w = st.openWaiters.getOrDefault(k)
-      if w != nil:
-        st.openWaiters.del(k)
-        # The target process's TIMEOUT: the peer authenticated and did not
-        # answer its Hello in time. The consumer's code is TRANSPORT_ERROR.
-        let timedOut = toErrorCode(f.code) == ecTimeout
-        let ec =
-          if timedOut:
-            ecTransport
-          else:
-            toErrorCode(f.code)
-        answer(
-          w.reply,
-          SrcReply(
-            ok: false,
-            cause: (if timedOut: flTimedOut else: flRemote),
-            code: ec,
-            msg: f.message,
-            failure: InvocationFailure(code: ec, message: Opt.some(f.message)),
-          ),
-        )
+      # The target process's TIMEOUT: the peer authenticated and did not
+      # answer its Hello in time. The consumer's code is TRANSPORT_ERROR.
+      let timedOut = toErrorCode(f.code) == ecTimeout
+      r.endWaiter(
+        st,
+        (run, f.id),
+        refusal(
+          (if timedOut: ecTransport else: toErrorCode(f.code)),
+          f.message,
+          (if timedOut: flTimedOut else: flRemote),
+        ),
+      )
     of K.lcn_Rch_rc_in:
       let x = decoded.arm_lcn_Rch_rc_in
       let b = st.byConn.getOrDefault((run, x.id))
@@ -1010,21 +1280,10 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     of K.lcn_Rch_conn_closed:
       let id = decoded.arm_lcn_Rch_conn_closed.id
       let k = (run, id)
-      let w = st.openWaiters.getOrDefault(k)
-      if w != nil:
-        st.openWaiters.del(k)
-        let msg = "the remote connection closed"
-        answer(
-          w.reply,
-          SrcReply(
-            ok: false,
-            code: ecTransport,
-            msg: msg,
-            failure: InvocationFailure(code: ecTransport, message: Opt.some(msg)),
-          ),
-        )
+      r.endWaiter(st, k, refusal(ecTransport, "the remote connection closed"))
       let b = st.byConn.getOrDefault(k)
       if b != nil:
+        b.connOpen = false
         r.failBinding(st, b, ecTransport, "the remote Runtime Control connection ended")
       if k in st.sessionRunByConn:
         let relTarget = st.sessionRunByConn.getOrDefault(k)
@@ -1040,24 +1299,13 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       if k[0] == run:
         wkeys.add(k)
     for k in wkeys:
-      let w = st.openWaiters.getOrDefault(k)
-      if w != nil:
-        let msg = "the target process ended"
-        answer(
-          w.reply,
-          SrcReply(
-            ok: false,
-            code: ecTransport,
-            msg: msg,
-            failure: InvocationFailure(code: ecTransport, message: Opt.some(msg)),
-          ),
-        )
-      st.openWaiters.del(k)
+      r.endWaiter(st, k, refusal(ecTransport, "the target process ended"))
     var victims: seq[RemoteBindingObj]
     for k, b in st.byConn:
       if k[0] == run:
         victims.add(b)
     for b in victims:
+      b.connOpen = false
       r.failBinding(st, b, ecTransport, "the target process ended")
     var skeys: seq[(uint64, uint64)]
     for k in st.sessionRunByConn.keys:
@@ -1070,10 +1318,34 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     answer(m.reply, SrcReply(ok: okEnr, textA: st.localRuntimeId))
   of smOpenRcWait:
     let run = m.u64
+    let until = st.stopping.getOrDefault((m.textB, m.textC))
+    let stopping = (m.textB, m.textC) in st.stopping
+    if stopping and not m.flag:
+      answer(m.reply, refusal(ecNotReady, "the consumer is stopping", flOwn))
+      return true
     inc st.nextConnId
     let connId = st.nextConnId
+    let deadline = getMonoTime() + times.initDuration(milliseconds = OpenTimeoutMs)
     st.openWaiters[(run, connId)] = OpenWaiter(
-      deadline: getMonoTime() + times.initDuration(milliseconds = OpenTimeoutMs),
+      consumer: m.textB,
+      attempt: m.textC,
+      binding: RemoteBindingObj(
+        consumer: m.textB,
+        attempt: m.textC,
+        targetRuntime: m.textD,
+        targetKey: (if m.textE.len > 0: m.textE else: m.textD),
+        host: m.textA,
+        port: m.port,
+        expectedRoot: m.root,
+        run: run,
+        connId: connId,
+        conn: callerConn(srcRcBoundary()),
+        phase: bpOpen,
+        once: m.flag,
+        stopDeadline: (if stopping: Opt.some(until) else: Opt.none(MonoTime)),
+      ),
+      deadline: (if stopping: min(until, deadline) else: deadline),
+      cause: (if stopping: flOwn else: flTimedOut),
       reply: m.reply,
     )
     m.reply = nil
@@ -1094,9 +1366,15 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     )
   of smOpenSessionWait:
     let run = m.u64
+    if (m.textC, m.textD) in st.stopping:
+      answer(m.reply, refusal(ecNotReady, "the consumer is stopping", flOwn))
+      return true
     inc st.nextConnId
     let connId = st.nextConnId
     st.openWaiters[(run, connId)] = OpenWaiter(
+      consumer: m.textC,
+      attempt: m.textD,
+      cause: flTimedOut,
       deadline: getMonoTime() + times.initDuration(milliseconds = OpenTimeoutMs),
       reply: m.reply,
     )
@@ -1117,27 +1395,10 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
         )
       ],
     )
-  of smRegisterBinding:
-    inc st.nextBindingId
-    let bid = st.nextBindingId
-    let b = RemoteBindingObj(
-      id: bid,
-      consumer: m.textA,
-      attempt: m.textB,
-      targetRuntime: m.textC,
-      targetKey: (if m.textE.len > 0: m.textE else: m.textC),
-      host: m.textD,
-      port: m.port,
-      expectedRoot: m.root,
-      run: m.u64,
-      connId: m.u64b,
-      conn: callerConn(srcRcBoundary()),
-      phase: bpOpen,
-      once: m.flag,
-    )
-    st.bindings[bid] = b
-    st.byConn[(m.u64, m.u64b)] = b
-    answer(m.reply, SrcReply(ok: true, u64: bid))
+  of smRouteClosed:
+    let a = st.asyncs.getOrDefault(m.u64)
+    if a != nil and not a.posted:
+      r.complete(st, a, Result[seq[byte], InvocationFailure].ok(a.response))
   of smBindingTarget:
     let b = st.bindings.getOrDefault(m.u64)
     answer(
@@ -1155,32 +1416,9 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     )
   of smCallSync, smCallSyncTimed:
     let b = st.bindings.getOrDefault(m.u64)
-    if b == nil or b.phase == bpReleased:
-      let f = InvocationFailure(
-        code: ecNotReady, message: Opt.some("the remote binding is released")
-      )
-      answer(
-        m.reply,
-        SrcReply(ok: false, cause: flOwn, code: f.code, msg: f.message.get, failure: f),
-      )
-      return true
-    if b.phase == bpStopping:
-      let f = InvocationFailure(
-        code: ecNotReady, message: Opt.some("the consumer is stopping")
-      )
-      answer(
-        m.reply,
-        SrcReply(ok: false, cause: flOwn, code: f.code, msg: f.message.get, failure: f),
-      )
-      return true
-    if b.phase == bpFailed:
-      let f = InvocationFailure(code: b.failCode, message: Opt.some(b.failMsg))
-      answer(
-        m.reply,
-        SrcReply(
-          ok: false, cause: b.failCause, code: f.code, msg: b.failMsg, failure: f
-        ),
-      )
+    let no = b.notUsable
+    if no.isSome:
+      answer(m.reply, no.get)
       return true
     let enc = encodeCallFrame(b, m.textA, m.bytesA)
     if enc.isErr:
@@ -1200,97 +1438,22 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     b.calls[reqId] = pc
     r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: frame))])
   of smIntercept:
-    let bare = m.textE
-    let consumer = m.textA
-    let attempt = m.textB
-    let targetRuntime = m.textC
-    let rcHost = m.textD
-    let rcPort = m.port
-    let rcRoot = m.root
-    let viaLocalRenew = m.flag
-    if bare == "establish_route":
-      let resp = LogosNSRuntimeControlEstablishRouteResponse.decode(m.bytesB).valueOr:
-        answer(m.reply, SrcReply(ok: true))
-        return true
-      for rec in resp.routes:
-        if rec.invocation.isNone:
-          if rec.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
-            st.keepReplayed(
-              consumer, attempt, targetRuntime, rcHost, rcPort, rcRoot, rec
-            )
-        elif rec.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
-          let kept = st.retainRoute(
-            consumer,
-            attempt,
-            targetRuntime,
-            rcHost,
-            rcPort,
-            rcRoot,
-            rec,
-            viaLocalRenew = false,
-          )
-          if kept.isErr:
-            answer(m.reply, SrcReply(ok: false, failure: kept.error))
-            return true
-      answer(m.reply, SrcReply(ok: true))
-    elif bare == "renew_route":
-      let resp = LogosNSRuntimeControlRenewRouteResponse.decode(m.bytesB).valueOr:
-        answer(m.reply, SrcReply(ok: true))
-        return true
-      if resp.route.invocation.isNone:
-        if resp.route.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
-          st.keepReplayed(
-            consumer, attempt, targetRuntime, rcHost, rcPort, rcRoot, resp.route
-          )
-      elif resp.route.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
-        let kept = st.retainRoute(
-          consumer,
-          attempt,
-          targetRuntime,
-          rcHost,
-          rcPort,
-          rcRoot,
-          resp.route,
-          viaLocalRenew = viaLocalRenew,
-        )
-        if kept.isErr:
-          answer(m.reply, SrcReply(ok: false, failure: kept.error))
-          return true
-      answer(m.reply, SrcReply(ok: true))
-    elif bare == "close_route":
-      let req = LogosNSRuntimeControlCloseRouteRequest.decode(m.bytesA)
-      if req.isOk:
-        let sr = st.routes.getOrDefault((consumer, req.get.route))
-        # [SPEC RUNTIME l.3350] Closing a terminal route changes nothing.
-        if sr != nil and sr.state == rtReady:
-          sr.state = rtClosed
-          sr.ticketSpent = true
-          wipe(sr.ticket)
-          for (srun, sconn) in sr.sessions:
-            r.sup.post(srun, [toMessage(LcnRchCloseConn(id: sconn))])
-          sr.sessions.setLen(0)
-        answer(m.reply, SrcReply(ok: true, flag: true, textA: req.get.route))
-      else:
-        answer(m.reply, SrcReply(ok: true))
-    else:
-      answer(m.reply, SrcReply(ok: true))
+    answer(
+      m.reply,
+      r.intercept(
+        st,
+        (m.textA, m.textB, m.textC, m.textD, m.port, m.root),
+        m.textE,
+        m.bytesA,
+        m.bytesB,
+        m.flag,
+      ),
+    )
   of smPrepareAsync:
     let b = st.bindings.getOrDefault(m.u64)
-    if b == nil or b.phase == bpReleased:
-      let f = InvocationFailure(
-        code: ecNotReady, message: Opt.some("the remote binding is released")
-      )
-      answer(m.reply, SrcReply(ok: false, failure: f))
-      return true
-    if b.phase == bpStopping:
-      let f = InvocationFailure(
-        code: ecNotReady, message: Opt.some("the consumer is stopping")
-      )
-      answer(m.reply, SrcReply(ok: false, failure: f))
-      return true
-    if b.phase == bpFailed:
-      let f = InvocationFailure(code: b.failCode, message: Opt.some(b.failMsg))
-      answer(m.reply, SrcReply(ok: false, failure: f))
+    let no = b.notUsable
+    if no.isSome:
+      answer(m.reply, no.get)
       return true
     let val = decodePayload(m.bytesA).valueOr:
       answer(m.reply, SrcReply(ok: false, failure: toFailure(error)))
@@ -1299,94 +1462,84 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     if check.isErr:
       answer(m.reply, SrcReply(ok: false, failure: check.error.failure))
       return true
+    if st.laneOf(b.consumer, b.attempt, lkCompletions) == nil:
+      answer(m.reply, refusal(ecModule, "no capacity for another asynchronous call"))
+      return true
     inc st.nextAsyncId
     let aid = st.nextAsyncId
-    st.asyncs[aid] = AsyncEntry(
+    let a = AsyncEntry(
       id: aid,
-      bid: m.u64,
+      binding: b,
       bare: m.textA,
       params: m.bytesA,
-      timeoutMs: m.u64b,
+      timeoutMs: (if m.flag: Opt.some(m.u64b) else: Opt.none(uint64)),
       complete: m.complete,
       userData: m.userData,
+      gate: newGate(),
     )
-    answer(m.reply, SrcReply(ok: true, u64: aid))
+    st.asyncs[aid] = a
+    inc b.holds
+    answer(m.reply, SrcReply(ok: true, u64: aid, gate: retain(a.gate)))
   of smSubmitAsync:
     let a = st.asyncs.getOrDefault(m.u64)
-    if a == nil or a.submitted or a.released:
+    if a == nil or a.submitted:
       return true
     a.submitted = true
-    let b = st.bindings.getOrDefault(a.bid)
-    if b == nil or b.phase != bpOpen:
-      let code = if b != nil and b.phase == bpFailed: b.failCode else: ecNotReady
-      r.postCb(
-        CbJob(
-          kind: cbComplete,
-          complete: a.complete,
-          userData: a.userData,
-          ok: false,
-          failure: InvocationFailure(
-            code: code, message: Opt.some("the remote binding is not open")
-          ),
-        )
+    let b = a.binding
+    if a.cancelled:
+      r.endCall(st, a, ecCancelled, "the call was cancelled")
+      return true
+    if a.timeoutMs == Opt.some(0'u64):
+      # [SPEC INTERFACE l.2017] Expires at once, without dispatch.
+      r.endCall(st, a, ecTimeout, "the call timed out")
+      return true
+    if b.phase != bpOpen:
+      r.endCall(
+        st,
+        a,
+        (if b.phase == bpFailed: b.failCode else: ecNotReady),
+        "the remote binding is not open",
       )
       return true
-    let enc = encodeCallFrame(b, a.bare, a.params)
-    if enc.isErr:
-      r.postCb(
-        CbJob(
-          kind: cbComplete,
-          complete: a.complete,
-          userData: a.userData,
-          ok: false,
-          failure: enc.error,
-        )
-      )
+    let (reqId, fr) = encodeCallFrame(b, a.bare, a.params).valueOr:
+      r.endCall(st, a, error.code, error.message.get(""))
       return true
-    let (reqId, fr) = enc.get
-    a.reqId = reqId
-    b.calls[reqId] = PendingCall(
-      id: reqId,
-      asyncMode: true,
-      asyncId: m.u64,
-      bare: a.bare,
-      reqBytes: a.params,
-      complete: a.complete,
-      userData: a.userData,
-    )
+    a.reqId = Opt.some(reqId)
+    if a.timeoutMs.isSome:
+      let ms = int64(min(a.timeoutMs.get, uint64(high(int64) div 2_000_000)))
+      a.deadline = Opt.some(m.deadline + initDuration(milliseconds = ms))
+    b.calls[reqId] = PendingCall(id: reqId, asyncId: Opt.some(a.id))
     r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: fr))])
   of smCancelAsync:
     let a = st.asyncs.getOrDefault(m.u64)
-    if a == nil or not a.submitted or a.cancelled or a.released:
-      return true
-    a.cancelled = true
-    let b = st.bindings.getOrDefault(a.bid)
-    if b != nil and b.phase in {bpOpen, bpStopping}:
-      let frame = b.conn.cancel(a.reqId)
-      if frame.isSome:
-        r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: frame.get))])
-  of smReleaseAsync:
-    let a = st.asyncs.getOrDefault(m.u64)
     if a != nil:
+      if a.submitted:
+        r.endCall(st, a, ecCancelled, "the call was cancelled")
+      else:
+        a.cancelled = true
+  of smReleaseAsync:
+    # [SPEC INTERFACE l.2038-2042] The caller waits for a submitted call's
+    # completion through the gate; an unsubmitted one is discarded.
+    let a = st.asyncs.getOrDefault(m.u64)
+    if a != nil and a.submitted:
+      r.endCall(st, a, ecCancelled, "the call was released")
       a.released = true
-      st.asyncs.del(m.u64)
+      if a.posted:
+        r.forget(st, a)
+    elif a != nil:
+      a.gate.shut()
+      discard a.decide()
+      r.unhold(st, a.binding)
+      r.forget(st, a)
+    answer(m.reply, SrcReply(ok: true))
   of smSubscribe:
     let b = st.bindings.getOrDefault(m.u64)
-    if b == nil or b.phase == bpReleased:
-      let f = InvocationFailure(
-        code: ecNotReady, message: Opt.some("the remote binding is released")
-      )
-      answer(m.reply, SrcReply(ok: false, failure: f))
+    let no = b.notUsable
+    if no.isSome:
+      answer(m.reply, no.get)
       return true
-    if b.phase == bpStopping:
-      let f = InvocationFailure(
-        code: ecNotReady, message: Opt.some("the consumer is stopping")
-      )
-      answer(m.reply, SrcReply(ok: false, failure: f))
-      return true
-    if b.phase == bpFailed:
-      let f = InvocationFailure(code: b.failCode, message: Opt.some(b.failMsg))
-      answer(m.reply, SrcReply(ok: false, failure: f))
+    if st.laneOf(b.consumer, b.attempt, lkEvents) == nil:
+      answer(m.reply, refusal(ecModule, "no capacity for another subscription"))
       return true
     inc b.nextSubId
     let subId = b.nextSubId
@@ -1394,81 +1547,85 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       let f = InvocationFailure(code: error.code, message: Opt.some(error.msg))
       answer(m.reply, SrcReply(ok: false, failure: f))
       return true
-    b.subs[subId] =
-      PendingSub(id: subId, handler: m.eventFn, userData: m.userData, reply: m.reply)
+    b.subs[subId] = PendingSub(
+      id: subId,
+      gate: newGate(),
+      handler: m.eventFn,
+      userData: m.userData,
+      reply: m.reply,
+    )
     m.reply = nil
     r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: fr))])
   of smUnsubscribe:
     let b = st.bindings.getOrDefault(m.u64)
-    if b == nil or b.phase == bpReleased:
-      let f = InvocationFailure(
-        code: ecNotReady, message: Opt.some("the remote binding is released")
-      )
-      answer(m.reply, SrcReply(ok: false, failure: f))
+    if b == nil or b.released:
+      answer(m.reply, refusal(ecNotReady, "the remote binding is released", flOwn))
+      return true
+    var over: ptr CbGate
+    if b.ended.pop(m.u64b, over):
+      # [SPEC INTERFACE l.1482] The binding ended it; its handler may still run.
+      answer(m.reply, SrcReply(ok: true, gate: over))
       return true
     if b.phase == bpFailed:
-      let f = InvocationFailure(code: b.failCode, message: Opt.some(b.failMsg))
-      answer(m.reply, SrcReply(ok: false, failure: f))
+      answer(m.reply, refusal(b.failCode, b.failMsg, b.failCause))
       return true
     let fr = b.conn.unsubscribe(m.u64b).valueOr:
       let f = InvocationFailure(code: error.code, message: Opt.some(error.msg))
       answer(m.reply, SrcReply(ok: false, failure: f))
       return true
-    b.subs.del(m.u64b)
     r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: fr))])
-    answer(m.reply, SrcReply(ok: true))
+    # [SPEC INTERFACE l.1416-1420] No handler begins from now on; the caller
+    # waits for a running one, and its reference is the actor's.
+    var gate: ptr CbGate = nil
+    let ps = b.subs.getOrDefault(m.u64b)
+    if ps != nil:
+      b.subs.del(m.u64b)
+      ps.gate.shut()
+      gate = ps.gate
+    answer(m.reply, SrcReply(ok: true, gate: gate))
   of smObserveSubEnd:
     let b = st.bindings.getOrDefault(m.u64)
-    if b == nil or b.phase == bpReleased:
-      let f = InvocationFailure(
-        code: ecNotReady, message: Opt.some("the remote binding is released")
+    if b == nil or b.released:
+      answer(m.reply, refusal(ecNotReady, "the remote binding is released", flOwn))
+      return true
+    if not b.subEndHandler.isNil:
+      # [SPEC INTERFACE l.1477] One registration.
+      answer(
+        m.reply,
+        refusal(ecInvalidParams, "a subscription-end handler is already registered"),
       )
-      answer(m.reply, SrcReply(ok: false, failure: f))
+      return true
+    if st.laneOf(b.consumer, b.attempt, lkEvents) == nil:
+      answer(m.reply, refusal(ecModule, "no capacity for a subscription-end handler"))
       return true
     b.subEndHandler = m.subEndFn
     b.subEndData = m.userData
     answer(m.reply, SrcReply(ok: true))
   of smReleaseBinding:
     let b = st.bindings.getOrDefault(m.u64)
-    if b != nil and b.phase != bpReleased:
-      let prev = b.phase
-      b.phase = bpReleased
-      let run = b.run
-      let connId = b.connId
-      let targetRuntime = b.targetRuntime
-      let targetKey = b.targetKey
-      st.byConn.del((run, connId))
-      st.bindings.del(m.u64)
-      let f = InvocationFailure(
-        code: ecNotReady, message: Opt.some("the remote binding was released")
-      )
-      for id, pc in b.calls:
-        if not pc.done:
-          pc.done = true
-          if not pc.asyncMode:
-            answer(
-              pc.reply,
-              SrcReply(
-                ok: false,
-                cause: flOwn,
-                code: ecNotReady,
-                msg: f.message.get,
-                failure: f,
-              ),
-            )
-      b.calls.clear()
-      for id, ps in b.subs:
+    if b != nil and not b.released:
+      b.released = true
+      b.gate.shut()
+      var sync: seq[PendingCall]
+      for pc in b.calls.values:
+        if pc.asyncId.isNone and not pc.done and not pc.closing:
+          sync.add(pc)
+      for pc in sync:
+        pc.done = true
+        b.calls.del(pc.id)
+        if b.phase in {bpOpen, bpStopping}:
+          r.giveUp(b, pc.id)
+        answer(pc.reply, refusal(ecNotReady, "the remote binding was released", flOwn))
+      for ps in b.subs.values:
+        ps.gate.shut()
+        discard b.conn.abandonSubscription(ps.id)
         if not ps.done:
           ps.done = true
           answer(
-            ps.reply,
-            SrcReply(ok: false, code: ecNotReady, msg: f.message.get, failure: f),
+            ps.reply, refusal(ecNotReady, "the remote binding was released", flOwn)
           )
-      b.subs.clear()
-      if prev != bpFailed:
-        r.sup.post(run, [toMessage(LcnRchCloseConn(id: connId))])
-      if targetRuntime.len > 0:
-        r.sup.releaseTarget(targetRuntime, run, key = targetKey)
+      if b.holds == 0:
+        r.dropBinding(st, b)
     answer(m.reply, SrcReply(ok: true))
   of smPopRouteForSession:
     let consumer = m.textA
@@ -1645,7 +1802,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       return true
     var openBid = 0'u64
     for bid, b in st.bindings:
-      if b.consumer == consumer and b.attempt == attempt and
+      if b.consumer == consumer and b.attempt == attempt and not b.released and
           b.targetRuntime == sr.targetRuntime and b.phase == bpOpen and not b.once:
         openBid = bid
         break
@@ -1669,6 +1826,9 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     let attempt = m.textB
     let effective = m.deadline
     r.endAttemptRoutes(st, consumer, attempt, rtClosed)
+    # [G575] Nor does a dial outlive the stop.
+    st.stopping[(consumer, attempt)] = effective
+    r.endDials(st, consumer, attempt, "the consumer is stopping")
     for b in st.bindings.values:
       if b.consumer == consumer and b.attempt == attempt and b.phase == bpOpen:
         b.phase = bpStopping
@@ -1685,24 +1845,8 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     let attempt = m.textB
     # A stop closed them in `smBeginStop`.
     r.endAttemptRoutes(st, consumer, attempt, rtFailed)
-    var bids: seq[uint64]
-    for bid, b in st.bindings:
-      if b.consumer == consumer and b.attempt == attempt:
-        bids.add(bid)
-    for bid in bids:
-      let b = st.bindings.getOrDefault(bid)
-      if b != nil:
-        let wasActive = b.phase != bpFailed and b.phase != bpReleased
-        let run = b.run
-        let connId = b.connId
-        let rt = b.targetRuntime
-        let tk = b.targetKey
-        r.failBinding(st, b, ecNotReady, "the consumer attempt ended", flOwn)
-        b.phase = bpReleased
-        st.bindings.del(bid)
-        if wasActive:
-          r.sup.post(run, [toMessage(LcnRchCloseConn(id: connId))])
-          r.sup.releaseTarget(rt, run, key = tk)
+    st.stopping.del((consumer, attempt))
+    r.endBindings(st, consumer, attempt, "the consumer attempt ended")
     answer(m.reply, SrcReply(ok: true))
   of smEndFacadeRoutes:
     # [5-7b; RUN-0610, TXT-0187] End ONLY remote routes directly backed by
@@ -1819,17 +1963,13 @@ proc onOutboundFrame(
     data: pointer, runtime: string, run: uint64, body: seq[byte]
 ) {.nimcall, gcsafe, raises: [].} =
   let r = cast[RemoteSrc](data)
-  if r == nil or r.closing.load:
-    return
-  r.inbox.send(SrcMsg(kind: smOutboundFrame, u64: run, textA: runtime, bytesA: body))
+  r.tell(SrcMsg(kind: smOutboundFrame, u64: run, textA: runtime, bytesA: body))
 
 proc onOutboundEnded(
     data: pointer, runtime: string, run: uint64
 ) {.nimcall, gcsafe, raises: [].} =
   let r = cast[RemoteSrc](data)
-  if r == nil or r.closing.load:
-    return
-  r.inbox.send(SrcMsg(kind: smOutboundEnded, u64: run, textA: runtime))
+  r.tell(SrcMsg(kind: smOutboundEnded, u64: run, textA: runtime))
 
 # Interception & connection open helpers (caller thread) -------------------------------------
 
@@ -1888,9 +2028,11 @@ proc openRcConn(
     isQuic = false,
     targetKey = "",
     skipLocalAuth = false,
-): Result[tuple[run, connId: uint64], CallError] =
+): Result[tuple[bid: uint64, gate: ptr CbGate], CallError] =
   ## Checks enrollment -> G574 authority (unless `skipLocalAuth` for configured
-  ## facade/continuation resolution) -> profile -> acquires target -> open_rc.
+  ## facade/continuation resolution) -> profile -> acquires target -> open_rc,
+  ## and the binding it makes. `gate` is the caller's reference, none for a
+  ## `once` connection, which has no callbacks.
   let enr = r.ask(SrcMsg(kind: smCheckEnroll, textA: targetRuntime))
   if not enr.ok:
     return err(callError(ecNotAuthorised, "not authorised", enr.cause))
@@ -1937,6 +2079,10 @@ proc openRcConn(
       kind: smOpenRcWait,
       u64: run,
       textA: host,
+      textB: consumer,
+      textC: attempt,
+      textD: targetRuntime,
+      textE: targetKey,
       port: port,
       root: expectedRoot,
       bytesA: hello,
@@ -1946,7 +2092,7 @@ proc openRcConn(
   if not opened.ok:
     r.sup.releaseTarget(targetRuntime, run, key = targetKey)
     return err(callError(opened.code, opened.msg, opened.cause))
-  ok((run, opened.u64))
+  ok((opened.u64, opened.gate))
 
 # Public API ---------------------------------------------------------------------------------
 
@@ -1956,8 +2102,13 @@ proc acquireBinding*(
     port: uint16,
     isQuic: bool,
     expectedRoot: Digest,
-): Result[uint64, InvocationFailure] =
-  let (run, connId) = r.openRcConn(
+): Result[tuple[bid: uint64, gate: ptr CbGate], InvocationFailure] =
+  ## `gate` is the caller's, until `releaseBinding`.
+  if not r.enter():
+    return err(closingRefusal().failure)
+  defer:
+    r.leave()
+  let opened = r.openRcConn(
     consumer,
     attempt,
     targetRuntime,
@@ -1968,25 +2119,7 @@ proc acquireBinding*(
     isQuic = isQuic,
   ).valueOr:
     return err(error.failure)
-  let reg = r.ask(
-    SrcMsg(
-      kind: smRegisterBinding,
-      textA: consumer,
-      textB: attempt,
-      textC: targetRuntime,
-      textD: host,
-      port: port,
-      root: expectedRoot,
-      u64: run,
-      u64b: connId,
-      flag: false,
-    )
-  )
-  if not reg.ok:
-    r.sup.post(run, [toMessage(LcnRchCloseConn(id: connId))])
-    r.sup.releaseTarget(targetRuntime, run)
-    return err(reg.failure)
-  ok(reg.u64)
+  ok(opened)
 
 proc bindingTarget*(r: RemoteSrc, bid: uint64): string =
   if r == nil:
@@ -2035,15 +2168,17 @@ proc prepareAsync*(
     bid: uint64,
     bare: string,
     params: seq[byte],
-    timeoutMs: uint64,
+    timeoutMs: Opt[uint64],
     complete: LogosAsyncCompleteFn,
     userData: pointer,
-): Result[uint64, InvocationFailure] =
+): Result[tuple[aid: uint64, gate: ptr CbGate], InvocationFailure] =
+  ## `gate` is the caller's, until `releaseAsync`.
   let ans = r.ask(
     SrcMsg(
       kind: smPrepareAsync,
       u64: bid,
-      u64b: timeoutMs,
+      u64b: timeoutMs.get(0),
+      flag: timeoutMs.isSome,
       textA: bare,
       bytesA: params,
       complete: complete,
@@ -2052,22 +2187,22 @@ proc prepareAsync*(
   )
   if not ans.ok:
     return err(ans.failure)
-  ok(ans.u64)
+  ok((ans.u64, ans.gate))
 
 proc submitAsync*(r: RemoteSrc, aid: uint64) =
-  if r == nil or r.closing.load:
-    return
-  r.inbox.send(SrcMsg(kind: smSubmitAsync, u64: aid))
+  ## The caller's timeout runs from here [SPEC INTERFACE l.2016].
+  r.tell(SrcMsg(kind: smSubmitAsync, u64: aid, deadline: getMonoTime()))
 
 proc cancelAsync*(r: RemoteSrc, aid: uint64) =
-  if r == nil or r.closing.load:
-    return
-  r.inbox.send(SrcMsg(kind: smCancelAsync, u64: aid))
+  r.tell(SrcMsg(kind: smCancelAsync, u64: aid))
 
-proc releaseAsync*(r: RemoteSrc, aid: uint64) =
-  if r == nil or r.closing.load:
-    return
-  r.inbox.send(SrcMsg(kind: smReleaseAsync, u64: aid))
+proc releaseAsync*(r: RemoteSrc, aid: uint64, gate: ptr CbGate) =
+  ## [SPEC INTERFACE l.2038-2044] Discards an unsubmitted call; a submitted one
+  ## is cancelled if it has no outcome, and its completion callback is waited
+  ## for, never the target.
+  discard r.ask(SrcMsg(kind: smReleaseAsync, u64: aid))
+  gate.awaitSettled()
+  drop(gate)
 
 proc subscribe*(
     r: RemoteSrc,
@@ -2088,9 +2223,14 @@ proc subscribe*(
 proc unsubscribe*(
     r: RemoteSrc, bid: uint64, subId: LogosSubscriptionId
 ): Result[void, InvocationFailure] =
+  ## [SPEC INTERFACE l.1416-1427] Once no handler of it runs or can begin; from
+  ## inside its own handler, without waiting for that one.
   let ans = r.ask(SrcMsg(kind: smUnsubscribe, u64: bid, u64b: uint64(subId)))
   if not ans.ok:
     return err(ans.failure)
+  if ans.gate != nil:
+    ans.gate.quiesce()
+    drop(ans.gate)
   ok()
 
 proc observeSubEnd*(
@@ -2103,12 +2243,15 @@ proc observeSubEnd*(
     return err(ans.failure)
   ok()
 
-proc releaseBinding*(r: RemoteSrc, bid: uint64) =
+proc releaseBinding*(r: RemoteSrc, bid: uint64, gate: ptr CbGate = nil) =
   ## [SPEC INTERFACE l.3891-3897; RUN-0341] Closes the RC connection, leaving
-  ## established routes and provider sessions open.
-  if r == nil or r.closing.load:
-    return
+  ## established routes and provider sessions open. No handler or report of the
+  ## binding runs after this returns; a prepared call goes on (l.2004).
   discard r.ask(SrcMsg(kind: smReleaseBinding, u64: bid))
+  if gate != nil:
+    gate.shut()
+    gate.quiesce()
+    drop(gate)
 
 # Materializing remote routes (C5; RUN-0532, RUN-0535, RUN-0538, TRN-0209/0222/0231) ---------
 
@@ -2120,6 +2263,10 @@ proc openRouteSession*(
     targetRuntime: string,
     fromLocal: bool,
 ): Result[OpenedSession, InvocationFailure] =
+  if not r.enter():
+    return err(closingRefusal().failure)
+  defer:
+    r.leave()
   let pop = r.ask(
     SrcMsg(
       kind: smPopRouteForSession,
@@ -2160,6 +2307,8 @@ proc openRouteSession*(
       u64: run,
       textA: host,
       textB: provider,
+      textC: consumer,
+      textD: attempt,
       port: port,
       root: expectedRoot,
       bytesA: hello,
@@ -2229,7 +2378,7 @@ proc forwardOver(
   # for this consumer. Routes established through `connect_remote` re-ask G574
   # authority; facade-resolved routes use `skipLocalAuth` and their facade's
   # target key (if directly backed) or `""` (if continuation-resolved).
-  let (run, connId) = r.openRcConn(
+  let (bid, _) = r.openRcConn(
     consumer,
     attempt,
     targetRuntime,
@@ -2241,26 +2390,6 @@ proc forwardOver(
     skipLocalAuth = skipLocalAuth,
   ).valueOr:
     return err(error.failure)
-  let reg = r.ask(
-    SrcMsg(
-      kind: smRegisterBinding,
-      textA: consumer,
-      textB: attempt,
-      textC: targetRuntime,
-      textD: host,
-      textE: targetKey,
-      port: port,
-      root: rcRoot,
-      u64: run,
-      u64b: connId,
-      flag: true,
-    )
-  )
-  if not reg.ok:
-    r.sup.post(run, [toMessage(LcnRchCloseConn(id: connId))])
-    r.sup.releaseTarget(targetRuntime, run, key = targetKey)
-    return err(reg.failure)
-  let bid = reg.u64
   defer:
     r.releaseBinding(bid)
   r.callOnBinding(bid, op, params, viaLocalRenew = (op == "renew_route"))
@@ -2275,6 +2404,10 @@ proc forwardRouteOp*(
   ## no retry on failure). A route that ended here is not renewed (RUN-1049);
   ## closing it asks the owning Runtime too, and succeeds whatever that answers,
   ## with the state the route has here (l.3350).
+  if not r.enter():
+    return err(closingRefusal().failure)
+  defer:
+    r.leave()
   let lu = r.ask(
     SrcMsg(
       kind: smLookupForward, textA: consumer, textB: attempt, textC: routeId, textD: op
@@ -2313,21 +2446,15 @@ proc endFacadeRoutes*(r: RemoteSrc, provider, failure: string) =
   ## [5-7b; RUN-0610, TXT-0187] Terminates remote routes directly backed by
   ## facade `provider` (never continuation-resolved routes), with their
   ## `route_failure.code`. Safe to call from the Runtime thread: notifies engine
-  ## asynchronously via `cbThread`.
+  ## asynchronously via `engineMain`.
   if r == nil or r.closing.load:
     return
   let ans = r.ask(SrcMsg(kind: smEndFacadeRoutes, textA: provider))
   for entry in ans.list:
     let parts = entry.split('\x1F')
     if parts.len == 3:
-      r.postCb(
-        CbJob(
-          kind: cbCloseRoute,
-          consumer: parts[0],
-          attempt: parts[1],
-          bare: parts[2],
-          why: failure,
-        )
+      r.postEngine(
+        EngineJob(consumer: parts[0], attempt: parts[1], route: parts[2], why: failure)
       )
 
 proc commitFacadeRefresh(e: Engine, c: FacadeRefreshCommit): bool {.discardable.} =
@@ -2343,7 +2470,7 @@ proc openOnceFacadeRc(
     rcRoot: Digest,
     targetKey: string,
 ): Result[uint64, CallError] =
-  let (run, connId) = ?r.openRcConn(
+  let opened = ?r.openRcConn(
     consumer,
     attempt,
     targetRuntime,
@@ -2355,26 +2482,7 @@ proc openOnceFacadeRc(
     targetKey = targetKey,
     skipLocalAuth = true,
   )
-  let reg = r.ask(
-    SrcMsg(
-      kind: smRegisterBinding,
-      textA: consumer,
-      textB: attempt,
-      textC: targetRuntime,
-      textD: host,
-      textE: targetKey,
-      port: port,
-      root: rcRoot,
-      u64: run,
-      u64b: connId,
-      flag: true,
-    )
-  )
-  if not reg.ok:
-    r.sup.post(run, [toMessage(LcnRchCloseConn(id: connId))])
-    r.sup.releaseTarget(targetRuntime, run, key = targetKey)
-    return err(CallError(failure: reg.failure, cause: reg.cause))
-  ok(reg.u64)
+  ok(opened.bid)
 
 proc callSyncTimed(
     r: RemoteSrc, bid: uint64, bare: string, params: seq[byte], timeoutMs: int
@@ -3046,12 +3154,10 @@ proc resolveOneFacade(
 proc resolveFacades*(r: RemoteSrc, work: FacadeEstablishWork): FacadeResolveResult =
   ## [5-7b] Refreshes and resolves authorized facade candidates (and any
   ## continuations) for a local consumer off the Runtime thread.
-  if r == nil or r.closing.load:
-    return FacadeResolveResult(
-      ok: false,
-      failure:
-        InvocationFailure(code: ecNotReady, message: Opt.some("the Runtime is closing")),
-    )
+  if not r.enter():
+    return FacadeResolveResult(ok: false, failure: closingRefusal().failure)
+  defer:
+    r.leave()
   var routes: seq[LogosNSRuntimeControlRouteRecord]
   var omitted = work.omitted
   var lastErr = Opt.none(InvocationFailure)
@@ -3109,22 +3215,28 @@ proc endAttempt*(r: RemoteSrc, consumer, attempt: string) =
 # Lifecycle ----------------------------------------------------------------------------------
 
 proc newRemoteSrc*(
-    e: Engine, sup: RemoteSupervisor, localRuntimeId: string, enrolled: seq[string]
+    e: Engine,
+    sup: RemoteSupervisor,
+    localRuntimeId: string,
+    enrolled: seq[string],
+    eventBound = 256,
 ): RemoteSrc =
+  ## `eventBound`: [G710] as `EngineLimits.rcQueue` (G178).
   if sup == nil:
     return nil
   let r = createShared(RemoteSrcObj)
   r.engine = e
   r.sup = sup
+  r.eventBound = max(eventBound, 2)
   initLock(r.slotLock)
   r.inbox.open()
-  r.cbChan.open()
+  r.engineJobs.open()
   r.inbox.send(SrcMsg(kind: smInit, textA: localRuntimeId, list: enrolled))
   try:
-    createThread(r.cbThread, cbMain, r)
-    r.cbStarted = true
+    createThread(r.engineThread, engineMain, r)
+    r.engineStarted = true
   except ResourceExhaustedError:
-    r.cbStarted = false
+    r.engineStarted = false
   try:
     createThread(r.actorThread, actorMain, r)
     r.actorStarted = true
@@ -3136,26 +3248,54 @@ proc newRemoteSrc*(
   )
   r
 
-proc closeRemoteSrc*(r: RemoteSrc) =
-  if r == nil:
+proc refuseRest(r: RemoteSrc) =
+  ## Every message the ended actor did not read is answered.
+  while true:
+    var (got, m) = r.inbox.tryRecv()
+    if not got:
+      return
+    answer(m.reply, closingRefusal())
+
+proc stopRemoteSrc*(r: RemoteSrc) =
+  ## [G714] Ends every binding, call and wait while the supervisor still runs:
+  ## nothing uses it after this. `r` itself stays, and refuses, until
+  ## `freeRemoteSrc`. A module callback that never returns is not waited for.
+  if r == nil or r.closing.exchange(true):
     return
-  r.closing.store(true)
   if r.actorStarted:
     r.inbox.send(SrcMsg(kind: smStop))
     joinThread(r.actorThread)
     r.actorStarted = false
-  if r.cbStarted:
-    r.cbChan.send(CbJob(kind: cbStop))
-    joinThread(r.cbThread)
-    r.cbStarted = false
-  while r.inbox.tryRecv()[0]:
-    discard
-  while r.cbChan.tryRecv()[0]:
-    discard
+  while r.users.load > 0:
+    r.refuseRest()
+    sleep(1)
+  r.refuseRest()
+  if r.engineStarted:
+    r.engineJobs.send(EngineJob(stop: true))
+    joinThread(r.engineThread)
+    r.engineStarted = false
+  let until = getMonoTime() + initDuration(milliseconds = LaneStopMs)
+  r.reapLanes()
+  while r.stopped != nil and getMonoTime() < until:
+    sleep(1)
+    r.reapLanes()
+
+proc freeRemoteSrc*(r: RemoteSrc) =
+  ## After `stopRemoteSrc` and the engine's end: nobody holds `r` any more. A
+  ## lane whose callback has not returned keeps it.
+  if r == nil:
+    return
+  r.reapLanes()
+  if r.stopped != nil:
+    return
   r.inbox.close()
-  r.cbChan.close()
+  r.engineJobs.close()
   r.closeSlots()
   deinitLock(r.slotLock)
   freeShared(r)
 
 {.pop.}
+
+proc closeRemoteSrc*(r: RemoteSrc) =
+  stopRemoteSrc(r)
+  freeRemoteSrc(r)

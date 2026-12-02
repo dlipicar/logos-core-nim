@@ -10156,6 +10156,10 @@ their history.
     so `_MODULE_destroy` completes before `cleanup-timeout` and releases the failed binding once.
 - **Status:** built 2026-11-30 in step 5-7a-4 (`runtime/remotesrc.nim`, `runtime/engine.nim`,
   `tests/test_remote_source.nim`, and SDK `tests/test_kit_remote.nim`).
+- **Amended 2026-12-02 (review A1, A7):** prepared calls in flight are signalled as synchronous ones are. A dial for
+  `connect_remote` or a session ends with NOT_READY when its consumer's stop begins, and new ones are refused; a
+  connection that opens after that is closed (G713). Only the `once` connection of a forwarded `close_route` or
+  `renew_route` still opens, and it ends by the same time as the calls.
 
 ### G97 — Today's lifecycle and configuration methods
 - **Kind:** FREE · **Specs:** INTERFACE §1.4 (contract content is the author's); CONFIG; RUNTIME §3.4.
@@ -13832,6 +13836,56 @@ their history.
   3. **E3 (`TF-43` interim confirmed):** Confirm the `TF-43` interim on BCP §5.1's member set (matching E1: Runtime + `lcn_orchestrator`, Module Loader, Capability Authority, Package Manager; Credential Store optional and omitted).
 - **Status:** applied at Tier 5 close (step 5-13, I178).
 
+### G710 — Prepared calls and callback threads of a `connect_remote` binding
+- **Kind:** IMPL · **Specs:** INTERFACE §2.5 (l.1471-1473), §2.9.1 (l.2000-2046), §5.2 (l.3880-3900).
+- **Decision (review A1, A6, 2026-12-02):**
+  - The source actor (`runtime/remotesrc.nim`) decides each prepared call: a response, a timeout, a cancellation, the
+    release of the call and the failure of its binding are ordered there, and the first one is its outcome. The
+    timeout runs from `submit`; a zero one is TIMEOUT without dispatch. A cancel, a timeout and a release complete the
+    call here at once; the target gets a Cancel, and its late answer is discarded.
+  - `asynccall.nim` is not used: it drives a call from a worker thread that blocks for it, and a remote call may take
+    as long as its target likes.
+  - A prepared call keeps its binding's consumer and connection when the binding is released (l.2000-2005): the
+    connection closes with the last call that has no completion yet.
+  - Callbacks run on at most two threads per consumer attempt (`runtime/rccallbacks.nim`): handlers and
+    subscription-end reports on one, in order, completions on the other. A callback that blocks delays no other
+    consumer, and no completion of its own consumer.
+  - The documented bound of one subscription's pending deliveries is 256 events that wait for its handler, as
+    `EngineLimits.rcQueue` (G178). At the bound the binding unsubscribes at the target and ends the subscription with
+    MODULE_ERROR; no single event is dropped.
+- **Tests:** `tests/test_remote_source.nim`, suite "prepared calls and callbacks of a remote binding".
+
+### G711 — What gives a remote binding's callback state back waits for the callback
+- **Kind:** IMPL · **Specs:** INTERFACE l.1408, l.1416-1427, l.1484, l.1949-1962, l.2038-2046, l.3893-3900.
+- **Decision (review A2, 2026-12-02):**
+  - Each subscription, each binding and each prepared call has a gate every callback of it begins through.
+    `unsubscribe`, the release of a binding and the release of a call shut it, discard what has not begun, and return
+    once no other thread is inside. From inside the callback itself they do not wait.
+  - The waiting thread holds the gate, not the actor, so the wait holds after the actor forgot the attempt.
+  - At the end of an attempt the gates are shut and nobody waits: a module that conforms has given everything back
+    before `_MODULE_destroy` returns (l.1949-1962, l.3898-3900). For a hosted consumer `hostsup.nim` releases the
+    calls and the bindings of an ended host, which waits, before it frees the records their callbacks use. Those
+    callbacks end with the host.
+- **Tests:** `tests/test_remote_source.nim`, `tests/test_hosted_routes.nim` (`[IMPL-DECISION G711]`, under ASan too).
+
+### G712 — Subscription ends of a `connect_remote` binding
+- **Kind:** IMPL · **Specs:** INTERFACE l.1400, l.1474-1484.
+- **Decision (review A5, 2026-12-02):** `observe_subscription_end` takes one registration; a null handler or a second one
+  is INVALID_PARAMS. A subscription is reported once when the target ends it (NOT_AUTHORISED if it says so, else
+  MODULE_ERROR), when the connection is lost (MODULE_ERROR), at its bound (G710) and when the binding's authority ends
+  (G574). Its `unsubscribe` is then LOGOS_OK once, and INVALID_PARAMS after that. For a hosted consumer the ends go over the
+  host carrier as `rc_subscription_ended` with `remote`, and a subscribe that fails leaves no record in `hostsup.nim`.
+- **Tests:** `tests/test_remote_source.nim`, `tests/test_hosted_routes.nim` (`[IMPL-DECISION G712]`).
+
+### G713 — Connections and route identifiers of the source side
+- **Kind:** IMPL · **Specs:** RUNTIME `RUN-0341`, `RUN-1167`, l.585-594; G575.
+- **Decision (review A4, A7, A8, 2026-12-02):**
+  - A binding that fails (a protocol error, the stop deadline, its authority) closes its connection at once, not with its
+    release. A connection that opens after its waiter gave up is closed as it opens.
+  - `(consumer, route)` names one route of one Runtime. A record for an identifier the consumer holds at another Runtime
+    is refused with TRANSPORT_ERROR, replayed or not, and the one held stays as it is.
+- **Tests:** `tests/test_remote_source.nim` (`[IMPL-DECISION G713]`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14232,6 +14286,10 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G700 | dedicated system-service isolation in hosted endpoints and transport output pools (resolves G504; `PKG-0559`) | IMPL | 12 |
 | G701 | Runtime Control method-vs-event deny containment (resolves G161) and `no-test-hooks` C library scan (`liblogos-runtime`) | IMPL | 12 |
 | G702 | Tier 5 close (Batch E1–E3): complete-system claim for `logosd` (Linux/macOS), `TF-43` interim confirmed, dropped optional profiles (`nix`: `PKG-0017`, `PKG-0273`, §7.3, `BCP-0034`; SLSA provenance: §4.5, `PKG-0515`..`PKG-0518`; `quic`: §8.4.2, `TRN-0401`, `TRN-0402`, `TRN-0403`, `BCP-0032`) relabelled `out-of-scope` | SCOPE / Choice | 12 |
+| G710 | prepared calls, callback threads and the event bound of a `connect_remote` binding | IMPL | 12 |
+| G711 | what gives a remote binding's callback state back waits for the callback | IMPL | 12 |
+| G712 | subscription ends of a `connect_remote` binding | IMPL | 12 |
+| G713 | connections and route identifiers of the source side | IMPL | 12 |
 
 ---
 

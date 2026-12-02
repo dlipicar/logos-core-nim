@@ -362,8 +362,9 @@ process in the `target` role (`runtime/remotesup.nim`; `remote/target.nim`):
 - **One connection per binding and per session:** Each `connect_remote` opens one TLS 1.3 connection
   carrying the caller's deterministic-CBOR `logos.runtime.module_instance_address` as the Hello token
   (RUN-0337, RUN-0339, RUN-0341), and validates the target's Hello (`module`, empty `token`, and
-  `expected_root`) before returning the binding. Releasing the binding closes that RC connection while
-  leaving materialized provider sessions open (RUN-0341). Each materialized route opens its own TLS
+  `expected_root`) before returning the binding. Releasing the binding closes that RC connection, once
+  no prepared call of it still runs (G710), while leaving materialized provider sessions open
+  (RUN-0341). Each materialized route opens its own TLS
   connection with its single-use route ticket (never reused, RUN-0535) and binds its local leg to the
   connection's `tls-exporter` value (TRN-0231).
 - **Hosted consumers (G573):** For a `process_hosted_dynamic` consumer, the Runtime holds the remote

@@ -108,6 +108,13 @@ when defined(posix) or defined(windows):
       holdEstablish*: Atomic[bool] ## `establish_route` is answered once this is off
       holdDescribe*: Atomic[bool] ## and so is `describe_provider`
       holdList*: Atomic[bool] ## and `list_modules`
+      holdSelf*: Atomic[bool] ## and `get_self`
+      holdHello*: Atomic[bool] ## and the Runtime Control Hello
+      cancels*: Atomic[int] ## in smUnresponsiveRc
+      subscribes*, unsubscribes*: Atomic[int]
+      emit*: Atomic[int] ## how many Events each subscription has had in all
+      endSubs*: Atomic[bool] ## from now on subscriptions are ended
+      breakConns*: Atomic[bool] ## from now on a Request gets a malformed answer
       hidden*: Atomic[bool]
         ## from now on the asking consumer may not see the provider: NOT_AUTHORISED
         ## where it is selected, and NOT_READY where none is
@@ -232,6 +239,64 @@ when defined(posix) or defined(windows):
       while on[].load and not t.stopping.load:
         await sleepAsync(milliseconds(5))
 
+  proc pump(t: ScriptedTarget, s: TlsStream, rcB: Boundary, sub: Subscribe) {.async.} =
+    ## The Events of one subscription, and its end.
+    let data = encode(
+        LogosNSRuntimeControlInventoryChangedEvent(
+          collection: LogosNSRuntimeControlInventoryCollection(
+            kind: LogosNSRuntimeControlInventoryCollectionKind.Modules
+          )
+        )
+      )
+      .get(@[])
+    let val = decodeCbor(data).valueOr:
+      return
+    let comm = rcB.commitEvent(sub.event, val).valueOr:
+      doAssert false, "scriptedtarget commitEvent failed: " & error.msg
+      return
+    var sent = 0
+    while not t.stopping.load:
+      if sent < t.emit.load:
+        inc sent
+        let w = await s.writeFrame(
+          encodeCbor(
+            toCbor(
+              Message(
+                kind: mkEvent,
+                event: envelope.Event(
+                  sub: sub.id, event: sub.event, data: val, commitment: comm
+                ),
+              )
+            )
+          )
+        )
+        if w.isErr:
+          return
+      elif t.endSubs.load:
+        discard await s.writeFrame(
+          encodeCbor(
+            toCbor(
+              Message(
+                kind: mkSubscriptionEnd,
+                subscriptionEnd: SubscriptionEnd(
+                  id: sub.id, failure: InvocationFailure(code: ecNotAuthorised)
+                ),
+              )
+            )
+          )
+        )
+        return
+      else:
+        await sleepAsync(milliseconds(5))
+
+  proc pumpSpawned(
+      t: ScriptedTarget, s: TlsStream, rcB: Boundary, sub: Subscribe
+  ) {.async: (raises: []).} =
+    try:
+      await t.pump(s, rcB, sub)
+    except CatchableError:
+      discard
+
   proc handleConn(
       t: ScriptedTarget, cfg: WireConfig, s: TlsStream, rcB: Boundary
   ): Future[void] {.async.} =
@@ -262,6 +327,7 @@ when defined(posix) or defined(windows):
       discard await s.writeFrame(errFrame)
       return
     # RC Hello
+    await t.waitHeld(addr t.holdHello)
     case cfg.mode
     of smBadHelloModule:
       let bad = helloRequest("meter_module", @[], rcB.selected).valueOr:
@@ -293,6 +359,9 @@ when defined(posix) or defined(windows):
         if rf.isErr or rf.get.isNone:
           return
         discard t.rcRequests.fetchAdd(1)
+        let dm = decodeMessage(rf.get.get.body, defaultLimits().payloadDepth)
+        if dm.isOk and dm.get.kind == mkCancel:
+          discard t.cancels.fetchAdd(1)
         # Intentionally never answer; keep connection open until client closes!
       return
 
@@ -303,10 +372,32 @@ when defined(posix) or defined(windows):
       discard t.rcRequests.fetchAdd(1)
       let dm = decodeMessage(rf.get.get.body, defaultLimits().payloadDepth).valueOr:
         return
+      if dm.kind in {mkSubscribe, mkUnsubscribe}:
+        let id = if dm.kind == mkSubscribe: dm.subscribe.id else: dm.unsubscribe.id
+        discard await s.writeFrame(
+          encodeCbor(
+            toCbor(
+              Message(
+                kind: mkSubscriptionResult,
+                subscriptionResult: SubscriptionResult(id: id, operation: dm.kind),
+              )
+            )
+          )
+        )
+        if dm.kind == mkSubscribe:
+          discard t.subscribes.fetchAdd(1)
+          asyncSpawn t.pumpSpawned(s, rcB, dm.subscribe)
+        else:
+          discard t.unsubscribes.fetchAdd(1)
+        continue
       if dm.kind != mkRequest:
         continue
       let req = dm.request
+      if t.breakConns.load:
+        discard await s.writeFrame(@[0xA0'u8])
+        continue
       if req.methodName == "get_self":
+        await t.waitHeld(addr t.holdSelf)
         let resp = encode(
           LogosNSRuntimeControlGetSelfResponse(
             consumer: LogosNSRuntimeModuleInstanceAddress(

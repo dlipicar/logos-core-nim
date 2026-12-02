@@ -17,7 +17,7 @@ when defined(posix) or defined(windows):
   import logos_sdk_common/iface/[accept, outcome]
   import logos_sdk_common/testing/specdata
   import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
-  import ../src/logos_core/runtime/[authz, engine, plumbing, remotesup]
+  import ../src/logos_core/runtime/[authz, engine, plumbing, remotesrc, remotesup]
   import ../src/logos_core/testing/[shortdir, slowdown, tls_fixtures]
   import ./support/[remotepair, scriptedtarget]
 
@@ -439,7 +439,7 @@ when defined(posix) or defined(windows):
         ecNotAuthorised
       check st.ticketOffers.load == 1
 
-    test "[RUN-1093] [SPEC RUNTIME l.588, l.3341] a remote route its consumer's stop closed is not revived for the consumer's next attempt":
+    test "[RUN-1093] [SPEC RUNTIME l.589, l.3341] a remote route its consumer's stop closed is not revived for the consumer's next attempt":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)
       defer:
@@ -838,6 +838,427 @@ when defined(posix) or defined(windows):
       joinThread(thr)
       check ErrorCode(code.load) == ecTransport
       rb.vtable.release(addr rb)
+
+  # Prepared calls and callbacks of a `connect_remote` binding (G710 to G714) -----------------
+
+  const InventoryEvent = "logos.runtime_control.inventory_changed_event"
+
+  type
+    Watch = object ## What one callback did; `hold` keeps it inside.
+      begun, returned, code: Atomic[int]
+      hold: Atomic[bool]
+
+    OpKind = enum
+      okUnsubscribe
+      okReleaseBinding
+      okReleaseCall
+      okConnect
+
+    OpArgs = object
+      kind: OpKind
+      rb: ptr LogosRuntimeControlBinding
+      call: ptr LogosAsyncCall
+      sub: LogosSubscriptionId
+      port: uint16
+      root: Digest
+      code: ptr Atomic[int]
+      done: ptr Atomic[bool]
+
+  proc inside(w: ptr Watch) {.gcsafe, raises: [].} =
+    discard w.begun.fetchAdd(1)
+    while w.hold.load:
+      sleep(2)
+    discard w.returned.fetchAdd(1)
+
+  proc onWatchedDone(
+      userData: pointer,
+      res: LogosResult,
+      buf: ptr UncheckedArray[uint8],
+      len: csize_t,
+      owner: LogosResponseOwner,
+  ) {.cdecl, gcsafe, raises: [].} =
+    let w = cast[ptr Watch](userData)
+    w.code.store(int(res.code))
+    if owner.release != nil:
+      owner.release(owner.state)
+    w.inside()
+
+  proc onWatchedEvent(
+      name: cstring, data: ptr UncheckedArray[uint8], len: csize_t, userData: pointer
+  ) {.cdecl, gcsafe, raises: [].} =
+    cast[ptr Watch](userData).inside()
+
+  proc onWatchedEnd(
+      id: LogosSubscriptionId, reason: CErrorCode, userData: pointer
+  ) {.cdecl, gcsafe, raises: [].} =
+    let w = cast[ptr Watch](userData)
+    w.code.store(int(reason))
+    w.inside()
+
+  proc prepareOn(
+      rb: ptr LogosRuntimeControlBinding,
+      w: var Watch,
+      call: var LogosAsyncCall,
+      timeoutMs = -1,
+  ): ErrorCode =
+    var params = @[0xA0'u8]
+    var opts = LogosAsyncOptions(
+      abiVersion: AsyncCallAbiVersion,
+      structSize: csize_t(sizeof(LogosAsyncOptions)),
+      hasTimeout: timeoutMs >= 0,
+      timeoutMs: uint64(max(timeoutMs, 0)),
+    )
+    var cbs = LogosAsyncCallbacks(
+      abiVersion: AsyncCallAbiVersion,
+      structSize: csize_t(sizeof(LogosAsyncCallbacks)),
+      complete: onWatchedDone,
+      userData: addr w,
+    )
+    let r = rb.vtable.prepareCall(
+      rb,
+      "get_self",
+      cast[ptr UncheckedArray[uint8]](addr params[0]),
+      csize_t(params.len),
+      addr opts,
+      addr cbs,
+      addr call,
+    )
+    ErrorCode(r.code)
+
+  proc opThread(a: OpArgs) {.thread.} =
+    case a.kind
+    of okUnsubscribe:
+      a.code[].store(int(a.rb.vtable.unsubscribe(a.rb, a.sub).code))
+    of okReleaseBinding:
+      a.rb.vtable.release(a.rb)
+    of okReleaseCall:
+      a.call.vtable.release(a.call)
+    of okConnect:
+      var rb: LogosRuntimeControlBinding
+      a.code[].store(ord(connectRem(a.rb, IdB, a.port, a.root, rb).code))
+    a.done[].store(true)
+
+  template until(cond: untyped): bool =
+    waitUntil(
+      proc(): bool =
+        cond
+    )
+
+  proc waitsFor(args: OpArgs, w: var Watch) =
+    ## The operation returns once the callback inside `w` has, and not before.
+    var done: Atomic[bool]
+    var a = args
+    a.done = addr done
+    var t: Thread[OpArgs]
+    createThread(t, opThread, a)
+    sleep(200 * Slow)
+    check not done.load
+    check w.returned.load < w.begun.load
+    w.hold.store(false)
+    joinThread(t)
+    check done.load
+    check w.returned.load == w.begun.load
+
+  suite "run.remote_source: prepared calls and callbacks of a remote binding (G710)":
+    test "[SPEC INTERFACE l.2010-2042] [IMPL-DECISION G710] a prepared call over a remote binding times out and is cancelled here, whatever the target does":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      let st = startScriptedTarget(
+        ScriptConfig(server: partyB, client: partyA, mode: smUnresponsiveRc)
+      )
+      defer:
+        stopScriptedTarget(st)
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+      block:
+        checkpoint "a timeout"
+        var d: Watch
+        var call: LogosAsyncCall
+        check prepareOn(addr rb, d, call, 100 * Slow) == ecOk
+        call.vtable.submit(addr call)
+        check until(d.returned.load == 1)
+        check ErrorCode(d.code.load) == ecTimeout
+        check until(st.cancels.load == 1)
+        call.vtable.cancel(addr call)
+        call.vtable.release(addr call)
+        check d.begun.load == 1
+      block:
+        checkpoint "a zero timeout"
+        let before = st.rcRequests.load
+        var d: Watch
+        var call: LogosAsyncCall
+        check prepareOn(addr rb, d, call, 0) == ecOk
+        call.vtable.submit(addr call)
+        check until(d.returned.load == 1)
+        check ErrorCode(d.code.load) == ecTimeout
+        call.vtable.release(addr call)
+        sleep(50 * Slow)
+        check st.rcRequests.load == before
+      block:
+        checkpoint "cancelled in flight"
+        let before = st.rcRequests.load
+        var d: Watch
+        var call: LogosAsyncCall
+        check prepareOn(addr rb, d, call) == ecOk
+        call.vtable.submit(addr call)
+        check until(st.rcRequests.load == before + 1)
+        call.vtable.cancel(addr call)
+        check until(d.returned.load == 1)
+        check ErrorCode(d.code.load) == ecCancelled
+        check until(st.cancels.load == 2)
+        call.vtable.release(addr call)
+        check d.begun.load == 1
+      block:
+        checkpoint "cancelled before it was submitted"
+        let before = st.rcRequests.load
+        var d: Watch
+        var call: LogosAsyncCall
+        check prepareOn(addr rb, d, call) == ecOk
+        call.vtable.cancel(addr call)
+        sleep(50 * Slow)
+        check d.begun.load == 0
+        call.vtable.submit(addr call)
+        check until(d.returned.load == 1)
+        check ErrorCode(d.code.load) == ecCancelled
+        call.vtable.release(addr call)
+        check st.rcRequests.load == before
+      block:
+        checkpoint "discarded"
+        var d: Watch
+        var call: LogosAsyncCall
+        check prepareOn(addr rb, d, call) == ecOk
+        call.vtable.release(addr call)
+        sleep(50 * Slow)
+        check d.begun.load == 0
+      block:
+        checkpoint "released in flight"
+        var d: Watch
+        var call: LogosAsyncCall
+        check prepareOn(addr rb, d, call) == ecOk
+        call.vtable.submit(addr call)
+        call.vtable.release(addr call)
+        check d.returned.load == 1
+        check ErrorCode(d.code.load) == ecCancelled
+      rb.vtable.release(addr rb)
+      check until(st.activeConns.load == 0)
+
+    test "[SPEC INTERFACE l.2000-2005] [IMPL-DECISION G710] a prepared call outlives the release of its remote binding, and its connection ends with it":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+      st.holdSelf.store(true)
+      var d1, d2: Watch
+      var c1, c2: LogosAsyncCall
+      check prepareOn(addr rb, d1, c1) == ecOk
+      check prepareOn(addr rb, d2, c2) == ecOk
+      c1.vtable.submit(addr c1)
+      check until(st.held.load == 1)
+      rb.vtable.release(addr rb)
+      st.holdSelf.store(false)
+      check until(d1.returned.load == 1)
+      check ErrorCode(d1.code.load) == ecOk
+      c2.vtable.submit(addr c2)
+      check until(d2.returned.load == 1)
+      check ErrorCode(d2.code.load) == ecOk
+      c1.vtable.release(addr c1)
+      c2.vtable.release(addr c2)
+      check until(st.activeConns.load == 0)
+
+    test "[SPEC INTERFACE l.1416-1420, l.2038-2042, l.3893-3897] [IMPL-DECISION G711] unsubscribe and the release of a binding or a call wait for the callback that runs":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+      var code: Atomic[int]
+      var e1, e2, d: Watch
+      var s1, s2: LogosSubscriptionId
+      check ErrorCode(
+        rb.vtable.subscribe(addr rb, InventoryEvent, onWatchedEvent, addr e1, addr s1).code
+      ) == ecOk
+      e1.hold.store(true)
+      st.emit.store(3)
+      check until(e1.begun.load == 1)
+      waitsFor(OpArgs(kind: okUnsubscribe, rb: addr rb, sub: s1, code: addr code), e1)
+      check ErrorCode(code.load) == ecOk
+      sleep(50 * Slow)
+      check e1.begun.load == 1 # the queued events are discarded
+      st.emit.store(0)
+      var call: LogosAsyncCall
+      check prepareOn(addr rb, d, call) == ecOk
+      d.hold.store(true)
+      call.vtable.submit(addr call)
+      check until(d.begun.load == 1)
+      waitsFor(OpArgs(kind: okReleaseCall, call: addr call), d)
+      check ErrorCode(
+        rb.vtable.subscribe(addr rb, InventoryEvent, onWatchedEvent, addr e2, addr s2).code
+      ) == ecOk
+      e2.hold.store(true)
+      st.emit.store(3)
+      check until(e2.begun.load == 1)
+      waitsFor(OpArgs(kind: okReleaseBinding, rb: addr rb), e2)
+      sleep(50 * Slow)
+      check e2.begun.load == 1
+
+    test "[SPEC INTERFACE l.1471-1484] [IMPL-DECISION G710] [IMPL-DECISION G712] a handler that blocks delays neither another consumer nor its own completions; at its bound the subscription ends, once reported":
+      let (w, s) = nextCaseDir()
+      let p =
+        newRemotePair(w, s, partyA, partyB, partyC, PairOpts(withSecondConsumer: true))
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      var r1, r2: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, r1).code == ecOk
+      check connectRem(p.c2Rc, partyB.id, st.port, p.rcRoot, r2).code == ecOk
+      var e1, end1, end2, d1, d2, e2: Watch
+      check ErrorCode(r1.vtable.observeSubscriptionEnd(addr r1, nil, nil).code) ==
+        ecInvalidParams
+      check ErrorCode(
+        r1.vtable.observeSubscriptionEnd(addr r1, onWatchedEnd, addr end1).code
+      ) == ecOk
+      check ErrorCode(
+        r1.vtable.observeSubscriptionEnd(addr r1, onWatchedEnd, addr end2).code
+      ) == ecInvalidParams
+      var s1, s2: LogosSubscriptionId
+      check ErrorCode(
+        r1.vtable.subscribe(addr r1, InventoryEvent, onWatchedEvent, addr e1, addr s1).code
+      ) == ecOk
+      e1.hold.store(true)
+      st.emit.store(1)
+      check until(e1.begun.load == 1)
+      check ErrorCode(
+        r2.vtable.subscribe(addr r2, InventoryEvent, onWatchedEvent, addr e2, addr s2).code
+      ) == ecOk
+      check until(e2.returned.load == 1)
+      var c1, c2: LogosAsyncCall
+      check prepareOn(addr r1, d1, c1) == ecOk
+      check prepareOn(addr r2, d2, c2) == ecOk
+      c1.vtable.submit(addr c1)
+      c2.vtable.submit(addr c2)
+      check until(d1.returned.load == 1 and d2.returned.load == 1)
+      c1.vtable.release(addr c1)
+      c2.vtable.release(addr c2)
+      # One event runs and `rcQueue`'s 256 wait: the next one ends it.
+      st.emit.store(300)
+      check until(e2.returned.load == 300 and st.unsubscribes.load == 1)
+      check end1.begun.load == 0
+      e1.hold.store(false)
+      check until(end1.returned.load == 1)
+      check ErrorCode(end1.code.load) == ecModule
+      check e1.begun.load == 1
+      check end2.begun.load == 0
+      check ErrorCode(r1.vtable.unsubscribe(addr r1, s1).code) == ecOk
+      check ErrorCode(r1.vtable.unsubscribe(addr r1, s1).code) == ecInvalidParams
+      r1.vtable.release(addr r1)
+      r2.vtable.release(addr r2)
+
+    test "[SPEC INTERFACE l.1474-1482] [IMPL-DECISION G712] a subscription the target or the loss of the connection ended is reported once, and its unsubscribe is LOGOS_OK":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      for lost in [false, true]:
+        checkpoint $lost
+        let st = startScriptedTarget(
+          ScriptConfig(server: partyB, client: partyA, mode: smOkRc)
+        )
+        var rb: LogosRuntimeControlBinding
+        check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+        var e, ends: Watch
+        var sub: LogosSubscriptionId
+        check ErrorCode(
+          rb.vtable.observeSubscriptionEnd(addr rb, onWatchedEnd, addr ends).code
+        ) == ecOk
+        check ErrorCode(
+          rb.vtable.subscribe(addr rb, InventoryEvent, onWatchedEvent, addr e, addr sub).code
+        ) == ecOk
+        if lost:
+          stopScriptedTarget(st)
+        else:
+          st.endSubs.store(true)
+        check until(ends.returned.load == 1)
+        check ErrorCode(ends.code.load) == (if lost: ecModule else: ecNotAuthorised)
+        check ErrorCode(rb.vtable.unsubscribe(addr rb, sub).code) == ecOk
+        rb.vtable.release(addr rb)
+        check ends.begun.load == 1
+        if not lost:
+          stopScriptedTarget(st)
+
+    test "[RUN-0341] [IMPL-DECISION G713] a binding whose target breaks the protocol closes its connection at once, not with its release":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+      st.breakConns.store(true)
+      check rcCall(addr rb, "get_self", @[0xA0'u8]).code == ecTransport
+      check until(st.activeConns.load == 0)
+      rb.vtable.release(addr rb)
+
+    test "[IMPL-DECISION G575] [IMPL-DECISION G713] a dial ends with its consumer's stop, and a connection that opens after it is closed":
+      let (w, s) = nextCaseDir()
+      let p =
+        newRemotePair(w, s, partyA, partyB, partyC, PairOpts(withSecondConsumer: true))
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      # The second consumer keeps the target process.
+      var r2: LogosRuntimeControlBinding
+      check connectRem(p.c2Rc, partyB.id, st.port, p.rcRoot, r2).code == ecOk
+      st.holdHello.store(true)
+      var code: Atomic[int]
+      var done: Atomic[bool]
+      code.store(-1)
+      clientDestroyWait = addr done
+      defer:
+        clientDestroyWait = nil
+      var t: Thread[OpArgs]
+      createThread(
+        t,
+        opThread,
+        OpArgs(
+          kind: okConnect,
+          rb: p.c1Rc,
+          port: st.port,
+          root: p.rcRoot,
+          code: addr code,
+          done: addr done,
+        ),
+      )
+      check until(st.held.load == 1)
+      let began = getMonoTime()
+      check p.src.stop("c1").tryGet.state == msUnloaded
+      check getMonoTime() - began < initDuration(seconds = 4)
+      joinThread(t)
+      check ErrorCode(code.load) == ecNotReady
+      st.holdHello.store(false)
+      check until(st.activeConns.load == 1)
+      r2.vtable.release(addr r2)
 
   for p in [partyA, partyB, partyC]:
     p.free()
