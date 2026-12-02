@@ -41,6 +41,7 @@ type
     failure*: Opt[FacadeFailure]
     reason*: Opt[string]
     refreshedAtNs*: int64
+    observedNs*: int64 ## `FacadeRefreshCommit.observedNs`
     remoteProvider*: Opt[string]
     surface*: seq[byte]
     surfaceContracts*: seq[Digest]

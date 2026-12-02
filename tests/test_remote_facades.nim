@@ -888,6 +888,61 @@ when defined(posix) or defined(windows):
       require r.code == ecOk
       check r.resp.failure == Opt.some("remote-state-unknown")
 
+    test "[RUN-0609] [RUN-1176] [IMPL-DECISION G697] of two refreshes of one facade, the target's later answer stands, whichever commits last":
+      let (w, s) = nextCaseDir()
+      let root = meterContractRoot()
+      let st = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smOkRc,
+          providerName: MeterModule,
+          providerRoot: root,
+          routeId: "route-older",
+        )
+      )
+      defer:
+        stopScriptedTarget(st)
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          withSecondConsumer: true,
+          srcFacades: @[mkFacadeCfg("fac-order", partyB.id, st.port, root)],
+        ),
+      )
+      defer:
+        p.finish()
+
+      proc checkStopped() =
+        let r = getReadinessByProvider(p.c1Rc, MeterModule, "fac-order")
+        require r.code == ecOk
+        check r.resp.state.kind == LogosNSRuntimeControlStateKind.Loaded
+        check r.resp.failure == Opt.some("remote-stopped")
+
+      # c1 has its route answer and waits for the provider's description.
+      st.holdDescribe.store(true)
+      var older: EstablishThread
+      older.start(p.c1Rc, "old-1", root, "fac-order")
+      check waitUntil(
+        proc(): bool =
+          st.held.load == 1
+      )
+      # The provider stops, and c2's refresh learns it.
+      st.stopped.store(true)
+      check establishFacade(p.c2Rc, "new-1", root, Opt.some("fac-order")).code ==
+        ecNotReady
+      checkStopped()
+      st.holdDescribe.store(false)
+      check older.join == ecNotReady
+      checkStopped()
+      var h: LogosRouteHandle
+      check materializeOn(p.c1Rc, "route-older", root, p.meterSchema, h).code ==
+        ecNotReady
+
     test "[RUN-0529] [RUN-1175] [IMPL-DECISION G697] a learned remote provider the target no longer lists is dropped, and another one is found":
       let (w, s) = nextCaseDir()
       let dstPort = freePort()

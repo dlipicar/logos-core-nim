@@ -13740,6 +13740,9 @@ their history.
 - **Amended 2026-12-02 (review B7 (a); `RUN-1045`, `RUN-1046`):** a resolution whose commit is refused, because the facade
   was stopped, reconfigured or removed meanwhile, returns no route: the one it retained is closed here and at the
   Runtime that owns it, and the caller gets NOT_READY.
+- **Amended 2026-12-02 (review B7 (b); `RUN-0609`, `RUN-1176`):** two refreshes of one `configGen` are ordered by when the
+  target's answer reached this Runtime (its monotonic clock): an older answer does not replace a later one, and an
+  older `ready` one returns no route when the later one found the target unusable.
 
 ### G698 — Transparent continuation resolution, final-provider independence, and route-ID collision refusal
 - **Kind:** Choice (owner Batch B7, rows 37 & 38) · **Specs:** RUNTIME §9.3.13 (`RUN-0554`, `RUN-0560`–`RUN-0562`, `RUN-0941`, `RUN-1167`, `TXT-0182`–`TXT-0188`), §9.3.14 (`RUN-0868`, `RUN-0935`–`RUN-0937`).

@@ -572,6 +572,8 @@ type
     forgetProvider*: bool ## the target no longer lists the provider learned before
     surface*: seq[byte]
     surfaceContracts*: seq[Digest]
+    observedNs*: int64
+      ## `getMonoTime` ticks when the target's answer was received; 0: unknown
 
   FacadeResolveResult* = object ## [5-7b] Result of `RemoteSrcHooks.resolveFacades`.
     ok*: bool

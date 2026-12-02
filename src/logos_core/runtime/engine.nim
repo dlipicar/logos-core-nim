@@ -6910,6 +6910,11 @@ proc facadeRefreshCommit(st: State, q: Request) =
   if f.isNil or not f.localStarted or f.procFailed or f.configGen != c.configGen:
     q.reply.answer(Reply())
     return
+  if c.observedNs != 0 and c.observedNs < f.reflected.observedNs:
+    # [SPEC RUNTIME l.3194-3195; RUN-1176; G697] Two refreshes of one
+    # generation: the target's later answer stands, whichever commits last.
+    q.reply.answer(Reply(ready: f.reflected.ready))
+    return
   let prevRemoteProv = f.reflected.remoteProvider
   f.reflected = ReflectedState(
     valid: true,
@@ -6918,6 +6923,7 @@ proc facadeRefreshCommit(st: State, q: Request) =
       (if c.ready: Opt.none(FacadeFailure) else: parseFacadeFailure(c.failureCode)),
     reason: c.reason,
     refreshedAtNs: st.monoNow,
+    observedNs: c.observedNs,
     remoteProvider: (
       if c.remoteProvider.isSome or c.forgetProvider: c.remoteProvider
       else: prevRemoteProv

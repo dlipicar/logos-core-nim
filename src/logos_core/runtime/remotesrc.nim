@@ -2258,6 +2258,7 @@ proc commitFailure(
       failureCode: code,
       reason: reason,
       forgetProvider: forgetProvider,
+      observedNs: getMonoTime().ticks,
     ),
   )
 
@@ -2615,6 +2616,7 @@ proc resolveOneFacade(
       )
     )
   if resp.routes.len > 0:
+    let observedNs = getMonoTime().ticks
     let rec = resp.routes[0]
     let contractOk =
       rec.expected_contract.isSome and
@@ -2655,6 +2657,7 @@ proc resolveOneFacade(
         remoteProvider: Opt.some(rec.target_provider.provider),
         surface: surf.surface,
         surfaceContracts: surf.contracts,
+        observedNs: observedNs,
       ),
       refreshTimeoutMs,
     )
@@ -2775,6 +2778,7 @@ proc resolveOneFacade(
         )
       )
     if hopResp.routes.len > 0:
+      let observedNs = getMonoTime().ticks
       let rec = hopResp.routes[0]
       if rec.expected_contract.isNone or
           toDigest(rec.expected_contract.get.schema_root) != Opt.some(work.contract):
@@ -2813,6 +2817,7 @@ proc resolveOneFacade(
           forgetProvider: gone,
           surface: surf.surface,
           surfaceContracts: surf.contracts,
+          observedNs: observedNs,
         ),
         refreshTimeoutMs,
       )
