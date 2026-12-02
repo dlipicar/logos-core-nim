@@ -13,11 +13,15 @@
 ## under either memory manager. `FactsView` caches the decoded table per
 ## reader and refreshes it only when the version moved.
 ##
-## Freshness (G47, CAP-0279 to CAP-0282): an instance's name and selection are
-## fixed for its life, and a provider id is bound to one instance for that
-## instance's life (`putProvider` refuses a rebinding). The only transitions
-## are retirement and `close`, after which every lookup is unavailable
-## (CAP-0278, CAP-0283).
+## Freshness (G47, CAP-0279 to CAP-0282, PKG-0423, RUN-0996): an instance's
+## module name and package identity (`package`, `version`) are fixed for its
+## life, and a provider id is bound to one instance for that instance's life
+## (`putProvider` refuses a rebinding). For package-backed instances,
+## `updateInstanceSelection` allows resolving `selection.signer` at first
+## handoff (`none -> some`) and refreshing it on equal-commitment signer
+## rotation (`some -> some`), bumping `version` so every reader refreshes on
+## its next lookup. Other transitions are retirement and `close`, after which
+## every lookup is unavailable (CAP-0278, CAP-0283).
 
 {.push raises: [].}
 
@@ -213,6 +217,54 @@ proc putInstance*(
       if not ?sameFacts(instances.getOrDefault(id), facts):
         return err("the facts of instance " & id & " are fixed for its life")
     instances[id] = facts
+
+proc sameSelectionExceptSigner(a, b: ExecutionSelection): Result[bool, string] =
+  var lhs = a
+  var rhs = b
+  reset(lhs.signer)
+  reset(rhs.signer)
+  ok(?encode(lhs) == ?encode(rhs))
+
+proc updateInstanceSelection*(
+    f: SharedFacts, id: string, facts: InstanceFacts
+): Result[bool, string] =
+  ## [PKG-0423; RUN-0996] Inserts `facts` for an unknown instance (returning
+  ## `ok(true)`), returns `ok(false)` when `facts` are unchanged, or updates an
+  ## existing package-backed instance's `selection.signer` when `module`,
+  ## `implementation`, `package` and `version` are unchanged and `facts` carries
+  ## a signer (first handoff resolution `none -> some` or equal-commitment
+  ## signer rotation `some -> some`), bumping `version` and returning
+  ## `ok(true)`. Any other mutation is refused.
+  withLock f.lock:
+    if f.closed:
+      return err("the attribute source is closed")
+    var instances: Table[string, InstanceFacts]
+    var providers: Table[string, string]
+    var facades: Table[string, string]
+    var current: seq[byte]
+    if f.blobLen > 0:
+      current = newSeq[byte](f.blobLen)
+      copyMem(addr current[0], f.blob, f.blobLen)
+    ?decodeTable(current, instances, providers, facades)
+    if id notin instances:
+      instances[id] = facts
+      f.writeBlob(?encodeTable(instances, providers, facades))
+      return ok(true)
+    let prev = instances.getOrDefault(id)
+    if ?sameFacts(prev, facts):
+      return ok(false)
+    let allowed =
+      prev.module == facts.module and prev.selection.isSome and facts.selection.isSome and
+      prev.selection.get.package.isSome and facts.selection.get.package.isSome and
+      prev.selection.get.package.get.package == facts.selection.get.package.get.package and
+      prev.selection.get.package.get.version == facts.selection.get.package.get.version and
+      facts.selection.get.signer.isSome and
+      ?sameSelectionExceptSigner(prev.selection.get, facts.selection.get)
+    if not allowed:
+      return err("the facts of instance " & id & " are fixed for its life")
+    instances[id] = facts
+    f.writeBlob(?encodeTable(instances, providers, facades))
+  return ok(true)
 
 proc removeInstance*(f: SharedFacts, id: string): Result[void, string] =
   ## At retirement, before it is exposed. Its providers go with it.

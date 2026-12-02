@@ -13,7 +13,14 @@ import
 import logos_sdk_common/iface/accept
 import logos_sdk_common/commitment
 import logos_sdk_common/iface/names
-from logos_sdk_common/contracts/rc_types import rcDocuments
+from logos_sdk_common/contracts/rc_types import
+  rcDocuments, LogosNSRuntimeControlExecutionSelectionImplementationChoice,
+  LogosNSRuntimeControlExecutionSelectionImplementationChoiceKind,
+  LogosNSRuntimeControlExecutionSelectionImplementationARHostedDynamicMap,
+  LogosNSRuntimeControlExecutionSelectionImplementationARHostedDynamicPlacementChoice,
+  LogosNSRuntimeControlExecutionSelectionImplementationARHostedDynamicPlacementChoiceKind,
+  LogosNSRuntimeControlExecutionSelectionPackageMap,
+  LogosNSRuntimeControlExecutionSelectionSignerMap
 import
   ../src/logos_core/testing/authfixture,
   ./support/[cafake, permfixture],
@@ -919,6 +926,108 @@ suite "cap.evaluate: decisions":
     check d.valid_until.get == d.issued_at + DefaultValidityMs
     check e.facts.removeProvider("p-a").isOk
     check e.evaluate("m-a", @[callM1()]).errorOf == CaCode.Invalid_request
+    e.close()
+
+  test "[PKG-0423] [RUN-0996] updateInstanceSelection allows signer resolution and rotation, rejects other mutations, and bumps FactsView version":
+    let signer1 = gammaSigner()
+    var signer2 = newSeq[byte](48)
+    for i in 0 ..< 48:
+      signer2[i] = byte(0xA0 + i)
+    let hostedImpl = LogosNSRuntimeControlExecutionSelectionImplementationChoice(
+      kind:
+        LogosNSRuntimeControlExecutionSelectionImplementationChoiceKind.Hosted_dynamic,
+      arm_Hosted_dynamic: LogosNSRuntimeControlExecutionSelectionImplementationARHostedDynamicMap(
+        placement: LogosNSRuntimeControlExecutionSelectionImplementationARHostedDynamicPlacementChoice(
+          kind:
+            LogosNSRuntimeControlExecutionSelectionImplementationARHostedDynamicPlacementChoiceKind.Process
+        )
+      ),
+    )
+    proc pkgFacts(
+        module = "pkg_mod",
+        pkg = "pkg.one",
+        ver = "1.0.0",
+        sig = Opt.none(seq[byte]),
+        impl = hostedImpl,
+    ): InstanceFacts =
+      var sel = ExecutionSelection(
+        implementation: impl,
+        package: Opt.some(
+          LogosNSRuntimeControlExecutionSelectionPackageMap(package: pkg, version: ver)
+        ),
+      )
+      if sig.isSome:
+        sel.signer = Opt.some(
+          LogosNSRuntimeControlExecutionSelectionSignerMap(public_key: sig.get)
+        )
+      InstanceFacts(module: module, selection: Opt.some(sel))
+
+    let pattern = paPattern(@[LcnApActionKind.Call], exact = testContract())
+    var e = open(
+      policyBytes(
+        @[
+          allowRule(subject(signers = @[signer1]), @[pattern]),
+          allowRule(
+            subject(modules = @["beta"]),
+            @[
+              mePattern(
+                subject(signers = @[signer2]),
+                @[LcnApModuleExecutionActionsLIChoiceKind.Start],
+              )
+            ],
+          ),
+        ]
+      )
+    )
+    type UpRes = Result[bool, string]
+    # Initial insert without signer (form (a) pending first handoff).
+    check e.facts.updateInstanceSelection("m-p", pkgFacts()) == UpRes.ok(true)
+    # Idempotent no-op returns ok(false).
+    check e.facts.updateInstanceSelection("m-p", pkgFacts()) == UpRes.ok(false)
+    # Without signer, neither signer1 nor signer2 matches.
+    check e.evaluate("m-p", @[callM1()]).decisionOf.denialOf == DenialKind.Not_granted
+
+    # First handoff resolution: none -> some(signer1).
+    check e.facts.updateInstanceSelection("m-p", pkgFacts(sig = Opt.some(signer1))) ==
+      UpRes.ok(true)
+    check e.facts.updateInstanceSelection("m-p", pkgFacts(sig = Opt.some(signer1))) ==
+      UpRes.ok(false)
+    check e.evaluate("m-p", @[callM1()]).decisionOf.allowed
+    let startScope =
+      meScope("pkg_mod", instance = Opt.some("m-p"), package = Opt.some("pkg.one"))
+    check e.evaluate("m-b", @[startScope]).decisionOf.denialOf == DenialKind.Scope_denied
+
+    # Equal-commitment signer rotation: some(signer1) -> some(signer2).
+    check e.facts.updateInstanceSelection("m-p", pkgFacts(sig = Opt.some(signer2))) ==
+      UpRes.ok(true)
+    check e.evaluate("m-p", @[callM1()]).decisionOf.denialOf == DenialKind.Not_granted
+    check e.evaluate("m-b", @[startScope]).decisionOf.allowed
+
+    # Disallowed mutations MUST fail with the fixed-for-life error.
+    let fixedMsg = "the facts of instance m-p are fixed for its life"
+    check e.facts.updateInstanceSelection(
+      "m-p", pkgFacts(module = "other_mod", sig = Opt.some(signer2))
+    ) == UpRes.err(fixedMsg)
+    check e.facts.updateInstanceSelection(
+      "m-p", pkgFacts(pkg = "pkg.other", sig = Opt.some(signer2))
+    ) == UpRes.err(fixedMsg)
+    check e.facts.updateInstanceSelection(
+      "m-p", pkgFacts(ver = "2.0.0", sig = Opt.some(signer2))
+    ) == UpRes.err(fixedMsg)
+    check e.facts.updateInstanceSelection("m-p", pkgFacts(sig = Opt.none(seq[byte]))) ==
+      UpRes.err(fixedMsg)
+    check e.facts.updateInstanceSelection(
+      "m-p", pkgFacts(sig = Opt.some(signer2), impl = gammaSelection().implementation)
+    ) == UpRes.err(fixedMsg)
+    # Non-package instance cannot be mutated to carry a signer.
+    check e.facts.updateInstanceSelection(
+      "m-a", pkgFacts(module = "alpha", sig = Opt.some(signer1))
+    ) == UpRes.err("the facts of instance m-a are fixed for its life")
+
+    # Source loss closes SharedFacts and fails closed.
+    e.facts.close()
+    check e.facts.updateInstanceSelection("m-p", pkgFacts(sig = Opt.some(signer1))).isErr
+    check e.evaluate("m-p", @[callM1()]).errorOf == CaCode.Authority_unavailable
     e.close()
 
   test "[CAP-0093] [CAP-0094] the commitment is the union of request, rule and grant":

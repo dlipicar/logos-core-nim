@@ -332,6 +332,12 @@ type
       ## [5-8 D1/D2] exact package pin for package-backed instances
     packageSelection: Opt[RetainedPackageSelection]
       ## [5-8 D2] retained handoff facts once resolved; none before first handoff
+    activeSigner: Opt[LogosNSRuntimeControlExecutionSelectionSignerMap]
+      ## [PKG-0423; RUN-0996] accepted signer supplied to SharedFacts;
+      ## initialized from `packageSelection` and updated on first handoff
+      ## resolution or equal-commitment signer rotation (owner row 38) while
+      ## `packageSelection` retains the original accepted signer for
+      ## `get_execution_summary` (G692)
     pendingProvisioned: Opt[seq[byte]]
       ## [5-8 D1(a)] configured `provisioned_configuration` for a pending
       ## package-backed instance, validated when first handoff resolves
@@ -4480,17 +4486,33 @@ proc notice(st: State, q: Request) =
 
 # Facts -------------------------------------------------------------------------------------
 
-proc putFacts(st: State, x: Inst) =
-  ## [G47; C11; 5-8 D8; R l.3390] The attribute source learns an instance before
-  ## it is exposed. For package-backed instances, `selection.package` is
-  ## populated so policy rules naming `packages: [...]` match; `selection.signer`
-  ## stays none (D8 recorded limit).
+func signerOf(
+    sel: RetainedPackageSelection
+): LogosNSRuntimeControlExecutionSelectionSignerMap =
+  LogosNSRuntimeControlExecutionSelectionSignerMap(
+    profile: sel.signerProfile, public_key: sel.signerPublicKey
+  )
+
+proc putFacts(st: State, x: Inst, refresh = false) =
+  ## [G47; C11; PKG-0423; RUN-0996; R l.3384-3390] The attribute source learns
+  ## an instance before it is exposed. For package-backed instances,
+  ## `selection.package` is populated from creation and `selection.signer` is
+  ## populated from the accepted Package Manager handoff (`x.activeSigner`,
+  ## falling back to `x.packageSelection`) before admission and refreshed on
+  ## equal-commitment signer rotation, invalidating cached decisions for `x`.
   let f = st.cfg.facts
   if f == nil:
     return
   var instFacts = InstanceFacts(module: x.record.module)
   if x.packagePin.isSome:
     let pin = x.packagePin.get
+    let signer =
+      if x.activeSigner.isSome:
+        x.activeSigner
+      elif x.packageSelection.isSome:
+        Opt.some(signerOf(x.packageSelection.get))
+      else:
+        Opt.none(LogosNSRuntimeControlExecutionSelectionSignerMap)
     instFacts.selection = Opt.some(
       ExecutionSelection(
         implementation: LogosNSRuntimeControlExecutionSelectionImplementationChoice(
@@ -4508,11 +4530,22 @@ proc putFacts(st: State, x: Inst) =
             package: pin.package, version: pin.version
           )
         ),
+        signer: signer,
       )
     )
-  putInstance(f, x.id, instFacts).isOkOr:
-    st.diagnose("the attribute source refused instance " & x.id & ": " & error)
-    return
+    let changed = updateInstanceSelection(f, x.id, instFacts).valueOr:
+      st.diagnose("the attribute source refused instance " & x.id & ": " & error)
+      if refresh:
+        st.cache.dropInstance(x.id, x.providerId)
+        inc st.invalidations
+      return
+    if refresh and changed:
+      st.cache.dropInstance(x.id, x.providerId)
+      inc st.invalidations
+  else:
+    putInstance(f, x.id, instFacts).isOkOr:
+      st.diagnose("the attribute source refused instance " & x.id & ": " & error)
+      return
   if x.providerId.len > 0:
     putProvider(f, x.providerId, x.id).isOkOr:
       st.diagnose(
@@ -4526,7 +4559,7 @@ proc dropFacts(st: State, x: Inst) =
       discard removeProvider(f, x.providerId)
     removeInstance(f, x.id).isOkOr:
       st.diagnose("the attribute source kept instance " & x.id & ": " & error)
-  st.cache.dropInstance(x.id)
+  st.cache.dropInstance(x.id, x.providerId)
 
 # Routes under authority ------------------------------------------------------------------
 
@@ -4791,6 +4824,7 @@ proc handoffResolved(
     let oldRec = x.record
     let oldProv = x.providerId
     let oldSel = x.packageSelection
+    let oldSigner = x.activeSigner
     var cfgWritten = false
     if vh.record.primaryContract.isSome or vh.record.implements.len > 0:
       inc st.providerCount
@@ -4824,10 +4858,12 @@ proc handoffResolved(
       cfgWritten = true
     x.record = vh.record
     x.packageSelection = Opt.some(vh.selection)
+    x.activeSigner = Opt.some(signerOf(vh.selection))
     let w = st.persist()
     if w.isErr:
       x.record = oldRec
       x.packageSelection = oldSel
+      x.activeSigner = oldSigner
       x.providerId = oldProv
       if cfgWritten:
         discard st.store.deleteSide(ConfigSide, x.id)
@@ -4837,13 +4873,15 @@ proc handoffResolved(
       return
     st.written(nil)
     x.pendingProvisioned = Opt.none(seq[byte])
-    st.putFacts(x)
+    st.putFacts(x, refresh = true)
   else:
     # Subsequent start / restart / recovery (D2 / TF-44): exact match required
     # on package, version, manifest_commitment, artifact.id/hash/hash_suite,
     # and declaration facts. Only local_path and signer (under equal commitment)
-    # may differ; retained selection keeps the original accepted signer (owner
-    # row 38, R l.3384-3386).
+    # may differ; retained `packageSelection` keeps the original accepted signer
+    # for `get_execution_summary` (owner row 38, G692), while `activeSigner`
+    # updates `SharedFacts` before admission so signer-based policy sees the
+    # rotated signer and invalidates cached decisions (PKG-0423, RUN-0996).
     matchesRetainedHandoff(x.record, x.packageSelection.get, vh.record, vh.selection).isOkOr:
       failHandoff(error)
       return
@@ -4857,6 +4895,11 @@ proc handoffResolved(
         failHandoff(NotPersisted)
         return
       st.written(nil)
+    let nextSigner = signerOf(vh.selection)
+    if x.activeSigner.isNone or x.activeSigner.get.profile != nextSigner.profile or
+        x.activeSigner.get.public_key != nextSigner.public_key:
+      x.activeSigner = Opt.some(nextSigner)
+      st.putFacts(x, refresh = true)
   st.decideExec(x, pe)
 
 proc startWithHandoff(st: State, x: Inst, pe: PendingExec) {.gcsafe.} =
@@ -5637,6 +5680,11 @@ proc createInst(
     if st.assignmentInUse(record.stateAssignment.get).isSome:
       return err(engineError(ecInvalidParams, "the state assignment is in use"))
   let effectivePin = if packagePin.isSome: packagePin else: record.pendingPackage
+  let initSigner =
+    if packageSelection.isSome:
+      Opt.some(signerOf(packageSelection.get))
+    else:
+      Opt.none(LogosNSRuntimeControlExecutionSelectionSignerMap)
   let x = Inst(
     id: id,
     record: record,
@@ -5646,6 +5694,7 @@ proc createInst(
     created: created,
     packagePin: effectivePin,
     packageSelection: packageSelection,
+    activeSigner: initSigner,
     pendingProvisioned: pendingProvisioned,
   )
   if record.primaryContract.isSome or record.implements.len > 0:
@@ -15055,6 +15104,11 @@ proc restore(st: State, snap: Snapshot) =
   ## now (`unloaded`, l.576), or for a hosted one whose lock is still held,
   ## when it is free (`retryLocks`), `stopping` with `cleanup-timeout` till then.
   for s in snap.instances:
+    let initSigner =
+      if s.packageSelection.isSome:
+        Opt.some(signerOf(s.packageSelection.get))
+      else:
+        Opt.none(LogosNSRuntimeControlExecutionSelectionSignerMap)
     let x = Inst(
       id: s.instance,
       record: s.record,
@@ -15066,6 +15120,7 @@ proc restore(st: State, snap: Snapshot) =
       intent: s.intent,
       packagePin: s.packagePin,
       packageSelection: s.packageSelection,
+      activeSigner: initSigner,
     )
     if s.intent == inRequested:
       x.intentRevision = s.intentRevision

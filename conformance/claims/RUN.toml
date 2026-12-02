@@ -86,9 +86,11 @@ default = "claimed"
 # are claimed with step 4b-2c.
 # RUN-0552 (l.2953): the Hello `schema` field of a remote-transport invocation path (§9.3
 # l.2951-2955); with the remote profiles (Tier 5, I90).
-# Package-backed selection (step 5-8, DECISIONS G351, G691 to G696, I173; owner Batch D):
-# RUN-0995 (persisted manifest and implementation binding across restarts), RUN-0996 (by inspection:
-# signer policy attributes are not built in Tier 5, Batch D8; selection.package is populated),
+# Package-backed selection (step 5-8, DECISIONS G351, G691 to G696, I173; post-Tier-5 I179):
+# RUN-0995 (persisted manifest and implementation binding across restarts), RUN-0996 (signer policy
+# attributes populated from accepted handoff in SharedFacts before admission, refreshed on
+# equal-commitment signer rotation with cache invalidation, and fail-closed on source loss; lifting
+# D8; positive tests in tests/test_package_selection.nim),
 # RUN-0997 (installing/updating a package never replaces an existing instance's selection),
 # RUN-1000 (replacement package-backed instance passes ordinary acceptance, authorization, init and
 # readiness, with state_transfers), RUN-1023 to RUN-1025 (exact protected package/version pins in

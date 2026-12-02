@@ -927,24 +927,26 @@ owner Batch D1–D4, D7, D8; `docs/HOST-CONFIG.md`).
   - **PACKAGE MANAGER** (PKG 472/472, 104 deferred): `PKG-0287` and `PKG-0289` (§9), `PKG-0335` (§11,
     `requested_permissions.reason` explanatory only), §12 as a whole (`PKG-0338`, `PKG-0345`, `PKG-0347`,
     `PKG-0349` to `PKG-0351` with `TXT-0545`, `PKG-0512`), `PKG-0354` (§13, local resolved artifacts),
-    `PKG-0423` (by inspection, D8) and `PKG-0424` (§4.1, fresh handoff checks current trust before every
+    `PKG-0423` (lifted from D8 inspection to positive tests post-Tier-5, DECISIONS I179) and `PKG-0424` (§4.1, fresh handoff checks current trust before every
     start/restart/recovery), and App A copies `PKG-0626` and `PKG-0627`.
   - **RUNTIME** (RUN 849/849, 41 deferred): `RUN-0995` (persisted manifest & implementation binding across
-    restarts), `RUN-0996` (by inspection, D8), `RUN-0997` (install/update never replaces an existing instance's
+    restarts), `RUN-0996` (lifted from D8 inspection to positive tests post-Tier-5, DECISIONS I179), `RUN-0997` (install/update never replaces an existing instance's
     retained selection), `RUN-1000` (replacement package-backed instance with `state_transfers`), and
     `RUN-1023` to `RUN-1025` (exact protected package/version pins in forms `(a)`, `(a2)` and `(b)`, refusal
     without substitution). Positive package-backed evidence is also added to `RUN-0258`, `RUN-0637` and
     `RUN-0994`, and inspection items `RUN-0638`, `RUN-0844` and `RUN-0865` are re-read.
   - `PKG-0338`, `PKG-0347`, `PKG-0351`, `PKG-0626`, `PKG-0627` and `TXT-0545` leave `spec/repin-pending.toml`.
 - **Limits of the claim:**
-  - **Signer attributes for policy are not built in Tier 5 (Batch D8; DECISIONS G696; `PKG-0423`, `RUN-0996`):**
-    `putFacts` populates `InstanceFacts.selection.package` (`package`, `version`) from creation so Capability
-    Authority policy rules naming `packages: [...]` match package-backed instances, while
-    `InstanceFacts.selection.signer` stays absent (`none`). No execution or route policy rule naming
-    `signers: [...]` can match an instance in Tier 5, and live signer-trust revocation does not invalidate
-    already-running executions (`PKG-0422` stays "no"). `get_execution_summary` still reports both
-    `selection.package` and `selection.signer` from the retained authenticated handoff, and every new start,
-    restart or recovery re-checks active signing trust through a fresh Package Manager handoff (`PKG-0424`).
+  - **Signer attributes for policy (lifted post-Tier-5; DECISIONS G696, I179; `PKG-0423`, `RUN-0996`):**
+    in Tier 5 step 5-8 `InstanceFacts.selection.signer` was deferred under Batch D8; post-Tier-5 (`I179`),
+    `putFacts` populates both `InstanceFacts.selection.package` (`package`, `version`) and
+    `InstanceFacts.selection.signer` from the accepted Package Manager handoff before admission via
+    `updateInstanceSelection` and refreshes `selection.signer` on equal-commitment signer rotation, bumping
+    `SharedFacts.version`, evicting cached decisions for the instance (as consumer, target, or backing
+    provider), and failing closed on source loss (`PKG-0423`, `RUN-0996` are now test-evidenced in
+    `tests/test_package_selection.nim`). `get_execution_summary` retains the original accepted signer from
+    `packageSelection` (`G692`), and every new start, restart or recovery re-checks active signing trust
+    through a fresh Package Manager handoff (`PKG-0424`).
   - **Hosted process placement only:** package-backed selection realizes modules strictly as `hosted_dynamic`
     with `placement: "process"` (never `direct_static`, never `direct_dynamic`), so it requires `package_manager`
     and `runtime.module_host` (POSIX local transport; not available on Windows until step 5-9).
@@ -1022,7 +1024,7 @@ Tier 5 is closed (step 5-13, DECISIONS G702, I178, 2026-12-01): `spectrace gate 
 - **RUNTIME** (1,026/1,026: common 123, sdk 1, core 890, daemon 12): claimed in full for direct, local-transport (hosted and Runtime-served), remote (`logos.remote.tls-tcp`, facades, transparent continuations, remote RC events), and package-backed selection with fresh Package Manager handoffs. Out of scope: §5.2.1 singleton mode (MAY not taken).
 - **LOADER** (159/159, core): claimed for `direct_static`, `direct_dynamic`, `hosted_dynamic {process}`, and §5.4 adapter handoff for remote provider sessions. Out of scope: `force_release` (LDR-0163, LDR-0164; K7).
 - **CONFIGURATION** (126/126: sdk 7, core 119): claimed in full for direct and hosted modules, live reconfiguration, and package-backed configuration declarations.
-- **CAPABILITY AUTHORITY** (451/451, core): claimed in full, with permission profile `logos-core-nim.permission-profile.v1` (`logos-core-nim.host-ambient` enforced by Runtime admission) and `selection.package` facts (signer policy attributes remain a non-claim under D8).
+- **CAPABILITY AUTHORITY** (451/451, core): claimed in full, with permission profile `logos-core-nim.permission-profile.v1` (`logos-core-nim.host-ambient` enforced by Runtime admission) and both `selection.package` and `selection.signer` policy facts (D8 lifted post-Tier-5, DECISIONS I179).
 - **TRANSPORT** (324/324: core 323, daemon 1): claimed for sans-I/O protocol, `logos.local.unix-stream` on POSIX (§8.2) and Windows (§8.2.1, core library scope; step 5-9, I177), §8.1.2 system-service sessions, and `logos.remote.tls-tcp` (§8.4, §8.4.1). Dropped optional profile relabelled `out-of-scope` under Batch E2: `logos.remote.quic` (§8.4.2, 7 units: `TRN-0236`..`TRN-0239`, `TRN-0401`..`TRN-0403`, G702; `TRN-0206` enable refusal remains claimed).
 - **PACKAGE MANAGER** (482/482: core 473, daemon 9): claimed for manifests, SLH-DSA-SHA2-192s signing, trust continuity, §4.2/§4.4 baseline, §4.5 baseline/refusal (`PKG-0166`, `PKG-0167`, `PKG-0169`), `lgx` realization (`PKG-0189`, `PKG-0190` nix refusal), catalog/fetch over `lcn.storage_fetch`, resolver, durable installation, `logos_package_manager` service (`PKG-0559` system-service isolation included), and Runtime handoff (§12). Dropped optional profiles relabelled `out-of-scope` under Batch E2: Nix realization (`§7.3`, `PKG-0017`, `PKG-0273` — 31 units, G702) and SLSA provenance (`§4.5` 68 units and `PKG-0515`..`PKG-0518` in `§14` — 72 units, G702).
 - **SYSTEM BCP** (53/53: common 1, core 20, daemon 32): claimed for §5.1 bootstrap & complete-system composition (E1), §5.2/§5.3/§5.5 profile rules (re-tested for Tier 5), and §5.4 deployment document (`daemon/docs/DEPLOYMENT.md`). Dropped optional profile rows relabelled `out-of-scope` under Batch E2: `BCP-0032` (`quic`) and `BCP-0034` (`nix`), keeping `BCP-0033` (`lgx`) and `BCP-0035` claimed.
@@ -1033,10 +1035,6 @@ The core gate at the close (`--closed-tier 1 --closed-tier 2 --closed-tier 3 --c
 
 ## Properties not claimed
 
-- Signer-based Capability Authority policy (PM §4.1 l.408, RUNTIME §9.3.17 l.3384; owner Batch D8; DECISIONS
-  G696; inspection items `PKG-0423`, `RUN-0996`): `InstanceFacts.selection.signer` is not populated in Tier 5
-  (it remains `none` while `InstanceFacts.selection.package` is populated), so policy rules naming
-  `signers: [...]` match no instance and continued execution does not depend on live signer acceptance.
 - The Credential Store (BCP l.287-289; owner row 38, 2026-11-18; DECISIONS G159): optional to
   implement and deploy, and not claimed. Its provider would have to answer `NOT_AUTHORISED`, which
   provider code may not return (TF-53). logosd deploys none (`daemon/docs/DEPLOYMENT.md` row 24, §25), and the

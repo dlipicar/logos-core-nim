@@ -1541,13 +1541,14 @@ Runtime's life: a host that cycles many distinct artifacts through one Runtime s
   - `runtimeSetOnRetire`: set before `start`; invoked on the Runtime thread immediately after an instance is retired so the host can enqueue cleanup (such as revoking auto-issued protected grants) on a background thread. The callback must return promptly and must not call back into the Runtime or the Capability Authority synchronously.
 
   None of these hooks has a C export (DECISIONS G304, G696).
-- **The attribute source** (BCP l.373; DECISIONS G696). The authority matches policy subjects against facts the
+- **The attribute source** (BCP l.373; DECISIONS G696, I179). The authority matches policy subjects against facts the
   Runtime keeps for each instance: its id, module name, and — for a package-backed instance — its accepted
-  `selection.package` (`package` and `version`, immutable for the instance's life), so policy rules naming
-  `packages: [...]` match package-backed instances (`docs/AUTHORITY-POLICY.md`). Signer facts for policy are not
-  built in Tier 5 (Batch D8): `selection.signer` stays absent (`none`) for every instance, so policy rules naming
-  `signers: [...]` match none of them (`docs/CONFORMANCE.md`, "Properties not claimed"). A host does not supply
-  the facts. logosd's deployment document states it ([DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md) §11).
+  `selection.package` (`package` and `version`, immutable for the instance's life) and `selection.signer` (populated
+  from the accepted Package Manager handoff before admission and refreshed on equal-commitment signer rotation,
+  evicting cached decisions for the instance as consumer, target, or backing provider), so policy rules naming
+  `packages: [...]` and `signers: [...]` match package-backed instances (`docs/AUTHORITY-POLICY.md`). Non-package
+  instances carry neither `selection.package` nor `selection.signer`. A host does not supply the facts. logosd's
+  deployment document states it ([DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md) §11).
 - **What the Runtime retains about decisions** (RUNTIME l.1661-1663, RUN-0330). The last 4096
   authorization answers, in memory: for each, the consumer, operation, target, decision id, source,
   outcome and the grants it used. They are lost at exit; the authority's own audit is what persists.

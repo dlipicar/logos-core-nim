@@ -313,10 +313,12 @@ default = "claimed"
 # logosd's accepted start (5-3b's condition, plan Q10). PKG-0422, whether
 # continued execution depends on that trust, is a documentation duty this
 # deployment meets with a true "no" (daemon/docs/DEPLOYMENT.md §1; DECISIONS G137 as
-# amended 2026-11-16, I97): claimed through "§4.1". Step 5-8 claims PKG-0423 (by
-# inspection: signer policy facts are not built in Tier 5, Batch D8; DECISIONS G696)
-# and PKG-0424 (fresh handoff checks current trust before every start, restart and
-# recovery; tests/test_package_selection.nim; DECISIONS G351, G692, I173) through "§4.1".
+# amended 2026-11-16, I97): claimed through "§4.1". PKG-0423 (signer-based policy
+# facts supplied from accepted Package Manager handoff, refreshed on equal-commitment
+# signer rotation, and invalidated on policy revision or attribute-source loss; lifting
+# D8; DECISIONS G696, I179; tests/test_package_selection.nim) and PKG-0424 (fresh handoff
+# checks current trust before every start, restart and recovery; tests/test_package_selection.nim;
+# DECISIONS G351, G692, I173) are claimed through "§4.1".
 # §4.5, deferred to 5-11 as a section: two units bind without a provenance
 # profile and are claimed by step 5-3a-2 (DECISIONS G398, I114). PKG-0169: a file
 # that selects a provenance profile is refused before continuity, in

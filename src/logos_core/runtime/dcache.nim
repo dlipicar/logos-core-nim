@@ -87,9 +87,12 @@ proc dropGrant*(c: var DecisionCache, grant: string) =
   ## [CAP-0185] The decisions that list `grant`.
   c.dropWhere(grant in a.grants)
 
-proc dropInstance*(c: var DecisionCache, instance: string) =
-  ## A retired instance's decisions, as consumer or target.
-  c.dropWhere(a.request.consumer == instance or a.request.instance == instance)
+proc dropInstance*(c: var DecisionCache, instance: string, provider = "") =
+  ## Evicts an instance's cached decisions as consumer, target, or backing provider.
+  c.dropWhere(
+    a.request.consumer == instance or a.request.instance == instance or
+      (provider.len > 0 and a.request.provider == provider)
+  )
 
 func len*(c: DecisionCache): int =
   c.entries.len

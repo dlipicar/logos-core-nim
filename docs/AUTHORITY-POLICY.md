@@ -247,16 +247,23 @@ fields: for the consumer, the target, and the instance backing each provider, th
 retained selection (RUNTIME l.3388). The authority reads them over a protected in-process path, not
 through Runtime Control (CA l.107) and not through `evaluate` (l.108).
 
-- **Freshness.** Name and selection are fixed for an instance's life (RUNTIME l.3411, l.3490). The
-  only change is retirement, which every later evaluation sees: a retired instance is unknown, and a
-  request naming it is `invalid-request`.
+- **Freshness.** Module name and package identity (`package`, `version`) are fixed for an instance's life
+  (RUNTIME l.3411, l.3490). For package-backed instances, `selection.signer` is populated from the accepted
+  Package Manager handoff before admission (at creation for form `(a2)`/`(b)` instances, or at first handoff
+  resolution for configured form `(a)` instances) and refreshed on equal-commitment signer rotation before
+  subsequent admission (`PKG-0423`, `RUN-0996`; DECISIONS G696, I179); each signer update bumps the attribute
+  source's version (so `FactsView` refreshes on the next evaluation, grant, or audit operation) and evicts
+  cached decisions for the instance as consumer, target, or backing provider. At retirement the instance is
+  removed, so every later evaluation sees it as unknown (`invalid-request`).
 - **Failure.** When the facts cannot be read, `evaluate` fails `authority-unavailable`; it is never
   a deny (CA l.109).
-- **Tier 4.** Direct implementations have no signer or package, so only `instances` and `modules` can
-  match them. A rule with `signers` or `packages` matches no direct instance; that is a known absence,
-  not a missing fact.
-- **Trust.** Rules name exact signer keys, not trust anchors. Changing who is trusted is a policy
-  revision, with its own `policy_changed` event.
+- **Non-package instances.** Direct and non-package hosted implementations have no signer or package, so
+  only `instances` and `modules` can match them. A rule with `signers` or `packages` matches no non-package
+  instance; that is a known absence, not a missing fact.
+- **Trust.** Rules name exact signer keys, not trust anchors. Changing which signer keys policy allows is a
+  policy revision, with its own `policy_changed` event (invalidating dependent running executions and cached
+  decisions); rotating a package's signing key under an equal manifest commitment refreshes the instance's
+  `selection.signer` in the attribute source before the next admission.
 - **Consumers of another Runtime** (owner decision B5, item O1 (a); DECISIONS G415). A Runtime with an
   active `logos.remote.tls-tcp` enrollment may forward Runtime Control for the consumers it owns
   (RUNTIME l.1686-1693). The authority learns the enrolled Runtimes from logosd at its realization, never

@@ -11,14 +11,16 @@
 ## - Contract verification at bind (`primary_contract`, `implements`, `extends`);
 ## - Upgrades under package pins (installing v2 leaves v1 intact; pin change refused; replacement
 ##   instance + `state_transfers` succeeds);
-## - Capability Authority policy (`packages: [...]` matches, `signers: [...]` matches nothing [D8],
-##   `ModuleExecutionScope` carries `package`/`version`/`artifact`, `default_package_permissions`,
-##   `runtimeSetOnRetire`, `runtimeIssueProtectedGrant` / `runtimeRevokeProtectedGrant`).
+## - Capability Authority policy (`packages: [...]` and `signers: [...]` live policy facts
+##   [PKG-0423, RUN-0996], `ModuleExecutionScope` carries `package`/`version`/`artifact`,
+##   `default_package_permissions`, `runtimeSetOnRetire`,
+##   `runtimeIssueProtectedGrant` / `runtimeRevokeProtectedGrant`).
 
-import std/[atomics, monotimes, os, strutils, times]
+import std/[atomics, monotimes, os, sequtils, strutils, times]
 import unittest2
 import
-  ../src/logos_core/runtime/[engine, handoffcheck, host, host_config, routes, store]
+  ../src/logos_core/runtime/
+    [dcache, engine, handoffcheck, host, host_config, routes, store]
 import ../src/logos_core/runtime/host_config_types except
   LcnAuthorityPolicy, LcnAuthorityPolicyAuditMap,
   LcnApModuleExecutionActionsLIChoiceKind, LcnApActionKind
@@ -47,7 +49,7 @@ import ../src/logos_core/testing/authfixture except
   LogosNSRuntimeModuleName, LogosNSRuntimeModuleProviderAddress,
   LogosNSRuntimeModuleProviderId, LogosNSRuntimeModuleStateAssignmentId,
   LogosNSRuntimeRouteId, LogosNSRuntimeRuntimeInstanceId
-from ../src/logos_core/permissions import HostAmbient
+from ../src/logos_core/permissions import HostAmbient, profileV1
 
 let
   repo = currentSourcePath().parentDir.parentDir
@@ -333,6 +335,57 @@ suite "run.pkg-selection.unit: handoffcheck validation and D2 comparison matrix"
       base.record, base.selection, diffCfg.record, diffCfg.selection
     ).isErr
 
+  test "[PKG-0423] [RUN-0996] DecisionCache.dropInstance evicts consumer, target, and backing provider entries":
+    var cache: DecisionCache
+    let validUntil = Opt.some(10_000'u64)
+    let kConsumer = cacheKey(1'u64, @[1'u8])
+    let kTarget = cacheKey(1'u64, @[2'u8])
+    let kProvider = cacheKey(1'u64, @[3'u8])
+    let kOther = cacheKey(1'u64, @[4'u8])
+    cache.put(
+      kConsumer,
+      AuthzAnswer(
+        outcome: azAllow,
+        validUntil: validUntil,
+        request: AuthzRequest(consumer: "m1", provider: "p-other"),
+      ),
+      10_000'i64,
+    )
+    cache.put(
+      kTarget,
+      AuthzAnswer(
+        outcome: azAllow,
+        validUntil: validUntil,
+        request: AuthzRequest(consumer: "c1", instance: "m1"),
+      ),
+      10_000'i64,
+    )
+    cache.put(
+      kProvider,
+      AuthzAnswer(
+        outcome: azAllow,
+        validUntil: validUntil,
+        request: AuthzRequest(consumer: "c1", provider: "p-m1"),
+      ),
+      10_000'i64,
+    )
+    cache.put(
+      kOther,
+      AuthzAnswer(
+        outcome: azAllow,
+        validUntil: validUntil,
+        request: AuthzRequest(consumer: "c1", instance: "m2", provider: "p-m2"),
+      ),
+      10_000'i64,
+    )
+    check cache.len == 4
+    cache.dropInstance("m1", "p-m1")
+    check cache.len == 1
+    check cache.get(kConsumer, 1'u64, 1'i64).isNone
+    check cache.get(kTarget, 1'u64, 1'i64).isNone
+    check cache.get(kProvider, 1'u64, 1'i64).isNone
+    check cache.get(kOther, 1'u64, 1'i64).isSome
+
 # End-to-end POSIX hosted Package Manager + Module Host + CA tests ---------------------
 
 when defined(posix):
@@ -361,6 +414,7 @@ when defined(posix):
     fakeLib = buildKitLibrary("fetch_fake_impl.nim", "psfake")
     meterLib = buildKitLibrary("meter_impl.nim", "psmeter")
     tunerLib = buildKitLibrary("tuner_impl.nim", "pstuner")
+    probeLib = buildKitLibrary("probe_impl.nim", "psprobe")
     pmLib = pmLibrary()
     shortBase = makeShortBase("lcnps", "/e999/12345678/logos_package_manager.sock")
     contractDoc = readFile(sdkContractDir / "lcn_storage_fetch.cddl")
@@ -379,6 +433,12 @@ when defined(posix):
     ).tryGet
     pmRoot = pmSet.primary.root
     pmSchema = encodeCbor(schemaResponse(pmSet, pmRoot).tryGet)
+    caDocs = caDocuments()
+    caSet = acceptContractSet(
+      caDocs[0], caDocs[1], caDocs[2], AcceptOptions(system: true)
+    ).tryGet
+    caRoot = caSet.primary.root
+    caSchema = encodeCbor(schemaResponse(caSet, caRoot).tryGet)
 
   proc digestOf(path: string): array[32, byte] =
     let bytes = readFile(path)
@@ -392,9 +452,11 @@ when defined(posix):
 
   let
     fakeDigest = digestOf(fakeLib)
+    meterDigest = digestOf(meterLib)
     pmDigest = digestOf(pmLib)
     meterBytes = fileBytes(meterLib)
     tunerBytes = fileBytes(tunerLib)
+    probeBytes = fileBytes(probeLib)
     (orgKey1, orgPub1) = testKey(11)
     (orgKey2, orgPub2) = testKey(22)
 
@@ -578,7 +640,18 @@ when defined(posix):
     pkgWrongExtends = buildMeterPackage(
       "logos.badext", "1.0.0", "org1", orgKey1, extraExtends = @[bogusExt]
     )
-    allPkgs = @["logos.badext", "logos.meter", "logos.tuner", "logos.wrong"]
+    pkgProbe100 = buildModulePackage(
+      "logos.probe",
+      "1.0.0",
+      "probe_module",
+      "probe",
+      probeBytes,
+      "org1",
+      orgKey1,
+      primary = Opt.none(Digest),
+    )
+    allPkgs =
+      @["logos.badext", "logos.meter", "logos.probe", "logos.tuner", "logos.wrong"]
     trustBoth = trustOf(
       [anchorOf("org1", allPkgs, orgPub1), anchorOf("org2", allPkgs, orgPub2)]
     ).trustBytes
@@ -598,6 +671,7 @@ when defined(posix):
       [
         ("logos.meter", "1.0.0", "meter-1.0.0"),
         ("logos.meter", "2.0.0", "meter-2.0.0"),
+        ("logos.probe", "1.0.0", "probe-1.0.0"),
         ("logos.tuner", "1.0.0", "tuner-1.0.0"),
         ("logos.wrong", "1.0.0", "wrong-1.0.0"),
         ("logos.badext", "1.0.0", "badext-1.0.0"),
@@ -1509,7 +1583,7 @@ when defined(posix):
         check s2.isOk and s2.get.state == msReady
         check summaryOf(rc, rtId, "m_v2").selection.get.package.get.version == "2.0.0"
 
-    test "[PKG-0424] [PKG-0512] CA policy packages rule, signers limit (D8), ModuleExecutionScope package/version/artifact, default_package_permissions, retire hook & protected grants":
+    test "[PKG-0424] [PKG-0512] CA policy packages rule, non-matching signer denial, ModuleExecutionScope package/version/artifact, default_package_permissions, retire hook & protected grants":
       let baseDir = work / "pkg-ca"
       let storeDir = baseDir / "store"
       let stateDir = baseDir / "state"
@@ -1544,10 +1618,10 @@ when defined(posix):
                     LcnApModuleExecutionActionsLIChoiceKind.Stop,
                   ],
                 ),
-                # D8 check: a rule targeting signers: [orgPub1] MUST NOT match
-                # because signer facts are not populated in Tier 5.
+                # Negative signer check: a rule targeting signers: [orgPub2] MUST NOT match
+                # an orgPub1-signed package.
                 mePattern(
-                  subject(signers = @[@orgPub1]),
+                  subject(signers = @[@orgPub2]),
                   @[LcnApModuleExecutionActionsLIChoiceKind.Start],
                 ),
                 paPattern(
@@ -1806,14 +1880,15 @@ when defined(posix):
       check hInfo.primaryContract == Opt.some(meterRoot)
       check hInfo.providerId.len > 0
 
-      # Verify facts table populated selection.package (R l.3390) and kept signer = none (D8).
+      # Verify facts table populated selection.package and selection.signer (orgPub1),
+      # so a rule naming signers: [orgPub2] denies starting instId.
       let startReq = encode(
         LogosNSRuntimeControlStartModuleRequest(
           module: MeterModule, instance: Opt.some(instId)
         )
       ).tryGet
 
-      # Without execution grant, starting instId is NOT_AUTHORISED (even with signers rule!).
+      # Without execution grant, starting instId is NOT_AUTHORISED (wrong signer orgPub2).
       let deniedStart = rc.rcCall("start_module", startReq)
       check deniedStart.code == ecNotAuthorised
 
@@ -1900,6 +1975,875 @@ when defined(posix):
         LogosNSRuntimeControlRetireModuleResponse.decode(retRes.response).tryGet
       check retResp.kind == LogosNSRuntimeControlRetireModuleResponseKind.Map
       check retiredCount.load == 1
+
+    test "[PKG-0423] [RUN-0996] signer-based policy facts: form (a)/(b), targets/providers/consumer subject, negative matching, grants & audit":
+      let baseDir = work / "pkg-signer-policy"
+      let storeDir = baseDir / "store"
+      let stateDir = baseDir / "state"
+      let caDir = stateDir / "ca-st"
+      let rtId = "44444444-5555-4666-8777-888888888888"
+      createDir(baseDir)
+      writeStorageObjects(
+        stateDir,
+        "f",
+        catMain,
+        [("meter-1.0.0", pkgMeter100), ("probe-1.0.0", pkgProbe100)],
+      )
+      createDir(stateDir / "pa")
+      writeFile(stateDir / "pa" / "probe.cmd", "serve\n")
+
+      proc caRecord(): ModuleRecord =
+        ModuleRecord(
+          module: "logos_capability_authority",
+          strategy: stDirectStatic,
+          binding: "logos_capability_authority",
+          primaryContract: Opt.some(caRoot),
+          stateAssignment: Opt.some("ca-st"),
+        )
+
+      proc nonPkgMeterRecord(): ModuleRecord =
+        ModuleRecord(
+          module: MeterModule,
+          strategy: stHostedDynamic,
+          placement: "process",
+          artifact: ArtifactRecord(
+            id: "meter-direct",
+            localPath: meterLib,
+            hash: meterDigest,
+            hashSuite: HashSuiteId,
+          ),
+          primaryContract: Opt.some(meterRoot),
+        )
+
+      let ambient =
+        PermissionSetting(permission: HostAmbient, constraints: encodeCbor(cborMap()))
+      let pol = policyBytes(
+        @[
+          allowRule(
+            subject(modules = @["client_module"]),
+            sorted(
+              @[
+                rcPattern(),
+                mePattern(
+                  subject(modules = @["fetch_fake_module"]),
+                  @[
+                    LcnApModuleExecutionActionsLIChoiceKind.Start,
+                    LcnApModuleExecutionActionsLIChoiceKind.Stop,
+                  ],
+                ),
+                mePattern(
+                  subject(modules = @[PmModule]),
+                  @[
+                    LcnApModuleExecutionActionsLIChoiceKind.Start,
+                    LcnApModuleExecutionActionsLIChoiceKind.Stop,
+                  ],
+                ),
+                # Only signer-based execution rule for meter_module & probe_module.
+                mePattern(
+                  subject(signers = @[@orgPub1]),
+                  @[
+                    LcnApModuleExecutionActionsLIChoiceKind.Start,
+                    LcnApModuleExecutionActionsLIChoiceKind.Stop,
+                  ],
+                ),
+                paPattern(
+                  @[
+                    LcnApActionKind.Discover, LcnApActionKind.Establish_route,
+                    LcnApActionKind.Renew_route, LcnApActionKind.Call,
+                  ],
+                  exact = SchemaCommitment(schema_root: @fakeRoot),
+                ),
+                paPattern(
+                  @[
+                    LcnApActionKind.Discover, LcnApActionKind.Establish_route,
+                    LcnApActionKind.Renew_route, LcnApActionKind.Call,
+                  ],
+                  exact = SchemaCommitment(schema_root: @pmRoot),
+                ),
+                paPattern(
+                  @[
+                    LcnApActionKind.Discover, LcnApActionKind.Establish_route,
+                    LcnApActionKind.Renew_route, LcnApActionKind.Call,
+                  ],
+                  contract = crCa,
+                ),
+                paPattern(
+                  @[LcnApActionKind.Discover],
+                  exact = SchemaCommitment(schema_root: @meterRoot),
+                ),
+                # Only signer-based provider-access rule for meterRoot.
+                paPattern(
+                  @[LcnApActionKind.Establish_route, LcnApActionKind.Call],
+                  exact = SchemaCommitment(schema_root: @meterRoot),
+                  providers = Opt.some(subject(signers = @[@orgPub1])),
+                ),
+                permPattern(HostAmbient),
+              ]
+            ),
+          ),
+          # Consumer subject matched strictly by signers: [orgPub1] (no modules rule!).
+          allowRule(
+            subject(signers = @[@orgPub1]),
+            sorted(
+              @[
+                rcPattern(),
+                paPattern(
+                  @[LcnApActionKind.Discover],
+                  exact = SchemaCommitment(schema_root: @meterRoot),
+                ),
+                paPattern(
+                  @[LcnApActionKind.Establish_route, LcnApActionKind.Call],
+                  exact = SchemaCommitment(schema_root: @meterRoot),
+                  providers = Opt.some(subject(signers = @[@orgPub1])),
+                ),
+              ]
+            ),
+          ),
+          issueRule(
+            subject(modules = @["client_module"]),
+            targetSubject(subject(signers = @[@orgPub1])),
+            @[
+              paPattern(
+                @[LcnApActionKind.Call],
+                exact = SchemaCommitment(schema_root: @meterRoot),
+              )
+            ],
+          ),
+          inspectRule(
+            subject(modules = @["client_module"]),
+            grants = Opt.some(targetSubject(subject(signers = @[@orgPub1]))),
+            audit = Opt.some(targetSubject(subject(signers = @[@orgPub1]))),
+          ),
+          allowRule(
+            subject(modules = @[PmModule]),
+            sorted(
+              @[
+                rcPattern(),
+                paPattern(
+                  @[
+                    LcnApActionKind.Discover, LcnApActionKind.Establish_route,
+                    LcnApActionKind.Renew_route, LcnApActionKind.Call,
+                    LcnApActionKind.Subscribe_event,
+                  ],
+                  exact = SchemaCommitment(schema_root: @LcnStorageFetchRoot),
+                ),
+                permPattern(HostAmbient),
+              ]
+            ),
+          ),
+          allowRule(
+            subject(modules = @["fetch_fake_module"]),
+            sorted(
+              @[
+                paPattern(
+                  @[LcnApActionKind.Publish_event],
+                  exact = SchemaCommitment(schema_root: @LcnStorageFetchRoot),
+                ),
+                permPattern(HostAmbient),
+              ]
+            ),
+          ),
+        ]
+      )
+
+      let facts = newSharedFacts(rtId)
+      let clk = systemClock()
+      defer:
+        unwireAuthority(caDir)
+        freeSharedFacts(facts)
+      check wireAuthority(
+        caDir,
+        AuthorityWiring(
+          policy: pol, runtimeId: rtId, facts: facts, clock: clk, profile: profileV1
+        ),
+      ).isOk
+
+      var cfg = hostedConfig(
+        trustOnlyKey1,
+        catMain,
+        storeDir = Opt.some(storeDir),
+        stateRoot = Opt.some(stateDir),
+        runtimeId = rtId,
+      )
+      cfg.statics.add(caStaticRegistration())
+      cfg.facts = facts
+      cfg.clock = clk
+      cfg.permissions = profileV1
+      cfg.initialSettings = @[
+        InitialSettings(module: "client_module", permissions: @[ambient]),
+        InitialSettings(module: "logos_capability_authority", permissions: @[ambient]),
+        InitialSettings(module: "fetch_fake_module", permissions: @[ambient]),
+        InitialSettings(module: PmModule, permissions: @[ambient]),
+        InitialSettings(module: MeterModule, permissions: @[ambient]),
+      ]
+      cfg.defaultPackagePermissions = Opt.some(@[ambient])
+      cfg.authority = Opt.some(
+        AuthorityPolicy(
+          instance: "ca", evaluationDeadline: initDuration(milliseconds = 60_000)
+        )
+      )
+
+      let e = openEngine(cfg).tryGet
+      defer:
+        e.shutdown()
+        check e.close()
+
+      check e.bootstrap(
+        @[
+          BootstrapInstance(instance: "c", record: client()),
+          BootstrapInstance(instance: "ca", record: caRecord()),
+          BootstrapInstance(instance: "hf", record: fakeRecord()),
+          BootstrapInstance(instance: "pm", record: pmRecord()),
+          BootstrapInstance(
+            instance: "m_a",
+            record: pkgRecord(MeterModule, "logos.meter", "1.0.0", Opt.some("ma")),
+          ),
+          BootstrapInstance(
+            instance: "p_a",
+            record: pkgRecord("probe_module", "logos.probe", "1.0.0", Opt.some("pa")),
+          ),
+          BootstrapInstance(instance: "m_direct", record: nonPkgMeterRecord()),
+        ],
+        "c",
+      ).isOk
+      let rc = latestClientRc()
+
+      proc startViaRc(modName, inst: string): RcResult =
+        rc.rcCall(
+          "start_module",
+          encode(
+            LogosNSRuntimeControlStartModuleRequest(
+              module: modName, instance: Opt.some(inst)
+            )
+          ).tryGet,
+        )
+
+      check startViaRc("logos_capability_authority", "ca").code == ecOk
+      check startViaRc("fetch_fake_module", "hf").code == ecOk
+      check startViaRc(PmModule, "pm").code == ecOk
+
+      var driver = openRoute(rc, fakeRoot, fakeSchema)
+      var pm = openRoute(rc, pmRoot, pmSchema)
+      var caH = openRoute(rc, caRoot, caSchema)
+      defer:
+        driver.release()
+        pm.release()
+        caH.release()
+      check invoke(
+        addr driver,
+        FetchFakeSetReadinessRequest(
+          readiness: FetchFakeSetReadinessRequestReadinessChoice(
+            kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+          )
+        ),
+      ).isOk
+      waitPmReady(e, pm, "logos.meter", "1.0.0")
+      installPkg(pm, "logos.meter", "1.0.0")
+      installPkg(pm, "logos.probe", "1.0.0")
+
+      # 1. Form (a) configured instance: first handoff resolves signer none -> orgPub1
+      # BEFORE execution admission (RUN-0996), matching targets: { signers: [orgPub1] }.
+      let sA = startViaRc(MeterModule, "m_a")
+      checkpoint sA.message
+      check sA.code == ecOk
+      check e.view("m_a").tryGet.state == msReady
+
+      # 2. Form (b) create_module instance: handoff resolves signer at creation;
+      # targets: { signers: [orgPub1] } admits start_module.
+      check e.setPackagePin(MeterModule, "logos.meter", "1.0.0").isOk
+      let crB = createViaRc(rc, MeterModule, "signer-b1")
+      check crB.kind == LogosNSRuntimeControlCreateModuleResponseKind.Map_instance_module
+      let instB = crB.arm_Map_instance_module.instance
+      let sB = startViaRc(MeterModule, instB)
+      checkpoint sB.message
+      check sB.code == ecOk
+      check e.view(instB).tryGet.state == msReady
+
+      # 3. providers: { signers: [orgPub1] } admits route establishment & call to m_a.
+      let mAProv = e.view("m_a").tryGet.providerId
+      let rMa = rc.establish(
+        "signer-ma",
+        meterRoot,
+        provider = Opt.some(
+          LogosNSRuntimeModuleProviderAddress(
+            runtime_instance_id: Opt.some(rtId), provider: mAProv
+          )
+        ),
+      )
+      check rMa.code == ecOk
+      let (mCode, meterH) =
+        rc.materialize(rMa.routesOf.routes[0].route, meterRoot, meterSchema)
+      check mCode == ecOk
+      var mh = meterH
+      check invoke(addr mh, MeterReadRequest(channel: 7'u32)).isOk
+      mh.release()
+
+      # 4. Consumer rule subject: { signers: [orgPub1] } admits probe_module (p_a)
+      # establishing a route and calling m_a with NO modules: ["probe_module"] rule.
+      let sP = startViaRc("probe_module", "p_a")
+      checkpoint sP.message
+      check sP.code == ecOk
+      check e.view("p_a").tryGet.state == msReady
+
+      func hexOf(b: openArray[byte]): string =
+        for x in b:
+          result.add(toHex(x, 2).toLowerAscii)
+
+      proc unhexOf(s: string): seq[byte] =
+        var i = 0
+        while i + 1 < s.len:
+          result.add(byte(parseHexInt(s[i .. i + 1])))
+          i += 2
+
+      let pDir = stateDir / "pa"
+      var pSeq = 0
+      proc probeRun(cmd: string): string =
+        inc pSeq
+        let cPath = pDir / ("cmd-" & $pSeq)
+        let oPath = pDir / ("out-" & $pSeq)
+        writeFile(cPath & ".tmp", cmd)
+        moveFile(cPath & ".tmp", cPath)
+        doAssert waitUntil(
+          proc(): bool =
+            fileExists(oPath),
+          Answer,
+        )
+        readFile(oPath)
+
+      let pEstLine = probeRun(
+        "rc establish_route " &
+          hexOf(
+            establishReq(
+              "probe-r1",
+              meterRoot,
+              provider = Opt.some(
+                LogosNSRuntimeModuleProviderAddress(
+                  runtime_instance_id: Opt.some(rtId), provider: mAProv
+                )
+              ),
+            )
+          )
+      )
+      checkpoint "probe establish: " & pEstLine
+      check pEstLine.startsWith($ord(ecOk) & " ")
+      let pEstResp = LogosNSRuntimeControlEstablishRouteResponse.decode(
+        unhexOf(pEstLine.split(' ', 1)[1])
+      ).tryGet
+      check pEstResp.routes.len == 1
+      let pRoute = pEstResp.routes[0].route
+      let pMatLine = probeRun(
+        "materialize 0 " & pRoute & " " & hexOf(meterRoot) & " " & hexOf(meterSchema)
+      )
+      check pMatLine.startsWith($ord(ecOk))
+      let pCallLine = probeRun(
+        "call 0 read " & hexOf(encode(MeterReadRequest(channel: 3'u32)).tryGet)
+      )
+      checkpoint "probe call: " & pCallLine
+      check pCallLine.startsWith($ord(ecOk) & " ")
+      discard probeRun("release 0")
+
+      # 5. Negative matching: non-package m_direct NEVER matches signers: [orgPub1].
+      check startViaRc(MeterModule, "m_direct").code == ecNotAuthorised
+      # Start m_direct via a protected grant so we can also test provider-access denial.
+      let cAddr = Address(runtime_instance_id: rtId, module_instance_id: "c")
+      let directStartScope = toScope(
+        ModuleExecutionScope(
+          runtime: rtId,
+          module: MeterModule,
+          instance: Opt.some("m_direct"),
+          actions: @[MeAction(kind: MeActionKind.Start)],
+          modes: Opt.some(@[ExecMode(kind: ExecModeKind.Local_transport)]),
+          placements: Opt.some(@[Placement(kind: PlacementKind.Process)]),
+        )
+      )
+      let permScope = toScope(
+        PermissionScope(permission: HostAmbient, constraints: encodeCbor(cborMap()))
+      )
+      var directScopes = @[directStartScope, permScope]
+      canonicalOrder(directScopes)
+      check authorityFor(caDir).get
+        .issueProtected("test.host", cAddr, directScopes).isOk
+      # Clear m_direct's failed state from the denied start, then start it.
+      check e.stop("m_direct").isOk
+      check waitUntil(
+        proc(): bool =
+          e.view("m_direct").tryGet.state == msUnloaded,
+        Answer,
+      )
+      check startViaRc(MeterModule, "m_direct").code == ecOk
+      let mDirectProv = e.view("m_direct").tryGet.providerId
+      let rDirect = rc.establish(
+        "signer-direct-deny",
+        meterRoot,
+        provider = Opt.some(
+          LogosNSRuntimeModuleProviderAddress(
+            runtime_instance_id: Opt.some(rtId), provider: mDirectProv
+          )
+        ),
+      )
+      check rDirect.code == ecNotAuthorised
+
+      # 6. Grants & Audit with targets: { signers: [orgPub1] } & audit: { signers: [orgPub1] }.
+      let callMeterScope = toScope(
+        ProviderAccessScope(
+          contract: SchemaCommitment(schema_root: @meterRoot),
+          actions: @[PaAction(kind: PaActionKind.Call)],
+        )
+      )
+      let issueOkRaw = raw(
+        caH,
+        "issue_grant",
+        encode(
+          IssueGrantRequest(
+            consumer: cAddr,
+            target: Address(runtime_instance_id: rtId, module_instance_id: instB),
+            scopes: @[callMeterScope],
+          )
+        ).tryGet,
+      )
+      check issueOkRaw.code == ecOk
+      let issueOk = IssueGrantResponse.decode(issueOkRaw.response).tryGet
+      check issueOk.kind == LogosNSCapabilityAuthorityIssueGrantResponseKind.Map_grant
+      let issuedGid = issueOk.arm_Map_grant.grant.grant_id
+
+      # Non-package target m_direct is denied by issueRule targets: { signers: [orgPub1] }.
+      let issueDenyRaw = raw(
+        caH,
+        "issue_grant",
+        encode(
+          IssueGrantRequest(
+            consumer: cAddr,
+            target: Address(runtime_instance_id: rtId, module_instance_id: "m_direct"),
+            scopes: @[callMeterScope],
+          )
+        ).tryGet,
+      )
+      check issueDenyRaw.code == ecOk
+      let issueDeny = IssueGrantResponse.decode(issueDenyRaw.response).tryGet
+      check issueDeny.kind == LogosNSCapabilityAuthorityIssueGrantResponseKind.Map_denial
+      check issueDeny.arm_Map_denial.denial.code.kind == DenialKind.Scope_denied
+
+      # list_grants returns the grant targeting orgPub1-signed instB (and never m_direct/c).
+      let listRaw =
+        raw(caH, "list_grants", encode(ListGrantsRequest(consumer: cAddr)).tryGet)
+      check listRaw.code == ecOk
+      let listResp = ListGrantsResponse.decode(listRaw.response).tryGet
+      check listResp.kind == LogosNSCapabilityAuthorityListGrantsResponseKind.Map_grants
+      check listResp.arm_Map_grants.grants.anyIt(it.grant_id == issuedGid)
+      check listResp.arm_Map_grants.grants.allIt(
+        it.target.module_instance_id in ["m_a", instB, "p_a"]
+      )
+
+      # query_audit returns audit records for orgPub1-signed consumer p_a (and never c/pm).
+      let auditRaw =
+        raw(caH, "query_audit", encode(QueryAuditRequest(consumer: cAddr)).tryGet)
+      check auditRaw.code == ecOk
+      let auditResp = QueryAuditResponse.decode(auditRaw.response).tryGet
+      check auditResp.kind ==
+        LogosNSCapabilityAuthorityQueryAuditResponseKind.Map_records
+      let auditRecs = auditResp.arm_Map_records.records
+      var sawProbeAllow = false
+      for rec in auditRecs:
+        if rec.kind == LogosNSCapabilityAuthorityAuditRecordKind.Evaluate_allow:
+          let cid = rec.arm_Evaluate_allow.consumer.module_instance_id
+          check cid in ["m_a", instB, "p_a"]
+          if cid == "p_a":
+            sawProbeAllow = true
+      check sawProbeAllow
+
+    test "[PKG-0423] [RUN-0996] equal-commitment signer rotation updates SharedFacts and invalidates cache, policy revision stops execution, source loss fails closed":
+      let baseDir = work / "pkg-signer-rotation"
+      let storeDir = baseDir / "store"
+      let stateDir = baseDir / "state"
+      let caDir = stateDir / "ca-st"
+      let rtId = "55555555-6666-4777-8888-999999999999"
+      createDir(baseDir)
+
+      proc caRecord(): ModuleRecord =
+        ModuleRecord(
+          module: "logos_capability_authority",
+          strategy: stDirectStatic,
+          binding: "logos_capability_authority",
+          primaryContract: Opt.some(caRoot),
+          stateAssignment: Opt.some("ca-st"),
+        )
+
+      proc signerPolicy(allowedSigners: seq[seq[byte]]): seq[byte] =
+        var cScopes = @[
+          rcPattern(),
+          mePattern(
+            subject(modules = @["fetch_fake_module"]),
+            @[
+              LcnApModuleExecutionActionsLIChoiceKind.Start,
+              LcnApModuleExecutionActionsLIChoiceKind.Stop,
+            ],
+          ),
+          mePattern(
+            subject(modules = @[PmModule]),
+            @[
+              LcnApModuleExecutionActionsLIChoiceKind.Start,
+              LcnApModuleExecutionActionsLIChoiceKind.Stop,
+            ],
+          ),
+          paPattern(
+            @[
+              LcnApActionKind.Discover, LcnApActionKind.Establish_route,
+              LcnApActionKind.Renew_route, LcnApActionKind.Call,
+            ],
+            exact = SchemaCommitment(schema_root: @fakeRoot),
+          ),
+          paPattern(
+            @[
+              LcnApActionKind.Discover, LcnApActionKind.Establish_route,
+              LcnApActionKind.Renew_route, LcnApActionKind.Call,
+            ],
+            exact = SchemaCommitment(schema_root: @pmRoot),
+          ),
+          paPattern(
+            @[LcnApActionKind.Discover],
+            exact = SchemaCommitment(schema_root: @meterRoot),
+          ),
+          permPattern(HostAmbient),
+        ]
+        if allowedSigners.len > 0:
+          cScopes.add(
+            mePattern(
+              subject(signers = allowedSigners),
+              @[
+                LcnApModuleExecutionActionsLIChoiceKind.Start,
+                LcnApModuleExecutionActionsLIChoiceKind.Stop,
+              ],
+            )
+          )
+          cScopes.add(
+            paPattern(
+              @[LcnApActionKind.Establish_route, LcnApActionKind.Call],
+              exact = SchemaCommitment(schema_root: @meterRoot),
+              providers = Opt.some(subject(signers = allowedSigners)),
+            )
+          )
+        policyBytes(
+          @[
+            allowRule(subject(modules = @["client_module"]), sorted(cScopes)),
+            allowRule(
+              subject(modules = @[PmModule]),
+              sorted(
+                @[
+                  rcPattern(),
+                  paPattern(
+                    @[
+                      LcnApActionKind.Discover, LcnApActionKind.Establish_route,
+                      LcnApActionKind.Renew_route, LcnApActionKind.Call,
+                      LcnApActionKind.Subscribe_event,
+                    ],
+                    exact = SchemaCommitment(schema_root: @LcnStorageFetchRoot),
+                  ),
+                  permPattern(HostAmbient),
+                ]
+              ),
+            ),
+            allowRule(
+              subject(modules = @["fetch_fake_module"]),
+              sorted(
+                @[
+                  paPattern(
+                    @[LcnApActionKind.Publish_event],
+                    exact = SchemaCommitment(schema_root: @LcnStorageFetchRoot),
+                  ),
+                  permPattern(HostAmbient),
+                ]
+              ),
+            ),
+          ]
+        )
+
+      let ambient =
+        PermissionSetting(permission: HostAmbient, constraints: encodeCbor(cborMap()))
+
+      # Run 1: install orgKey1 package and start m1 under signers: [orgPub1].
+      block run1:
+        writeStorageObjects(stateDir, "f", catMain, [("meter-1.0.0", pkgMeter100)])
+        let facts = newSharedFacts(rtId)
+        let clk = systemClock()
+        defer:
+          unwireAuthority(caDir)
+          freeSharedFacts(facts)
+        check wireAuthority(
+          caDir,
+          AuthorityWiring(
+            policy: signerPolicy(@[@orgPub1]),
+            runtimeId: rtId,
+            facts: facts,
+            clock: clk,
+            profile: profileV1,
+          ),
+        ).isOk
+        var cfg = hostedConfig(
+          trustBoth,
+          catMain,
+          storeDir = Opt.some(storeDir),
+          stateRoot = Opt.some(stateDir),
+          runtimeId = rtId,
+        )
+        cfg.statics.add(caStaticRegistration())
+        cfg.facts = facts
+        cfg.clock = clk
+        cfg.permissions = profileV1
+        cfg.initialSettings = @[
+          InitialSettings(module: "client_module", permissions: @[ambient]),
+          InitialSettings(module: "logos_capability_authority", permissions: @[ambient]),
+          InitialSettings(module: "fetch_fake_module", permissions: @[ambient]),
+          InitialSettings(module: PmModule, permissions: @[ambient]),
+        ]
+        cfg.defaultPackagePermissions = Opt.some(@[ambient])
+        cfg.authority = Opt.some(
+          AuthorityPolicy(
+            instance: "ca", evaluationDeadline: initDuration(milliseconds = 60_000)
+          )
+        )
+        let e = openEngine(cfg).tryGet
+        defer:
+          e.shutdown()
+          check e.close()
+        check e.bootstrap(
+          @[
+            BootstrapInstance(instance: "c", record: client()),
+            BootstrapInstance(instance: "ca", record: caRecord()),
+            BootstrapInstance(instance: "hf", record: fakeRecord()),
+            BootstrapInstance(instance: "pm", record: pmRecord()),
+            BootstrapInstance(
+              instance: "m1",
+              record: pkgRecord(MeterModule, "logos.meter", "1.0.0", Opt.some("m1")),
+            ),
+          ],
+          "c",
+        ).isOk
+        let rc = latestClientRc()
+        for (modName, inst) in [
+          ("logos_capability_authority", "ca"),
+          ("fetch_fake_module", "hf"),
+          (PmModule, "pm"),
+        ]:
+          check rc.rcCall(
+            "start_module",
+            encode(
+              LogosNSRuntimeControlStartModuleRequest(
+                module: modName, instance: Opt.some(inst)
+              )
+            ).tryGet,
+          ).code == ecOk
+        var driver = openRoute(rc, fakeRoot, fakeSchema)
+        var pm = openRoute(rc, pmRoot, pmSchema)
+        defer:
+          driver.release()
+          pm.release()
+        check invoke(
+          addr driver,
+          FetchFakeSetReadinessRequest(
+            readiness: FetchFakeSetReadinessRequestReadinessChoice(
+              kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+            )
+          ),
+        ).isOk
+        waitPmReady(e, pm, "logos.meter", "1.0.0")
+        installPkg(pm, "logos.meter", "1.0.0")
+        check rc.rcCall(
+          "start_module",
+          encode(
+            LogosNSRuntimeControlStartModuleRequest(
+              module: MeterModule, instance: Opt.some("m1")
+            )
+          ).tryGet,
+        ).code == ecOk
+        var mh = openRoute(rc, meterRoot, meterSchema)
+        check invoke(addr mh, MeterReadRequest(channel: 1'u32)).isOk
+        mh.release()
+
+      # Run 2: restart with catKey2 (equal commitment signed by orgKey2).
+      block run2:
+        writeStorageObjects(
+          stateDir, "f", catKey2, [("meter-1.0.0-key2", pkgMeter100Key2)]
+        )
+        let facts = newSharedFacts(rtId)
+        let clk = systemClock()
+        defer:
+          unwireAuthority(caDir)
+          freeSharedFacts(facts)
+        check wireAuthority(
+          caDir,
+          AuthorityWiring(
+            policy: signerPolicy(@[@orgPub1]),
+            runtimeId: rtId,
+            facts: facts,
+            clock: clk,
+            profile: profileV1,
+          ),
+        ).isOk
+        var cfg = hostedConfig(
+          trustBoth,
+          catKey2,
+          storeDir = Opt.some(storeDir),
+          stateRoot = Opt.some(stateDir),
+          runtimeId = rtId,
+        )
+        cfg.statics.add(caStaticRegistration())
+        cfg.facts = facts
+        cfg.clock = clk
+        cfg.permissions = profileV1
+        cfg.initialSettings = @[
+          InitialSettings(module: "client_module", permissions: @[ambient]),
+          InitialSettings(module: "logos_capability_authority", permissions: @[ambient]),
+          InitialSettings(module: "fetch_fake_module", permissions: @[ambient]),
+          InitialSettings(module: PmModule, permissions: @[ambient]),
+        ]
+        cfg.defaultPackagePermissions = Opt.some(@[ambient])
+        cfg.authority = Opt.some(
+          AuthorityPolicy(
+            instance: "ca", evaluationDeadline: initDuration(milliseconds = 60_000)
+          )
+        )
+        let e = openEngine(cfg).tryGet
+        defer:
+          e.shutdown()
+          check e.close()
+        check e.bootstrap(
+          @[
+            BootstrapInstance(instance: "c", record: client()),
+            BootstrapInstance(instance: "ca", record: caRecord()),
+            BootstrapInstance(instance: "hf", record: fakeRecord()),
+            BootstrapInstance(instance: "pm", record: pmRecord()),
+            BootstrapInstance(
+              instance: "m1",
+              record: pkgRecord(MeterModule, "logos.meter", "1.0.0", Opt.some("m1")),
+            ),
+          ],
+          "c",
+        ).isOk
+        let rc = latestClientRc()
+
+        proc startViaRc(modName, inst: string): RcResult =
+          rc.rcCall(
+            "start_module",
+            encode(
+              LogosNSRuntimeControlStartModuleRequest(
+                module: modName, instance: Opt.some(inst)
+              )
+            ).tryGet,
+          )
+
+        proc stopViaRc(modName, inst: string): RcResult =
+          rc.rcCall(
+            "stop_module",
+            encode(
+              LogosNSRuntimeControlStopModuleRequest(
+                module: modName, instance: Opt.some(inst)
+              )
+            ).tryGet,
+          )
+
+        proc recoverViaRc(inst: string): RcResult =
+          let rev = e.view(inst).tryGet.execution.revision
+          rc.rcCall(
+            "recover_module",
+            encode(
+              LogosNSRuntimeControlRecoverModuleRequest(
+                module: MeterModule, instance: inst, expected_execution_revision: rev
+              )
+            ).tryGet,
+          )
+
+        check startViaRc("logos_capability_authority", "ca").code == ecOk
+        check startViaRc("fetch_fake_module", "hf").code == ecOk
+        check startViaRc(PmModule, "pm").code == ecOk
+        var driver = openRoute(rc, fakeRoot, fakeSchema)
+        var pm = openRoute(rc, pmRoot, pmSchema)
+        defer:
+          driver.release()
+          pm.release()
+        check invoke(
+          addr driver,
+          FetchFakeSetReadinessRequest(
+            readiness: FetchFakeSetReadinessRequestReadinessChoice(
+              kind: FetchFakeSetReadinessRequestReadinessChoiceKind.Ready
+            )
+          ),
+        ).isOk
+        waitPmReady(e, pm, "logos.meter", "1.0.0")
+
+        # 2a. Start m1 while orgKey1 is still installed -> succeeds & populates decision cache.
+        check startViaRc(MeterModule, "m1").code == ecOk
+        check e.view("m1").tryGet.state == msReady
+        var mh1 = openRoute(rc, meterRoot, meterSchema)
+        check invoke(addr mh1, MeterReadRequest(channel: 1'u32)).isOk
+        mh1.release()
+        check stopViaRc(MeterModule, "m1").code == ecOk
+        check waitUntil(
+          proc(): bool =
+            e.view("m1").tryGet.state == msUnloaded,
+          Answer,
+        )
+
+        # 2b. Equal-commitment signer rotation: reinstall orgKey2-signed package.
+        removePkg(pm, "logos.meter", "1.0.0")
+        installPkg(pm, "logos.meter", "1.0.0")
+
+        # Starting m1 refreshes SharedFacts signer orgPub1 -> orgPub2 and invalidates
+        # cached decisions BEFORE admission: denied under signers: [orgPub1]!
+        let rotDeny = startViaRc(MeterModule, "m1")
+        check rotDeny.code == ecNotAuthorised
+        check facts.lookup("m1").facts.signer == Opt.some(@orgPub2)
+        # Retained get_execution_summary keeps original orgPub1 per G692.
+        check summaryOf(rc, rtId, "m1").selection.get.signer.get.public_key == @orgPub1
+
+        # 2c. Switch policy to signers: [orgPub2] -> policy_changed revokes prior
+        # policy-revision executions (including pm), so restart pm (which retains
+        # the installed orgKey2 package) and verify recovery + route call succeed!
+        let ca = authorityFor(caDir).get
+        check ca.replacePolicy(signerPolicy(@[@orgPub2])).isOk
+        check waitUntil(
+          proc(): bool =
+            e.view("pm").tryGet.state == msUnloaded and
+              e.view("hf").tryGet.state == msUnloaded,
+          Answer,
+        )
+        check startViaRc("fetch_fake_module", "hf").code == ecOk
+        check startViaRc(PmModule, "pm").code == ecOk
+        check waitUntil(
+          proc(): bool =
+            e.systemBindingForTests().state == "bsReady",
+          Answer,
+        )
+        let rotOk =
+          if e.view("m1").tryGet.state == msError:
+            recoverViaRc("m1")
+          else:
+            startViaRc(MeterModule, "m1")
+        checkpoint rotOk.message
+        check rotOk.code == ecOk
+        check e.view("m1").tryGet.state == msReady
+        var mh2 = openRoute(rc, meterRoot, meterSchema)
+        check invoke(addr mh2, MeterReadRequest(channel: 2'u32)).isOk
+        mh2.release()
+        # Retained get_execution_summary STILL keeps original orgPub1 per G692.
+        check summaryOf(rc, rtId, "m1").selection.get.signer.get.public_key == @orgPub1
+
+        # 2d. Policy revision removing orgPub2 stops running execution (authority-revoked).
+        check ca.replacePolicy(signerPolicy(@[])).isOk
+        check waitUntil(
+          proc(): bool =
+            let v = e.view("m1").tryGet
+            v.state == msUnloaded and v.failure.isSome and
+              v.failure.get.kind == fkAuthorityRevoked,
+          Answer,
+        )
+
+        # 2e. Attribute-source loss (facts.close) fails closed even when policy allows orgPub2.
+        check ca.replacePolicy(signerPolicy(@[@orgPub2])).isOk
+        facts.close()
+        let srcLost = startViaRc(MeterModule, "m1")
+        check srcLost.code == ecNotAuthorised
+        let ans = e.answers()
+        check ans.len > 0 and ans.anyIt(it.outcome == azEvaluationFailed)
 else:
   suite "run.pkg-selection: POSIX only":
     test "hosted package-backed selection requires POSIX local transport":
