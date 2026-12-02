@@ -4,6 +4,9 @@
 ## inside `submit`; in `dmHold` it parks the invocation for the test, which
 ## completes it from its own thread (`settle`). `request_cancel` is counted,
 ## and can be held at a gate or settle the invocation as CANCELLED.
+## In every mode three channels of `read` are deferred to a thread of their own,
+## for a test that cannot reach this library's variables (a Module Host):
+## `AfterFull`, `UntilHook` and `AfterHook`.
 ##
 ## Its `_MODULE_init` keeps the invocation access of the initialization input,
 ## so `submit` and `request_cancel` can check that `current` returns the
@@ -21,7 +24,13 @@ type DeferredMode* = enum
   dmInline ## complete and release inside `submit`
   dmHold ## park the invocation for `settle`
 
-const MaxHeld = 64
+const
+  MaxHeld = 64
+  HostWorkers* = 64 ## the Module Host's dispatch workers (`host/endpoint.nim`)
+  AfterFull* = 40'u32
+    ## settled once `HostWorkers` calls besides the deferred ones entered `submit`
+  UntilHook* = 41'u32 ## settled once `request_cancel` ran
+  AfterHook* = 42'u32 ## the same, so a consumer sees that it ran
 
 var
   mode*: Atomic[int] ## a `DeferredMode`
@@ -112,6 +121,31 @@ proc settle*(
   if release:
     inv.executionRelease(inv)
 
+type Later = tuple[module, inv: pointer, channel: uint32]
+
+var laterThreads: array[AfterFull .. AfterHook, Thread[Later]]
+
+proc later(l: Later) {.thread.} =
+  const Deferred = 3
+  while (
+    if l.channel == AfterFull: submits.load < HostWorkers + Deferred
+    else: hooks.load == 0
+  )
+  :
+    sleep(1)
+  settle(
+    cast[ptr LogosModuleContext](l.module), cast[ptr LogosProviderInvocation](l.inv)
+  )
+
+func channelOf(inv: ptr LogosProviderInvocation): uint32 =
+  ## Of a `read` whose channel takes one CBOR byte after its head, else 0: the
+  ## params are `{"channel": c}`.
+  let n = int(inv.paramsCborLen)
+  if n >= 2 and inv.paramsCbor[n - 2] == 0x18:
+    uint32(inv.paramsCbor[n - 1])
+  else:
+    0
+
 proc submit(
     module: ptr LogosModuleContext, inv: ptr LogosProviderInvocation
 ) {.cdecl, gcsafe, raises: [].} =
@@ -119,6 +153,15 @@ proc submit(
   submits += 1
   if current() == inv.context:
     submitSawContext += 1
+  let channel = channelOf(inv)
+  if channel in AfterFull .. AfterHook:
+    try:
+      createThread(
+        laterThreads[channel], later, (pointer(module), pointer(inv), channel)
+      )
+    except ResourceExhaustedError:
+      doAssert false, "no thread for a deferred call"
+    return
   if DeferredMode(mode.load) == dmInline:
     settle(module, inv)
     return
@@ -189,6 +232,18 @@ proc asyncApi(): ptr LogosAsyncProviderApi {.
     cdecl, gcsafe, raises: [], lcnNoNimHeap: "a static descriptor"
 .} =
   addr api
+
+when compileOption("app", "lib"):
+  # The library's own symbol: `deferredMeterSymbols` is the static table only.
+  proc asyncApiSymbol(): ptr LogosAsyncProviderApi {.
+      exportc: "logos_meter_module_MODULE_async_api",
+      dynlib,
+      cdecl,
+      gcsafe,
+      raises: [],
+      lcnNoNimHeap: "a static descriptor"
+  .} =
+    addr api
 
 proc init(
     input: ptr LogosModuleInitInput, outContext: ptr ptr LogosModuleContext

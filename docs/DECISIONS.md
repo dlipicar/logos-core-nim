@@ -13747,6 +13747,7 @@ their history.
   3. **Dedicated host-side system workers (`host/endpoint.nim`):** `Served.sysPool` (`MaxSystemWorkers = 4`) handles all `d.system` admissions (`jkAdmit`), cancel hooks (`jkCancelHook`), and completions (`jkComplete`) outside the 64 ordinary `sv.pool` dispatch workers so stalled ordinary `d.commit` waits can never starve system-service `get_runtime_handoff`.
 - **Tests:** `tests/test_system_isolation.nim` (`[PKG-0559]`: 8 stalled ordinary connections saturating both output pools, ordinary reader handoffs queued behind them, and a Runtime system-service `get_runtime_handoff` completing well below `writeStallTimeout`) and `tests/test_transport_io.nim` (`systemOutputReserve` unit check).
 - **Status:** built in Wave 5 pre-close (I175), resolving G504 and claiming `PKG-0559`.
+- **Amended 2026-12-02 (G732):** completions and cancel hooks run on pools of their own, beside the two of item 3.
 
 ### G701 — Runtime Control method-vs-event deny containment (G161) and `no-test-hooks` C library scan
 - **Kind:** IMPL · **Specs:** CA l.126-129, l.294, l.1231 (`G161`); RUNTIME §13 (`liblogos_runtime`); TIER5-PLAN.md §8.
@@ -13876,6 +13877,22 @@ their history.
      its state assignment only when the instance is made;
   3. if the thread cannot be started, the handoff has failed (`prerequisite-unavailable`, or `declaration-unavailable`).
 - **Tests:** `tests/test_package_selection.nim` `[IMPL-DECISION G730]`.
+- **Status:** built 2026-12-02.
+
+### G732 — Completions and `request_cancel` in the Module Host need no dispatch worker
+- **Kind:** IMPL, correction of G700 and of the host's cancel hook · **Specs:** INTERFACE §2.9.2 l.2110 (`IFC-0765`); G504, G700, I146.
+- **Found by** the review of 2026-12-02 (C11): a deferred call's completion (since G700) and its `request_cancel` (since
+  the host served deferred calls) were queued for the 64 dispatch workers. With all of them inside blocking provider
+  calls, a call whose backend was done got no Response and a cancelled one's hook did not run. The spec has Runtime
+  invoke the hook "without requiring an ordinary provider-execution slot".
+- **Decision (`host/endpoint.nim` `PoolKind`):** four pools instead of two. Admitted calls keep theirs (64 workers, and 4
+  for system-service calls); completions and hooks have their own, with the same caps and the same growth by need (I146),
+  again apart for system-service calls so that ordinary output waits never hold them (`PKG-0559`). In the Runtime's own
+  process the hook already ran on lifecycle workers.
+- **Test support:** the hosted library built from `tests/kit/deferred_adapter.nim` exported no
+  `logos_meter_module_MODULE_async_api`, so the Module Host took it as a synchronous provider and P-8 of
+  `test_hosted_routes` covered no deferred call. It exports it now.
+- **Tests:** `tests/test_hosted_routes.nim` `[IFC-0765]` P-8b.
 - **Status:** built 2026-12-02.
 
 ## 13. Implementation defaults chosen without a separate question
@@ -14284,6 +14301,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G728 | automatic grants stay after retirement; `logosctl grant revoke` ends one (O2) | Owner | 12 |
 | G729 | `logosctl permissions set` needs an operator rule (O3) | Owner | 12 |
 | G730 | a handoff is decoded and verified on a worker of its own | IMPL | 12 |
+| G732 | completions and `request_cancel` in the Module Host need no dispatch worker | IMPL | 12 |
 
 ---
 

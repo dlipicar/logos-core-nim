@@ -128,6 +128,14 @@ type
     inv: int ## a `ptr HostInv`; the workers end with the process
     kind: JobKind
 
+  PoolKind = enum
+    pkCalls ## the Runtime's calls
+    pkSystemCalls ## [DECISIONS G504; PKG-0559] system-service calls
+    pkAfter
+      ## [DECISIONS G732] completions and `request_cancel` of the Runtime's
+      ## calls, which never wait for a worker inside provider code
+    pkSystemAfter ## the same, of system-service calls
+
   DispatchPool = object
     ch: Channel[Job]
     lock: Lock
@@ -155,11 +163,8 @@ type
     running: int ## admitted calls not yet ended, under `lock`
     orders: Channel[seq[byte]] ## lane-2 orders for the ordering thread
     submitter: Thread[void]
-    pool: DispatchPool
-    threads: array[MaxDispatchWorkers, Thread[ptr DispatchPool]]
-    sysPool: DispatchPool
-      ## [DECISIONS G504; PKG-0559] dedicated workers for system-service traffic
-    sysThreads: array[MaxSystemWorkers, Thread[ptr DispatchPool]]
+    pools: array[PoolKind, DispatchPool]
+    threads: array[PoolKind, array[MaxDispatchWorkers, Thread[ptr DispatchPool]]]
 
 var sv: ptr Served
   ## Set on the lifecycle thread; the threads `serveEndpoint` starts read it.
@@ -808,23 +813,23 @@ proc post(system: bool, j: Job) =
   ## as waiting for the next worker to finish. A worker that has not yet
   ## taken the job posted before it is no longer counted idle, and two posts
   ## never start the same thread.
-  ## [DECISIONS G504; PKG-0559] System-service calls and completions run on
-  ## `sv.sysPool` so stalled ordinary output waits never starve them.
-  let p =
-    if system:
-      addr sv.sysPool
+  ## [DECISIONS G504; PKG-0559] System-service calls and completions have
+  ## pools of their own, so stalled ordinary output waits never starve them.
+  ## [SPEC INTERFACE l.2110 (IFC-0765); DECISIONS G732] So do completions
+  ## and `request_cancel`, which need no ordinary provider-execution slot.
+  let kind =
+    if j.kind == jkAdmit:
+      (if system: pkSystemCalls else: pkCalls)
     else:
-      addr sv.pool
+      (if system: pkSystemAfter else: pkAfter)
+  let p = addr sv.pools[kind]
   let cap = if system: MaxSystemWorkers else: MaxDispatchWorkers
   var claim: tuple[kind: DispatchClaim, index: int]
   withLock p.lock:
     claim = p.counts.claim(cap)
   if claim.kind == dcGrow:
     try:
-      if system:
-        createThread(sv.sysThreads[claim.index], poolMain, p)
-      else:
-        createThread(sv.threads[claim.index], poolMain, p)
+      createThread(sv.threads[kind][claim.index], poolMain, p)
     except Exception:
       carrierLost("a dispatch worker cannot start")
   try:
@@ -1104,10 +1109,9 @@ proc serveEndpoint*(
   sv = createShared(Served)
   initLock(sv.lock)
   initCond(sv.cond)
-  initLock(sv.pool.lock)
-  sv.pool.ch.open()
-  initLock(sv.sysPool.lock)
-  sv.sysPool.ch.open()
+  for p in sv.pools.mitems:
+    initLock(p.lock)
+    p.ch.open()
   sv.orders.open()
   sv.runtimeId = fixed(runtimeId)
   sv.module = context
