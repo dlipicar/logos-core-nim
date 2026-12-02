@@ -487,8 +487,8 @@ claim as it stands.
   rule; G310) and publishes the §5.4 deployment document, [DEPLOYMENT.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DEPLOYMENT.md). Every gated
   unit of §5.2 to §5.5 that it meets or answers is claimed; `spectrace deploydoc` (flake check
   `spec-deploydoc`) keeps the document's items, the units' evidence and its duty table in step, and
-  `daemon/tests/test_deployment.nim` checks its facts against the code. **No complete Logos module system is
-  claimed** (below). Tier 5: the QUIC and Package Manager realization profiles.
+  `daemon/tests/test_deployment.nim` checks its facts against the code. **No complete Logos module system was
+  claimed at that tier** (Tier 5 claims one, below). Tier 5: the QUIC and Package Manager realization profiles.
 - **SECURITY CONSIDERATIONS**: as at the end of Tier 4, plus SEC-0057 (marked-payload erasure, orc
   builds). At 6cac8335 `conformance/claims/SEC.toml` claims no unit: SEC-0021 and SEC-0057 were
   retired, their rules descriptive and carried by BCP-0049, BCP-0050, BCP-0081 and IFC-0575 to
@@ -1013,7 +1013,10 @@ Tier 5 is closed (step 5-13, DECISIONS G702, I178, 2026-12-01): `spectrace gate 
 0 deferred units, and `spec/repin-pending.toml` is empty (`0 units and 0 text entries deferred; 0 findings`).
 
 - **Complete Logos module system (BCP §5.1; Batch E1 & E3; `TF-43` interim confirmed; DECISIONS G310, G702, I178):**
-  claimed for `logosd` on Linux and macOS, with member set:
+  claimed for a `logosd` session on Linux and macOS whose daemon-config has a `package_manager` section, with the
+  member set below. The section is optional and `logosctl init` without `--config` writes none. A session
+  without it deploys no Package Manager and makes no complete-system claim: it claims the individual
+  specifications only (BCP l.283-284; [DEPLOYMENT.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DEPLOYMENT.md) §0).
   - **Runtime**: `logos-core-nim` engine with the reference orchestration module `lcn_orchestrator` (BCP l.286; I94);
   - **Module Loader**: `logos_module_loader` (`direct_static`, `direct_dynamic`, `hosted_dynamic` with placement `process`);
   - **Capability Authority**: `logos_capability_authority` (local authority, `logos-core-nim.permission-profile.v1`, persistent call-evidence store and export);
@@ -1026,12 +1029,12 @@ Tier 5 is closed (step 5-13, DECISIONS G702, I178, 2026-12-01): `spectrace gate 
 - **CONFIGURATION** (126/126: sdk 7, core 119): claimed in full for direct and hosted modules, live reconfiguration, and package-backed configuration declarations.
 - **CAPABILITY AUTHORITY** (451/451, core): claimed in full, with permission profile `logos-core-nim.permission-profile.v1` (`logos-core-nim.host-ambient` enforced by Runtime admission) and both `selection.package` and `selection.signer` policy facts (D8 lifted post-Tier-5, DECISIONS I179).
 - **TRANSPORT** (324/324: core 323, daemon 1): claimed for sans-I/O protocol, `logos.local.unix-stream` on POSIX (§8.2) and Windows (§8.2.1, core library scope; step 5-9, I177), §8.1.2 system-service sessions, and `logos.remote.tls-tcp` (§8.4, §8.4.1). Dropped optional profile relabelled `out-of-scope` under Batch E2: `logos.remote.quic` (§8.4.2, 7 units: `TRN-0236`..`TRN-0239`, `TRN-0401`..`TRN-0403`, G702; `TRN-0206` enable refusal remains claimed).
-- **PACKAGE MANAGER** (482/482: core 473, daemon 9): claimed for manifests, SLH-DSA-SHA2-192s signing, trust continuity, §4.2/§4.4 baseline, §4.5 baseline/refusal (`PKG-0166`, `PKG-0167`, `PKG-0169`), `lgx` realization (`PKG-0189`, `PKG-0190` nix refusal), catalog/fetch over `lcn.storage_fetch`, resolver, durable installation, `logos_package_manager` service (`PKG-0559` system-service isolation included), and Runtime handoff (§12). Dropped optional profiles relabelled `out-of-scope` under Batch E2: Nix realization (`§7.3`, `PKG-0017`, `PKG-0273` — 31 units, G702) and SLSA provenance (`§4.5` 68 units and `PKG-0515`..`PKG-0518` in `§14` — 72 units, G702).
+- **PACKAGE MANAGER** (485/485: core 476, daemon 9): claimed for manifests, SLH-DSA-SHA2-192s signing, trust continuity, §4.2/§4.4 baseline, §4.5 baseline/refusal (`PKG-0166`, `PKG-0167`, `PKG-0169`) and the continuity of its selection (`PKG-0466`, `PKG-0467`; G767), `lgx` realization (`PKG-0189`, `PKG-0190` nix refusal), catalog/fetch over `lcn.storage_fetch`, resolver, durable installation, `logos_package_manager` service (`PKG-0559` system-service isolation included), and Runtime handoff (§12). Dropped optional profiles relabelled `out-of-scope` under Batch E2: Nix realization (`§7.3`, `PKG-0017`, `PKG-0273` — 31 units, G702) and SLSA provenance (`§4.5` 66 units and `PKG-0515`..`PKG-0517` in `§14` — 69 units, G702 as corrected by G767: `PKG-0466`, `PKG-0467` and `PKG-0518` bind without the profile).
 - **SYSTEM BCP** (53/53: common 1, core 20, daemon 32): claimed for §5.1 bootstrap & complete-system composition (E1), §5.2/§5.3/§5.5 profile rules (re-tested for Tier 5), and §5.4 deployment document (`daemon/docs/DEPLOYMENT.md`). Dropped optional profile rows relabelled `out-of-scope` under Batch E2: `BCP-0032` (`quic`) and `BCP-0034` (`nix`), keeping `BCP-0033` (`lgx`) and `BCP-0035` claimed.
 - **SECURITY CONSIDERATIONS** (0/0): 0 live gated units at `6cac8335` (`SEC.toml` `default = "informative"`); all rules are carried by their owning specs.
 
 The core gate at the close (`--closed-tier 1 --closed-tier 2 --closed-tier 3 --closed-tier 4 --closed-tier 4b --closed-tier 5`):
-**TRN 323/323** (17 out-of-scope), **IFC 155/155** (705 out-of-scope), **RUN 890/890** (3 informative, 159 out-of-scope), **CFG 119/119** (7 out-of-scope), **LDR 159/159** (2 out-of-scope), **PKG 473/473** (118 out-of-scope), **CAP 451/451**, **SEC 0/0**, **BCP 20/20** (46 out-of-scope) — **2,590/2,590** core claimed units tested (and **4,014/4,014** across `logos-sdk-common`, `logos-sdk-nim`, `logos-core-nim`, and `logosd-nim`), **0 deferred**, **0 findings**.
+**TRN 323/323** (17 out-of-scope), **IFC 155/155** (705 out-of-scope), **RUN 890/890** (3 informative, 159 out-of-scope), **CFG 119/119** (7 out-of-scope), **LDR 159/159** (2 out-of-scope), **PKG 476/476** (115 out-of-scope), **CAP 451/451**, **SEC 0/0**, **BCP 20/20** (46 out-of-scope) — **2,593/2,593** core claimed units with evidence (and **4,017/4,017** across `logos-sdk-common`, `logos-sdk-nim`, `logos-core-nim`, and `logosd-nim`), **0 deferred**, **0 findings**. Evidence is a tagged test or an inspection item: 294 of the 4,017 units (223 of core's) rest on an inspection item alone, with no test (the gate prints the count per specification, G766).
 
 ## Properties not claimed
 
@@ -2156,17 +2159,26 @@ spectrace --package daemon --root daemon --sdk-root sdk --core-root . --spec-dir
   the files and what core and the SDK hold, and counts the entries that rest on the daemon's tree; the
   daemon's run judges every entry. The SDK's run is refused.
 
-**In the flake** (G670). Each package's body runs its own checks, over its own spec tree:
-- the SDK's `sdk-spec-mirrors`, `sdk-spec-pins`, `sdk-spec-ledger`, `sdk-spec-owners` and `sdk-spec-gate`,
-  with the SDK's tree alone;
-- core's `spec-mirrors`, `spec-pins`, `spec-ledger`, `spec-owners`, `spec-gate` and `spec-pending`, with the
-  SDK's spec tree as `--sdk-root` and its spec data as `--base-spec`;
-- the daemon's `daemon-spec-owners`, `daemon-spec-gate`, `daemon-spec-pending`, `spec-deploydoc` and
-  `spec-implementation`, with both.
+**In the flake** (G670). Each repository's flake runs its own checks, over its own spec tree:
+- logos-sdk-common's `spec-mirrors`, `spec-pins`, `spec-ledger`, `spec-owners` and `spec-gate`, with its
+  tree alone;
+- logos-sdk-nim's `spec-ledger`, `spec-owners` and `spec-gate`, with logos-sdk-common's;
+- core's `spec-mirrors`, `spec-pins`, `spec-ledger`, `spec-owners`, `spec-gate` and `spec-pending`, with
+  both SDKs' spec trees, and logos-sdk-common's spec data as `--base-spec`;
+- the daemon's `spec-owners`, `spec-gate`, `spec-pending`, `spec-deploydoc` and `spec-implementation`, with
+  all three.
 
-The gates pass the closed tiers. spectrace's self-tests run once, in the SDK's mirrors, pins, owners and
-gate and in core's pending. The monorepo's root keeps only `oracle-selftest`. Where a package and core
-give a check the same name, the package's takes its prefix (G462).
+The gates pass the closed tiers. spectrace's self-tests run once, in logos-sdk-common's mirrors, pins,
+owners and gate and in core's pending. `oracle-selftest` is logos-sdk-common's and core's, each over its
+own oracles, vectors and generators ("Mirrors and pins", below; G765).
+
+**What an item and a document name** (G766). An inspection item is evidence only as long as the code it
+cites is there. So `gate` fails when an item of the package names a file that is not in its tree, nor in the
+tree of the repository the path is prefixed with (`logos-sdk-common/…`, `logos-sdk-nim/…`,
+`logos-core-nim/…`, `logosd-nim/…`), where that run sees it; `implementation` checks every item over the
+four trees. `gate` also follows the links of the package's documents, and `deploydoc` those of all the
+daemon's: a relative link names a file of the repository, a link to another repository a file of that
+repository's tree where the run sees it, and a fragment a heading.
 
 **What a package's own gate cannot see.** A package may mark a unit as another's: the SDK gives 143 IFC
 units to core, and core gives 54 units to the daemon. Whether the package below takes such a unit up is
@@ -2204,4 +2216,10 @@ It is the one place where the bottom package waits for the middle one.
 `spec/mirrors.toml`); `--write` refreshes them. `spectrace pins` checks that every value in
 `spec/pins.toml` still appears in the section it is pinned from. With `--package`, each acts on the
 entries tagged with that package (see "One gate per package"). The tests recompute those values from
-the mirrors. `oracle/selftest.py` cross-checks the vectors with an independent implementation.
+the mirrors. The flake check `oracle-selftest` cross-checks the vectors with independent implementations:
+- in logos-sdk-common, `oracle/selftest.py` (the normative vectors and the CBOR ones), and `--check` of
+  `oracle/gen_cddl_vectors.py`, `gen_hash_vectors.py` and `gen_nfc_tables.py`, which fail when a vector file
+  or the NFC tables are not what the generator writes;
+- in core, `oracle/selftest.py` (the SLH-DSA oracle, `oracle/slhdsa.py`, against the NIST ACVP cases in
+  `tests/vectors/slhdsa/`), and `oracle/gen_cose_vectors.py --check` (the COSE_Sign1 vectors,
+  `tests/vectors/package/cose.json`).

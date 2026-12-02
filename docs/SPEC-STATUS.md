@@ -1276,8 +1276,15 @@ TF-54 to TF-62 (DECISIONS, "Open items"). TL-01, TL-02, TF-04, TF-12, TF-14 and 
   Core gate (`spectrace gate --closed-tier 1 --closed-tier 2 --closed-tier 3 --closed-tier 4 --closed-tier 4b --closed-tier 5`):
   **TRN 323/323** (17 out-of-scope), **IFC 155/155** (705 out-of-scope), **RUN 890/890** (3 informative, 159 out-of-scope),
   **CFG 119/119** (7 out-of-scope), **LDR 159/159** (2 out-of-scope), **PKG 473/473** (118 out-of-scope), **CAP 451/451**,
-  **SEC 0/0**, **BCP 20/20** (46 out-of-scope) — **2,590/2,590** core claimed units tested (**4,014/4,014** across all 4
-  packages), **0 deferred**, **0 findings**. Tier 5 closed.
+  **SEC 0/0**, **BCP 20/20** (46 out-of-scope) — **2,590/2,590** core claimed units with evidence, a tagged test
+  or an inspection item (**4,014/4,014** across all 4 packages), **0 deferred**, **0 findings**. Tier 5 closed.
+
+- 2026-12-02, the fixes of `tier5-plans/review-2026-12-02.md`, section E (G765 to G768):
+  - `PKG-0466`, `PKG-0467` and `PKG-0518` claimed again (G767): core PKG 476 (115 out-of-scope), core 2,593, all four
+    packages 4,017, 0 deferred. 294 of the 4,017 (223 of core's) rest on an inspection item alone (G766).
+  - `conformance/inspection/RUN.toml` (and CAP, LDR and PKG items) re-read against the code after Tier 5; RUN-0019,
+    RUN-0033 and RUN-1154 have tests as well (`tests/test_remote_facades.nim`, `tests/test_runtime_authority.nim`,
+    `tests/test_remote_routes.nim`). No unit changes status by it.
 
 ## Tiers at f4f83471 (the original plan)
 
