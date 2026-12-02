@@ -619,18 +619,23 @@ proc storeBinding*(
 # Realize and release ----------------------------------------------------------
 
 when defined(windows):
-  from ../transport/io/sock import winProtectPath
+  from ../transport/io/sock import winCheckPrivateDir, winProtectPath
 
 proc stateDirFor(r: Realizer, assignment: string): Result[string, LoaderError] =
-  ## [SPEC LOADER §5.1] Established before native initialization [G143].
+  ## [SPEC LOADER §5.1] Established before native initialization [G143], and
+  ## private to the Runtime's user, as `setFilePermissions` leaves it on POSIX.
   if r.stateRoot.isNone:
     return fail(lecRealizationFailed, "no state root is configured")
   let dir = r.stateRoot.get / assignment
   try:
     when defined(windows):
       createDir(dir)
+      # [G743] A directory that cannot be made private, a junction included (its
+      # own DACL protects nothing behind it), is no state directory.
       var errBuf: array[256, char]
-      discard winProtectPath(cstring(dir), 1'i32, addr errBuf[0], cint(errBuf.len))
+      if winProtectPath(cstring(dir), 1'i32, addr errBuf[0], cint(errBuf.len)) < 0 or
+          winCheckPrivateDir(cstring(dir), addr errBuf[0], cint(errBuf.len)) < 0:
+        return fail(lecRealizationFailed, "the state directory cannot be made private")
     else:
       createDir(dir)
       when defined(posix):

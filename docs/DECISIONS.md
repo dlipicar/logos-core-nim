@@ -13823,6 +13823,16 @@ their history.
   `test_store`, `test_authority` (CAP-0298).
 - **Status:** built (branch `review-windows`).
 
+### G743 — A state directory that cannot be made private fails the realization on Windows (amends G143)
+- **Kind:** IMPL · **Specs:** LOADER §5.1.
+- **What was wrong (review 2026-12-02, D8):** `realizer.stateDirFor` discarded `winProtectPath`'s result, so a
+  directory whose DACL could not be set was handed to the module as it was. On POSIX a failed
+  `setFilePermissions` is `realization-failed`.
+- **Decision:** the same on Windows, and the directory is then checked as `ensurePrivateDir` checks one (G742's
+  `lcn_win_check_private_dir`). A junction fails: its own DACL protects nothing behind it.
+- **Tests:** `test_realizer` (Windows only): a junction, and another principal's directory.
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14226,6 +14236,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
 | G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |
+| G743 | a state directory that cannot be made private fails the realization on Windows (amends G143) | IMPL | 12 |
 
 ---
 

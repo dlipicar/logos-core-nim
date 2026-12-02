@@ -13,6 +13,10 @@
 import std/[os, sequtils, strutils, tables]
 when defined(posix):
   import std/posix
+elif defined(windows):
+  import std/osproc
+  from ../src/logos_core/transport/io/sock import
+    winCheckPrivateDir, winDisableBackupPrivileges
 import unittest2
 import ../src/logos_core/runtime/realizer
 import logos_sdk_common/crypto/blake3
@@ -377,6 +381,42 @@ suite "run.realizer: implementation binding (RUNTIME §1.2, §2.2-§2.4; LOADER 
       diag("{\"label\": \"ch3\", \"reading\": {\"value\": 30}}")
     check meterCall(b, 4).status.isOk
     check r.release(a.id, "m1").isOk and r.release(b.id, "m2").isOk
+
+  when defined(windows):
+    test "[IMPL-DECISION G743] a state directory that cannot be made private is realization-failed: the module is not initialized":
+      proc run(cmd: string): bool =
+        let (output, rc) = execCmdEx(cmd)
+        checkpoint output
+        rc == 0
+
+      let r = fresh()
+      r.registerStatic("meter", meterModuleStaticSymbols()).tryGet
+      let root = work / "state"
+      # One it makes itself is private, also where others may write (`D:\`).
+      check r.realize(staticRequest("w1", "meter_module", "meter", Opt.some("w1"))).isOk
+      var errBuf: array[256, char]
+      check winCheckPrivateDir(cstring(root / "w1"), addr errBuf[0], cint(errBuf.len)) ==
+        0
+      # A junction: protecting it leaves the directory behind it as it is.
+      createDir(work / "elsewhere")
+      check run(
+        "cmd /c mklink /J " & quoteShell(root / "w2") & " " &
+          quoteShell(work / "elsewhere")
+      )
+      let j = r.realize(staticRequest("w2", "meter_module", "meter", Opt.some("w2")))
+      check j.isErr and j.error.code == lecRealizationFailed
+      check run("cmd /c rmdir " & quoteShell(root / "w2"))
+      # Another principal's directory, whose DACL this user may not change. Only
+      # an elevated process can make one; with SeRestore it could also change it.
+      createDir(root / "w3")
+      let user = getEnv("USERNAME")
+      let w3 = quoteShell(root / "w3")
+      check run("icacls " & w3 & " /inheritance:r /grant " & quoteShell(user & ":(M)"))
+      if run("icacls " & w3 & " /setowner *S-1-5-19"):
+        check winDisableBackupPrivileges() == 0
+        let o = r.realize(staticRequest("w3", "meter_module", "meter", Opt.some("w3")))
+        check o.isErr and o.error.code == lecRealizationFailed
+        check run("icacls " & w3 & " /setowner " & quoteShell(user))
 
 var declaredRoots: seq[(Digest, int)]
 
