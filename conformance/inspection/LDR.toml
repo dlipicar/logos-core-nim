@@ -6,7 +6,7 @@
 
 [[item]]
 ids = ["LDR-0006"]
-reason = "A negative over what can be bound (LOADER l.25). The engine binds only the instance it established itself from its reserved registration (runtime/engine.nim `establishLoader`, `checkLoader`, `loaderBindingRefusal`: a local `ready` instance whose primary contract is the pinned Module Loader contract). Host configuration, `create_module` and module declarations cannot name the reserved instance id, module name or static binding (runtime/plumbing.nim `namesLoader`, checked in runtime/host_config.nim and runtime/engine.nim), and no remote facade or external host service exists in this revision (inspection item RUN-0019). Tests [LDR-0006] in tests/test_loader_engine.nim and tests/test_host.nim show the reserved names refused and routes to the Loader refused; the absence of any other binding path is a property of the code."
+reason = "A negative over what can be bound (LOADER l.25). The engine binds only the instance it established itself from its reserved registration (runtime/engine.nim `establishLoader`, `checkLoader`, `loaderBindingRefusal`: a local `ready` instance whose primary contract is the pinned Module Loader contract). Host configuration, `create_module` and module declarations cannot name the reserved instance id, module name or static binding (runtime/plumbing.nim `namesLoader`, checked in runtime/host_config.nim and runtime/engine.nim), and a configured remote-module facade is no instance, so it is never bound: its provider id and module name may not be the Loader's (runtime/host_config.nim; test [RUN-0019] in tests/test_remote_facades.nim), and no form names an external host service as a provider (inspection item RUN-0019). Tests [LDR-0006] in tests/test_loader_engine.nim and tests/test_host.nim show the reserved names refused and routes to the Loader refused; the absence of any other binding path is a property of the code."
 
 [[item]]
 ids = ["LDR-0010"]
@@ -14,7 +14,7 @@ reason = "A negative over the Loader's code (LOADER l.102). src/logos_core/loade
 
 [[item]]
 ids = ["LDR-0022"]
-reason = "A duty of the language implementation (LOADER l.203). Nim exports the canonical C ABI only through an adapter: lcn-gen's kit (sdk/src/logos_sdk/codegen/kitgen.nim) generates the `_MODULE_*` exports for the Loader (src/logos_core/loader/logos_module_loader_kit.nim) and for every test fixture built with a kit (sdk/src/logos_sdk/testing/kitbuild.nim). The kit's own tests show the exported ABI; that this is the adapter the rule asks for is a fact about the build."
+reason = "A duty of the language implementation (LOADER l.203). Nim exports the canonical C ABI only through an adapter: lcn-gen's kit (logos-sdk-nim/logos_sdk/codegen/kitgen.nim) generates the `_MODULE_*` exports for the Loader (src/logos_core/loader/logos_module_loader_kit.nim) and for every test fixture built with a kit (logos-sdk-nim/logos_sdk/testing/kitbuild.nim). The kit's own tests show the exported ABI; that this is the adapter the rule asks for is a fact about the build."
 
 [[item]]
 ids = ["LDR-0042"]

@@ -341,10 +341,13 @@ when defined(posix) or defined(windows):
       extraField = "",
       freshness: Opt[uint32] = Opt.none(uint32),
       maxHops: Opt[uint8] = Opt.none(uint8),
+      module = MeterModule,
+      policy = LcnAppPolicy(),
+      packageManager = Opt.none(string),
   ): seq[byte] =
     var fac = LcnAppRemoteFacade(
       provider: provider,
-      module: MeterModule,
+      module: module,
       primary_contract: host_config_types.SchemaCommitment(schema_root: @root),
       target: LcnAppRemoteFacadeTarget(
         runtime_instance_id: targetRt,
@@ -364,7 +367,8 @@ when defined(posix) or defined(windows):
         runtime_instance_id: Opt.some(rtId),
         remote_program: Opt.some(remoteProgram()),
       ),
-      policy: LcnAppPolicy(),
+      policy: policy,
+      package_manager: packageManager,
       orchestration: "orch",
       modules: @[
         LcnAppModule(
@@ -450,6 +454,32 @@ when defined(posix) or defined(windows):
       check parseHostConfig(
         AppConfigFormat, toCborFacadeApp(root, maxHops = Opt.some(17'u8))
       ).isErr
+
+    test "[RUN-0019] no configuration binds a facade as a system service: the Capability Authority's and the Package Manager's marks name instances only, and a facade takes neither a system module's name nor the Module Loader's":
+      let root = meterContractRoot()
+      proc refusal(app: seq[byte]): string =
+        let r = parseHostConfig(AppConfigFormat, app)
+        if r.isErr: r.error.message else: ""
+
+      check refusal(toCborFacadeApp(root, packageManager = Opt.some("fac-meter"))) ==
+        "package_manager names no instance in modules"
+      check refusal(
+        toCborFacadeApp(
+          root,
+          policy = LcnAppPolicy(
+            kind: LcnAppPolicyKind.Capability_authority,
+            arm_Capability_authority: LcnAppPolicyARCapabilityAuthorityMap(
+              authority: "fac-meter", policy: LcnAuthorityPolicy(source: "test")
+            ),
+          ),
+        )
+      ) == "policy.authority names no instance in modules"
+      for name in [
+        "logos_module_loader", "logos_capability_authority", "logos_package_manager"
+      ]:
+        check refusal(toCborFacadeApp(root, module = name)).len > 0
+        check refusal(toCborFacadeApp(root, provider = name)) ==
+          "remote.facades (" & name & "): provider id uses reserved logos_ prefix"
 
   suite "run.remote_facades: lifecycle, observation, refresh and hosted calls (G355)":
     test "[RUN-0529] [RUN-0530] [RUN-0603] [RUN-0604] [RUN-0628] [RUN-0935] [RUN-0992] [RUN-1175] [RUN-1043] [RUN-1044] [RUN-1048] [RUN-1050] facade record shape, lifecycle guards, and no execution intent":

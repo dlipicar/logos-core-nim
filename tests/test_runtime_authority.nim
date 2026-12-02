@@ -227,6 +227,42 @@ suite "run.authority: the binding (RUNTIME l.1568-1596; CA §1)":
     check e.last.outcome == azEvaluationFailed
     e.finish()
 
+  test "[RUN-0019] a remote-module facade is never bound as the authority, whatever it declares: the configured id names a facade, no instance, so nothing is bound and everything fails closed":
+    fresh()
+    var c = caConfig()
+    c.remote = Opt.some(
+      RemoteSetup(
+        facades: @[
+          RemoteFacadeConfig(
+            provider: Ca,
+            module: CaModuleName,
+            primaryContract: caRootDigest(),
+            target: RemoteFacadeTarget(
+              runtimeInstanceId: "22222222-2222-4222-8222-222222222222",
+              provider: Opt.some(Ca),
+            ),
+            started: true,
+          )
+        ]
+      )
+    )
+    let e = newEngine(c)
+    let v = e.bootstrap(
+      @[
+        BootstrapInstance(instance: Orch, record: client()),
+        BootstrapInstance(instance: Meter, record: meter()),
+      ],
+      Orch,
+    )
+    require v.isOk
+    let orch = latestClient()
+    check e.list().allIt(it.instance != Ca) # the facade is no instance
+    check orch.lifecycle("start_module", CaModuleName, Opt.some(Ca)).code != ecOk
+    check not e.bound
+    check orch.observe().code == ecNotAuthorised
+    check e.last.outcome == azEvaluationFailed
+    e.finish()
+
   test "[RUN-0015] [RUN-0016] an authority whose record declares no contract has no provider record and is never bound (l.156-160, l.1349-1350, l.1563; DECISIONS I88)":
     fresh()
     let e = newEngine(caConfig())
