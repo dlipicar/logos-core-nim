@@ -91,7 +91,9 @@ default = "claimed"
 "TRN-0347" = "out-of-scope:a requirement on deployments claiming same-identity protection (G58)"
 # §8.2.1 is claimed as a section above (step 5-9, DECISIONS I177; all 17 units
 # TRN-0351..TRN-0367). Its evidence runs on Windows (`tests/test_windows_profile.nim`,
-# suite `trn.windows`); on non-Windows hosts the suite skips.
+# suite `trn.windows`; on non-Windows hosts the suite skips). The handoff's units are the
+# Runtime's own spawn and the real Module Host's: TRN-0357 and TRN-0358 in `test_module_host`
+# H-14 (its Windows half), TRN-0359 in H-6, which runs everywhere.
 # §8.4, §8.4.1: the tls-tcp carrier's library (DECISIONS I99). Step 5-2b: TLS 1.3 only, mutual
 # authentication, the channel binding, no resumption or early data before Transport data, SNI.
 # Step 5-2a: the trust snapshot and the enrollment checks (G324, G325). What needs routes,

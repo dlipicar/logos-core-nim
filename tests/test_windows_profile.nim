@@ -7,7 +7,7 @@
 ## Elsewhere (POSIX) this suite compiles and skips.
 
 when defined(windows):
-  import std/[monotimes, os, osproc, sequtils, strutils, times]
+  import std/[algorithm, monotimes, os, osproc, sequtils, strutils, tables, times]
   import unittest2
   import logos_sdk_common/base/hex
   import logos_sdk_common/cbor
@@ -596,7 +596,7 @@ when defined(windows):
       discard winRemoveDir(cstring(ep.dir.path))
       discard savedListener
 
-    test "[TRN-0357] [TRN-0358] [TRN-0359] handle-list hygiene, targeted WSADuplicateSocketW handoff, third-process/exited-target refusal, and no fallback bind":
+    test "[IMPL-DECISION G331] handle-list hygiene, targeted WSADuplicateSocketW handoff, third-process/exited-target refusal, and no fallback bind":
       # 1. Handle-list hygiene: unlisted inheritable Event is ABSENT in child
       let ep = createEndpoint(epBase, Provider).expect("ep")
       defer:
@@ -641,7 +641,7 @@ when defined(windows):
       check readyLine.startsWith("READY ")
       let ticket = decodeTicketHex(readyLine.split(' ')[1])
 
-      # Third process handed the SAME WSAPROTOCOL_INFOW MUST fail adoption (TRN-0358)
+      # Third process handed the SAME WSAPROTOCOL_INFOW MUST fail adoption
       let thirdPair = createCarrierPair(ep.dir.path).expect("third carrier")
       let thirdCmd = quoteShell(winPeerExe) & " third-dup " & $uint64(thirdPair[1])
       var thirdProc = spawnWith(winPeerExe, thirdCmd, [uint64(thirdPair[1])]).expect(
@@ -680,7 +680,7 @@ when defined(windows):
       check dupDead.isErr
       closeProcess(shortProc)
 
-      # 4. Failed handoff never binds a fallback listener (TRN-0359)
+      # 4. Failed handoff never binds a fallback listener
       let unbound = unixSocket()
       check unbound >= 0
       let adoptBad = adoptListener(unbound)
@@ -852,17 +852,41 @@ when defined(windows):
       check not isQualifiedBuild(19045'u32, 19045'u32) # Windows 10
       check not isQualifiedBuild(26200'u32, 19045'u32) # mismatched driver build
       check not isQualifiedBuild(99999'u32, 99999'u32) # unknown future build
+      # What was established is what the committed runs of the probe say: the
+      # peer query names the process that listened, not the one that accepts
+      # (variant 1 is the Runtime's launch: the host inherits the listener), and
+      # the inherited listener works.
       let factsDir = repoRoot / "tools" / "winprobe" / "facts"
+      var established: seq[tuple[osBuild, afunixBuild: uint32]]
+      for path in walkFiles(factsDir / "*-winprobe.txt"):
+        checkpoint path
+        var facts: Table[string, string]
+        for line in lines(path):
+          let parts = line.split(' ', 2)
+          if parts.len == 3 and parts[0] == "fact" and ':' in parts[1]:
+            facts[parts[1]] = parts[2]
+        for run in ["elevated", "standard"]:
+          template fact(name: string): string =
+            facts.getOrDefault(run & ":" & name)
+
+          if fact("Q15.version").len == 0:
+            continue
+          let
+            os = fact("Q15.version").split('.')
+            afunix = fact("Q15.afunix_sys").split('.')
+            runtime = fact("Q2.v1.consumer_peerpid")
+          check fact("Q2.v1.spawn_host").startsWith("ok runtime_pid=")
+          check runtime ==
+            fact("Q2.v1.spawn_host").split("runtime_pid=")[1].split(' ')[0] & " err=0"
+          check runtime != fact("Q2.v1.host_pid") & " err=0"
+          check fact("Q2.v1.consumer_peerpid_after_accept") == runtime
+          check fact("Q2.v1.consumer_served") == "ok"
+          check fact("Q3.v1.host_acceptconn") == "1"
+          established.add((uint32(parseUInt(os[2])), uint32(parseUInt(afunix[2]))))
+      check established.deduplicate.sorted == @QualifiedWindowsBuilds.sorted
+      # The probe of the real transport loop ran on the same builds.
       for pair in QualifiedWindowsBuilds:
-        var foundWin = false
-        var foundLoop = false
-        for f in walkDir(factsDir):
-          let name = extractFilename(f.path)
-          if name.startsWith($pair.osBuild & ".") and name.endsWith("-winprobe.txt"):
-            foundWin = true
-          if name.startsWith($pair.osBuild & ".") and name.endsWith("-loopprobe.txt"):
-            foundLoop = true
-        check foundWin and foundLoop
+        check toSeq(walkFiles(factsDir / ($pair.osBuild & ".*-loopprobe.txt"))).len > 0
 
       # 2. TRN-0367: listener created by parent Runtime, served by child host.
       # Passing the ACCEPTOR's process handle instead of the CREATOR's handle MUST fail!

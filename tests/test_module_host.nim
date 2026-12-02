@@ -28,7 +28,9 @@ when defined(posix) or defined(windows):
   when defined(posix):
     from ../src/logos_core/transport/io/sock import fdClose, socketPair
   elif defined(windows):
-    from ../src/logos_core/transport/io/sock import fdClose, winMkdirProtected
+    from ../src/logos_core/transport/io/sock import
+      fdClose, winCloseHandle, winCreateEvent, winDeleteFile, winMkdirProtected,
+      winSetInherit, winWaitProcess, wouldBlock
     import ../src/logos_core/runtime/hostlock
     from ../src/logos_core/transport/io/winhandoff import createCarrierPair
   from ../src/logos_core/host/state import ExitCarrierLost, ExitNotStartedByLoader
@@ -261,6 +263,12 @@ when defined(posix) or defined(windows):
     elif defined(windows):
       result = createCarrierPair(ep.dir.path).expect("carrier pair")
 
+  proc removeSocket(path: string) =
+    when defined(windows):
+      doAssert winDeleteFile(cstring(path)) == 0
+    else:
+      removeFile(path)
+
   proc kinds(r: var HostRun, until: LcnCarrierMessageKind): seq[LcnCarrierMessageKind] =
     ## The host's messages up to and including the first `until`.
     while true:
@@ -333,9 +341,12 @@ when defined(posix) or defined(windows):
         )
         check ended.isSome
 
-    test "[TRN-0186] [LDR-0089] H-6 a provider's init with no listener on fd 4, or a socket that is not listening: init_failed realization-failed, the module destroyed":
+    test "[TRN-0186] [TRN-0359] [LDR-0089] H-6 a provider's init with no listener on fd 4, or a socket that is not listening: init_failed realization-failed, the module destroyed, and no other listener bound in its place":
       let ep = newEndpoint()
       let pair = makePair(ep)
+      # A host that bound a listener of its own could: the endpoint's name is free.
+      check fdClose(ep.listener) == 0
+      removeSocket(ep.path)
       for listener in [cint(-1), pair[0]]:
         var r = startHost(host, listener = listener)
         defer:
@@ -344,11 +355,12 @@ when defined(posix) or defined(windows):
         check f.code.kind == LcnCarrierInitFailedCodeChoiceKind.Realization_failed
         check f.phase.kind == LcnCarrierInitFailedPhaseChoiceKind.Bind
         check "listener" in f.message
+        check toSeq(walkDir(ep.dir.path)).len == 0
         r.closeCarrier()
         check r.waitExit()
+        check toSeq(walkDir(ep.dir.path)).len == 0
       discard fdClose(pair[0])
       discard fdClose(pair[1])
-      discard fdClose(ep.listener)
       removeDir(ep.dir.base)
 
     test "[TRN-0186] [IMPL-DECISION G492] H-6b the marked provider's init naming a system-service endpoint, with no listener on fd 6, or a socket there that is not listening: init_failed realization-failed, the module destroyed":
@@ -472,6 +484,53 @@ when defined(posix) or defined(windows):
 
   when defined(windows):
     suite "host.module: spawn (plan §2.3, R4, R5)":
+      test "[TRN-0357] [TRN-0358] [IMPL-DECISION G331] H-14 the supervision starts a host in its Job Object with the Runtime's handle, the carrier, the bound listener and the lock, only the allow-listed environment, an empty standard input, and no other inheritable handle of the Runtime's":
+        let program =
+          buildChild("tests/support/spawnprobe.nim", "spawnprobe", "spawnprobe")
+        # Inheritable, as a handle of the Runtime's or of a library it loaded may be.
+        let unlisted = winCreateEvent()
+        check winSetInherit(unlisted, 1) == 0
+        putEnv("LCN_SPAWN_PASSED", $unlisted)
+        putEnv("LCN_SPAWN_SECRET", "no")
+        let ep = newEndpoint()
+        let (taken, lock) = takeHostLock(work / "h14", "h")
+        check taken == loTaken
+        let s = newSupervisor(
+          program, @["LCN_SPAWN_PASSED", "LCN_SPAWN_UNSET"] & @SanitizerEnv
+        )
+        let h = s.newHost(nil, nil, nil, 1024).get
+        check h.spawn(listener = ep.listener, lock = lock).isOk
+        let m = h.awaitLane0()
+        check m.isSome and m.get.kind == LcnCarrierMessageKind.lcn_Carrier_fatal
+        let report =
+          if m.isSome and m.get.kind == LcnCarrierMessageKind.lcn_Carrier_fatal:
+            m.get.arm_lcn_Carrier_fatal.message.splitLines.filterIt(it.len > 0)
+          else:
+            @[]
+        checkpoint report.join(" | ")
+        # The names of what it is given, and nothing else.
+        let args = report.filterIt(it.startsWith("arg "))
+        check args.mapIt(it.split('=')[0]) ==
+          @[
+            "arg --parent", "arg --parent-handle", "arg --carrier", "arg --listener",
+            "arg --lock",
+          ]
+        check ("arg --parent=" & $getCurrentProcessId()) in args
+        check "parent right" in report
+        check "listener listening" in report
+        check report.filterIt(it.startsWith("env LCN_")) == @["env LCN_SPAWN_PASSED"]
+        check "fd0 null" in report
+        check "job yes" in report
+        let e = h.awaitEnd()
+        check e.exited and e.status == 0
+        # It set the event whose handle it was told: not this process's event.
+        check wouldBlock(winWaitProcess(uint(unlisted), 0, nil))
+        discard winCloseHandle(unlisted)
+        h.dropHost()
+        s.closeSupervisor()
+        check removeEndpoint(ep).isOk
+        removeDir(ep.dir.base)
+
       test "[IMPL-DECISION G746] Ctrl+C and Ctrl+Break on the Runtime's console do not end a Module Host, whose output still shows there; a Runtime that writes elsewhere, or has no console, starts it on a console of its own without a window":
         let owner =
           buildChild("tests/support/winconsole.nim", "winconsole", "winconsole")

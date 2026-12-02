@@ -984,7 +984,9 @@ decisions 2026-11-17 items 6 and 7).
   - **TRANSPORT** (`§8.2.1` = `"claimed"`): `TRN-0351` and `TRN-0353` to `TRN-0367` join `TRN-0352` (claimed
     in step 5-4c), evidenced by `tests/test_windows_profile.nim` (suite `trn.windows`, with child helper
     `tests/support/winpeer.nim`) running on Windows (`winvm.lan` and non-elevated `winvm-other`, under both
-    `orc` and `orc-release`; skipped on POSIX).
+    `orc` and `orc-release`; skipped on POSIX). Since 2026-12-02 (the review's §4) `TRN-0357` to
+    `TRN-0359` are tested on the Runtime's own spawn and the real Module Host, in `test_module_host` (H-14's
+    Windows half, H-6), not on helpers that only tests called.
   - Pre-claim cross-user DACL denial (Probe 3 across `winvm\dlipicar` and `winvm\other`) and real
     non-elevated standard-logon qualification (Probe 4 under `winvm-other`, recorded in
     `tools/winprobe/facts/26200.9974-winvm-other-standard.txt`) confirmed all G329–G333 invariants before
