@@ -1154,7 +1154,7 @@ whitespace, comments, declaration placement permitted by §2.1, include layout a
     `implements`) that has an entry extends it; it fails `invalid-package` when every one of them has an entry and none
     extends it, or when the one of its namespace has an entry and does not extend it (another role included, CMT l.970);
     otherwise the Package Manager cannot construct the pair and the Runtime validates the provider. It needs no uniqueness of
-    namespaces among `implements`, which PKG-0287's deferral leaves open.
+    namespaces among `implements`. (PKG-0287, deferred when this was written, is built: G725.)
   - **"Declared" is every module declaration of the manifest** (PM l.357, l.360), not only those the selected variant
     implements, which `openLgx` keeps in `modules`.
   - **PM l.359 per document (UF-16).** A document is Logos-defined exactly when its own contract name is reserved: a `_module`
@@ -13758,6 +13758,20 @@ their history.
   3. **E3 (`TF-43` interim confirmed):** Confirm the `TF-43` interim on BCP §5.1's member set (matching E1: Runtime + `lcn_orchestrator`, Module Loader, Capability Authority, Package Manager; Credential Store optional and omitted).
 - **Status:** applied at Tier 5 close (step 5-13, I178).
 
+### G725 — Each `implements` entry against the primary contract (PKG-0287)
+- **Kind:** Reading · **Specs:** PACKAGE MANAGER §9 l.1139-1140, l.1143; INTERFACE §1.2 l.162-172; COMMITMENT §3.1 step 7.
+- **Found by** the review of 2026-12-02 (C1): the unit was claimed at step 5-8 and the check was not built.
+- **Decision (`package/lgx.nim` `checkImplements`, and the oracle of `tests/support/lgxoracle.nim`):** the interfaces a
+  concrete contract commits are the roots its `_implements` selects. For every module declaration of the manifest whose
+  `primary_contract` has a `contract_documents` entry, each `implements` commitment must be one of them, the whole
+  commitment compared; another is `invalid-package`. "Can compute or obtain" is that entry: the Package Manager has no
+  other source of a contract's documents. Without one the Runtime validates the provider (l.1143, PKG-0288). A declaration
+  without `primary_contract` is not checked. An entry that `_implements` selects and the declaration leaves out is not
+  refused here: the text speaks of `implements` entries only, and the Runtime compares the realized provider's whole set
+  with the handoff (PM l.1441, PKG-0351).
+- **Tests:** `tests/test_lgx.nim` `[PKG-0287]`.
+- **Status:** built 2026-12-02.
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14158,6 +14172,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G700 | dedicated system-service isolation in hosted endpoints and transport output pools (resolves G504; `PKG-0559`) | IMPL | 12 |
 | G701 | Runtime Control method-vs-event deny containment (resolves G161) and `no-test-hooks` C library scan (`liblogos-runtime`) | IMPL | 12 |
 | G702 | Tier 5 close (Batch E1–E3): complete-system claim for `logosd` (Linux/macOS), `TF-43` interim confirmed, dropped optional profiles (`nix`: `PKG-0017`, `PKG-0273`, §7.3, `BCP-0034`; SLSA provenance: §4.5, `PKG-0515`..`PKG-0518`; `quic`: §8.4.2, `TRN-0401`, `TRN-0402`, `TRN-0403`, `BCP-0032`) relabelled `out-of-scope` | SCOPE / Choice | 12 |
+| G725 | each `implements` entry against the primary contract (`PKG-0287`) | Reading | 12 |
 
 ---
 

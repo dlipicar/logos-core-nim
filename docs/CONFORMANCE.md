@@ -924,7 +924,8 @@ Package-backed selection and Runtime handoff in `logos-core-nim` (DECISIONS I173
 owner Batch D1–D4, D7, D8; `docs/HOST-CONFIG.md`).
 
 - **Claimed (15 PKG units, 7 RUN units):**
-  - **PACKAGE MANAGER** (PKG 472/472, 104 deferred): `PKG-0287` and `PKG-0289` (§9), `PKG-0335` (§11,
+  - **PACKAGE MANAGER** (PKG 472/472, 104 deferred): `PKG-0287` (its check was built later, on 2026-12-02:
+    DECISIONS G725) and `PKG-0289` (§9), `PKG-0335` (§11,
     `requested_permissions.reason` explanatory only), §12 as a whole (`PKG-0338`, `PKG-0345`, `PKG-0347`,
     `PKG-0349` to `PKG-0351` with `TXT-0545`, `PKG-0512`), `PKG-0354` (§13, local resolved artifacts),
     `PKG-0423` (lifted from D8 inspection to positive tests post-Tier-5, DECISIONS I179) and `PKG-0424` (§4.1, fresh handoff checks current trust before every

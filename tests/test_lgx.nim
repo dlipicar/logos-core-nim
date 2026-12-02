@@ -620,6 +620,54 @@ suite "pkg.lgx: contract documents and extensions (PM §4, §9)":
     )
     check opened(onBeta, darwinHost) == "invalid-package"
 
+  test "[PKG-0287] [IMPL-DECISION G725] an implements entry the primary contract does not commit is invalid-package":
+    # alphaNew's `_implements` selects dialNew, and dialNew alone.
+    check opened(contractPackage([alphaNewE], extends = @[])) == "ok"
+    # An interface it does not select: in place of the selected one, and beside it.
+    check opened(contractPackage([alphaNewE], implements = @[gaugeC], extends = @[])) ==
+      "invalid-package"
+    check opened(
+      contractPackage([alphaNewE], implements = @[dialNewC, gaugeC], extends = @[])
+    ) == "invalid-package"
+    # The interface's own entry does not make it one the primary contract commits.
+    check opened(
+      contractPackage(
+        [alphaNewE, gaugeE], implements = @[dialNewC, gaugeC], extends = @[]
+      )
+    ) == "invalid-package"
+    # Another root of the same namespace is another contract (INTERFACE l.189-190).
+    check opened(contractPackage([alphaNewE], implements = @[dialOldC], extends = @[])) ==
+      "invalid-package"
+    # A primary contract that selects no interface, the module's own name included.
+    let bare =
+      "_module = \"alpha_module\"\n\nalpha.ping_request = {}\nalpha.ping_response = {}\n"
+    let bareC = schemaCommitment(rootOf(bare))
+    check opened(
+      contractPackage(
+        [(bareC, "c-alpha-bare", newSeq[string]())],
+        primary = Opt.some(bareC),
+        implements = @[dialNewC],
+        extends = @[],
+        documents = @[("c-alpha-bare", bare)],
+      )
+    ) == "invalid-package"
+    # Every declaration counts, not only the selected variant's: beta_module is in the linux
+    # variant only.
+    check opened(
+      contractPackage([alphaNewE], implements = @[gaugeC], extends = @[], module = 1),
+      darwinHost,
+    ) == "invalid-package"
+    # Without the primary contract's document the Package Manager cannot compute its identity,
+    # and the Runtime validates the provider (PM l.1142, RUNTIME l.1344-1345).
+    check opened(contractPackage([gaugeE], implements = @[gaugeC], extends = @[])) ==
+      "ok"
+    # No primary contract: the interfaces stand alone (PM l.1127).
+    check opened(
+      contractPackage(
+        [gaugeE], primary = Opt.none(CborValue), implements = @[gaugeC], extends = @[]
+      )
+    ) == "ok"
+
 suite "pkg.lgx: the streaming reader agrees with the oracle on every archive built here (step 5-5-2b)":
   test "[IMPL-DECISION G446] [IMPL-DECISION G29] each archive this suite built or opened: the same result as the in-memory reader's, over bytes and over a file, and extracted to the same bytes":
     let scratch = getTempDir() / "lcn-test-lgx-" & $getCurrentProcessId()

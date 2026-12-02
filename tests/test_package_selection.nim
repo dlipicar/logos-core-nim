@@ -861,7 +861,7 @@ when defined(posix):
     LogosNSRuntimeControlCreateModuleResponse.decode(r.response).tryGet
 
   suite "run.pkg-selection: end-to-end package-backed selection, handoff, restart, upgrades, CA":
-    test "[PKG-0287] [PKG-0335] [PKG-0338] [PKG-0345] [PKG-0347] [PKG-0354] [PKG-0626] [PKG-0627] [RUN-0258] [RUN-0637] [RUN-0994] [RUN-0995] form (a) configured entry: PM not ready -> not installed -> installed -> ready -> summary & config":
+    test "[PKG-0335] [PKG-0338] [PKG-0345] [PKG-0347] [PKG-0354] [PKG-0626] [PKG-0627] [RUN-0258] [RUN-0637] [RUN-0994] [RUN-0995] form (a) configured entry: PM not ready -> not installed -> installed -> ready -> summary & config":
       let cfg = hostedConfig(trustOnlyKey1, catMain)
       writeStorageObjects(
         cfg.stateRoot.get,
