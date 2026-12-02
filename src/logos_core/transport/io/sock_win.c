@@ -255,6 +255,49 @@ static int get_self_sid(PSID *out_sid, char *str_buf, int str_cap) {
   return r;
 }
 
+static int get_self_owner_sid(PSID *out_sid) {
+  if (!out_sid) return -EINVAL;
+  HANDLE tok = NULL;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok))
+    return win32_neg(GetLastError());
+  DWORD need = 0;
+  GetTokenInformation(tok, TokenOwner, NULL, 0, &need);
+  if (need == 0) {
+    DWORD e = GetLastError();
+    CloseHandle(tok);
+    return win32_neg(e);
+  }
+  TOKEN_OWNER *to = (TOKEN_OWNER *)HeapAlloc(GetProcessHeap(), 0, need);
+  if (!to) {
+    CloseHandle(tok);
+    return -ENOMEM;
+  }
+  if (!GetTokenInformation(tok, TokenOwner, to, need, &need) || !to->Owner) {
+    DWORD e = GetLastError();
+    HeapFree(GetProcessHeap(), 0, to);
+    CloseHandle(tok);
+    return win32_neg(e);
+  }
+  DWORD sid_len = GetLengthSid(to->Owner);
+  PSID copy = (PSID)LocalAlloc(LMEM_FIXED, sid_len);
+  if (!copy) {
+    HeapFree(GetProcessHeap(), 0, to);
+    CloseHandle(tok);
+    return -ENOMEM;
+  }
+  if (!CopySid(sid_len, copy, to->Owner)) {
+    DWORD e = GetLastError();
+    LocalFree(copy);
+    HeapFree(GetProcessHeap(), 0, to);
+    CloseHandle(tok);
+    return win32_neg(e);
+  }
+  HeapFree(GetProcessHeap(), 0, to);
+  CloseHandle(tok);
+  *out_sid = copy;
+  return 0;
+}
+
 /* ---------------------------------------------- core socket operations */
 
 int lcn_win_sun_path_max(void) { return LCN_UNIX_PATH_MAX; }
@@ -1786,16 +1829,21 @@ int lcn_win_file_info(const char *path, lcn_win_file_info_t *out) {
 
   PSID self_sid = NULL;
   if (get_self_sid(&self_sid, NULL, 0) == 0) {
+    PSID owner_sid = NULL;
+    (void)get_self_owner_sid(&owner_sid);
     PSID owner = NULL;
     PACL dacl = NULL;
     PSECURITY_DESCRIPTOR psd = NULL;
     if (GetSecurityInfo(h, SE_FILE_OBJECT,
                         OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
                         NULL, &dacl, NULL, &psd) == ERROR_SUCCESS) {
-      if (owner && EqualSid(owner, self_sid)) out->is_owner_self = 1;
+      if (owner &&
+          (EqualSid(owner, self_sid) || (owner_sid && EqualSid(owner, owner_sid))))
+        out->is_owner_self = 1;
       out->dacl_protected_self_only = check_dacl_protected_self_only(psd, dacl, self_sid);
       LocalFree(psd);
     }
+    if (owner_sid) LocalFree(owner_sid);
     LocalFree(self_sid);
   }
   CloseHandle(h);
