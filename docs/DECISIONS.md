@@ -1590,7 +1590,7 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   reparse point and giving delete, delete-child, change-security or ownership rights to no one but
   SYSTEM, Administrators, TrustedInstaller and the Runtime's user, nor owned by anyone else (G744). Paths
   are compared by object, never as strings. (`3feff154` took the token's default owner for the user here;
-  undone by G742, 2026-12-02.) logosd and Module Hosts do not run with SeBackup or
+  undone by G742, 2026-12-02.) logosd and Module Hosts, and `logos_remote` (G745), do not run with SeBackup or
   SeRestore enabled, which bypass every DACL check. **T l.1156 reading (i)** (owner): one OS user is not a security boundary (G58's non-claim);
   a consumer that is the Runtime's own user holds the other rights as that user, not through the entry
   that grants use, and CONFORMANCE's same-identity non-claim covers Windows in the same words.
@@ -13848,6 +13848,18 @@ their history.
   directory and a program; an ancestor LocalService owns).
 - **Status:** built (branch `review-windows`).
 
+### G745 — A host that cannot drop SeBackup and SeRestore does not start (amends G332)
+- **Kind:** IMPL · **Specs:** TRANSPORT l.1154-1156 through G332.
+- **What was wrong (review 2026-12-02, D5):** G332 says logosd and Module Hosts do not run with those two
+  privileges enabled. `lcn_win_disable_backup_privileges` reported success when a lookup or the adjustment
+  failed, and `logos-module-host` ignored its result. `logos_remote` never called it.
+- **Decision:** the call fails unless both privileges are off afterwards (a token that does not hold one has it
+  off). `logos-module-host` then exits 2, and `logos_remote`'s listener and target processes end before they
+  read their channel. logosd's own call is the daemon's.
+- **Tests:** `test_hosted` (a Module Host started by an owner that has both enabled, as an SSH session of an
+  administrator does) and `test_remote_source` (both `logos_remote` processes) read the children's tokens.
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14253,6 +14265,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |
 | G743 | a state directory that cannot be made private fails the realization on Windows (amends G143) | IMPL | 12 |
 | G744 | the Windows ancestor check reads the owner, and every entry that grants (amends G332) | IMPL | 12 |
+| G745 | a host that cannot drop SeBackup and SeRestore does not start (amends G332) | IMPL | 12 |
 
 ---
 

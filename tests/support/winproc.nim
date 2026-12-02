@@ -10,8 +10,14 @@ when defined(windows):
     ## A child started as the Runtime starts its own: it inherits `handles` alone.
     spawnProcessEx(exe, cmdline, [], inheritEnv = true, handles, job = job)
 
-  type FileTime = object
-    low, high: uint32
+  type
+    FileTime = object
+      low, high: uint32
+
+    LuidAndAttributes {.packed.} = object
+      low: uint32
+      high: int32
+      attributes: uint32
 
   proc openProcess(
     access: uint32, inherit: cint, pid: uint32
@@ -24,6 +30,18 @@ when defined(windows):
   proc closeHandle(
     h: uint
   ): cint {.importc: "CloseHandle", stdcall, dynlib: "kernel32".}
+
+  proc openProcessToken(
+    p: uint, access: uint32, tok: ptr uint
+  ): cint {.importc: "OpenProcessToken", stdcall, dynlib: "advapi32".}
+
+  proc getTokenInformation(
+    tok: uint, class: uint32, info: pointer, size: uint32, need: ptr uint32
+  ): cint {.importc: "GetTokenInformation", stdcall, dynlib: "advapi32".}
+
+  proc lookupPrivilegeValue(
+    system, name: cstring, luid: ptr array[2, uint32]
+  ): cint {.importc: "LookupPrivilegeValueA", stdcall, dynlib: "advapi32".}
 
   proc opened(pid: int): uint =
     result = openProcess(0x1000'u32, 0, uint32(pid)) # ..._QUERY_LIMITED_INFORMATION
@@ -42,3 +60,24 @@ when defined(windows):
         uint64(u.high) shl 32 or uint64(u.low)
       )
     int(ticks div 10_000)
+
+  proc privilegeEnabled*(pid: int, name: string): bool =
+    ## Whether `pid`'s token holds the privilege `name` enabled.
+    var luid: array[2, uint32]
+    doAssert lookupPrivilegeValue(nil, cstring(name), addr luid) != 0, name
+    let h = opened(pid)
+    defer:
+      discard closeHandle(h)
+    var tok: uint
+    doAssert openProcessToken(h, 0x8'u32, addr tok) != 0 # TOKEN_QUERY
+    defer:
+      discard closeHandle(tok)
+    var buf: array[4096, byte]
+    var need: uint32
+    doAssert getTokenInformation(tok, 3, addr buf[0], uint32(buf.len), addr need) != 0
+    let
+      n = int(cast[ptr uint32](addr buf[0])[])
+      all = cast[ptr UncheckedArray[LuidAndAttributes]](addr buf[4])
+    for i in 0 ..< n:
+      if all[i].low == luid[0] and uint32(all[i].high) == luid[1]:
+        return (all[i].attributes and 0x2'u32) != 0 # SE_PRIVILEGE_ENABLED

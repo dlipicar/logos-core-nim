@@ -41,6 +41,7 @@ elif defined(windows):
   from std/os import getCurrentProcessId
   import std/[strutils, winlean]
   import ../transport/io/[watch, winasync]
+  from ../transport/io/winhandoff import disableBackupPrivileges
 import chronos
 import results
 import logos_sdk_common/base/[parentwatch, testhooks, wipe]
@@ -786,6 +787,9 @@ proc runTarget*() {.noreturn.} =
   elif defined(windows):
     if not unixStreamSupported():
       ended("the remote profiles require a G333-qualified Windows build", ExitUsage)
+    # [G745] As a Module Host: no access control of G332 may be bypassed here.
+    disableBackupPrivileges().isOkOr:
+      ended(error, ExitLost)
     let args = commandLineParams()
     if args.len == 0 or args[0] != RoleTarget:
       ended(

@@ -1438,18 +1438,22 @@ int lcn_win_disable_backup_privileges(void) {
   if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok))
     return win32_neg(GetLastError());
   const char *names[2] = {SE_BACKUP_NAME, SE_RESTORE_NAME};
-  for (int i = 0; i < 2; i++) {
-    LUID luid;
-    if (LookupPrivilegeValueA(NULL, names[i], &luid)) {
-      TOKEN_PRIVILEGES tp;
-      tp.PrivilegeCount = 1;
-      tp.Privileges[0].Luid = luid;
-      tp.Privileges[0].Attributes = 0; /* disable */
-      AdjustTokenPrivileges(tok, FALSE, &tp, sizeof tp, NULL, NULL);
+  DWORD e = ERROR_SUCCESS;
+  for (int i = 0; i < 2 && e == ERROR_SUCCESS; i++) {
+    TOKEN_PRIVILEGES tp;
+    tp.PrivilegeCount = 1;
+    tp.Privileges[0].Attributes = 0; /* disable */
+    if (!LookupPrivilegeValueA(NULL, names[i], &tp.Privileges[0].Luid) ||
+        !AdjustTokenPrivileges(tok, FALSE, &tp, sizeof tp, NULL, NULL)) {
+      e = GetLastError();
+      if (e == ERROR_SUCCESS) e = ERROR_ACCESS_DENIED;
+    } else if (GetLastError() != ERROR_SUCCESS && GetLastError() != ERROR_NOT_ALL_ASSIGNED) {
+      /* ERROR_NOT_ALL_ASSIGNED: the token does not hold it, as an ordinary user's does not */
+      e = GetLastError();
     }
   }
   CloseHandle(tok);
-  return 0;
+  return e == ERROR_SUCCESS ? 0 : win32_neg(e);
 }
 
 static HANDLE open_nofollow_w(const WCHAR *wpath, DWORD access) {
