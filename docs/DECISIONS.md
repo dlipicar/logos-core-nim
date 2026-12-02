@@ -13904,6 +13904,16 @@ their history.
 - **Tests:** `test_windows_profile` (1101 sockets, the last one ready).
 - **Status:** built (branch `review-windows`).
 
+### G749 — The restart lock's directory is checked when it exists (amends G275)
+- **Kind:** IMPL · **Specs:** RUNTIME l.578, l.3398 through G275.
+- **What was wrong (review 2026-12-02, D10):** on Windows `takeHostLock` protected `<work_dir>/hosts` when it made
+  it and took an existing one as it was; POSIX sets its mode to 0700 each time. Someone who may write there can
+  remove a held lock's file name and so hide a host of an earlier run.
+- **Decision:** `ensurePrivateDir` (G742), as for the remote processes' locks: a directory others may use is
+  refused, and no lock is taken.
+- **Tests:** `test_module_host` (Windows only).
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14313,6 +14323,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G746 | a Windows child of the Runtime does not get the console's Ctrl+C (amends G331) | IMPL | 12 |
 | G747 | both ends of a Windows carrier pair are the Runtime's (amends G108, G331) | IMPL | 12 |
 | G748 | a Windows poll sees every socket it is given (amends G329) | IMPL | 12 |
+| G749 | the restart lock's directory is checked when it exists (amends G275) | IMPL | 12 |
 
 ---
 

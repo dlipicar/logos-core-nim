@@ -29,6 +29,7 @@ when defined(posix) or defined(windows):
     from ../src/logos_core/transport/io/sock import fdClose, socketPair
   elif defined(windows):
     from ../src/logos_core/transport/io/sock import fdClose, winMkdirProtected
+    import ../src/logos_core/runtime/hostlock
     from ../src/logos_core/transport/io/winhandoff import createCarrierPair
   from ../src/logos_core/host/state import ExitCarrierLost, ExitNotStartedByLoader
   import
@@ -499,6 +500,20 @@ when defined(posix) or defined(windows):
           checkpoint mode & ": " & output
           check rc == 0
           check lines(work, extractFilename(outFile)) == want
+
+      test "[IMPL-DECISION G275] [IMPL-DECISION G749] no restart lock is taken under a hosts directory others may use, whoever made it":
+        let base = work / "lockdir"
+        createDir(base)
+        let (first, lock) = takeHostLock(base, "h")
+        check first == loTaken
+        closeLock(lock)
+        let (_, rc) = execCmdEx(
+          "icacls " & quoteShell(base / "hosts") & " /grant *S-1-5-32-545:(OI)(CI)M"
+        )
+        check rc == 0
+        let (then, other) = takeHostLock(base, "h")
+        check then == loFailed
+        check not other.isValid
 
   when defined(posix):
     suite "host.module: spawn (plan §2.3, R4, R5)":
