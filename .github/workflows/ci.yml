@@ -271,6 +271,16 @@ jobs:
             *) echo "::error::the Nim on the path is not logos_core.nimble's $pin"; exit 1 ;;
           esac
 
+      # [DECISIONS G436, G457, G765] Regenerated from scratch, as the lock is made, and compared: byte
+      # for byte, but for a package of ours locked at another of its tags in range. Once per OS. No
+      # cache of ~/.nimble: a runner starts empty, so nothing an earlier run fetched or installed
+      # decides this run's lock or packages.
+      - name: nimble.lock matches logos_core.nimble
+        if: matrix.task == 'test' && matrix.shard == 1
+        run: |
+          nix develop -c python3 -I tools/ci/lock_check.py --self-test
+          nix develop -c python3 -I tools/ci/lock_check.py
+
       # Nix only supplies nim and nimble here; Nimble resolves and fetches the dependencies.
       - name: nimble setup
         run: nix develop -c nimble --useSystemNim setup -l
