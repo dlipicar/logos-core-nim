@@ -12,8 +12,9 @@
 ##   `_MODULE_init` (its Runtime Control binding, publish callback and
 ##   invocation access; LOADER §6 steps 5-6). The Runtime puts it before it
 ##   sends `realize` and withdraws it when the reply arrives. The Loader writes
-##   back one field, `failedPhase`: `fpInit` when the error it returns came
-##   from `_MODULE_init` itself (RUNTIME l.1486-1488; G250). A hosted attempt's
+##   back `failedPhase`, `fpInit` when the error it returns came from
+##   `_MODULE_init` itself (RUNTIME l.1486-1488; G250), and then what that
+##   failure said, for the host's log only (G796). A hosted attempt's
 ##   entry also names its Module Host (4b-3; `hostsup.Host`, C-10). An
 ##   instance with protected realization input (G400) has its bytes here too.
 ## - **Outbound**, keyed by realization id: what the Runtime needs to call an
@@ -32,8 +33,8 @@
 
 import std/locks
 import results
-import logos_sdk_common/abi/types
-import logos_sdk_common/base/testhooks
+import logos_sdk_common/abi/[checks, types]
+import logos_sdk_common/base/[logtext, testhooks]
 
 export results
 
@@ -42,9 +43,15 @@ testHooksMarker("sidetable")
 const MaxKeyBytes = 128
   ## [SPEC RUNTIME §8; LOADER §7] module instance and realization ids
 
-type Key = object
-  bytes: array[MaxKeyBytes, char]
-  len: int
+type
+  Key = object
+    bytes: array[MaxKeyBytes, char]
+    len: int
+
+  LogText = object
+    ## [G796] One log line's text: `logtext.ForeignTextLimit` bytes at most.
+    bytes: array[ForeignTextLimit, char]
+    len: int
 
 when defined(lcnTestHooks):
   type
@@ -96,10 +103,19 @@ type
     declaresEvents*: bool
     host*: pointer ## [plan §2.5] a hosted realization's `hostsup.Host`; nil: direct
 
+  InitNote = object
+    ## [G796] What a failed `_MODULE_init` said (`AbiFailure` without its
+    ## detail), as plain values.
+    present: bool
+    code: ErrorCode
+    message: LogText ## empty: none
+    reason: LogText
+
   InEntry = object
     key: Key
     handoff: InboundHandoff
     phase: FailedPhase
+    note: InitNote
     next: ptr InEntry
 
   OutEntry = object
@@ -130,6 +146,17 @@ proc toKey(s: string): Opt[Key] =
   var k = Key(len: s.len)
   copyMem(addr k.bytes[0], unsafeAddr s[0], s.len)
   Opt.some(k)
+
+func toLogText(s: string): LogText =
+  let t = capped(oneLine(s), ForeignTextLimit)
+  result.len = t.len
+  if t.len > 0:
+    copyMem(addr result.bytes[0], unsafeAddr t[0], t.len)
+
+func text(t: LogText): string =
+  result = newString(t.len)
+  if t.len > 0:
+    copyMem(addr result[0], unsafeAddr t.bytes[0], t.len)
 
 func `==`(a, b: Key): bool =
   if a.len != b.len:
@@ -262,15 +289,51 @@ proc inbound*(t: SideTable, instance: string): Opt[InboundHandoff] =
       return Opt.some(e.handoff)
   Opt.none(InboundHandoff)
 
-proc setFailedPhase*(t: SideTable, instance: string, phase: FailedPhase) =
+proc setFailedPhase*(
+    t: SideTable, instance: string, phase: FailedPhase, cause = Opt.none(AbiFailure)
+) =
   ## [G250] The Loader's note, before it returns an error, of where the error
-  ## came from. Nothing happens when the entry is gone.
+  ## came from, and with `cause` what a failed `_MODULE_init` said [G796]: its
+  ## message and reason cut to one log line's bound, its detail left out.
+  ## Nothing happens when the entry is gone.
   let k = toKey(instance).valueOr:
     return
+  var note = InitNote()
+  if cause.isSome:
+    let f = cause.get
+    note = InitNote(
+      present: true,
+      code: f.code,
+      message: toLogText(f.message.get("")),
+      reason: toLogText(f.reason),
+    )
   withLock t.lock:
     let e = t.findIn(k)
     if e != nil:
       e.phase = phase
+      e.note = note
+
+proc initFailure*(t: SideTable, instance: string): Opt[AbiFailure] =
+  ## [G796] What the Loader noted of the instance's failed `_MODULE_init`, for
+  ## the host's log; none when it noted nothing. `withdrawInbound` drops it.
+  let k = toKey(instance).valueOr:
+    return Opt.none(AbiFailure)
+  var note = InitNote()
+  withLock t.lock:
+    let e = t.findIn(k)
+    if e != nil:
+      note = e.note
+  if not note.present:
+    return Opt.none(AbiFailure)
+  Opt.some(
+    AbiFailure(
+      code: note.code,
+      message:
+        (if note.message.len > 0: Opt.some(note.message.text)
+        else: Opt.none(string)),
+      reason: note.reason.text,
+    )
+  )
 
 proc withdrawInbound*(t: SideTable, instance: string): Opt[FailedPhase] =
   ## Removes the instance's handoff once the reply arrived; returns the phase

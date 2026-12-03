@@ -118,6 +118,7 @@ from std/os import
   walkDir, PathComponent
 import results
 import logos_sdk_common/abi/types
+from logos_sdk_common/abi/checks import AbiFailure
 import logos_sdk_common/base/[entrymarks, perthread, ptrset, testhooks, wipe]
 from logos_sdk_common/base/logtext import oneLine, supplied
 import logos_sdk_common/cbor/[decode, utf8]
@@ -1077,10 +1078,12 @@ proc diagnose(st: State, text: string, warn = false) =
   )
 
 func moduleText(f: Failure): bool =
-  ## [I95 amended 2026-11-16] Whether `f`'s reason is text a module gave (its
-  ## report, its initialization's failure message, the Loader's error
-  ## message), not the Runtime's own.
-  f.kind in {fkReportedByModule, fkInitializationFailed, fkLoader}
+  ## [I95 amended 2026-11-16, G796] Whether `f`'s reason is text a module gave
+  ## (its report, the Loader's error message), not the Runtime's own. Of the
+  ## `initialization-failed` ones only the Module Loader's reaches a
+  ## diagnostic, and the bootstrap mechanism wrote it; what a module's
+  ## `_MODULE_init` said is `initFailed`'s.
+  f.kind in {fkReportedByModule, fkLoader}
 
 func diagnosticReason(f: Failure, by: string): string =
   ## `f`'s reason in a diagnostic: a module's text quoted, cut and attributed
@@ -1089,6 +1092,21 @@ func diagnosticReason(f: Failure, by: string): string =
     supplied(f.reason, by)
   else:
     f.reason
+
+proc initFailed(st: State, x: Inst, f: AbiFailure) =
+  ## [IMPL-DECISION G796] What `x`'s failed `_MODULE_init` said, for the host's
+  ## log and nothing else: the failure's `reason` and every Runtime Control
+  ## answer keep the Runtime's own words (RUNTIME l.1794-1796). A message is the
+  ## module's and is attributed to it. `reason` is the status check's, when what
+  ## the module returned broke the contract; a hosted module's process made that
+  ## check, so it is that process's word and attributed too (BCP l.558).
+  var said = "the initialization of " & x.id & " failed: " & $f.code
+  if f.message.isSome and f.message.get.len > 0:
+    said.add(": " & supplied(f.message.get, x.id))
+  if f.reason.len > 0:
+    let hosted = x.record.strategy == stHostedDynamic
+    said.add(": " & (if hosted: supplied(f.reason, x.id) else: f.reason))
+  st.diagnose(said)
 
 # Observation --------------------------------------------------------------------
 
@@ -2738,9 +2756,10 @@ proc finishAttempt(st: State, a: Attempt, reportLeaked = false) =
     st.completeStop(x)
   st.releaseWaiters(x)
 
-proc failAttempt(st: State, a: Attempt, f: Failure) =
+proc failAttempt(st: State, a: Attempt, f: Failure, cause = Opt.none(AbiFailure)) =
   ## [SPEC RUNTIME §3.4, §10.2] The attempt cannot make the instance ready.
   ## Unless a stop already owns the outcome, the instance enters `error` now.
+  ## `cause`: what a failed `_MODULE_init` said, for the host's log [G796].
   let x = a.inst
   if a.cancelled or a.expired or a.failed:
     return
@@ -2756,6 +2775,8 @@ proc failAttempt(st: State, a: Attempt, f: Failure) =
       "the realization of " & x.id & " failed: " & f.classification & ": " &
         f.diagnosticReason(by)
     )
+  if f.kind == fkInitializationFailed and cause.isSome:
+    st.initFailed(x, cause.get)
   x.exec = Opt.none(ExecAuth)
   inc x.execSerial
   x.provider = false
@@ -3353,7 +3374,7 @@ proc initialized(st: State, a: Attempt, res: LogosResult, ctx: ptr LogosModuleCo
   var orphan: ptr LogosModuleContext
   let made = st.realizer.completeInit(a.handoff, res, ctx, orphan)
   if made.isErr:
-    st.failAttempt(a, bootstrapFailure(made.error))
+    st.failAttempt(a, bootstrapFailure(made.error), made.error.cause)
     if orphan != nil:
       st.destroyContext(a, orphan)
     else:
@@ -13332,6 +13353,7 @@ proc realized(st: State, a: Attempt, reply: LoaderReply) =
   ## active record takes its outbound handoff and is checked as the
   ## bootstrap mechanism's is (`adoptRealization`).
   let x = a.inst
+  let said = st.side.initFailure(x.id)
   let phase = st.side.withdrawInbound(x.id)
   a.ticket = nil
   template invalid(why: string) =
@@ -13395,7 +13417,7 @@ proc realized(st: State, a: Attempt, reply: LoaderReply) =
       v.initCommitment = Opt.some(c.commitment)
     st.adoptRealization(a, v)
   of lrError:
-    st.failAttempt(a, classify(reply.error, phase))
+    st.failAttempt(a, classify(reply.error, phase), said)
     st.finishAttempt(a)
   of lrFailedRecord:
     # [plan §2.5] Defensive: the engine never sends `realize` for an instance
