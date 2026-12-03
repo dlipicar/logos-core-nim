@@ -15394,7 +15394,7 @@ their history.
 - **Kind:** [SPEC INTERFACE l.1408, l.1478, l.1934-1940, l.1956-1962, l.2005, l.2010, l.2040-2043, l.2045] for what
   is owed; [IMPL] for how, and where marked (review item F3 and what its rounds found; Fable's
   `tier5-plans/fable-checks/` `unsubscribe-failure-and-second-close.md`, `rust-unsubscribe-and-close-built.md`,
-  `rust-instance-gate-built.md` and `rust-callback-state-built.md`, taken by planning).
+  `rust-instance-gate-built.md`, `rust-callback-state-built.md` and `rust-last-delta-built.md`, taken by planning).
 - **What was wrong:** the SDK took a route's operations to be thread-safe, and INTERFACE l.1935 asks the caller to
   serialize them. A failed unsubscription closed the subscription. A close or a destroy could return while a
   handler, a release or a detached lane's job was still using the Runtime.
@@ -15421,6 +15421,9 @@ their history.
     completion mark, inside an operation that re-entered the module, and on the set's service thread.
   - **In a completion of one of the set's own calls** a first close is refused with one line and changes nothing. A
     last reference dropped there leaves the set to destroy, with one line [IMPL].
+  - **In Rust, a first close inside an operation on one of the set's own routes,** on that operation's thread, is
+    refused with one line and changes nothing. A last reference dropped there leaves the set to destroy, with one
+    line [IMPL]. An operation on the Runtime Control binding does not refuse it.
   - **A set that is closed and dropped only inside its own handlers** stays with the instance until destroy: its
     core, and one ended thread for each set.
   - **A callback's state:** the completion of a submitted call owns it, since every outcome after a submission comes
@@ -15429,16 +15432,30 @@ their history.
     same preparation.
   - **The drop of what a handler captured,** after such a release on another thread: no close waits for it. Destroy
     does not either, because the drop uses no binding: every use is refused by then, and it is the module's own
-    code. Inside a preparation that was refused, or that a sweep overtook, the drop is part of the preparation,
-    which a close on another thread waits for.
+    code. A preparation that fails drops what its handler captured after the operation, the use and the preparation
+    are over, on the preparing thread. So no close and no destroy waits for that drop either, and it may close the
+    set.
+  - **The task form of a call** that is released unsubmitted ends with NOT_READY [IMPL] (MODULE_ERROR on a failed
+    instance), and its waker runs once, outside the locks.
+  - **A release, or a drop, of a prepared call** waits for the release of it that another thread began (INTERFACE
+    l.2041, l.2045), except inside a completion, a handler or an operation, and on a service thread, where that
+    release or a close may be waiting for it [IMPL].
   - **Threads:** workers start before `subscribe`. Lanes start all their workers at creation, and `add_lane` returns
     a result.
 - **Limits:**
   - A route shared with a lane's blocking call is held for the whole call.
   - Destroy waits for a detached job's blocking `call_raw` or `call_rc_raw`.
   - What the module does with the raw `runtime_control()` pointer is not counted.
-  - A first close on the set's own service thread ends the process.
   - A first close in an event handler may wait for ever while that route's release is under way elsewhere.
+  - A first release of a call inside its own `submit` or `cancel`, outside its completion, waits for itself. It
+    needs a Runtime that runs the module's code inside `submit`.
+  - A refused subscription drops its handlers inside the operation, so a close on another thread waits for that
+    drop.
+  - Two places where a second release does not wait are easy to miss: a release that drops a handler which held the
+    call (one that never ran, or a released route's), and a method that another module called while this module's
+    own synchronous call to it was waiting.
+  - A route released inside an operation on its handle still ends the process with one line. That is left for a
+    Runtime that runs a completion inside a preparation, against l.1995.
 - **API:** `Services` is `Clone` and no longer `Copy`, and `runtime_control()` is null once destroy has ended the
   uses.
 - **Tests** (logos-sdk-rust `crates/logos-sdk`):
@@ -15452,25 +15469,33 @@ their history.
     `a_second_close_does_not_wait_where_the_first_waits_for_it`, `a_second_close_does_not_wait_inside_an_operation`,
     `a_close_waits_for_a_release_on_another_thread`, `a_close_releases_a_call_prepared_meanwhile`,
     `a_later_close_waits_for_the_handler_that_closed`, `a_close_in_an_own_completion_is_refused`,
-    `a_set_dropped_in_an_own_completion_is_left_for_destroy`, `the_instance_keeps_a_set_that_its_worker_dropped`,
+    `a_set_dropped_in_an_own_completion_is_left_for_destroy`, `a_close_in_an_own_operation_is_refused`,
+    `a_set_dropped_in_an_own_operation_is_left_for_destroy`, `the_instance_keeps_a_set_that_its_worker_dropped`,
     `the_release_of_an_unsubmitted_call_frees_its_handler`, `the_completion_of_a_submitted_call_frees_its_handler`,
-    `a_submission_and_a_release_at_once_free_the_handler_once`, `a_freed_handler_may_close_the_set`. In `report.rs`:
-    `a_report_frees_its_completions_state`.
+    `a_submission_and_a_release_at_once_free_the_handler_once`, `a_freed_handler_may_close_the_set`,
+    `a_refused_preparations_handler_may_close_the_set`, `no_close_waits_for_what_a_refused_handler_captured`,
+    `a_task_ends_whose_call_is_swept_before_its_submission`, `a_task_that_submits_at_a_close_ends`,
+    `a_release_waits_for_the_one_on_another_thread`, `a_release_does_not_wait_for_a_sweep_that_waits_for_it`,
+    `a_release_does_not_wait_where_a_close_waits_for_it`. In `report.rs`: `a_report_frees_its_completions_state`.
   - Uses and destroy: `bindings.rs` `the_end_waits_for_the_uses_on_other_threads` and `a_use_is_not_send`;
     `tests/confined.rs` `destroy_waits_for_a_detached_jobs_operation`, `no_operation_begins_while_destroy_waits`,
     `destroy_waits_for_a_detached_jobs_invocation`, `destroy_closes_the_sets_that_are_open`,
     `a_failed_init_closes_the_sets_that_are_open`, `destroy_ends_a_detached_jobs_wait_for_an_outcome`,
-    `destroy_closes_a_set_dropped_in_an_own_completion`, `destroy_waits_for_a_handler_that_dropped_its_set`;
-    `tests/shared.rs` `destroy_waits_for_a_detached_threads_use`, `a_failed_init_ends_the_uses`;
+    `destroy_ends_a_detached_jobs_wait_before_the_submission`, `destroy_closes_a_set_dropped_in_an_own_completion`,
+    `destroy_waits_for_a_handler_that_dropped_its_set`; `tests/shared.rs`
+    `destroy_waits_for_a_detached_threads_use`, `destroy_ends_a_detached_threads_wait_for_an_outcome`,
+    `a_close_inside_a_runtime_control_call_goes_on`, `a_failed_init_ends_the_uses`;
     `a_set_made_at_destroy_is_refused_as_a_use_is` in both. Lanes: `a_lane_without_all_its_workers_is_refused`.
-- **Status:** built 2026-12-02 and 2026-12-03; accepted by planning 2026-12-03 at `ca21451`. Commits in
+- **Status:** built 2026-12-02 and 2026-12-03; accepted by planning 2026-12-03 at `a460338`. Commits in
   logos-sdk-rust:
   - routes and subscriptions: `2b13ec9`, `947a575`, `d6eb3eb`, `ff61a54`, `9894a83`, `2f4de4e`, `198dceb`,
     `0061acd`, `c20b2dc`, `53c3acf`; lanes: `e4fade2`;
-  - closes and calls: `9f61ba9`, `cc5b347`, `c00f573`, `5610583`, `026899b`, `cbd3cc1`;
+  - closes and calls: `9f61ba9`, `cc5b347`, `c00f573`, `5610583`, `026899b`, `cbd3cc1`, `3dd5051`, `8d1e0c5`,
+    `4ec2e55`, `a460338`;
   - uses and destroy: `63122cc` and `ca21451`, on `ef0df5c` (the uses of an invocation's context) and `4c35348`,
     whose `binding_open` it replaces;
-  - its MODULE-KIT: `e1d1ac2`, `931305f`, `e7d1c5f`; tests alone: `db2a615`, `76f3177`.
+  - its MODULE-KIT: `e1d1ac2`, `931305f`, `e7d1c5f`; citations: `de2f167`; tests alone: `db2a615`, `76f3177`,
+    `f8d05a0`.
 
 ### G790 — The C++ SDK: a failed instance begins none of the module's code
 - **Kind:** IMPL (review items F1 and F15; Fable's rulings, planning agrees, 2026-12-02), on G611, G612 · **Specs:**
