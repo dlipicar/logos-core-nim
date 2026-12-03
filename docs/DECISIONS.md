@@ -11621,6 +11621,484 @@ their history.
   `test_impl_disco_bridge` (a real node with a hung lookup stops in under 15 s).
 - **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
 
+### G542 — rln_module's and lez_rln_module's configuration and wallet home
+- **Kind:** FREE (Tier 5 step N-5d; plan §3.6, the modules' D5) · **Specs:** CONFIG l.58 (module configuration
+  MUST NOT contain credentials); PACKAGE MANAGER l.1183 (resource locations come through typed configuration).
+- **Description:** both crates of logos-rln-modules take their wallet home, chain and payer from the environment
+  (`LEE_WALLET_HOME_DIR`, `LEZ_RLN_SEQUENCER`, `LEZ_RLN_NETWORK`, `LEZ_RLN_PAYER`, `LEZ_RLN_PAYER_KEY`; L11). LEZ's
+  wallet, given no `wallet_config.json`, writes one aimed at the public testnet, and writes its keys in plaintext
+  with the process's umask (L15). A module takes one typed configuration record per start.
+- **Decision** (plan §3.6; F8.7, F19, Q7 (a) the owner's):
+  - **lez_rln_module:** `sequencer_url` (http or https), `network` (a lowercase CAIP-2 reference; needs
+    `sequencer_url`) and `log`. Before the wallet's first use `_init` writes `<state_dir>/wallet-home/wallet_config.json`
+    (and `network.json` when `network` is set), so the wallet never writes its testnet default. The home is created
+    0700, the process's file mask is 077 before the wallet opens, and at each `_init` any of the home's files with
+    group or other bits is set to 0600 (L15). `_init` refuses a start while any of the crate's five variables is
+    set to a non-empty value.
+  - **rln_module:** `epoch_size_sec`, `max_epoch_gap`, `registries`, `rate_limit`, and `provision` as a required
+    field (F8.7: the crate's default registers, and spends, on every listed registry). No `auto_unlock` field
+    (Q7 (a)): the crate's default auto-unlock stays and the README says Q7's four things.
+  - **Key files** are created 0600 by the call that creates them, and the wallet home 0700 (F19).
+- **Amended 2026-11-27** (N-5d.3; planning, with Fable's `tier5-plans/fable-checks/n5d3-payer-and-gate.md`):
+  - **No payer key input in v1.** `payer_key_file` is dropped from the schema, from this row and from F19's mode
+    check. The payer is the crate's own derived account: kept in the home's `payer.json` (0600), published by
+    `wallet_status`, and funded by a transfer after the first start (start, read the payer, fund it, then
+    provision). The operator can neither choose the payer nor move it to another node. The README says so, and
+    that a backup of the state directory is a secret that can spend while the recovery phrase is dropped.
+  - **A key input, when one comes, is a credential, not a configuration value** (CONFIG l.58). Its place is the
+    Credential Store. A later way that needs no variable and no crate change, to be spiked first: `_init` opens
+    the home through `wallet_ffi`, imports the key, saves and writes `payer.json` before the crate's first use.
+  - **`wallet_config.json` is the crate's own provisioning shape** (`wallet.rs:1159-1177`) with `gas_limit`
+    10 000 000 [IMPL]. The source is the crate's `GAS_LIMIT` (`wallet.rs:103`): a registration costs about 9.1 M,
+    and the wallet's own default of 2 000 000 refuses one. `test_impl_crate_home` has the crate provision a home
+    itself and holds ours JSON-equal to it. LEZ v0.3.1's sequencer accepts it (the public-send test's step 4b).
+  - **A home is never re-pointed.** A start whose `sequencer_url` or `network` differs from the home's fails with
+    `MODULE_ERROR`, and the home is left as it was: the crate's own rule (`wallet.rs:420-423`), since re-pointing
+    would strand memberships.
+- **Status:** decided 2026-11-26 (plan §3.6), amended 2026-11-27. lez_rln_module's half built in N-5d.3
+  (logos-rln-modules `bc26cf8`, local `logos-core-module`): `test_impl_home`, `test_impl_crate_home`, the contract
+  suite's configuration, re-point and L15 cases, and `live/public-send/`. rln_module's half built in N-5d.4
+  (logos-rln-modules `6208312`): `test_contract_rln`'s configuration and environment cases (G553).
+
+### G550 — rln_module's results in the crate's two dialects
+- **Kind:** IMPL (Tier 5 step N-5d.4; plan §3.4, Q3 (a) the owner's).
+- **Description:** the rln crate answers its keystore and membership methods with compact JSON text, and carries a
+  failure in band as `{"error":{class,kind,message}}`. It answers its rate-limiting methods with a result envelope
+  `{"error":…,"success":…,"value":…}`. Both dialects are those of the crate's `.lidl` at logos-rln-modules
+  `d9f8b3d5`. Q3 (a) asks for typed results.
+- **Decision:** every method answers `{ value: tstr }` or `{ failure: { class, kind, ? message } }`.
+  - **A keystore or membership method:** its `value` is the crate's JSON text, unchanged. The crate's in-band error
+    is the failure arm.
+  - **A rate-limiting method** (`generate_proof`, `validate_proof`, `get_epoch_quota`, `get_registry_parameters`):
+    its `value` is the crate's whole success envelope. N-5d.5's bridge hands it to `logosdelivery_rln_response` as
+    it is. `success:false` is the failure arm.
+  - **`class`** is one of `not_ready`, `transient`, `budget_exhausted` and `permanent`.
+  - **`kind`** is one of the crate's 14 kinds, or `stopping`, `too_large` or `malformed_reply`. Both lists are
+    closed, and the dialect is pinned to `d9f8b3d5`, so a new crate kind is a contract change.
+  - **`message`** is at most 1024 bytes, cut at a UTF-8 boundary.
+  - **Bounds:** a value past its method's size bound is `too_large`. One that is not a single JSON object of its
+    method's dialect is `malformed_reply`.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in logos-rln-modules `6208312` (local
+  `logos-core-module`): `rln_module.cddl`, `src/module/replies.nim`, `test_impl_replies`, `test_contract_rln`.
+
+### G551 — lcn-rust-shim's no-client reply (`REPLY_NO_CLIENT`)
+- **Kind:** IMPL (Tier 5 step N-5d.4; F8.4, G539).
+- **Description:** the rln and lez crates read the SDK's no-client answer (`LogosError::Other`, "Failed to create
+  protocol client for …") as a cue to drop their client and build it again (F8.4). The shim's `lcn_shim_reply`
+  read `ok` as error or success only.
+- **Decision:** `lcn_shim_reply`'s `ok` takes three values, exported from the shim's root:
+  - `REPLY_ERROR` (0);
+  - `REPLY_OK` (1, and any value other than 0 and 2);
+  - `REPLY_NO_CLIENT` (2), mapped to `LogosError::Other(<text>)`.
+
+  rln_module answers `REPLY_NO_CLIENT` for:
+  - a call with no route;
+  - a route that failed to open;
+  - a call to any target but lez_rln_module, such as the gifter, which is not ported.
+
+  lez_rln_module is rebuilt against the shim, with no change of its own.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `lcn-rust-shim/src/transport.rs` and
+  `lib.rs`, `src/module/lezroute.nim`, `test_impl_replies`, `test_impl_scaffold`.
+
+### G552 — rln_module checks its registries at `_init`
+- **Kind:** IMPL (Tier 5 step N-5d.4; plan §3.8).
+- **Description:** the crate's `start` skips, without a word, a registry id it cannot parse. A configured registry
+  could then go untracked with no sign.
+- **Decision:** `_init` fails with `INVALID_PARAMS` when the crate's start envelope doesn't list every configured
+  registry. The comparison uses the crate's canonical form: for a `logos:` id, the reference and the account are
+  lowercased, and a `0x` prefix is stripped.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `src/rln_module.nim` (`checkStarted`),
+  `src/module/settings.nim` (`registryCanonical`), `test_contract_rln` (an unreadable id), `test_impl_replies`.
+
+### G553 — rln_module refuses a start while the crate's variable is set
+- **Kind:** IMPL (Tier 5 step N-5d.4; L11, Q7 (a) the owner's).
+- **Description:** the crate reads one variable, `LOGOS_RLN_DISABLE_AUTO_UNLOCK`, by its presence alone. When it is
+  set, it turns off the auto-unlock that Q7 (a) keeps.
+- **Decision:** `_init` refuses to start while the variable is present, even when it is empty, and names it in the
+  failure. This matches lez_rln_module's refusal of its five variables (G542).
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `src/module/settings.nim`;
+  `test_contract_rln` covers the variable set to "1" and set to "".
+
+### G554 — rln_module's lanes and `_destroy`
+- **Kind:** IMPL (Tier 5 step N-5d.4; G539, F8.2, Fable's recheck §11.3 item 4).
+- **Description:**
+  - The crate's handlers block: proofs, Argon2id, and registry reads of up to 80 s. So the scaffold runs them on
+    lanes.
+  - The crate's `stop()` waits 200 ms for its workers and detaches the rest.
+  - Its provisioning pass sleeps in 5 s steps that `stop()` cannot wake (upstream draft 236).
+- **Decision:**
+  - **Lanes:** fast 2 (`validate_proof`, `get_epoch_quota`), general 4.
+  - **`_destroy`, in Fable's order:**
+    1. CLOSED;
+    2. take the lanes;
+    3. the shim fails every outbound call (`ChannelClosed`);
+    4. the crate's `stop()`;
+    5. `about_to_unload`;
+    6. close the lanes;
+    7. wait up to 200 ms for the lane workers, counted from the close.
+  - **A provisioning pass** waiting for the wallet or for funding is detached by `stop()`.
+    - It ends on its own within one 5 s step (worst case).
+    - No lez call or post follows the stop.
+    - It is safe because no library is ever unloaded (RUNTIME §3.6, TF-03) and the Module Host exits right after
+      `_MODULE_destroy`. If either rule changes, this needs revisiting.
+- **Status:** decided 2026-11-27 (N-5d.4; planning accepted the pass as a wrap-as-is limit). Built in `6208312`
+  (`rust/provider_gen.rs`); the README's Limits section states the limit.
+  - **`test_impl_scaffold`:** with a lez read outstanding, the destroy takes 4–34 ms and leaves no lane worker.
+    The fast lane answers while the general one is held.
+  - **`test_impl_destroy_waiting`:** with the pass waiting for funding, the destroy takes 204–378 ms, with no lane
+    worker left. The pass's thread is gone 4.9–5.03 s later, and nothing is called or posted after the destroy.
+
+### G555 — the keychain guard on rln_module's macOS suites
+- **Kind:** IMPL (Tier 5 step N-5d.4; plan §8, recheck §11.3).
+- **Description:** on macOS the crate's keychain backend runs `/usr/bin/security`, and
+  `remember_keystore_password` writes through it. A suite run as the owner would write to the owner's keychain.
+- **Decision:**
+  - Every rln_module suite checks its effective user first, and refuses (exit 2, with the reason) unless that user
+    is a Nix build user (`_nixbld<N>`). On Linux the check does nothing. So the Mac leg of the merge gate is the
+    Nix run.
+  - The guard refuses on a single-user Nix install, and on one with build ids but no named build users.
+  - The crate's own suite is outside the guard: it only reads the keychain, for an item that is not there.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `tests/support/keychainguard.nim`, and the
+  README's Tests section.
+
+### G556 — rln_module's provisioning outcomes
+- **Kind:** IMPL (Tier 5 step N-5d.4; F8.7, D6; planning's first item for N-5d.4).
+- **Description:** with `provision: true`, the crate's `start` returns at once and provisions each registry on a
+  worker (`ensure.rs`):
+  1. wait for lez's wallet;
+  2. check the registry;
+  3. read the price and the fee reserve;
+  4. wait for funding;
+  5. register.
+
+  D6 dropped a wire `start`, so a pass begins only from `_init`.
+- **Decision:**
+  - **An unfunded payer is not an `_init` failure.** The pass waits in `awaiting_funding`, which
+    `get_membership_state` shows on its success arm. Funding clears it without a restart.
+  - **The limits, the crate's as it is:**
+    - no event on a step change: `membership_state_changed` fires for records only;
+    - no deadline on the wallet wait or the funding wait;
+    - `refused` ends the pass;
+    - a locked keystore at the registration ends it too, as `awaiting_funding` with the detail
+      "keystore locked".
+  - **After either end,** only a restart of the instance runs a new pass. `register_membership` still registers by
+    hand.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: the README's Configuration section, and
+  `test_impl_scaffold`.
+  - **The test's lez is a script, a stub of the chain:** first `awaiting_funding` "… it holds 0"; after the raise,
+    exactly one `register_member`, a membership, and the event.
+  - The chain path is N-5d.7's.
+
+### G557 — the signal that rln_module's validation works (L14)
+- **Kind:** IMPL (Tier 5 step N-5d.4; L14, addendum §10.5 item 4).
+- **Description:** a send made before rln_module's root window is warm fails for good (L14), so the e2e waits until
+  validation works. No method or state reports that:
+  - `validate_proof` does no registry I/O. It answers `not_ready` while a registry's root window is cold: never
+    filled, or not refreshed for 60 s. The window is refreshed every 10 s.
+  - A membership doesn't show it either.
+- **Decision:** a consumer (N-5d.7, N-6a's e2e) waits for one of two signs. Neither needs a crate change.
+  - Its own proof, from `generate_proof`, answers `valid` from `validate_proof`.
+  - Or, with no membership, `validate_proof` on a well-formed proof for the current epoch answers `invalid` rather
+    than `not_ready`.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). In the README's Readiness section; used by N-5d.7.
+
+### G558 — several instances of libp2p_module in one child, for its three-node cases
+- **Kind:** IMPL (Tier 5 step N-5d.4b; planning's harness ruling, condition 5; Fable's conditions,
+  `tier5-plans/fable-checks/n5d4b-contract-suites.md` §1).
+- **Description:** by path, every case that starts the library runs in a child that leaves by `_exit`
+  (condition 5), as a Module Host holds one instance. Four of libp2p_module's discovery cases need three nodes:
+  advertise and look up, a record that names another peer, an advertisement replaced, and QUIC. Distinct init
+  calls on one binding may run at once, each with an independent context (INTERFACE l.1894-1896).
+- **Decision:** (a). Each of the four cases starts three instances of the library in one child, on loopback
+  (`test_contract_discovery_nodes`). This is an [IMPL] reading of condition 5 for these four cases only.
+  Instances in separate processes are N-5d.7's hosted run. Each case shows four things:
+  - **Distinct nodes:** from `node_info`, different peer ids and listen addresses; and different state
+    directories, each with its own key.
+  - **Each instance its own publish state:** its own user data and callback in its init input, so an event can be
+    told to its node.
+  - **Stops come last:** every instance is stopped at the end, one after another, with no call in flight. Nothing
+    calls the library between the first destroy and the last, since the harness's 72 invocation slots are the
+    process's. Then the child leaves by `_exit`.
+  - **A negative control,** in the first case: a fourth instance with no bootstrap node looks up, finds nothing
+    and has no peers.
+- **Two advertisers on one address:** in the first case, `b` advertises before `c` starts. A registrar that holds
+  an advertisement from an address answers another one from it with a ticket of up to 900 s, and on loopback
+  every node has one address. `b` registers only at the peers it knows when it advertises, and again at its
+  10 min maintenance, so `c`'s own registrar takes `c`'s advertisement. When `b` advertised after `c` had
+  started, the case failed 4 of 4 on the Mac. In the module's README, "One address, one advertiser at a time".
+- **What the instances share in one process:**
+  - **One mutable value: chronicles' log level.** Each `_init` sets it for the whole process from `log.level`
+    (`src/libp2p_module.nim:238`), so the last instance's level applies to all. Every node in a case logs at one
+    level (`warn`), as the suite's header says. Under a host there is one instance per process.
+  - **Values written once at load and only read after:**
+    - lsquic's global init (`quictransport.nim:56`);
+    - chronicles' topic registry;
+    - chronos' per-call-site source locations;
+    - the SIGPIPE disposition G340 records;
+    - BoringSSL's library-wide state.
+  - **The kit's post-gate table:** process-wide and locked, one slot per context
+    (`codegen/confinedrt.nim:1714-1720`).
+  - **Nothing else of the kit:** the delivery bound and the publisher queue are per context, as are the
+    module and publisher threads with their dispatchers. `callrt`'s `liveBlocks` is an atomic counter that tests
+    read, and libp2p_module makes no outbound calls.
+  - **Nothing else of nim-libp2p:** its `libp2p/` has no module-level `var`, mutable `let`, `{.global.}` or
+    `{.threadvar.}`. Peer stores, connection managers and Kademlia tables belong to each switch, and the codec
+    tables are `const`. nim-metrics is compiled out. secp256k1's context and nimcrypto's RNG are threadvars.
+  - **The process:** the library does not use the working directory, since every path is under the absolute
+    state directory. The key is created `O_CREAT | O_EXCL` with mode 0600, so a file mask can only narrow it,
+    and the key cases check the mode. Four instances use a few dozen descriptors.
+- **In the same step (planning's Decision 2):**
+  - **A stop cancels a lookup in flight** (`test_contract_discovery`). As the Runtime does at a provider's stop,
+    the harness cancels a lookup whose deadline is past the stop budget, and the lookup ends `CANCELLED` well
+    inside it. The destroy then ends within G548's 10 s while the lookup's dial still hangs.
+  - **A stop waits for a lookup that ends by its 3 s deadline**, a case of its own.
+  - **G338's guard** (the kit answers `NOT_READY` to a call still pending at destroy) stays in
+    `test_impl_destroy_pending`. That suite links the module's sources, so it is no contract evidence. No host
+    reaches the case, since the release waits for every admitted call first (R13; INTERFACE l.2114).
+- **Status:** decided 2026-11-27 (N-5d.4b; planning, with Fable's conditions). In nim-libp2p `n5d4b-libp2p`
+  `146b6fe`: `test_contract_discovery_nodes`'s header, and the module's README.
+
+### G559 — libp2p_module's strict library, a check-only derivation
+- **Kind:** IMPL (Tier 5 step N-5d.4b; G438; planning's Decision 3, with Fable's conditions).
+- **Description:** the contract suites drive the package's library by path. The package is a deployment build,
+  so it lacks the kit's strict destroy (G438): there, a destroy that leaves anything registered with the module
+  thread's dispatcher is not caught.
+- **Decision:** one derivation function with one boolean builds both libraries.
+  - **`strict = false`** is the package. **`strict = true`** adds `-d:lcnKitStrictDestroy` and nothing else, so
+    the two share sources and flags by construction.
+  - **The strict library is check-only** (`libp2p-module-strict-library`), never a `packages` output.
+  - **The contract suites also run against it,** under orc (`libp2p-module-strict-<suite>-orc`), every case,
+    the multi-instance ones included.
+  - **The merge gate** is the deployment library under orc, refc and orc-release.
+  - **Each suite prints which library it ran,** from the strict-destroy marker in the file, so a strict run
+    cannot be read as the gate.
+  - **Both marker checks can fail.** Neither library may hold `LCN_TEST_HOOKS_BUILD`. The deployment library
+    must not hold `LCN_KIT_STRICT_DESTROY_BUILD`, and the strict one must.
+- **Status:** decided 2026-11-27 (N-5d.4b; planning, with Fable's conditions). In nim-libp2p `n5d4b-libp2p`
+  `146b6fe`: `logos_module/nix/libp2p-module.nix` and the module's README.
+
+### G650 — libp2p_module's unset connection limits are nim-libp2p's own
+- **Kind:** IMPL (Tier 5 step N-5d.4c; planning's ruling (a); G538).
+- **Description:** libp2p_module's configuration lets `limits.max_connections`, `max_in` with `max_out`, and
+  `max_conns_per_peer` be left out. The module filled the missing values with constants labelled
+  "nim-libp2p's own", and passed them to the switch. The per-peer one was 1, while nim-libp2p 2.4.1's own is 2
+  (`DefaultMaxConnectionsPerPeer`, `libp2p/connmanager.nim:28`).
+  - With 1, two nodes that dial each other at once lose one connection, and a node can hold neither for a
+    moment.
+  - Kademlia's admission probes of the other node then fail, one per routing table, and each counts
+    (upstream draft #237). So the peer is backed off for 10 s, and a lookup finds none of its records until
+    then.
+  - On framework.lan this was the nodes suite's extra ~10 s: 1 to 5 runs in 8 at limit 1 (N-5d.4b's runs, then
+    N-5d.4c's control), 0 in 8 at 2.
+- **Decision:** a limit left out is not passed to the switch, so nim-libp2p's own applies. The module wraps the
+  library as it is.
+  - **The README names the pinned values**: 50 connections and 2 per peer (`connmanager.nim:27-28`). The
+    configuration schema's comment says the same, and the values are no longer the module's.
+  - **A configured limit is passed as given.** `max_conns_per_peer: 1` stays allowed; what it costs is limit L22
+    in the README.
+  - **The other defaults labelled the library's own were checked** against the pin, and they match:
+    `max_connections` 50, the lookup cap 30 (`Default_F_lookup`), service data 33 bytes (`MaxServiceDataSize`)
+    and refc.
+  - **A contract case pins it**, in `test_contract_discovery_nodes`. The first case's setup runs 8 times with the
+    limits unset. No connection is refused for the per-peer limit (the parent reads nim-libp2p's trace), `b`
+    finds `c` within 5 s, and each holds the other. The case catches a regression on Linux only: on the Mac the
+    two nodes never dial each other at once.
+  - **The version stays 0.1.0.** 0.1.0 is unreleased; its default changed before release (N-5d.4c). From the
+    first push on, a schema or default change bumps the version, as the README says.
+- **Status:** decided 2026-11-27 (N-5d.4c; planning). In nim-libp2p `n5d4c-limits` `0758850` (the change:
+  `logos_module/src/module/config.nim`, `src/libp2p_module.nim`, the schema's comment, the README and the
+  nodes suite) and `f3bdf53` (the Linux-only note in the nodes suite's header and the README).
+
+### G652 — lez_rln_module sends one registration at a time
+- **Kind:** IMPL (Tier 5 step N-5d.7a; planning's ruling (a) with Fable's changes, 2026-11-27,
+  `tier5-plans/fable-checks/n5d7a-nonce.md`; upstream draft 242).
+- **Description:** the crate reads a payer's nonce from confirmed state, and its send lock covers the submission
+  only (`wallet.rs:335-347` at `d9f8b3d5`). Two `register_member` calls for different identities from one payer,
+  inside one settlement window, both answer `pending`, and the sequencer drops one with "Nonce mismatch". Nothing
+  tells the caller. 7a.4 saw it on both hosts. rln_module reaches it in its own pass with two registries on one
+  chain: it provisions them in turn from lez's one payer, without waiting for inclusion.
+- **Decision:** the module queues `register_member`, one in flight at a time (`src/module/payers.nim`; the key,
+  G654).
+  - **The wait holds no thread.** A call waits for its turn as an await on the module thread, before any lane is
+    entered, so every other method is served meanwhile.
+  - **The hold.** The payer is held from before the dispatch until one of three things happens:
+    1. the registration is on the chain: `get_membership` answers `registered: true`, read every 2 s;
+    2. a reply shows nothing was sent (G653);
+    3. 300 s pass since the module's last send for the payer. That is the crate's own figure for its in-flight
+       entry and its watcher (`lib.rs:84`). Until then the watcher may itself send again: it re-sends a
+       registration whose transaction was included but registered nothing, and writes the in-flight entry again
+       with a new time (`lib.rs:705, 757-769`). The module does not see that send. So what this condition leaves
+       uncovered is a registration not settled 300 s after the module's last send, a re-send by the crate's
+       watcher included.
+  - **The bound answers the waiter and never frees the payer.** A call still waiting for its turn after 150 s is
+    answered `failed`, with the detail "an earlier registration from this payer is not confirmed after 150 s; this
+    one waited and nothing was sent". 150 s is inside rln_module's 190 s deadline (`provider.rs:46`). The bound is
+    on the wait for the turn only: once a call is dispatched, the module does not bound its wait for the send's
+    answer (`payers.nim:285-286, 305`).
+  - **At most four registrations wait.** The next one is answered `failed`, with the detail "4 registrations
+    already wait; nothing was sent".
+  - **One identity shares a turn.** A call for the identity whose send is out shares that send's answer. A call
+    for the identity holding the payer is sent at once, and the crate answers it with its own in-flight reply or
+    `already_registered`. A call for an identity already waiting joins that waiter.
+  - **A caller that has gone never sends.** A waiter with no caller left is dropped, and that is checked again
+    just before the dispatch.
+  - **The records.** The contract's comment says that registrations are serialized, since every one's fee is paid
+    by the module's own payer, and that a call may wait up to 150 s for an earlier one. It is a comment, so the
+    root is unchanged; the kit embeds the document's text, so generated/ changes, and rln_module's derivations
+    move because `lezroute.nim:30` reads lez's CDDL. The README's Limits section states:
+    - the queue;
+    - what it cannot cover: a registration not settled 300 s after the module's last send, a re-send by the
+      crate's watcher included (draft 242); the queue held in memory across a restart; and one payer per
+      instance;
+    - that the poll doubles the chain reads for a registration in flight.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built in logos-rln-modules `n5d7a`, at `84a5b41`. The third
+  condition and the 150 s bound reworded after Fable's check of the build
+  (`tier5-plans/fable-checks/n5d7a-queue-built.md` §1), with the README's limit, at `b0d3778`. The suite gained
+  a hold that ends by time with a waiter in line, which is then sent (`test_impl_payers`).
+
+### G653 — what a `register_member` reply says was sent; the queue owns the send; a failed send is `failed`
+- **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 2 and addendum §7; G652).
+- **Description:** the hold (G652) needs to know whether a reply means a transaction went out. A caller
+  cancelled just after the dispatch has very likely sent one, and today its reply is dropped.
+- **Decision:**
+  - **`sentOf`** (`src/module/replies.nim`) reads the reply (`lib.rs:940-1031` at `d9f8b3d5`):
+    - **sent:** `{"pending":true,…}`;
+    - **nothing sent:** a refusal object, `already_registered`, the crate's empty answer, the SDK's rejection, or
+      no such method. The crate's empty answer comes only from a submission refused before the wallet's send is
+      called: a payer, mention or program that is not hex, or no wallet (`lib.rs:443-448, 601-604, 1005-1009`;
+      `wallet.rs:1293-1336`). From the send itself (`wallet.rs:1341-1353`) every return is a result with text;
+    - **anything else** (an unreadable or over-long reply, `pending` absent or false) is held as sent;
+    - **a `wallet_ffi` error at the submission** is answered `pending:true` too, with `"success":false` in
+      `tx_result` (`wallet.rs:1355-1365`), and the crate keeps its in-flight entry. Whether the sequencer saw the
+      transaction is not known, so it is held as sent: the safe side.
+  - **A send the wallet failed is answered `failed`** (planning's ruling on Fable's addendum §7, 2026-11-27).
+    - **The reply:** the crate answers `pending:true` around a `tx_result` whose `"success"` is false
+      (`lib.rs:1005-1021`, and the watcher's re-send at `763-768`). Passed through as a value, that failure can be
+      found only by reading the text, and the contract's condition 2 says no caller does that.
+    - **The answer:** `answerOf` gives the existing `failed` code. Its detail holds the wallet's error, any
+      transaction hash, and that the registration may still land, so `get_membership` confirms it.
+    - **The hold:** `sentOf` still reads the reply as sent, so the fee payer stays held under the same 300 s
+      rule. With no hash the crate's watcher never re-sends, so only the possibly accepted original is at stake.
+    - **A repeat for that identity** gets the crate's stored reply, answered `failed` the same way, and sends
+      nothing.
+    - **The wallet's error numbers are not sorted** into sent and not sent. They are the pinned LEZ version's,
+      and a wrong entry would free the payer into the race.
+    - **rln_module** reads lez's `failed` as the sibling's empty answer, so a `provider_failure`, which is
+      retryable. Its record stays `pending`, with no `tx_result`, until its poller sees the membership land or
+      the 300 s confirmation window passes.
+    - The library fault behind it, a failed send answered `pending` with its identity held for 300 s, is upstream
+      draft 244. It is a draft only.
+  - **The payer's task owns the dispatch and its reply.** The caller awaits the task. A caller cancelled after the
+    dispatch gets CANCELLED, and the task still reads the reply and holds or frees the payer by it.
+  - **A repeat for the holder's identity** that the crate answers with the holder's own reply sent nothing, so it
+    does not extend the hold. The queue knows that reply by the crate's text (`SendOutcome.reply`), not by the
+    answer, since a failed send's answer is now an error. After the crate's watcher has re-sent, a repeat for the
+    holder gets the re-send's stored reply instead. Its text differs, so the queue reads it as a send and starts
+    the 300 s again (`payers.nim:247-254`). That works for G652's third condition.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`. The failed-send answer was ruled by
+  planning on Fable's addendum §7 (2026-11-27) and built at `ccaa8bd`. The empty answer's case and the repeat after
+  a re-send were worded after Fable's check of the build (`tier5-plans/fable-checks/n5d7a-queue-built.md` §1).
+
+### G654 — the queue's key: the fee payer, so one queue per instance
+- **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 5, changed by the review of the build; G652).
+- **Description:** Fable's condition 5 keyed the queue by the payer the request names, resolved as the crate
+  resolves it. The build's review found that the race is not on that account alone. Every registration's fee is
+  paid by `fee_payer_hex()` (`lib.rs:426-432`, `617` at `d9f8b3d5`): `LEZ_RLN_PAYER`, which the module refuses at
+  the start (L11), or else the wallet's own payer. 7a.4's dropped transaction failed in the fee step ("fee
+  classification: … Nonce mismatch"). So two registrations naming two payers, or one payer spelled two ways, still
+  share the fee payer's nonce. In v1 the wallet holds no other key, so the request's payer is that account anyway.
+- **Decision:**
+  - **One queue per instance,** keyed by the fee payer: every `register_member` goes through it, whatever payer it
+    names. That is the strongest form of condition 5: every spelling, and every payer, reaches the one queue.
+  - **The module's payer is never read for the key.** The review found two faults in reading it through
+    `wallet_status`, and both go away. A caller cancelled during that read was not seen as gone, since the read
+    swallowed the cancellation. And a key read while the wallet named no payer could race the wallet's bring-up.
+  - **An identity** is its registry's account and its commitment, read as the crate reads them. The account is
+    64 hex characters with or without `0x`, any case, or base58 under the crate's own rules: alphabet, leading
+    `1`s, at most 32 bytes (`resolve_account_id`, `lib.rs:193-199`; `base58::decode32`, `wallet.rs:1208`). The
+    commitment is hex, `0x` or not, any case (`hex_to_bytes32`). The suite pins the crate's own vector
+    (`base58.rs:91-92`).
+- **Status:** decided 2026-11-27 (N-5d.7a; the change to condition 5 reported to planning). Built at `84a5b41`.
+
+### G655 — lez_rln_module's `_destroy` stops the registration queue first
+- **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 3; G338, G438, G554).
+- **Description:** the queue's tasks (a send's wait for its reply, the poll, and their timers) are the module's
+  own work on the module thread. The kit cancels the outstanding handlers before `destroyModule` (G338), but not
+  the module's own tasks.
+- **Decision:**
+  - **`destroyModule` is asynchronous.** It sets the module stopping, then cancels and awaits the payer's task.
+    A call still waiting is answered `stopping`. Only after that do the lanes close (`lcn_provider_shutdown`, 200
+    ms, G554). The queue's calls hold the module, so `destroyModule` drops the queue after its stop, ending that
+    cycle there rather than at the cycle collector.
+  - **A send cancelled there** leaves the crate's handler running, as any cancelled call does. Its reply is
+    dropped.
+  - **Three checks, for three things.**
+    - **Descriptors:** `lez-rln-module-test_contract_lez_rln-strict` runs the contract suite once more, against
+      the stub-wallet library built with `-d:lcnKitStrictDestroy` (`strictStubPackage`). That library is a
+      check-only derivation: no package output. Its case has two registrations, one on its lane and one waiting,
+      both cancelled, then destroy. The strict build must hold G438's marker, and the deployment builds must not.
+    - **Destroy over a waiter still parked:** a second case cancels the first registration only, and calls
+      `_MODULE_destroy` itself on a fresh thread, as a Runtime that destroys with an invocation outstanding would.
+      It departs from bypath as it is for that case only: bypath's `stop` drains first, as a Module Host does. A
+      conforming Runtime ends its admitted invocations before destroy, by requesting their cancellation or by its
+      drain policy (INTERFACE l.2114), so a parked waiter leaves with its own answer, `CANCELLED` when it is
+      cancelled, which the first case covers. The waiter is answered `NOT_READY` "the module was destroyed" once,
+      within the kit's 2 s (`UnwindMs`), with no strict abort. The stub wallet counts nothing, so "nothing of it
+      dispatched" is read from the module's destroy line: one lane worker still in a handler, the first's.
+    - **Tasks and timers:** the strict kit sees only descriptors left registered with the module thread's
+      dispatcher. So `test_impl_payers` checks that the queue's task and every answer its callers await are
+      finished after `stop` (`tasksLeft`).
+    - **A chronos limit, harmless here:** a cleared timer stays in the dispatcher's heap until its time, and
+      `withTimeout`'s cancel path leaves its timer set when the watched future had just finished. Such a timer
+      only finds its future done.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`. The case of destroy over a parked
+  waiter added after Fable's check of the build (`tier5-plans/fable-checks/n5d7a-queue-built.md` §2; planning's
+  (a)), at `b0d3778`, and "every payer's task" reworded, since there is one.
+
+### G656 — the call census: every hop counted at both ends, in each module's destroy line
+- **Kind:** IMPL (Tier 5 step N-5d.7b; the N-5d.7 plan draft 2 §2, after Fable's check of draft 1; I191).
+- **Description:** 7a.6's smoke found rln_module dispatching each method call twice (I191) only through a side
+  effect, `generate_proof`'s message ids. A call made twice, lost or sent twice should show as a count that does not
+  add up, at the hop where it happened.
+- **Decision:**
+  - **The points.** rln_module counts each call's `arrived`, `dispatched`, `refused` (`destroying`, or the
+    scaffold's return code), `entered` and `dropped`; each outbound call's `posted_out` and `refused_out` (no
+    poster, closed, too long), then `sent`, `not_sent` (undecodable, no route, another target, unreadable) and
+    `send_failed`; its event's `event_posted` and `event_dropped`, then `event_published` and `event_unpublished`.
+    lez_rln_module counts `arrived`, `dispatched` and `refused` by origin (its handler, the queue's send, the queue's
+    landing read), `entered` and `dropped`, and its queue in three lists:
+    - `queue`: how each `register_member` was taken (`new`, `joined_sending`, `joined_waiting`, `full`,
+      `stopping`);
+    - `caller`: how each caller left (`answered`, `bounded`, `cancelled_waiting`, `cancelled_sending`);
+    - `waiter`: how each waiter ended (`send`, `gone`, `stopped`).
+  - **Where they live.** Counts made on the crate's side are in each scaffold (`rust/provider_gen.rs`), read once by
+    `lcn_provider_counts()` as JSON. The Nim counts are the module thread's. `destroyModule` writes them merged,
+    after `lcn_provider_shutdown`, at level info and in one write:
+    `<module> info: destroyed; lane workers still in a handler: N; census {json}`. A method name a scaffold does
+    not know is counted as `?`.
+  - **Three departures from the plan,** reported to planning:
+    - the plan's one queue list is three, since callers that join a waiter share it: a creator that leaves a waiter
+      others joined does not end it;
+    - `send_failed` counts rln's sends whose invocation failed, the calls that may or may not have reached lez
+      (INTERFACE l.2026), so the Runtime hop's check has a range;
+    - each log line is one write, so a destroy line cannot interleave with another host's lines on logosd's
+      standard error.
+  - **The readers.** Both contract suites check each case's census by path. The end-to-end run's checker
+    (`census7b.py`) checks five identities over every destroy line with the run's ledger: rln's inbound calls; rln's
+    outbound calls; the Runtime hop; inside lez, per life; the event. Two negative controls must fail: a double
+    `respond` in rln's suite, and a route that sends every call twice in the hosted run.
+- **Status:** decided 2026-11-27 (N-5d.7b; planning's go). Built at `82b2bcd` (logos-rln-modules, branch `n5d7b`).
+  **Results, 2026-11-27:**
+  - both modules' suites passed on framework.lan (rln 17 attributes, lez 22);
+  - on the Mac, lez's crate was rebuilt (64 tests) and lez's contract suite passed 18 of 18 under orc, orc-release, refc
+    and strict. rln's crate was rebuilt (190 tests) and its contract suite passed 13 of 13 under orc, orc-release and
+    refc;
+  - the hosted run passed 64 of 64 (e7b-3), with I1–I5 over every destroy line, both lez lives included;
+  - the double-`respond` control failed 6 of rln's 13 cases, each at its census;
+  - the double-send control failed I3 alone, on all ten lez methods rln calls (`get_valid_roots`: 9 arrivals for 5
+    expected), and its 44 other checks passed.
+  Step 2's and step 5's rln legs changed shape (I192).
+
 ### G720 — delivery_module's contract and configuration schema freeze as v1
 - **Kind:** FREE (the owner, 2026-12-02: "Freeze it now"; review of 2026-12-02, its items G1 and O1) · **Specs:**
   INTERFACE §1.4; COMMITMENT l.966-976; CONFIGURATION l.145, l.183-186, l.241, l.246, l.255.
@@ -16023,6 +16501,17 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G504 | PKG-0559 is recorded as not met (resolved by G700, I175) | IMPL (owner, 2026-11-23, Q11; resolved) | 9 |
 | G505 | logosd's own instances take a new library (artifact adoption) | IMPL (owner, 2026-11-23 (a)) | 9 |
 | G506 | the cross-package lint, the lift's path map, and the pending-list gate | IMPL | 12 |
+| G542 | rln and lez configuration and wallet home; no payer key input in v1 | FREE (amended 2026-11-27) | 11 |
+| G550 | rln_module's results in the crate's two dialects | IMPL | 11 |
+| G551 | lcn-rust-shim's no-client reply (`REPLY_NO_CLIENT`) | IMPL | 11 |
+| G552 | rln_module checks its registries at `_init` | IMPL | 11 |
+| G553 | rln_module refuses a start while the crate's variable is set | IMPL | 11 |
+| G554 | rln_module's lanes and `_destroy`; a waiting pass ends within one 5 s step | IMPL | 11 |
+| G555 | the keychain guard on rln_module's macOS suites | IMPL | 11 |
+| G556 | rln_module's provisioning outcomes | IMPL | 11 |
+| G557 | the signal that rln_module's validation works (L14) | IMPL | 11 |
+| G558 | several instances of libp2p_module in one child, for its three-node cases | IMPL | 11 |
+| G559 | libp2p_module's strict library, a check-only derivation | IMPL | 11 |
 | G560 | `logosctl daemon start` | IMPL (owner, 2026-11-26, G88's third follow-up) | 10 |
 | G561 | per-module stop deadlines: deployment input only, never inside a Runtime shutdown | IMPL | 6 |
 | G562 | the reference orchestrator as the preparation service | IMPL | 6 |
@@ -16039,7 +16528,13 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G573 | hosted consumers over remote routes: per-host RC proxy and direct local leg to target process | IMPL | 10 |
 | G574 | source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal | IMPL | 10 |
 | G575 | stop-deadline abort of in-flight calls on remote bindings (amends G260) | IMPL | 10 |
+| G650 | libp2p_module's unset connection limits are nim-libp2p's own | IMPL | 11 |
 | G651 | a dependency pinned by revision gets a directory name without `#` | IMPL | 12 |
+| G652 | lez_rln_module sends one registration at a time | IMPL | 11 |
+| G653 | what a `register_member` reply says was sent; the queue owns the send; a failed send is `failed` | IMPL | 11 |
+| G654 | the queue's key: the fee payer, so one queue per instance | IMPL | 11 |
+| G655 | lez_rln_module's `_destroy` stops the registration queue first | IMPL | 11 |
+| G656 | the call census: every hop counted at both ends, in each module's destroy line | IMPL | 11 |
 | G660 | the release gate looks for every build path and reads each install name | IMPL | 10 |
 | G661 | a signed release: companions signed before logosd is compiled; the archive's install test | IMPL | 10 |
 | G670 | spectrace per package: its root, its upstreams' roots, and what each command checks | IMPL | 12 |
@@ -16279,6 +16774,13 @@ of work follows the tiers in `docs/SPEC-STATUS.md`: most settled areas first.
 | I146 | IMPL | The Module Host's dispatch pool claims a worker at each post (Tier 5 step 5-6a-2, found while building I141; planning, 2026-11-23) | **Cause.** `host/endpoint.nim`'s pool (4b-3, I91) ran each admitted call on a dispatch worker, growing while no worker was idle. Two races: (1) `post` grew only when `idle` was 0, and a new worker counted as idle from its start until it had taken a job, so of two calls posted together the second found `idle` 1 and was queued with no worker of its own; a provider that blocks in its call (meter channel 23) then held it until that call ended. Under orc-release, four held meter calls sent at once to one hosted meter ran three; under orc and refc the four ran. (2) `post` took the new thread's index (`p.count - 1`) after releasing the lock, so two posts that both grew could start the same `Thread` object; it could not yet happen, since both callers of `post` (the verdict and a cancel hook) run on the ordering thread, and the fix keeps the right form for a later caller (Fable §13.4). **Fix.** `host/dispatchcount.nim` (pure): every job is claimed at its post, under the pool's lock, by an idle worker, by a new worker whose thread index the claim returns, or, every worker busy at the cap, as waiting; a worker whose job ended takes a waiting one before it counts itself idle. A worker no longer changes the counts when it takes a job. **Tests.** `test_module_host` suite "the dispatch pool's counts" (every platform): two posts before any worker has taken a job start two workers at distinct indexes; the cap's waiting job goes to the next worker to finish; an exhaustive walk of every order of four posts and the workers' receives leaves four blocking calls running, and the same walk over the counting before I146 leaves one queued; a second walk adds the jobs' ends (cap 2, five jobs) and checks at every state that the workers not running a job minus the jobs claimed and not received equals `idle` minus `waiting`, with never both above zero, reaching every claim kind and both outcomes of `finished` (Fable §13.4, §13.5). The dispatch worker's 0-job, which nothing sent and which `post` would have miscounted, is gone: the workers end with the process. `test_system_binding`'s own-worker case again sends its four held calls at once (it failed so under orc-release before the fix). No earlier failure in these records or the shared notes is tied to the race; none is claimed. |
 | I147 | IMPL | `hostspawn.c`'s spawn has one declaration (Tier 5 step 5-6a-2, found at its merge turn when the Mac froze twice; 2026-11-24) | **The fault.** I141 gave `lcn_host_spawn` a `system` parameter before `pid_out` (G492's fd 6) and updated `runtime/hostsup.nim`'s `importc` only. Three more declarations kept the seven-parameter list: `runtime/remotesup.nim` (the remote listener's spawn), `daemon/remoteside.nim` (the key holder's) and `tests/test_remote_lifecycle.nim` (its `logos_remote` harness). Each Nim `importc` emits its own C prototype in its own translation unit, so nothing failed to compile. The C side took `system` from the slot of the pid pointer and `pid_out` from an unset register: the child started, its pid was written through that garbage pointer, and the caller's `pid` stayed -1. In the harness, `exitOf(-1, ms)` waits on any child and at its deadline sends `kill(-1, SIGKILL)`, which reaches every process the user owns. Under the merge turn's Mac reach this ended the session twice, both times while `test_remote_lifecycle` ran under orc (its binary built 15:19:06 and 15:40:00, the resets 15:28:04 and 15:44:15). In logosd it was undefined behaviour: a write through a garbage pointer, and the supervisor's `kill(Pid(-p.pid), SIGKILL)` aimed at pid 1 while the real listener and key holder were never signalled. Master never had it: the parameter and the stale copies met only on `step5-6a-2`. **The fix.** One declaration, which the C compiler checks. `runtime/hostspawn.h` holds the prototype and `hostspawn.c` includes it; `hostsup`'s private `cHostSpawn` takes it with `header:`, so Nim writes no prototype of its own and a call with the wrong arguments fails to compile (the old seven-argument declaration, compiled against the header in a scratch file: "too few arguments to function call, expected 8, have 7"). `hostsup.lcnHostSpawn*` wraps it and is what every caller imports: `remotesup`, `remoteside` and the test pass `system = -1`, and `tools/lint/layers.toml` lets the daemon import `runtime/hostsup` for it. The wrapper turns a success with no pid above 1 into a failure (`SpawnNoPid`, "the spawn reported no process id"), so nothing waits on or signals such a pid. Every group signal in `hostsup`, `remotesup` and `remoteside` goes through `hostsup.signalGroup`, which refuses a leader of 1 or less and sends nothing (`kill(-leader)`: -0 is the caller's own group, -1 every process the user owns, -(-1) init); `hostsup` writes the refusal to stderr, `remotesup` notes it, `remoteside` logs a warning. The tests signal and wait through `tests/support/signals.nim` (`signalPid`, `signalPidGroup`, `pidGone`, `requirePid`), which fails the test on a pid of 1 or less before anything is sent or waited on: the remote harness (`spawnRemote`, `exitOf`, `gone`, the SIGSTOP case), `daemonproc`, `peerproc`, `hostowner`, and the kills in `test_logosd`, `test_logosd_pm`, `test_hosted`, `test_hosted_routes` and `test_lcn_call`. `tools/lint/cimports.py` (the flake check `lint-cimports`) refuses a second `importc` of a non-static function our C sources define (`src`, `sdk/src` and the test trees): on the tree before the fix it names the three stale copies; on the fix's tree it finds 192 such functions, 108 imported, none twice. So `lcn_host_spawn` is the only function our C sources define that more than one module imported, and the only one moved behind a header. The sweep for `kill(` found no other pid that comes from a spawn: `logosd` and `daemon/supervise` signal `getpid()`, and the SDK suites `test_entry` and `test_kit_dylib` end their children with osproc's `Process.kill()`, whose spawn raises when it fails. **Tests.** `test_module_host`'s "a spawn that reports success with its pid left at -1 ... fails cleanly" (the test hook `failNextSpawnPid`): `spawnProcess` and a host's `spawn` both fail with "the spawn reported no process id", no group signal is sent (`groupSignalsSent`), a group signal to -1, 0 or 1 is refused unsent, and a real group is still signalled. `test_remote_lifecycle`, whose harness cases run the spawn as logosd does. The full I147 diff's reach (`tools/affected_suites --changed`, flake.nix aside: 62 suites, every one inside 5-6a-2's 71); flake.nix's edit only adds `lint-cimports`, and the drvPath diff shows no suite's derivation changed by it. |
 | I148 | IMPL | Tier 5 step 5-6b-3: `logosctl package` and `catalog` through `lcn_call` (step5-6 plan draft 3.1, part 5-6b-3, §5.7, §10.3; G503; the owner's Q14 (a); ruling 4) | **Built.** `cli.cddl`'s `lcn.cli_package_command` (list, inspect, install, remove, update, handoff, watch) and `lcn.cli_catalog_command` (list), regenerated `cli_types.nim`; `logosctl` parses them (`packageOf`) and sends a watch with no deadline. `lcn_call`: `commands.nim`'s package section types each request from the described contract (`pmChecked`), reads every page (`listAll`, at most 3 restarts), counts its own page calls and watches (`PmGate`, 2 and 4, shared by every command; `enter`, `leave`), gives an opaque refusal of a reader's method the text naming its three causes (`readerStop`, `PmRefusal`) and the error arm exit 5 (`packageStop`). An operation with `--progress` and a watch subscribe and call on one route whose access names both (`openSub`, `subCall`), since the Package Manager publishes in the call's own scope; `rpc.callAsync` runs a `Side` tick on the subscription's wake pipe while the call is in flight (`CallResult.ended` when it ends the call). Progress lines on stderr (`present.progressLine`); the watch lists at its start, at each hint, every 30 s and after a loss, and writes a changed list. A watch is a stream (`server.isStream`). logosd adds S13 (the Package Manager publishes its events) and, with `lcn_call`, S14 (`compose.systemRules`, `pmContract`): `discover` in a pattern of its own with no provider, the rest at `package_manager`. `package remove` prints `NAME VERSION is not installed`, since `{}` is the answer whether or not it was installed (PM §15 l.1693-1699; planning, 2026-11-25). DAEMON.md §5 and §7a. G500 now states the 256 KiB page budget's figures, the 1 MiB ones, the oversized record's bound and the one constant (planning, 2026-11-25), and the page job uses `listing.fits`. **Found while building.** S14 first had one pattern naming the provider, which covers no discovery (a discovery names none), so every command was NOT_AUTHORISED; `test_logosd_pm` found it. **Tests.** `test_cli` (the package units), `test_daemon_config` (S13, S14; S1-S14 word for word), `test_logosd_pm` (end to end on S14 alone; a non-reader), `test_pm_queries` (the budget against `limit`). **Claims.** PKG-0554, PKG-0555 and PKG-0573 by test (planning, 2026-11-25): PKG-0555 through the test hook `LCN_TEST_CLI_WATCH`, PKG-0573 in `test_cli` (`classify`) and the non-reader's install. **Limits.** The aggregate query bounds are not visible to `lcn_call`. **Merge follow-up (Fable §17, planning 2026-11-25).** A cancelled page job keeps its place and snapshot until the read-only worker answers it, whose answer is then dropped (G500; PKG-0558): a list-and-cancel loop meets the bound. A lost watch is made again every 1 s for up to 30 s from the loss, `NOT_READY` included, with one notice on stderr per loss, so a stop and start of the Package Manager keeps a watch (G503). A fifth watch writes a notice as it waits, and its `--for` is the gate's deadline (exit 2). The gate's and the watch's waits sleep off POSIX instead of spinning (`waitCancel`). The refusal lines are limited for each caller, per line, 60 s, with counts (G495). **§17.7 (planning and Fable, 2026-11-25).** The limiter (`pm/linelimit.nim`, renamed from `refusals.nim`) is bounded: at 1024 kinds with none past its window, a new kind's line is counted into one overflow kind for all callers, never added. A new kind past the bound sweeps for kinds past their window at most once a window. The lines it covers go through it with a kind apart from the line (method, event, caller): a refused call's, a reader's watch lines (admitted, cancelled, ended), an operation's and a reader's handoff's cancel lines, and the engine's line when a reader's handoff fails, 8 of a kind a minute per caller (a refusal once); the cancel lines name the caller. It does not cover an operation's own lines (at most one end line per operation, its limit and fault lines) or a reader's list's detail line on a store fault, a stated limit (Fable §17.8; G495). The shell holds it, and flushes it as it closes. Every reason reaching `refuse` is fixed text. PKG-0559 has its own claims entry, deferred by name with G504's five conditions. DAEMON.md §7a says a list is collected whole before anything is written. Tests: `test_pm_install` (the cancel and the loop), `test_pm_queries` (the limiter; five more refusals, no line), `test_logosd_pm` (PKG-0555's hook case split in two, a loss with no refresh and a refresh with no loss; a real loss, the stop and start under a watch; the fifth watch). | 2026-11-25 |
+| I168 | IMPL | nim-libp2p's limits L18–L21, each with its issue draft (#227–#230), and how libp2p_module meets them (Tier 5 steps N-5d.2 and N-5d.4b; plan `tier5-plans/stepN-5d-plan.md` §3.10; planning, 2026-11-27) | The library is wrapped as it is (the owner's rule, 2026-11-22); the drafts are in `upstream-drafts/ISSUES.md`, not filed. **L18** (draft #228; N-5d.2): a lookup ended at its deadline answers no records and `timed_out: true`, since a running lookup's results are kept in a local set and lost on cancel. The contract and libp2p_module's README say so; returning what it has would need a library patch. **L19** (draft #227; N-5d.2): under Nim 2.2.14, three of nim-libp2p 2.4.1's own modules, and the kit's `--import:` of `logos_sdk/base/hostsignals`, fail its `UnusedImport` error. `logos_module/config.nims` turns unused imports off for `logos_module/`. **L20** (draft #229; N-5d.2): `Switch.stop` waits for every dial Kademlia gave up on, up to the dialer's 30 s, which `SwitchBuilder` cannot change (29.7 s measured). The module's `GracefulStop` gives the library's stop 5 s, one bound on the whole `switch.stop()` and not one per dial (`src/libp2p_module.nim:57`, `:292`). Then it stops the switch's transports, which close their connections together (`libp2p/transports/tcptransport.nim:170-174`, `quictransport.nim:483-484`), and the switch gets the rest of G548's 10 s (`src/libp2p_module.nim:303`): 5.0 s over TCP, 5.3 s over QUIC (N-5d.4b). **L21** (`registrar.nim:84-109`, `iptree.nim:118-149`): a registrar's waiting time scores an advertiser's address against every advertisement it holds, for any service, so it answers with a ticket of up to 900 s (all 900 s on loopback's one address). (i) A replacement waits out the registrars that hold the old advertisement (draft #230; N-5d.2). (ii) **One address, one advertiser at a time:** several nodes on one host, or behind one NAT address, are not taken by the same registrar at once (N-5d.4b's three-node case; the same mechanism, so no new draft, a pointer under #230). A node registers at the peers it knows when it advertises, then at its maintenance every 10 min. libp2p_module's README states both under Advertisements; its replace test accepts either record (N-5d.2), and its three-node case has the first node advertise before the second starts (N-5d.4b, G558). | 2026-11-27 |
+| I190 | IMPL | nim-libp2p's limit L22, with its issue draft (#237): one failed dial probed for two routing tables counts twice, so `max_conns_per_peer: 1` holds a peer back for 10 s (Tier 5 step N-5d.4c, G650; plan `tier5-plans/stepN-5d-plan.md` §3.10; planning, 2026-11-27) | The library is wrapped as it is; the draft is in `upstream-drafts/ISSUES.md`, not filed, with a deterministic repro (`upstream-drafts/kad237/`). Kademlia keys its admission probes per routing table (`ProbeKey`, `types.nim:686`) and their failures per peer (`probe_backoff.nim:61-88`). So a peer that is a candidate for two tables at once, Kademlia's own and a service's, counts one failed dial twice, and its first backoff is 2 × `timeout`, 10 s. With `max_conns_per_peer: 1`, two nodes that dial each other at once lose one connection (`connmanager.nim:484-491`), the other node's probes fail together, and a lookup finds none of the peer's records for 10 s, doubling per repeat up to 5 min (on framework.lan, 1 to 5 runs in 8). libp2p_module passes no limit unless one is configured, so nim-libp2p's own, 2 per peer at this pin, applies (G650). Its README states what 1 costs. `test_contract_discovery_nodes`'s simultaneous-dial case checks it in 8 runs and catches a regression on Linux only. | 2026-11-27 |
+| I191 | IMPL | rln_module's method calls dispatch once: `respond` is a proc, and `call` binds the invocation's result first (Tier 5 step N-5d.7a, found by 7a.6's smoke; planning, 2026-11-27) | **The fault.** A Nim template substitutes a parameter's expression at each use, typed or not. rln_module's `call` passed `await m.invoke(meth, args)` straight to its `respond` template, which reads its argument at `a.isErr` and again at `a.get` or `a.error`. So each of the fourteen methods dispatched twice, one after the other, and answered with the second reply. Through logosd, `generate_proof` reserved two message ids per proof (ids 1, 3, 5, …). `validate_proof`'s first dispatch recorded the nullifier, so the second answered `duplicate` (7a.6's smoke: 53 of 53). `register_membership` and the keystore calls also ran twice. rln_module is unpublished, so no published version had the fault, and its README gets no limit. **The fix** (logos-rln-modules `84e36d0`, branch `n5d7a`): `respond`, `call` and the failure mapping move to `src/module/calls.nim`. `respond` is a generic proc, so its argument is evaluated once. `call` binds `let reply = await m.invoke(…)` before `respond`. lez_rln_module's handlers already bound the invocation first, so its `respond` never doubled; it is a proc now too. **Test:** `test_impl_calls` uses a counting fake `invoke`. A call dispatches once on a value, a refusal, an invocation failure and a cancellation. The fake answers a refusal to any dispatch past its script, so a second dispatch shows as a wrong answer. Against the old form all 6 cases fail: a value comes back as `internal`, and a cancellation hits a ResultDefect. With the fix all 6 pass (macOS, 2026-11-27). **Why the suites missed it:** the contract suite counts entry threads, not dispatches, and its cases answer the same on a second dispatch. Only the proof check through logosd answers differently. **Scan:** no other template in either module uses an expression parameter more than once. | 2026-11-27 |
+| I192 | IMPL | rln_module's `register_membership` registers nothing while the provisioning pass's membership is live: that membership is registry-wide, so it backs every scope (Tier 5 step N-5d.7b, found by e7b-1; plan draft 2's steps 2 and 5 reshaped) | **What the plan assumed.** Plan draft 2's step 2 registered a second identity by hand and saw it turn active. Its step 5 cancelled an rln `register_membership` while the call's lez leg waited. **What the crate does.** The provisioning pass registers under `REGISTRY_WIDE`, the empty `rln_identifier` (`rust-lib/src/ensure.rs:38-44`). `scope_matches` (`lib.rs:316`) treats an empty identifier as backing every application on the registry. `register_membership` is idempotent per scope (`lib.rs:759-778`): a live record that matches answers at once. So while the pass's membership is live, `register_membership` for any scope answers that membership. It calls nothing on lez and fires no event. This is the crate's design, and the spec allows it (a membership "MAY back any application whose scope names its registry"), so the crate is wrapped as it is, with no issue draft. **The harness** (`e2e7b.py`, from e7b-2) checks this instead. Step 2 checks that `register_membership` for another scope answers the provisioning membership's hash. Step 3 checks that no other membership turned active. Step 5's rln leg cancels a `get_merkle_proof` whose lez leg waits on the stopped sequencer (exit 130), then checks that the next one answers. All of these pass in e7b-3 (64 of 64). **The README** (82b2bcd) is right where it says "`register_membership` still registers by hand" (l.95): that is about a pass that ended without a membership. But its cancel limit's example, "a cancelled `register_membership` still registers", holds only for a scope that no live membership backs. 7b ran the same limit with `get_merkle_proof`. The rewording goes to planning. | 2026-11-27 |
+| I193 | IMPL | On the Mac, logosd and a hosted Module Host run inside a Nix build as the build user, so 7c's macOS leg can be a Nix check (Tier 5 step N-5d.7b, plan draft 2 §5's probe; an input to 7c's plan) | **The probe** (scratch, `n5d-scratch/n5d7b-probe`) builds core f01756e's ledger fixture as a module library with a one-module configuration. Inside a `runCommand` it then runs `logosctl init`, logosd, one `ledger.post`, `module stop` and `daemon stop`. probe-2 passed on 2026-11-27 in 10 s as `_nixbld1`: the call answered `{"total":1}` and logosd exited 0. Linux passed first (framework.lan, pr-2). **Limits for 7c:** (1) `/bin/ps` sees no processes inside a build, so "no Module Host left" rests on logosd's exit and the daemon's reaping. (2) Session paths gain about 40 bytes inside a build. The longest socket was 83 bytes; lez_rln_module's would be 84, under macOS's 104. (3) logosd's output must stay off the build's log pipe, with an exit trap, or a failed step holds the build open until its bound (probe-1). (4) A library linked in `$TMPDIR` carries the build path as its install name, so a 7c derivation sets `-install_name`. The module packages already carry their store path. | 2026-11-27 |
+| I194 | IMPL | A send from a node with no usable RLN membership waits for delivery's 60 s delivery window and fails with delivery's general text: no RLN reason reaches delivery_module's `message_error_event` (Tier 5 step N-5d.7c, plan step 5; read at logos-delivery `d20ee361`, confirmed by Fable's review `tier5-plans/fable-checks/n5d7c-plan.md` §9) | **What delivery does.** Its external backend checks the membership before it asks for a proof (`logos_delivery/waku/rln/rln_lez/rln_lez.nim:112-127`). rln_module answers `get_membership_state` for a scope with no records with its `unknown` view (`rust-lib/src/lib.rs:869-895`), which delivery parses as `Unknown` (`rln_lez/transport.nim:438-441`). Every status other than Active and GracePeriod returns `NotReady` (l.122-123), and only Pending can settle. So no `generate_proof` is sent. The send service leaves a `NotReady` or `Transient` task waiting, writes no reason (`send_service.nim:470-472`) and tries again at each 1 s tick (l.42). `failExpired` ends it once the delivery window, 1 min from admission (l.23), has passed, with "Unable to send within retry time window" (l.379-396). A failed membership read is transient whatever its class (`rln_lez.nim:84-85, 120-121`). **What it is not.** The step plan's typed, retryable RLN reason (§3.3, G535) is L14's case: a proof was made and its self-validation got no verdict. delivery fails a member's proof that rln refuses for good at once, by rln's class (`send_service.nim:467-469`); that path is reached only once the gate has passed, and the gate's cache (`membershipVerified`, `rln_lez.nim:26-28`) is never cleared. **How it is wrapped** (planning's ruling, Fable §9.3: Q9 (a)): delivery_module maps the window's text to its general arm, with no retry mark. The README's limit says that a send from a node with no usable membership waits a minute and fails with the general reason, that a pending membership turning active inside that minute lets the send go, and that `get_membership_state` gives the cause. The issue draft is #245. N-5d.7c.2's step 5 checks it. | 2026-11-27 |
+| I213 | IMPL | rln_module: a member's switch to a new root can beat a peer's read of that root, so the peer answers `invalid` and delivery's relay rejects the message (Tier 5 step N-5d.7c, plan step 4b; read at logos-rln-modules `1f08b01`/`cbb355d`, Fable's review `tier5-plans/fable-checks/n5d7c-plan.md` §10.1; the run adds its figures) | **The prover's side.** A member proves from a cached Merkle path. The cache is filled at start and refreshed by the poller on every fourth 15 s tick (`rust-lib/src/poller.rs:11-20, 40-41, 54-63`; `path_cache.rs:1-3`). A proof fetches a path only on a cache miss, and another member's registration is not a miss (`lib.rs:1314-1325`). So after the root moves, the member keeps proving against the old root for 0 to 60 s, and then switches. 7a.6's 41-47 s lag was one draw from that cycle. **The validator's side.** A peer's window is the registry's root history, a few roots by count (lez-rln `ROOT_HISTORY_SIZE` = 4), read every 10 s (`roots.rs:18-21`). One registration moves the old root one step back, so the old root stays valid. A proof whose root the window does not hold yet answers `invalid`, and the miss only wakes the refresher for the next proof (`lib.rs:1484-1490`; `roots.rs:39-60`). The crate's own comment calls this the race of a freshly published root. **What it costs.** When the member's switch lands before the peer's read, a send in that gap is answered `invalid`, delivery's relay validator turns that into a Reject, and the peer scores the sender down. By the two cycles, the member is ahead in about one case in twelve. **How it is wrapped.** The crate is wrapped as it is. rln_module's README limits say so (7c.1's README commit), and so will delivery_module's README (N-5d.5's owed items). N-5d.7c.2's step 4b allows at most one such `invalid`, recorded with its gap; a second one, or an `invalid` for a root the peer held, fails the step. | 2026-11-27 |
 | I170 | IMPL | Tier 5: `logosctl daemon start` (G88's third follow-up, G560; the owner's "Yes, before run 2", 2026-11-26; planning's brief; Fable's review `tier5-plans/fable-checks/daemon-start.md` and planning's rulings on it) | **Built.** `src/logos_core/cli/daemonstart.nim` (which logosd: the one beside logosctl, links resolved, checked as `module_host` is; the log `logs/logosd.log`, three earlier ones kept, rotated under the session lock; the environment: `HOME`, `runtime.module_host_env`'s names read under the lock, the sanitizer settings, never `LOGOSCTL_SESSION_DIR`; the early exit reaped; the log's tail cleaned with `logtext.oneLine` and bounded) over `cli/daemonspawn.c` and its header (one `posix_spawn`: a session of its own, the session directory, the file mask 077, fd 0 `/dev/null`, the log on 1 and 2, every other descriptor close-on-exec first on every system, every signal at its default). `cli/startwait.nim`: the start list's wait, the node launcher's rule in one copy. `runtime/sanitizervars.nim`: the sanitizer settings logosd passes to its remote program and `daemon start` to logosd, one list (`remotesup` now passes `MSAN_OPTIONS` too); `tools/lint/layers.toml` lets the CLI import it. `src/logosctl.nim`: `daemon start [--wait-ready] [--log-level L]`; up when logosd lives, the socket answers `status` and its listener's pid is logosd's (`peerCred`); exits 0, 1 (`not-a-session`, `session-locked`, `logosd-unusable`, `logosd-ended` with 1), 2 (`logosd-ended`, `start-timeout` with its phase) and 4 (`instance-failed`); 120 s by default; a SIGINT or SIGTERM during the wait prints logosd's pid and log; a failed start names the session's deployment; the global `--timeout` takes a duration. `daemon/session.nim`: the layout gains `logs/`; each holder of the session lock records `<pid> <program>` through the lock's descriptor (`privateAccess`, so `durable.nim` is unchanged), parsed strictly (`parseHolder`, `holderOf`). The flake: `logosctl`'s package links its logosd into `bin/` (no store path compiled in, G145); `logosd-smoke` keeps its direct start and adds one through `logosctl daemon start --wait-ready`, stopped with `daemon stop --wait`, its clean stop read from the session's log: it checks the package's link, then starts from a copy of logosd's package with logosctl in its `bin/`, since the build sandbox shows the store as owned by nobody, which the program check refuses. `tests/support/daemonbuild.nim` links the suites' logosd beside their logosctl; `nix/msan-dlopen-suites.json` lists `test_daemon_start`, which loads a library (I77 (8)). **Docs.** DAEMON.md (the quick start; §2 `logs/` and the lock's advisory record; §12 where the log is and the exits; §13 the command, its environment contract and the platform caveats; §14 its wait), README, CONFORMANCE unchanged (no claim moves). **Tests.** `test_daemon_start` (new): the record's strict parse and the tail's cleaning; a start with JSON and text, its session, working directory, file mask (Linux) and the lock's record, `status`, `daemon stop --wait`, the rotation; a second start refused (1) with logosd's pid, its log untouched by inode and content, and with an unnamed holder; logosd's exit 1 (a lost store, G192) as 1 with the log's tail; a timeout under `test_hooks.ctl_command_delay_ms` (2, phase, pid, non-production); `--wait-ready` with a hosted instance ready and one failing its digest (4, logosd running); `--wait-ready` across an unclean end (the restored `error` waited on until recovered) and with an instance the operator stopped (named, not waited for); the environment of logosd and of its Module Host, no inherited descriptor (a pipe's EOF), SIGHUP, SIGINT and SIGCHLD at their defaults under an ignoring shell (Linux `SigIgn`) and a Module Host's end seen; a session path with spaces in a command substitution, `--log-level warn` and the NON-PRODUCTION notice; another logosd answering on a shared socket directory not taken as this start's; stand-ins beside a copy of logosctl (exit 3 as 2 with the escape sequences cleaned, exit 1 as 1, three old logs, the umask, a link resolved to its directory, a group-writable or missing logosd refused); the usage errors and an empty directory left empty for `init`. `tests/support/procinfo.nim`. | 2026-11-26 |
 | I171 | IMPL | Tier 5 wave 3 step W3-S, the core part: per-module stop deadlines, the orderly-end diagnostic and the preparation service (plan `tier5-plans/stepW3-S-plan.md` draft 3, §3.1-§3.7, §4.1; G561-G567; planning's build go and C3 go, 2026-11-26) | **Built.** C1 (`a0517c3`): the host field `stop_deadlines` (`runtime/host_config.cddl`, regenerated `host_config_types.nim`; `host_config.nim`'s checks; `plumbing.nim`'s lookup; `engine.nim`'s `newStopDeadline`, `stopDeadlineOf`, `drainDeadline`, `applyExpired`), HOST-CONFIG.md's `stop_deadlines` section and the `runtime` rows (G561, G566). C1d (`04a2185`): `daemon/daemon_config_types.nim` regenerated by `tools/regen_nim.nim`, nothing else (planning's C1d ruling). C2 (`d373b89`): `HostEndNote.clean` and `hostEnded`'s line (G567). C3 (`a5dbd6e`): `orchestration/prepare.nim` (the entries and their checks, the private thread layout, the schedule, one call's open, prepare and close), the worker's preparation service (`worker.nim`: requests and waiters in shared memory, the registry by `runtime_instance_id`, `closeService` from `destroyModule`, quiescing in `decideOne`, the run with at most 16 calls), P7 in `orchestration.nim`, P5's `preparationNeeds`, the test hooks `stallPreparations` and `setQuiesceLimitForTests`; the fixture `tests/kit/stopper_module.cddl` and `stopper_impl.nim` (direct, per-slot atomics) with its generated kit (`genfixtures_core.nim`); HOST-CONFIG.md's Preparations and P7 (G562-G565). C3b (`79e7389`): a phase's entries kept by the worker until the phase ends, `undoPreparation` and `endPreparation` taking none, the kept undo deadlines in the registry's block for the caller's wait, P7's protected-input and one-validator text (Fable's check §9). C4b: G569, the owner's acceptance in G562, and this row's deviation text. **Found while building.** `get_readiness` answers no provider address (`engine.nim`'s answer leaves `provider` out, while `list_modules`' record carries it), so a call reads the instance's record from `list_modules`; a follow-up for the engine, not changed here. A `discover` rule that names providers covers no discovery (the request names none), as I148 found for S14: P5's text and the capability-authority case grant it in a rule of its own. In a refc build `establish_route` refuses every route to a contract that marks a payload (G277), so no preparation of such a module succeeds there: the stopper fixture marks none, and the marked-method refusal is `test_orchestration`'s case on a contract of its own (`methodRoot`; C3d, after server.lan's refc run of `test_orchestration_host` failed on the marked stopper). **Gate fixes.** C3c: `?` hoisted out of the unpack constructors (lint-ctor-try), `test_orchestration_host` in `nix/msan-dlopen-suites.json`, IFC 3.9.1 read with `mirror()` (lint-xpkg); C1e: G561's hosted stop case holds the forced end, as S-24 does, since Linux confirms it before a poll sees `cleanup-timeout`; C3d as above. **Tests.** `test_host` (the `stop_deadlines` checks and lookup), `test_engine`, `test_hosted`, `test_hosted_permissions` (C1); `test_hosted`, `test_wipe_routes` (C2); `test_orchestration` (the checks, `entryFor`, the schedule and the squeeze, the layout's round trip, the line, P7 with no orchestrator) and `test_orchestration_host` (C3, 14 cases, first Fable's open limit: the `direct_static` orchestrator calls a `hosted_dynamic` provider over its own route, its comment naming Fable's evidence P-1, MX-4 and W-7; C3b's kept-entry case makes 15). **Found too:** the orchestrator's declaration cannot change under a retained store (G569). **Deviations from the plan.** The entries reach the orchestrator with each stop's or shutdown's P7 request, where plan §3.2 put `preparations` and `prepare_grace_ms` in the orchestrator's `config.cddl` and `settings.nim` checked them: planning's ruling (a), final after Fable's check §9, since a changed declaration makes every retained logosd store unrealizable (RUNTIME l.1319-1322; G569). `config.cddl`, its types and `settings.nim` are unchanged; Fable's four changes are built: the phase's entries kept until the phase ends (C3b), protected input only and the one validator with two callers (P7's doc comment, C3b; the daemon's caller in W3-S.3), and the Nim type in P7 with the daemon's own CDDL rule (C3; the rule in W3-S.3). P7 refuses only the orchestrator's own worker, not Runtime threads (W3-S.3's ctl instance calls from its handler; the wait is bounded). `endPreparation`'s bound is the grace passed, not the longest chain of undo deadlines. The quiescing limit has a test hook. No `observe_end` registration: one call per route, closed by the worker. **Limits.** A preparation's answer is released unread (G562). | 2026-11-26 |
 | I172 | IMPL | Tier 5 wave 3 step W3-S.3, the daemon part of W3-S: logosd's preparation requests (plan `tier5-plans/stepW3-S-plan.md` §4.2-§4.3, §6, §7; G568; planning's W3-S.3 brief, 2026-11-27, on X0.5's tip `199fd11`, rebased onto master `c214316`) | **Built.** D0 (`8637ae3`, core): the stopper fixture (`stopper_impl.nim`, `stopper_module.cddl` and its generated kit) moves to `logos_core/testing/kit` and `generated`, shared through `kittree` as G459's vault and bulk are, so `test_logosd` can host it. D0b (`637c041`, core): P5's `PreparationRcMethods` (`describe_provider`, `establish_route`, `close_route`) and HOST-CONFIG.md's needs. D1 (`ac793f4`): `daemon_config.cddl`'s `stop_deadlines`, `orchestration.preparations` (`lcn.dc_preparation`, `lcn.dc_preparation_undo`) and `prepare_grace_ms`, the regenerated types, `config.nim`'s checks (`PrepSettings`, `preparationContract`), compose's pass-through and S2's per-entry rules (`preparationGrants`), DAEMON.md §3, `orchestration/prepare` on lint-layers' daemon allowlist. D2 (`d09abee`): `preparing.nim` (the handoff), logosd's helper thread and second signal, `startDaemon`'s `startFailed` hook, the ctl instance's `stop_module` and `shutdown_runtime` flows, logosctl's waits, S2's Runtime Control methods, `test_hooks.prepare_unavailable`, RUN-1079's claim (core's and the SDK's files give it `out-of-scope:daemon`, X0.5's claimant rule), DAEMON.md §5, §7, §13, §14. D3 (`c846c95`): DEPLOYMENT.md §1 (G569's sentence), §13 (the Preparation row, the stop-timeout sum and table, the node's storage preparation), §26, the facts, the units' comments. D4: G568, this row, G563/G564/G569's status, I171's commit ids after the rebase onto X0.4 (`a0517c3`, `04a2185`, `d373b89`, `a5dbd6e`, `79e7389`), SPEC-STATUS. **Found while building.** P5's text named only provider-access actions, and logosd's S2 granted the orchestrator no `describe_provider`: every preparation failed `NOT_AUTHORISED` in the first live run. Core's own capability-authority case grants every Runtime Control method, so it could not show it; fixed in core by D0b. A failed start destroys the Runtime inside `startDaemon` before logosd marks the signal paths ended, so a first signal's late request could reach a destroyed handle: the `startFailed` hook clears the handle first (the window existed before W3-S.3 for a signal, and a preparation would have widened it to the phase's bound). **Tests.** `test_daemon_config` (the fields and checks, the contract under capability-authority, `stop_deadlines`' pass-through, G569's unchanged orchestrator record, S2 decided by the CA with the route's Runtime Control methods), `test_logosd` (a suite of six: SIGTERM, a second SIGTERM, `daemon stop`, `module stop` with its undo after a stale `--if-revision`, RUN-1079's hang and unavailable cases), `test_deployment` (the sixth default; the units' 90 s against the sum at the defaults and the node's figures). **Not tested:** another consumer's `shutdown_runtime` (no test module holds that grant; nothing but `ctlmodule.nim` calls P7). **Deviations from the plan.** A test hook, `prepare_unavailable`, makes the service unavailable by naming an unregistered Runtime, rather than failing the orchestrator's binding; the shell's waits read the bound from the session's daemon configuration as it is, which a configuration changed since the start can make shorter or longer than the running logosd's; DAEMON.md §7 and §14 say so, and that the stop or shutdown carries on (planning's acceptance of both deviations in its merge go, 2026-11-27). | 2026-11-27 |
