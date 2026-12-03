@@ -603,13 +603,16 @@ proc probeInit(
     of "fail-init":
       result.code = CErrorCode(ord(ecModule))
       result.message = "the probe refused to start"
+      deallocShared(p)
       return
     of "fail-init-context":
       outContext[] = cast[ptr LogosModuleContext](addr failedContext)
       result.code = CErrorCode(ord(ecModule))
       result.message = "the probe refused to start"
+      deallocShared(p)
       return
     of "ok-null":
+      deallocShared(p)
       return
     of "block-init":
       waitGo(p.dir)
