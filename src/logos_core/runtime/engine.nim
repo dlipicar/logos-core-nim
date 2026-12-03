@@ -12795,9 +12795,19 @@ proc deliverable(st: State, rec: RcRec, e: RcEntry, answers: seq[AuthzAnswer]): 
   false
 
 proc handOver(x: Inst, e: RcEntry, reply: ReplyChannel) =
-  ## Admitted: the handler counts toward its subscriber until it returns.
+  ## Admitted: the handler counts toward its subscriber until it returns. A
+  ## hosted subscriber's (`hostsup.forwardEvent`) uses the records of its Module
+  ## Host, which `hostGone` and a failed attempt let go of without waiting for
+  ## `rcHandlers`: it has a reference of its own.
   inc x.rcHandlers
-  reply.answer(Reply(admitted: true, name: e.blob.name, bytes: e.blob.bytes))
+  let h = x.hostOf
+  if h != nil:
+    retain(h)
+  reply.answer(
+    Reply(
+      admitted: true, name: e.blob.name, bytes: e.blob.bytes, host: cast[pointer](h)
+    )
+  )
 
 proc drainRemoteRc(st: State, rec: RcRec) {.gcsafe.} =
   ## [5-7b; G413 lifted; RUN-0676, RUN-0677] Delivers queued Runtime Control

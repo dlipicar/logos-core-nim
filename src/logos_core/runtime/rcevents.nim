@@ -31,6 +31,7 @@ import logos_sdk_common/abi/types
 import logos_sdk_common/base/perthread
 import logos_sdk_common/iface/outcome
 import ./[callside, entryframe, events, firstfresh, plumbing, subend]
+from ./hostsup import Host, dropHost
 
 when defined(lcnTestHooks):
   import std/os
@@ -226,6 +227,7 @@ proc drain(e: Engine, s: ptr RcSub) =
     let r = e.call(Request(kind: rqRcDeliver, handle: s, gated: gated))
     if r.admitted:
       s.run(r.name, r.bytes)
+      dropHost(cast[Host](r.host)) # the delivery's
       e.post(Msg(kind: mkRcHandled, target: s))
     if gated:
       s.leaveGate()

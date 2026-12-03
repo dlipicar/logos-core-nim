@@ -1196,6 +1196,9 @@ type
       ## rqRc, rqRcPrecheck: what the applied Runtime Control decision
       ## requires the caller to record (`callaudit.nim`); empty: nothing
     name*: string ## rqRcDeliver: the admitted event's name (its bytes in `bytes`)
+    host*: pointer
+      ## rqRcDeliver: the subscriber's Module Host (a retained `hostsup.Host`),
+      ## which the worker drops once the handler has returned; nil: none
     drained*: bool
       ## rqRcDeliver: the drain ends here (no entry left, the subscription
       ## inactive, or its quota used); the worker leaves it

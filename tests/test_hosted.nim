@@ -1315,6 +1315,39 @@ when defined(posix) or defined(windows):
       live = nil
       check e.close(initDuration(seconds = 10 * Slow))
 
+    test "[IMPL-DECISION G271] S-14b the Loader fails under a Runtime Control event on its way to a host: the host's records stay until that handler has returned":
+      let cfg = hostedConfig()
+      discard cfg.prepare("subscribe " & ModuleStateEv)
+      let e = fixtureEngine(cfg)
+      let freed = hostsFreedForTests()
+      let begun = forwardsForTests()
+      holdForwardForTests(true)
+      discard e.create(probe(), "p").tryGet
+      check e.start("p").tryGet.state == msReady
+      # The probe's own `loaded` to `ready` is held on the Runtime's event worker.
+      check waitUntil(
+        proc(): bool =
+          forwardsForTests() > begun
+      )
+      check e.setLoaderFaultsForTests(LoaderFaults(reportFailure: true)).isOk
+      check e.view("p").tryGet.state == msError
+      check noHostLeft()
+      check waitUntil(
+        proc(): bool =
+          not e.cleanupPending("p")
+      )
+      sleep(300 * Slow)
+      check hostsFreedForTests() == freed
+      holdForwardForTests(false)
+      check waitUntil(
+        proc(): bool =
+          hostsFreedForTests() == freed + 1
+      )
+      e.requestShutdown()
+      check e.awaitShutdown().isOk
+      live = nil
+      check e.close(initDuration(seconds = 10 * Slow))
+
     test "[RUN-1068] [RUN-1070] S-15 the Loader fails while a host's end is not yet confirmed: cleanup stays unresolved and nothing starts until it is":
       let cfg = hostedConfig()
       discard cfg.prepare()

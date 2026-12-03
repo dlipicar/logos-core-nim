@@ -527,8 +527,8 @@ when defined(posix) or defined(windows):
       h.services = services
 
   when defined(lcnTestHooks):
-    var doneHeld: Atomic[bool]
-    var donesBegun, hostsFreed: Atomic[int]
+    var doneHeld, forwardHeld: Atomic[bool]
+    var donesBegun, forwardsBegun, hostsFreed: Atomic[int]
 
     proc holdAsyncDoneForTests*(on: bool) =
       ## Every completion callback of a host's prepared Runtime Control call
@@ -538,6 +538,15 @@ when defined(posix) or defined(windows):
     proc asyncDonesForTests*(): int =
       ## How many such callbacks began in this process.
       donesBegun.load
+
+    proc holdForwardForTests*(on: bool) =
+      ## Every Runtime Control event for a host's subscription stays where its
+      ## handler on the Runtime's side begins while `on`.
+      forwardHeld.store(on)
+
+    proc forwardsForTests*(): int =
+      ## How many such handlers began in this process.
+      forwardsBegun.load
 
     proc hostsFreedForTests*(): int =
       ## How many hosts this process has freed.
@@ -1638,8 +1647,13 @@ when defined(posix) or defined(windows):
   ) {.cdecl.} =
     ## [G271] The direct handler of a hosted subscription, on a Runtime event
     ## worker: the entry goes to the host, and this returns once the host's
-    ## handler has (or the host has ended).
+    ## handler has (or the host has ended). Its worker holds a reference to the
+    ## host (`engine.handOver`).
     bindingEnter()
+    when defined(lcnTestHooks):
+      discard forwardsBegun.fetchAdd(1)
+      while forwardHeld.load:
+        sleep(1)
     let p = cast[ptr ProxySubObj](userData)
     let h = p.host
     var data = newSeq[byte](int(cborDataLen))
