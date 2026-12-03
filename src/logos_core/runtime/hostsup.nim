@@ -1575,13 +1575,11 @@ when defined(posix) or defined(windows):
     Opt.none(LcnCarrierFailure)
 
   proc findSub(h: Host, local: uint64): ptr ProxySubObj =
-    withLock h.lock:
-      var p = h.subs
-      while p != nil:
-        if p.local == local:
-          return p
-        p = p.next
-    nil
+    ## Under `h.lock`, and the record is the caller's only as long: a proxy worker
+    ## whose `subscribe` failed takes it out under the lock and frees it.
+    result = h.subs
+    while result != nil and result.local != local:
+      result = result.next
 
   proc hostedRequest(h: Host, kind: RequestKind): plumbing.Request =
     ## [plan §2.8] A request about a hosted consumer's handle, made through the
@@ -2295,26 +2293,25 @@ when defined(posix) or defined(windows):
     of K.lcn_Carrier_rc_unsubscribe:
       let u = m.arm_lcn_Carrier_rc_unsubscribe
       if u.in_handler.isSome:
-        let p = h.findSub(u.in_handler.get)
         var beside = false
-        if p != nil:
-          withLock h.lock:
-            if p.delivering:
-              beside = true
-              try:
-                p.nested.send(f)
-              except Exception:
-                beside = false
-              broadcast(h.cond)
+        withLock h.lock:
+          let p = h.findSub(u.in_handler.get)
+          if p != nil and p.delivering:
+            beside = true
+            try:
+              p.nested.send(f)
+            except Exception:
+              beside = false
+            broadcast(h.cond)
         if beside:
           return true
       s.enqueue(h, move m)
     of K.lcn_Carrier_rc_delivered:
       let d = m.arm_lcn_Carrier_rc_delivered
-      let p = h.findSub(d.local)
-      if p != nil:
-        var ahead = false
-        withLock h.lock:
+      var ahead = false
+      withLock h.lock:
+        let p = h.findSub(d.local)
+        if p != nil:
           # [SPEC RUNTIME l.889, l.891; G267] The host's frames are untrusted
           # input: an acknowledgement of an entry not yet sent would let later
           # entries pass before its handler returned (G178).
@@ -2323,11 +2320,11 @@ when defined(posix) or defined(windows):
           elif d.seq > p.acked:
             p.acked = d.seq
           broadcast(h.cond)
-        if ahead:
-          h.carrierLost(
-            "the carrier to the Module Host failed: an acknowledgement of an entry not sent"
-          )
-          return false
+      if ahead:
+        h.carrierLost(
+          "the carrier to the Module Host failed: an acknowledgement of an entry not sent"
+        )
+        return false
     of K.lcn_Carrier_rc_async_submit, K.lcn_Carrier_rc_async_cancel:
       h.asyncOp(m)
     of K.lcn_Carrier_call_ended:
