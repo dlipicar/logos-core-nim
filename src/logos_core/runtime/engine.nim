@@ -1879,6 +1879,18 @@ proc endServices(
         st.endCall(a, failure(ecNotReady, "the consumer's realization ended"), okEnded)
     elif a.provider == instance and not a.terminal:
       st.endUnanswered(a, failure(ecTransport, "the provider's realization ended"))
+  # [IMPL] The consumer's ended remote routes go with its attempt. Until then a
+  # record refuses a materialization that is past the source actor
+  # (`materializeRemote`, from the current attempt alone); from now on the actor
+  # refuses the route itself. [SPEC RUNTIME l.3086] Identity needs no tombstone.
+  let x = st.instances.getOrDefault(instance)
+  if x.isNil or x.current.len == 0 or x.current == token:
+    var gone: seq[(string, string)]
+    for k, r in st.srcRoutes:
+      if r.consumer == instance and r.isTerminal and not r.reachable:
+        gone.add(k)
+    for k in gone:
+      st.srcRoutes.del(k)
 
 proc endRegsGone(st: State, consumer: string, n: int) =
   ## [I86] `n` of the consumer's `observe_end` registrations fired or were
@@ -2145,7 +2157,7 @@ proc endFacadeRoutes(st: State, provider: string, failure: RouteFailureCode) =
     return
   for x in st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, provider):
     if x notin st.srcRoutes:
-      # [SPEC RUNTIME l.3341 (RUN-1049)] Its first materialization may be past
+      # [SPEC RUNTIME l.3548 (RUN-1049)] Its first materialization may be past
       # the source actor and not here yet (`materializeRemote`).
       st.srcRoutes[x] =
         Route(id: x.route, consumer: x.consumer, mode: rmLocalTransport, state: rtReady)
@@ -11358,7 +11370,7 @@ proc materializeRemote(st: State, q: Request) =
     )
     st.srcRoutes[k] = r
   elif r.isTerminal:
-    # [SPEC RUNTIME l.3341, l.3549; RUN-1049] An ended route is never set back
+    # [SPEC RUNTIME l.3342, l.3548; RUN-1049] An ended route is never set back
     # to ready; its handles and links ended with it.
     q.reply.answerError(r.endCode, "the remote route is " & $r.state)
     return
@@ -12785,9 +12797,19 @@ proc deliverable(st: State, rec: RcRec, e: RcEntry, answers: seq[AuthzAnswer]): 
   false
 
 proc handOver(x: Inst, e: RcEntry, reply: ReplyChannel) =
-  ## Admitted: the handler counts toward its subscriber until it returns.
+  ## Admitted: the handler counts toward its subscriber until it returns. A
+  ## hosted subscriber's (`hostsup.forwardEvent`) uses the records of its Module
+  ## Host, which `hostGone` and a failed attempt let go of without waiting for
+  ## `rcHandlers`: it has a reference of its own.
   inc x.rcHandlers
-  reply.answer(Reply(admitted: true, name: e.blob.name, bytes: e.blob.bytes))
+  let h = x.hostOf
+  if h != nil:
+    retain(h)
+  reply.answer(
+    Reply(
+      admitted: true, name: e.blob.name, bytes: e.blob.bytes, host: cast[pointer](h)
+    )
+  )
 
 proc drainRemoteRc(st: State, rec: RcRec) {.gcsafe.} =
   ## [5-7b; G413 lifted; RUN-0676, RUN-0677] Delivers queued Runtime Control
@@ -13044,6 +13066,8 @@ when defined(lcnTestHooks):
         if r.failure.isSome:
           text.add(" " & $r.failure.get)
       q.reply.answer(Reply(id: text))
+    of "src-routes":
+      q.reply.answer(Reply(conn: uint64(st.srcRoutes.len))) # `srcRoutesForTests`
     of "facade-remove":
       # [5-7b; RUN-1047] `removeFacadeForTests`: removes facade record and ends
       # directly-backed routes (never continuation-resolved routes).
@@ -16176,6 +16200,10 @@ when defined(lcnTestHooks):
         kind: rqTransportHook, reason: "src-route", instance: consumer, route: route
       )
     ).id
+
+  proc srcRoutesForTests*(e: Engine): int =
+    ## A test hook: how many records of remote routes the engine has.
+    int(e.call(Request(kind: rqTransportHook, reason: "src-routes")).conn)
 
   proc removeFacadeForTests*(e: Engine, provider: string) =
     ## A test hook (5-7b; RUN-1047): removes a facade record and ends directly-

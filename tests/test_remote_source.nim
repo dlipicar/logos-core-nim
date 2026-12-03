@@ -481,7 +481,7 @@ when defined(posix) or defined(windows):
         ecNotAuthorised
       check st.ticketOffers.load == 1
 
-    test "[RUN-1093] [SPEC RUNTIME l.589, l.3341] a remote route its consumer's stop closed is not revived for the consumer's next attempt":
+    test "[RUN-1093] [SPEC RUNTIME l.589, l.3342] a remote route its consumer's stop closed is not revived for the consumer's next attempt":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)
       defer:
@@ -822,13 +822,13 @@ when defined(posix) or defined(windows):
         @[wrongPeer, failedTargetText(HandshakeFailure(cause: fcTls), 1)]
 
     proc refusedLines(p: RemotePair): seq[string] =
-      ## [RUN-0587] The source's records of the `connect_remote`s it refused.
+      ## [RUN-0587] [RUN-0589] The source's records of the `connect_remote`s it refused.
       for line in p.src.diagnostics():
         let i = line.find("connect_remote to the Runtime ")
         if i >= 0:
           result.add(line[i .. ^1])
 
-    test "[RUN-0587] a connect_remote this Runtime refuses itself leaves its own record: not enrolled, denied by the authority, and no decision obtained":
+    test "[RUN-0587] [RUN-0589] a connect_remote this Runtime refuses itself leaves its own record: not enrolled, refused under a decision, and no decision obtained":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(
         w,
@@ -866,15 +866,54 @@ when defined(posix) or defined(windows):
       const Unenrolled = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
       check refusedAs(Unenrolled) == To & Unenrolled & ": not enrolled for consumer c1"
       check refusedAs(partyC.id) ==
-        To & partyC.id & ": denied by decision <id> for consumer c1"
+        To & partyC.id & ": refused under decision <id> for consumer c1"
       check refusedAs(partyB.id) ==
         To & partyB.id &
         ": no authority decision could be obtained or validated (<id>) for consumer c1"
 
-    test "[RUN-0587] a module that asks for refused Runtimes in a loop does not flood the retained records, and each refusal is counted":
-      const Asks = 300
+    test "[RUN-0589] a connect_remote refused for an allow narrower than its scope names that decision, and does not call it a deny":
+      resetFake()
+      defer:
+        resetFake()
       let (w, s) = nextCaseDir()
-      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      let p = newRemotePair(w, s, partyA, partyB, partyC, PairOpts(srcFakeCa: true))
+      defer:
+        p.finish()
+      setScript(
+        Rule(
+          what: "rc:?",
+          consumer: "c1",
+          verdict: vAllow,
+          validMs: Everything,
+          narrowControl: @[RcNarrow(modules: Opt.some(@["meter_module"]))],
+        )
+      )
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code ==
+        ecNotAuthorised
+      require until(p.refusedLines.len == 1)
+      let asked = p.src.answers.filterIt(it.request.operation == "connect_remote")
+      require asked.len == 1
+      check p.refusedLines[0] ==
+        "connect_remote to the Runtime " & partyB.id & ": refused under decision " &
+        asked[0].decisionId & " for consumer c1"
+
+    test "[RUN-0587] [RUN-0589] a module that asks for refused Runtimes in a loop does not flood the retained records, and each refusal is counted":
+      const
+        Asks = 300
+        Denied = 50
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          srcEnrolled: @[partyB, partyC],
+          srcPolicy: denying(deny(operation = "connect_remote", target = partyC.id)),
+        ),
+      )
       defer:
         p.finish()
       for i in 0 ..< Asks:
@@ -886,19 +925,31 @@ when defined(posix) or defined(windows):
           else:
             "aaaaaaaa-bbbb-4ccc-8ddd-" & align($i, 12, '0')
         check connectRem(p.c1Rc, id, p.dstPort, p.rcRoot, rb).code == ecNotAuthorised
-      proc counted(): int =
-        ## What the records say in all.
+      for i in 0 ..< Denied:
+        var rb: LogosRuntimeControlBinding
+        check connectRem(p.c1Rc, partyC.id, p.dstPort, p.rcRoot, rb).code ==
+          ecNotAuthorised
+      proc counted(kind, tail: string): seq[int] =
+        ## What the lines of one kind stand for, in order.
         for line in p.refusedLines:
-          let i = line.rfind(" (")
-          if line.endsWith(" since the last such line)"):
-            result += parseInt(line[i + 2 ..< line.len].split(' ')[0])
-          else:
-            inc result
+          if kind in line:
+            let i = line.rfind(" (")
+            if line.endsWith(" since the last such line" & tail):
+              result.add(parseInt(line[i + 2 ..< line.len].split(' ')[0]))
+            else:
+              result.add(1)
 
-      require until(counted() == Asks)
-      check p.refusedLines.len <= 10 # one at once, then one per window
-      check p.refusedLines[^1].startsWith(
-        "connect_remote to the Runtime (no Runtime id): not enrolled for consumer c1 ("
+      proc folds(kind, tail: string, asks: int) =
+        checkpoint kind
+        require until(counted(kind, tail).foldl(a + b, 0) == asks)
+        check counted(kind, tail).len in 2 .. 10 # one at once, then one per window
+
+      folds(": not enrolled", ", of any Runtime)", Asks)
+      folds(partyC.id & ": refused under decision ", ")", Denied)
+      check p.refusedLines.anyIt(
+        it.startsWith(
+          "connect_remote to the Runtime (no Runtime id): not enrolled for consumer c1 ("
+        )
       )
 
     test "[IFC-0495] [IFC-0496] [IFC-0502] an endpoint that is not one deterministic value naming another Runtime at a remote address is INVALID_PARAMS, with no binding and nothing dialed":
@@ -1747,6 +1798,23 @@ when defined(posix) or defined(windows):
       st.breakConns.store(true)
       check rcCall(addr rb, "get_self", @[0xA0'u8]).code == ecTransport
       check until(st.activeConns.load == 0)
+      rb.vtable.release(addr rb)
+
+    test "[TRN-0055] [IMPL-DECISION G713] a target that sends a length over the limit gets INVALID_PARAMS and a closed connection, and the call in flight is TRANSPORT_ERROR":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+      st.overLimit.store(true)
+      check rcCall(addr rb, "get_self", @[0xA0'u8]).code == ecTransport
+      check until(st.activeConns.load == 0)
+      check st.refusedWith.load == ord(ecInvalidParams)
       rb.vtable.release(addr rb)
 
     test "[IMPL-DECISION G575] [IMPL-DECISION G713] a dial ends with its consumer's stop, and a connection that opens after it is closed":

@@ -226,6 +226,8 @@ type
     call: LogosAsyncCall
     hostCall: uint64
     remote: bool ## through a remote RC binding
+    inside: bool
+      ## under `host.lock`: the supervision thread is in its `submit` or `cancel`
     next: ptr ProxyAsyncObj
 
   ProxyRemoteObj = object ## [G573; IFC-0508] One remote RC binding held by a host.
@@ -525,8 +527,8 @@ when defined(posix) or defined(windows):
       h.services = services
 
   when defined(lcnTestHooks):
-    var doneHeld: Atomic[bool]
-    var donesBegun, hostsFreed: Atomic[int]
+    var doneHeld, forwardHeld: Atomic[bool]
+    var donesBegun, forwardsBegun, hostsFreed: Atomic[int]
 
     proc holdAsyncDoneForTests*(on: bool) =
       ## Every completion callback of a host's prepared Runtime Control call
@@ -537,37 +539,64 @@ when defined(posix) or defined(windows):
       ## How many such callbacks began in this process.
       donesBegun.load
 
+    proc holdForwardForTests*(on: bool) =
+      ## Every Runtime Control event for a host's subscription stays where its
+      ## handler on the Runtime's side begins while `on`.
+      forwardHeld.store(on)
+
+    proc forwardsForTests*(): int =
+      ## How many such handlers began in this process.
+      forwardsBegun.load
+
     proc hostsFreedForTests*(): int =
       ## How many hosts this process has freed.
       hostsFreed.load
+
+  proc takeAsync(h: Host, call: uint64, remotes = false): ptr ProxyAsyncObj =
+    ## Takes a prepared call out of `h.asyncs` for its release: the host's call
+    ## `call`, or with `remotes` the next one through a remote binding; nil when
+    ## there is none. [SPEC INTERFACE l.2039, l.2044] The host's frames are
+    ## untrusted input: none reaches the call from here on, and a `submit` or
+    ## `cancel` that was inside the binding has returned. Only the supervision
+    ## thread runs those; they post and wait for no thread. It comes here itself
+    ## only between them.
+    withLock h.lock:
+      var q = addr h.asyncs
+      while q[] != nil:
+        let p = q[]
+        if (if remotes: p.remote else: p.hostCall == call):
+          q[] = p.next
+          while p.inside:
+            wait(h.cond, h.lock)
+          return p
+        q = addr p.next
+    nil
+
+  proc releaseAsync(p: ptr ProxyAsyncObj) =
+    ## [SPEC INTERFACE l.2040-2045] Releases a call `takeAsync` took. Its
+    ## completion callback, which uses the record, has returned then.
+    p.call.vtable.release(addr p.call)
+    freeShared(p)
 
   proc releaseRemoteAsyncs(h: Host) =
     ## [G573; G711] Gives back the calls an ended host had prepared through its
     ## remote bindings: their completions use its records. Nothing of the host
     ## runs any more.
     while true:
-      var call: LogosAsyncCall
-      withLock h.lock:
-        var a = h.asyncs
-        while a != nil:
-          if a.remote and a.call.vtable != nil:
-            call = a.call
-            a.call.vtable = nil
-            break
-          a = a.next
-      if call.vtable == nil:
+      let p = h.takeAsync(0, remotes = true)
+      if p == nil:
         return
-      call.vtable.release(addr call)
+      p.releaseAsync()
 
   proc abandonAsyncs(h: Host) =
     ## Gives up the local calls an ended host prepared and never released: each
     ## holds one of `MaxAsyncCalls`, and its completion uses the host's records.
-    var a = h.asyncs
-    while a != nil:
-      if a.call.vtable != nil and h.abandon != nil:
-        h.abandon(addr a.call)
-        a.call.vtable = nil
-      a = a.next
+    while h.asyncs != nil:
+      let p = h.asyncs
+      h.asyncs = p.next
+      if h.abandon != nil:
+        h.abandon(addr p.call)
+      freeShared(p)
 
   proc freeHost(h: Host) =
     # [G711] First what may still call back with `subs` and `asyncs`.
@@ -617,11 +646,6 @@ when defined(posix) or defined(windows):
       p.nested.drainClose()
       freeShared(p)
       p = n
-    var a = h.asyncs
-    while a != nil:
-      let n = a.next
-      freeShared(a)
-      a = n
     h.lane0.drainClose()
     h.writer.deinitWriter()
     deinitCond(h.cond)
@@ -1551,22 +1575,11 @@ when defined(posix) or defined(windows):
     Opt.none(LcnCarrierFailure)
 
   proc findSub(h: Host, local: uint64): ptr ProxySubObj =
-    withLock h.lock:
-      var p = h.subs
-      while p != nil:
-        if p.local == local:
-          return p
-        p = p.next
-    nil
-
-  proc findAsync(h: Host, call: uint64): ptr ProxyAsyncObj =
-    withLock h.lock:
-      var p = h.asyncs
-      while p != nil:
-        if p.hostCall == call:
-          return p
-        p = p.next
-    nil
+    ## Under `h.lock`, and the record is the caller's only as long: a proxy worker
+    ## whose `subscribe` failed takes it out under the lock and frees it.
+    result = h.subs
+    while result != nil and result.local != local:
+      result = result.next
 
   proc hostedRequest(h: Host, kind: RequestKind): plumbing.Request =
     ## [plan §2.8] A request about a hosted consumer's handle, made through the
@@ -1632,10 +1645,18 @@ when defined(posix) or defined(windows):
   ) {.cdecl.} =
     ## [G271] The direct handler of a hosted subscription, on a Runtime event
     ## worker: the entry goes to the host, and this returns once the host's
-    ## handler has (or the host has ended).
+    ## handler has (or the host has ended). Its worker holds a reference to the
+    ## host (`engine.handOver`). A remote binding's lane has none: the binding's
+    ## release waits for this handler, except one this handler's own `unsubscribe`
+    ## ran into on this thread. So it takes one.
     bindingEnter()
+    when defined(lcnTestHooks):
+      discard forwardsBegun.fetchAdd(1)
+      while forwardHeld.load:
+        sleep(1)
     let p = cast[ptr ProxySubObj](userData)
     let h = p.host
+    retain(h)
     var data = newSeq[byte](int(cborDataLen))
     for i in 0 ..< data.len:
       data[i] = cborData[i]
@@ -1670,6 +1691,7 @@ when defined(posix) or defined(windows):
         wait(h.cond, h.lock)
     p.delivering = false
     release(h.lock)
+    dropHost(h)
 
   proc asyncDone(
       userData: pointer,
@@ -1841,7 +1863,7 @@ when defined(posix) or defined(windows):
         let pr = createShared(ProxyRemoteObj)
         pr.host = h
         pr.binding = b
-        pr.refs = 1
+        pr.refs = 2 # the list's, and this worker's: the host may guess its id
         withLock h.lock:
           inc h.nextRemote
           pr.id = h.nextRemote
@@ -1853,6 +1875,7 @@ when defined(posix) or defined(windows):
           addr pr.binding, forwardRemoteSubEnd, pr
         )
         r.remote = Opt.some(pr.id)
+        h.dropRemote(pr)
       h.reply(r)
     of K.lcn_Carrier_rc_release_remote:
       let c = m.arm_lcn_Carrier_rc_release_remote
@@ -1971,10 +1994,9 @@ when defined(posix) or defined(windows):
       h.reply(LcnCarrierRcReply(id: c.id, failure: f))
     of K.lcn_Carrier_rc_async_release:
       let c = m.arm_lcn_Carrier_rc_async_release
-      let p = h.findAsync(c.call)
-      if p != nil and p.call.vtable != nil:
-        p.call.vtable.release(addr p.call)
-        p.call.vtable = nil
+      let p = h.takeAsync(c.call)
+      if p != nil:
+        p.releaseAsync()
       h.reply(LcnCarrierRcReply(id: c.id))
     of K.lcn_Carrier_rc_materialize:
       # [plan §2.8; part 4b-3.3] The Runtime's §4.1 checks against its current
@@ -2169,7 +2191,8 @@ when defined(posix) or defined(windows):
 
   proc asyncOp(h: Host, m: LcnCarrierMessage) =
     ## Supervision thread: submit and cancel never block, and keep the order the
-    ## host sent them in.
+    ## host sent them in. A call the host has not prepared, or whose release has
+    ## begun, gets nothing (`takeAsync`).
     type K = LcnCarrierMessageKind
     if not h.enterOp():
       return
@@ -2178,13 +2201,43 @@ when defined(posix) or defined(windows):
         m.arm_lcn_Carrier_rc_async_submit.call
       else:
         m.arm_lcn_Carrier_rc_async_cancel.call
-    let p = h.findAsync(call)
-    if p != nil and p.call.vtable != nil:
+    var p: ptr ProxyAsyncObj
+    withLock h.lock:
+      p = h.asyncs
+      while p != nil and p.hostCall != call:
+        p = p.next
+      if p != nil:
+        p.inside = true
+    if p != nil:
       if m.kind == K.lcn_Carrier_rc_async_submit:
         p.call.vtable.submit(addr p.call)
       else:
         p.call.vtable.cancel(addr p.call)
+      withLock h.lock:
+        p.inside = false
+        broadcast(h.cond)
     h.leaveOp()
+
+  when defined(lcnTestHooks):
+    proc proxyForTests*(h: Host, m: LcnCarrierMessage) =
+      ## Runs `m` of `h` on this thread: a submit or cancel as the supervision
+      ## thread does, any other lane-1 request as a proxy worker does.
+      if m.kind in {
+        LcnCarrierMessageKind.lcn_Carrier_rc_async_submit,
+        LcnCarrierMessageKind.lcn_Carrier_rc_async_cancel,
+      }:
+        h.asyncOp(m)
+      elif h.enterOp():
+        h.runJob(m)
+        h.leaveOp()
+
+    proc preparedForTests*(h: Host): int =
+      ## How many prepared calls `h` has a record of.
+      withLock h.lock:
+        var p = h.asyncs
+        while p != nil:
+          inc result
+          p = p.next
 
   # The supervision thread ------------------------------------------------------------------
 
@@ -2245,26 +2298,25 @@ when defined(posix) or defined(windows):
     of K.lcn_Carrier_rc_unsubscribe:
       let u = m.arm_lcn_Carrier_rc_unsubscribe
       if u.in_handler.isSome:
-        let p = h.findSub(u.in_handler.get)
         var beside = false
-        if p != nil:
-          withLock h.lock:
-            if p.delivering:
-              beside = true
-              try:
-                p.nested.send(f)
-              except Exception:
-                beside = false
-              broadcast(h.cond)
+        withLock h.lock:
+          let p = h.findSub(u.in_handler.get)
+          if p != nil and p.delivering:
+            beside = true
+            try:
+              p.nested.send(f)
+            except Exception:
+              beside = false
+            broadcast(h.cond)
         if beside:
           return true
       s.enqueue(h, move m)
     of K.lcn_Carrier_rc_delivered:
       let d = m.arm_lcn_Carrier_rc_delivered
-      let p = h.findSub(d.local)
-      if p != nil:
-        var ahead = false
-        withLock h.lock:
+      var ahead = false
+      withLock h.lock:
+        let p = h.findSub(d.local)
+        if p != nil:
           # [SPEC RUNTIME l.889, l.891; G267] The host's frames are untrusted
           # input: an acknowledgement of an entry not yet sent would let later
           # entries pass before its handler returned (G178).
@@ -2273,11 +2325,11 @@ when defined(posix) or defined(windows):
           elif d.seq > p.acked:
             p.acked = d.seq
           broadcast(h.cond)
-        if ahead:
-          h.carrierLost(
-            "the carrier to the Module Host failed: an acknowledgement of an entry not sent"
-          )
-          return false
+      if ahead:
+        h.carrierLost(
+          "the carrier to the Module Host failed: an acknowledgement of an entry not sent"
+        )
+        return false
     of K.lcn_Carrier_rc_async_submit, K.lcn_Carrier_rc_async_cancel:
       h.asyncOp(m)
     of K.lcn_Carrier_call_ended:

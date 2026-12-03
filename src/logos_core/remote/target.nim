@@ -70,7 +70,6 @@ const
   ExitLost = 70
   RuntimeControlModule = "logos_runtime_control"
   PendingLegTtlMs = 60_000 ## [IMPL] pending local leg ticket redemption window
-  RefusalMs = 500 ## [IMPL] for the ProtocolError that answers a bad Hello response
 
 type
   Phase = enum
@@ -84,7 +83,7 @@ type
     provider: string
     expectedRoot: Digest
     channelBinding: seq[byte]
-      ## [SPEC TRANSPORT l.1265-1272; TRN-0231] RFC 9266 `tls-exporter` bound
+      ## [SPEC TRANSPORT l.1265-1273; TRN-0231] RFC 9266 `tls-exporter` bound
       ## to this local leg; wiped on session end
     helloResp: seq[byte]
     digest: Digest

@@ -61,12 +61,12 @@ when defined(posix) or defined(windows):
   from ../src/logos_core/runtime/routes import selectContract, methodRoot
   from ../src/logos_core/runtime/hostsup import nil # compiles hostspawn.c
   import ../src/logos_core/remote/[carrier, failfold]
-  from ../src/logos_core/remote/leg import openLeg, writeLeg
+  from ../src/logos_core/remote/leg import openLeg, readLeg, writeLeg
   import ../src/logos_core/transport/[boundary, envelope, hello]
   import ../src/logos_core/transport/io/[endpoint, peercred]
-  from ../src/logos_core/transport/framing import prefixOf
+  from ../src/logos_core/transport/framing import MinFrameLimit, prefixOf
   from ../src/logos_core/transport/io/sock import
-    fdClose, setNonblock, sockRecv, wouldBlock
+    fdClose, setNonblock, sockRecv, sockSend, wouldBlock
   import ../src/logos_core/transport/session as tsession
   import
     ../src/logos_core/testing/kit/vault_impl,
@@ -624,9 +624,8 @@ when defined(posix) or defined(windows):
         f.seen(text)
     )
 
-  proc acceptedBytes(listener: cint): seq[byte] =
-    ## What the next connection to `listener` brings until its end, or until
-    ## nothing more comes for a while.
+  proc acceptedFd(listener: cint): cint =
+    ## The next connection to `listener`, not blocking.
     var fd: cint = -1
     discard waitUntil(
       proc(): bool =
@@ -640,6 +639,11 @@ when defined(posix) or defined(windows):
           fd >= 0
     )
     doAssert fd >= 0, "nobody connected"
+    fd
+
+  proc bytesFrom(fd: cint): seq[byte] =
+    ## What `fd` brings until its end, or until nothing more comes for a while;
+    ## closes it.
     var idle = 0
     while idle < 10:
       var b: array[64, byte]
@@ -654,6 +658,10 @@ when defined(posix) or defined(windows):
       else:
         break
     discard fdClose(fd)
+
+  proc acceptedBytes(listener: cint): seq[byte] =
+    ## What the next connection to `listener` brings.
+    bytesFrom(acceptedFd(listener))
 
   # Cases ---------------------------------------------------------------------------------
 
@@ -1021,6 +1029,41 @@ when defined(posix) or defined(windows):
         let t = waitFor openLeg(ep.path, other)
         check t.isErr and t.error.mismatch
         check ep.listener.acceptedBytes() == newSeq[byte]()
+
+    test "[TRN-0054] [TRN-0055] [TRN-0199] [DECISIONS G414] a leg answers a length over the limit with INVALID_PARAMS and reads nothing of the body":
+      let base = shortBase / "legover"
+      createDir(base)
+      check protectEndpointBase(base).isOk
+      let ep = createEndpoint(base, MeterModule).tryGet
+      defer:
+        discard removeEndpoint(ep)
+      var mine = selfPeerIdentity().tryGet
+      defer:
+        closePeerIdentity(mine)
+      let t = (waitFor openLeg(ep.path, mine)).tryGet
+      let fd = ep.listener.acceptedFd()
+      var prefix = prefixOf(MinFrameLimit + 1)
+      check sockSend(fd, addr prefix[0], csize_t(prefix.len)) == prefix.len
+      check (waitFor t.readLeg(uint32(MinFrameLimit))).isNone
+      waitFor t.closeWait()
+      let body = protocolErrorBody(ecInvalidParams)
+      check fd.bytesFrom() == @(prefixOf(body.len)) & body
+
+    test "[TRN-0054] [TRN-0055] [TRN-0199] the listener answers a length over the limit with INVALID_PARAMS and closes the connection: as its first frame, on a Runtime Control connection and on a provider session":
+      let f = newFx()
+      proc overLimit(s: TlsStream): Ending =
+        check s.engine.writeApp(prefixOf(MinFrameLimit + 1)).isOk
+        discard waitFor s.writeFrame(@[1'u8]) # sends the prefix too
+        s.endOf()
+
+      var rc = f.rcOpen()
+      let (_, routes) = rc.establish("k1")
+      let (code, session) = f.session(routes[0].ticketOf)
+      check code == ecOk
+      for s in [f.dial(), session.s, rc.s]:
+        let e = s.overLimit()
+        check e.ended and e.code == Opt.some(ecInvalidParams)
+      f.finish()
 
     test "[TRN-0190] [TRN-0191] [LDR-0055] [IMPL-DECISION G740] logos_remote answers a session TRANSPORT_ERROR when its local leg's endpoint is not the expected Runtime's: the leg's Hello is not sent, and the session ends with its ticket unused":
       putEnv("LCN_REMOTE_TEST_LEG_PEER", "other")

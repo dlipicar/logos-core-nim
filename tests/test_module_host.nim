@@ -5,7 +5,8 @@
 ## (`hostsup.spawnProcess`, through a stand-in program), and the parent the
 ## spawn names (`--parent=<pid>`, G264 amended 2026-11-21; Tier 5 step 5-7a-1).
 ## And the supervisor's side of a lane-1 Runtime Control call, through a fake
-## binding (`hostsup.rcCallReply`; INTERFACE §5.2 l.3860-3864, DECISIONS I135).
+## binding (`hostsup.rcCallReply`; INTERFACE §5.2 l.3860-3864, DECISIONS I135),
+## and of a prepared call's submit, cancel and release (INTERFACE l.2038-2045).
 ##
 ## The module is `tests/kit/probe_impl.nim`, a consumer-only library that reads
 ## what to do from its state directory and writes what it saw there. The host
@@ -13,7 +14,7 @@
 ## and sanitizer.
 
 when defined(posix) or defined(windows):
-  import std/[os, sequtils, strutils]
+  import std/[atomics, os, sequtils, strutils]
   when defined(posix):
     import std/posix
   elif defined(windows):
@@ -844,6 +845,146 @@ when defined(posix) or defined(windows):
       check refused.value.isNone and refused.failure.isSome
       check refused.failure.get.code == uint8(ord(ecNotAuthorised))
       check fakeReleases == 0
+
+  # A host's prepared call through a fake binding: `cancel` stays inside it while
+  # `cancelHeld`, then uses the call's state, which `release` frees.
+  var
+    cancelHeld: Atomic[bool]
+    submits, cancels, callReleases, inside, overlaps: Atomic[int]
+
+  proc heldSubmit(call: ptr LogosAsyncCall) {.cdecl, gcsafe, raises: [].} =
+    discard submits.fetchAdd(1)
+
+  proc heldCancel(call: ptr LogosAsyncCall) {.cdecl, gcsafe, raises: [].} =
+    let uses = cast[ptr int](call.state)
+    discard inside.fetchAdd(1)
+    discard cancels.fetchAdd(1)
+    while cancelHeld.load:
+      sleep(1)
+    uses[] += 1
+    discard inside.fetchSub(1)
+
+  proc heldRelease(call: ptr LogosAsyncCall) {.cdecl, gcsafe, raises: [].} =
+    if inside.load > 0:
+      discard overlaps.fetchAdd(1)
+    discard callReleases.fetchAdd(1)
+    freeShared(cast[ptr int](call.state))
+
+  var heldCall =
+    LogosAsyncCallVtable(submit: heldSubmit, cancel: heldCancel, release: heldRelease)
+
+  proc heldPrepare(
+      binding: ptr LogosRuntimeControlBinding,
+      `method`: cstring,
+      paramsCbor: ptr UncheckedArray[uint8],
+      paramsCborLen: csize_t,
+      options: ptr LogosAsyncOptions,
+      callbacks: ptr LogosAsyncCallbacks,
+      outCall: ptr LogosAsyncCall,
+  ): LogosResult {.cdecl, gcsafe, raises: [].} =
+    {.cast(gcsafe).}:
+      outCall[] = LogosAsyncCall(vtable: addr heldCall, state: createShared(int))
+
+  # A remote binding the host releases, by the id it is about to get, while the
+  # proxy worker that connected it registers its subscription-end handler.
+  var
+    guessing: Host
+    remoteReleases, releasedWithin: Atomic[int]
+
+  proc guessedRelease(
+      binding: ptr LogosRuntimeControlBinding
+  ) {.cdecl, gcsafe, raises: [].} =
+    discard remoteReleases.fetchAdd(1)
+
+  proc guessedObserve(
+      binding: ptr LogosRuntimeControlBinding,
+      handler: LogosSubscriptionEndHandler,
+      userData: pointer,
+  ): LogosResult {.cdecl, gcsafe, raises: [].} =
+    {.cast(gcsafe).}:
+      guessing.proxyForTests(toMessage(LcnCarrierRcReleaseRemote(id: 2, remote: 1)))
+    releasedWithin.store(remoteReleases.load)
+
+  var guessedVtable = LogosRuntimeControlVtable(
+    release: guessedRelease, observeSubscriptionEnd: guessedObserve
+  )
+
+  proc guessedConnect(
+      binding: ptr LogosRuntimeControlBinding,
+      endpointCbor: ptr UncheckedArray[uint8],
+      endpointCborLen: csize_t,
+      expectedRoot: ptr ContractRoot,
+      outBinding: ptr LogosRuntimeControlBinding,
+  ): LogosResult {.cdecl, gcsafe, raises: [].} =
+    {.cast(gcsafe).}:
+      outBinding[] = LogosRuntimeControlBinding(vtable: addr guessedVtable)
+
+  var
+    heldVtable =
+      LogosRuntimeControlVtable(prepareCall: heldPrepare, connectRemote: guessedConnect)
+    heldRc = LogosRuntimeControlBinding(vtable: addr heldVtable)
+
+  proc cancelling(h: Host) {.thread.} =
+    h.proxyForTests(toMessage(LcnCarrierRcAsyncCancel(call: 7)))
+
+  proc releasing(h: Host) {.thread.} =
+    h.proxyForTests(toMessage(LcnCarrierRcAsyncRelease(id: 2, call: 7)))
+
+  proc eventually(a: var Atomic[int], n: int): bool =
+    for _ in 0 ..< 5000 * Slow:
+      if a.load == n:
+        return true
+      sleep(1)
+    false
+
+  suite "host.supervisor: a host's prepared call (INTERFACE §2.9.1 l.2038-2045)":
+    test "[SPEC INTERFACE l.2039, l.2044] a host's release waits for its cancel inside the binding; a submit, cancel or release the host sends with or after it reaches no call, and no record of the call stays":
+      let s = newSupervisor(host, @SanitizerEnv)
+      let h = s.newHost(addr heldRc, nil, nil, 1024).get
+      h.proxyForTests(
+        toMessage(
+          LcnCarrierRcPrepare(
+            id: 1, call: 7, `method`: @(toOpenArrayByte("get_self", 0, 7))
+          )
+        )
+      )
+      check h.preparedForTests == 1
+      cancelHeld.store(true)
+      var a, b: Thread[Host]
+      createThread(a, cancelling, h)
+      check cancels.eventually(1)
+      createThread(b, releasing, h)
+      sleep(200 * Slow)
+      check callReleases.load == 0
+      h.proxyForTests(toMessage(LcnCarrierRcAsyncSubmit(call: 7)))
+      check submits.load == 0
+      cancelHeld.store(false)
+      joinThread(a)
+      joinThread(b)
+      check callReleases.load == 1 and overlaps.load == 0
+      check h.preparedForTests == 0
+      cancelling(h)
+      releasing(h)
+      check cancels.load == 1 and callReleases.load == 1
+      h.dropHost()
+      s.closeSupervisor()
+
+  suite "host.supervisor: a host's remote binding (INTERFACE §5.2 l.3891-3896)":
+    test "[SPEC INTERFACE l.3893] the host's release of a remote binding, sent before its connect_remote was answered, waits for the operation that worker has on it":
+      let s = newSupervisor(host, @SanitizerEnv)
+      let h = s.newHost(addr heldRc, nil, nil, 1024).get
+      guessing = h
+      h.proxyForTests(
+        toMessage(
+          LcnCarrierRcConnectRemote(
+            id: 1, endpoint: @[0xa0'u8], expected_root: newSeq[byte](32)
+          )
+        )
+      )
+      check releasedWithin.load == 0 and remoteReleases.load == 1
+      h.dropHost()
+      check remoteReleases.load == 1
+      s.closeSupervisor()
 else:
   import unittest2
 

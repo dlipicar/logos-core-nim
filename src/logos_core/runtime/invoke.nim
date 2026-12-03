@@ -907,7 +907,7 @@ proc remoteRouteAdmit*(
   ok(RouteSessionAdmit(token: r.id, path: r.legPath, hello: r.bytes))
 
 proc stopFacadeIfDue(e: Engine, instance, attempt, provider: string) =
-  ## [SPEC RUNTIME l.3549; G697] Stops the facade's process, unless a start
+  ## [G697, review B7 (c)] Stops the facade's process, unless a start
   ## committed meanwhile: the process is then that start's.
   let d = e.remote
   let due = e.call(
