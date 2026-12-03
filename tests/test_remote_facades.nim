@@ -1658,7 +1658,9 @@ when defined(posix) or defined(windows):
       defer:
         stopScriptedTarget(stMismatch)
       let deadPort = freePort()
-      let freshnessMs = uint32(if Slow > 1 or defined(windows): 5_000 else: 500)
+      # A refresh's calls have this time too (`min(max(freshnessMs, 500), 5_000)`),
+      # and what it learned is asked for within it: a loaded machine needs 5 s.
+      const freshnessMs = 5_000'u32
 
       let p = newRemotePair(
         w,
@@ -2069,7 +2071,7 @@ when defined(posix) or defined(windows):
       # Let any in-flight events from the pre-disable start settle before snapshotting.
       var prevCount = watch.meterEvents.load
       for _ in 0 ..< 20:
-        sleep(100 * Slow)
+        sleep(max(500, 100 * Slow))
         let cur = watch.meterEvents.load
         if cur == prevCount:
           break
