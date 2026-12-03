@@ -10172,6 +10172,19 @@ their history.
   module, a token or another root …").
 - **Evidence 2026-12-03:** TRN-0231 is claimed by inspection (`conformance/inspection/TRN.toml`, core `85dde12a`):
   the value that the caller's side keeps has no effect a test can see.
+- **Follow-ups, not now (2026-12-03, the last round of the review on the remote source):**
+  - The stop of a consumer (`smBeginStop`) does not end `acquireTarget`'s wait for a target process that does not
+    come up. It matters only when the stop deadline is shorter than that wait. A change of about 40 lines is
+    proposed.
+  - `smRecordSession` after a `conn_closed` of the same connection leaves a `sessionRunByConn` entry and a use of the
+    target process.
+  - A hosted materialization whose leg connection then fails holds its session until the 60 s ticket ends.
+  - The re-evaluation of an open binding (G574, O6) leaves no diagnostic when it refuses, and the facades' refusal
+    line (`noteRefusal`, G697) is not folded.
+  - `dialAndHello` does not close its stream when it is cancelled.
+  - A `close_route` can still race a facade's end as a first materialization could (G697's amendment of this day).
+    The session closes anyway.
+  - BoringSSL's alert text in a record needs a carrier field.
 
 ### G572 — Target process lifecycle: on-demand spawn, 2 s idle grace, no crash restart, once-only renew/close
 - **Kind:** IMPL · **Specs:** RUNTIME l.225-232, l.1836, §9.3; INTERFACE §5.2.
