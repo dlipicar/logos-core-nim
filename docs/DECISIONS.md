@@ -11385,6 +11385,159 @@ their history.
 - **Status:** decided 2026-11-22 (planning); the README's limit and the contract's comments at the three methods
   built in N-5.2 and n5-2b (I126).
 
+### G531 — delivery_module: a confined kit in a process of its own, one instance per process
+- **Kind:** IMPL (Tier 5 step N-5d.5; `tier5-plans/stepN-5d-plan.md` §3.2; numbered in the plan's §11, row added
+  2026-12-03), on G111, G421 · **Specs:** INTERFACE l.1955, l.2100, l.2114-2115 (destroy and calls in flight).
+- **Decision:** a confined kit with `--async-api`. The node lives on the module thread, with the broker scope
+  delivery's library uses. Placement `hosted_dynamic`, one instance per process (G111), as G421, for two reasons:
+  - process-wide state: the RLN plugin's callback table, the logging settings, the metrics registry, the broker
+    timeouts;
+  - threads that can outlive `_destroy`: the discovery worker after its grace, and `getaddrinfo` reapers. A host
+    never unloads the library and ends with the process.
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
+
+### G532 — delivery_module links delivery's own `rln_stubs.c`, and refuses what would reach a stub
+- **Kind:** IMPL (Q2 (c): planning's ruling of 2026-11-26, after Fable's F2 and the addendum's §10.3 and §10.4 in
+  `tier5-plans/fable-checks/stepN-5d-plan.md`; row added 2026-12-03) · **Specs:** CONFIGURATION l.241 (a failed
+  initialization); plan §3.6.
+- **Description:** delivery's on-chain RLN backend links zerokit. The module runs the external backend only, through
+  rln_module (G533), and delivery built with `-d:disable_rln` refuses any configuration that turns RLN relay on,
+  that one too (`node_factory.nim`).
+- **Decision:**
+  - The module is built without `-d:disable_rln` and compiles delivery's
+    `logos_delivery/waku/rln/rln_evm/rln_stubs.c` in place: no copy, no zerokit, no LTO. All 41 stubs abort when
+    called.
+  - **`_init` refuses** any resolved configuration that turns on the on-chain backend, the preset's fields included
+    (`twn`, `cluster_id` 1), since configuration alone could otherwise end the process in `abort`; and one with
+    `rlnDisableValidation` true, which an environment variable can set. The module does not expose that field.
+  - **RLN is never silently off.** With `rln` configured, `_init` checks right after `new` that the node's backend
+    is the external one; with `mix_rln`, that Mix's is mounted. Otherwise delivery would log that RLN is off and
+    accept every message.
+  - **Three build checks** keep the argument true over delivery's bumps: symbols (all 41 stubs defined, no undefined
+    zerokit symbol), sources (`tools/check_rln_sources.nim`) and counts (41 stubs, 41 imported names).
+- **Not chosen:** (a) linking zerokit's `librln` as delivery's own flake does (a Rust build, a download, two zerokit
+  versions in one node); (b) a delivery patch that makes `-d:disable_rln` refuse the on-chain backend alone (G432).
+- **Tests:** `test_contract_delivery` ("refuses empty dns_name_servers and on-chain RLN presets", "refuses env
+  rlnDisableValidation and ignores hostile env vars"); `test_impl_rln_bridge` ("shipped presets: twn refused,
+  non-onchain presets accepted without rln_evm (F2)", and the external mount check on a real node); the three build
+  checks.
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
+
+### G533 — delivery_module's RLN bridge to rln_module
+- **Kind:** IMPL (plan §3.2, with Fable's F4 and F6 and the addendum's §10.3 and §10.5; row added 2026-12-03) ·
+  **Specs:** none: both sides of the callbacks are delivery's.
+- **Decision:** delivery's RLN plugin callbacks and Mix's fire on the node's thread, which is the module thread, so
+  the bridge needs no foreign thread. Each makes an `invokeAsync` on the route to rln_module and answers through
+  `logosdelivery_rln_response`.
+  - **The bridge never makes a verdict.** A timeout, a refusal, a lost route or a reply it cannot read is answered
+    as an error, in the dialect of the call it answers, and delivery drops the message.
+  - **Deadlines:** delivery's own timeout less a margin, so that the bridge's answer arrives first: 13 s for the
+    local calls (delivery waits 15 s, the plugin's and Mix's alike) and 95 s for the registry and proof calls
+    (delivery waits 100 s) [IMPL].
+  - **No busy answer for validation** under normal load: a send whose validation is not answered fails for good, and
+    its message id is spent. Calls are held up to the deadline; the bound is 512 [IMPL], far above delivery's 64 for
+    Mix, and what it refuses is counted in `node_info` (`rln-refused-calls`).
+  - **When the provider goes away,** pending calls are answered as transient failures and the route is established
+    again at the next call. The bridge keeps no other state.
+  - The module does not set delivery's proof-rejected hook, which upstream leaves nil for the external backend on
+    purpose. The limit is documented.
+  - The route is bound to the rln instance by name (`rln.provider_instance`, and the policy): a verdict is worth
+    what the route's binding is worth.
+- **Tests:** `test_impl_rln_bridge` (the four plugin calls, a bad proof rejected, never a verdict; more than 64
+  validations held, the refusal cap counted, a provider's drop and recovery; a real node with Mix's RLN and its cap
+  of 64).
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
+
+### G534 — delivery_module's discovery bridge to libp2p_module
+- **Kind:** IMPL (the owner's Q4 (a), 2026-11-26: plugin mode through libp2p_module; plan §3.2, under Fable's F5 to
+  F7; row added 2026-12-03), on G98, G420 · **Specs:** none: the plugin's verbs are delivery's.
+- **Decision:** the verbs of delivery's service-discovery plugin run on delivery's worker thread. They post to the
+  module thread and wait, under six conditions (F5):
+  1. One slot per call in C shared memory, with three states under a lock: waiting, answered, abandoned. Whoever
+     finds the other side gone frees the slot.
+  2. No Nim value crosses the threads: arguments, results and the lookup's JSON use one allocator, and so does the
+     vtable's `freeString`.
+  3. The waiting slots are in a list. They are woken with an error before the node stops, and a verb that comes
+     after the close is answered at once.
+  4. The wait is shorter than the declared timeout: `requestTimeoutMs` is 30 s and the wait 25 s; `start` waits 18
+     s, under delivery's own 20 s; `stop` and `stop_advertising` wait 5 s (F7).
+  5. The bridge's state is static and never freed, so an abandoned worker may call after destroy (G420's rule; G111
+     makes it safe).
+  6. `start` is idempotent: it can come twice with no `stop` between.
+  - **What the bridge keeps** (F6): the advertisements and interests it was handed, since delivery hands each over
+    once. They are replayed on the new route after libp2p_module has restarted.
+  - **The lease:** an advertisement carries one, 120 s [IMPL], which the bridge renews at half its time while the
+    route lives. libp2p_module drops an advertisement whose lease lapses, so a delivery that died does not stay
+    advertised.
+- **Tests:** `test_impl_disco_bridge` (the six conditions, the lease, a provider's drop and the replay, a verb after
+  destroy; a real node with a hung lookup stops in under 15 s).
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
+
+### G535 — delivery_module's contract v1: the node's flow, and `correlation`
+- **Kind:** FREE, on D20 (c), G97, G99, G100 (plan §3.3, with Fable's F13; row added 2026-12-03) · **Specs:**
+  INTERFACE §1.4 (a contract's content is its author's); TRANSPORT l.832-834; RUNTIME l.1190-1191.
+- **Decision:**
+  - **v1:** `start`, `stop`, `node_state`, `send`, `subscribe`, `unsubscribe`, `connection_status`, `node_info`,
+    `available_node_info_ids` and `version`, and seven events: four for a send (`message_queued`, `message_sent`,
+    `message_propagated`, `message_error`), `message_received`, `connection_status_changed` and
+    `node_state_changed`. All typed, payloads as `bstr`, no path (G99). A method that needs a running node answers
+    the typed `not-started`.
+  - **`correlation`:** a `send`'s events may reach the caller before the Response, and delivery's request id is in
+    the Response alone, so it must not be the only means to recognize them (TRANSPORT l.832-833). `send` takes a
+    value of the caller's, at most 32 bytes, and the module echoes it in every event of that send. Four rules:
+    - The empty value means that the caller does not correlate.
+    - A message already in delivery's queue gets the queued task's request id, so two sends can share one. Each
+      event is published once for each correlation value.
+    - The map is bounded by delivery's send queue and by age; an event whose entry is gone carries the empty value.
+    - Every subscriber sees every send's events and values: they are neither authority (TRANSPORT l.834) nor
+      private.
+  - **Subscriptions are the node's, not the caller's:** a second `subscribe` does nothing, and one `unsubscribe`
+    ends the topic for every consumer. Every subscriber gets every topic's messages.
+  - **A send that failed on RLN** has a typed reason (`rln-…`) in `message_error_event`, with `retryable` true. A
+    retry is a new send and spends a new message id.
+  - **v2 was planned and is not built:** reliable channels, `store_query` bounded by bytes with a cursor, and the
+    kernel's debug calls.
+- **Tests:** `test_contract_delivery` (two nodes on loopback, send and receive with correlation; the lifecycle and
+  `not-started`); `test_impl_rln_bridge` (the correlation map, the error classification).
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`); `lcn.metrics_source` (G754) and the kernel entry layer
+  added 2026-12-01 (`c8184bf65`); frozen as v1 (G720).
+
+### G536 — D5 for delivery_module: typed configuration, no environment, no path
+- **Kind:** IMPL (plan §3.6, with Fable's F19; row added 2026-12-03), on G422 · **Specs:** CONFIGURATION l.223 (a
+  start uses one configuration record, selected before it); PM l.1183 (a module may get resource locations through
+  its configuration).
+- **Decision:**
+  - `delivery_module_configuration.cddl`'s typed configuration alone, with no path in it. Its defaults, and what
+    `_init` refuses, are G720's.
+  - The module always sets itself: local storage at `<state_dir>/data`, the archive, peer persistence, REST and the
+    metrics server off. No port mapping: `nat` is `none` or `extip`.
+  - `dns_name_servers` is required and not empty: an empty list reaches a const-seq branch of delivery that crashes
+    under refc (upstream draft 226), and it aims the online probe, so an offline node names `127.0.0.1`.
+  - **The node key** is made at the first `_init` in `<state_dir>/node.key`, with mode 0600 in the call that creates
+    it, and reused afterwards. A key file that others can read or write is refused. `<state_dir>/data` is made 0700.
+- **Tests:** `test_contract_delivery` ("node.key created 0600, reused across restart, loose perms refused", "refuses
+  empty dns_name_servers and on-chain RLN presets", "refuses env rlnDisableValidation and ignores hostile env
+  vars").
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`); frozen as v1 (G720).
+
+### G537 — D6 for delivery_module: `_init` builds the node and does not wait for its start
+- **Kind:** Owner (Q5 (a), 2026-11-26, asked twice) and IMPL (plan §3.7; row added 2026-12-03) · **Specs:** RUNTIME
+  l.3739 (declared methods before an administrative stop); INTERFACE l.2100.
+- **Decision:**
+  - **`_init`** resolves and checks the configuration, installs the RLN bridge, builds the node, checks the RLN
+    backend (G532) and installs the discovery bridge, so a bad configuration fails `_init`. Then it starts the node
+    on the module thread and returns.
+  - **`ready` is not running.** `node_state` and its event say `starting`, `running`, or `failed` with delivery's
+    reason. Delivery's start does not fail on membership: it waits up to 100 s for the check and starts regardless,
+    so an `_init` that waited would block that long and learn nothing more. What (b), waiting, would have bought: a
+    start that fails, for one on a port in use, fails `_init`.
+  - **`stop`** is the declared preparation method (RUNTIME l.3739), and `start` starts a stopped node again.
+  - **An unprepared `_destroy`** does what `stop` does, then drops the listeners. The discovery bridge's bounds
+    (G534) keep either under 15 s: the waiting verbs are woken first.
+- **Tests:** `test_contract_delivery` ("lifecycle, version, node_info, not-started, and restart");
+  `test_impl_disco_bridge` (a real node with a hung lookup stops in under 15 s).
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
+
 ### G720 — delivery_module's contract and configuration schema freeze as v1
 - **Kind:** FREE (the owner, 2026-12-02: "Freeze it now"; review of 2026-12-02, its items G1 and O1) · **Specs:**
   INTERFACE §1.4; COMMITMENT l.966-976; CONFIGURATION l.145, l.183-186, l.241, l.246, l.255.
@@ -15156,6 +15309,13 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G479 | what a module contract keeps of its library's surface: the specified, even undelivered | FREE | 11 |
 | G480 | when storage_module's contract and configuration schema freeze | FREE | 11 |
 | G481 | the blockchain module's spends carry no fee reserve: an accepted risk | FREE | 11 |
+| G531 | delivery_module: a confined kit in a process of its own, one instance per process | IMPL | 11 |
+| G532 | delivery_module links delivery's own `rln_stubs.c`, and refuses what would reach a stub | IMPL (Q2 (c)) | 11 |
+| G533 | delivery_module's RLN bridge to rln_module | IMPL | 11 |
+| G534 | delivery_module's discovery bridge to libp2p_module | IMPL (owner, Q4 (a)) | 11 |
+| G535 | delivery_module's contract v1: the node's flow, and `correlation` | FREE | 11 |
+| G536 | D5 for delivery_module: typed configuration, no environment, no path | IMPL | 11 |
+| G537 | D6 for delivery_module: `_init` builds the node and does not wait for its start | Owner (Q5 (a)), IMPL | 11 |
 | G720 | delivery_module's contract and configuration schema freeze as v1 | FREE | 11 |
 | G755 | the blockchain module's contract v3 and configuration schema v3 (amends G469; O1) | Owner, IMPL | 11 |
 | G756 | `lcn.metrics_source`'s text is the second recorded exception (amends G470) | IMPL | 11 |
