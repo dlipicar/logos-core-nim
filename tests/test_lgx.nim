@@ -658,10 +658,10 @@ suite "pkg.lgx: contract documents and extensions (PM §4, §9)":
       darwinHost,
     ) == "invalid-package"
     # Without the primary contract's document the Package Manager cannot compute its identity,
-    # and the Runtime validates the provider (PM l.1142, RUNTIME l.1344-1345).
+    # and the Runtime validates the provider (PM l.1143, RUNTIME l.1344-1345).
     check opened(contractPackage([gaugeE], implements = @[gaugeC], extends = @[])) ==
       "ok"
-    # No primary contract: the interfaces stand alone (PM l.1127).
+    # No primary contract: the interfaces stand alone (PM l.1126).
     check opened(
       contractPackage(
         [gaugeE], primary = Opt.none(CborValue), implements = @[gaugeC], extends = @[]

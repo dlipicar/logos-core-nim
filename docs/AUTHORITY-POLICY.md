@@ -262,10 +262,10 @@ through Runtime Control (CA l.107) and not through `evaluate` (l.108).
   depend on it (DECISIONS G727): when a `deny` rule naming `signers` would apply if the signer were the one it
   names, or when no rule or grant allows the request and an `allow` rule naming `signers` would, `evaluate` fails
   `authority-unavailable` (`issue_grant` too, for an `issue` rule). A policy that names no signers is not affected.
-  So a `runtime-control` rule that lets a consumer call `start_module` on `targets: {signers: [...]}` does not
-  allow the first start after a restart: the handoff that verifies the signer runs during the start. Name the
-  module or the package there and put the signer on the `module-execution` rule, which is decided after the
-  handoff.
+  A start can depend on the signer in its `module-execution` rule, which is decided after the handoff of that
+  start. It cannot in the `runtime-control` rule for `start_module`: such a request names its target's module
+  beside the instance, and only `targets` with `modules` alone cover it (G295), whether the signer is known or
+  not.
 - **Non-package instances.** Direct and non-package hosted implementations have no signer or package, so
   only `instances` and `modules` can match them. A rule with `signers` or `packages` matches no non-package
   instance; that is a known absence, not a missing fact.

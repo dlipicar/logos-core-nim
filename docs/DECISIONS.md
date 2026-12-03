@@ -13784,12 +13784,11 @@ their history.
 - **Status:** built 2026-12-02.
 
 ### G726 — Signer facts are this run's: none before its first handoff, none after a refused one
-- **Kind:** Choice / correction of I179 · **Specs:** PACKAGE MANAGER §4.1 l.408-410 (`PKG-0423`, `PKG-0424`); RUNTIME
+- **Kind:** Choice / correction of I179 · **Specs:** PACKAGE MANAGER §4.1 l.408-411 (`PKG-0423`, `PKG-0424`); RUNTIME
   §9.3.17 l.3384-3390 (`RUN-0996`); CA l.107-109.
 - **Found by** the review of 2026-12-02 (C2): after a restart the attribute source had the signer of the retained
   selection, so a signer rule decided on the evidence of an earlier run before any handoff of this one, and a refused
-  handoff left it there. PM l.410: "Historical signed evidence remains provenance and MUST NOT silently become current
-  trust."
+  handoff left it there. PM l.411: "Retained verification provenance MUST NOT substitute for current trust."
 - **Decision (`runtime/engine.nim`, `authority/facts.nim`):** `Inst.activeSigner` is the signer the last handoff of this
   run verified, and `putFacts` gives the attribute source nothing else. `restore` leaves it empty; `createInst` takes it
   from the handoff that admitted the create; `handoffResolved` sets it on success. Every handoff that fails for the
@@ -13817,11 +13816,13 @@ their history.
      denial.
   3. `issue_grant` with an `issue` rule: as 2.
   Every other evaluation is decided as before, so a policy that names no signers never sees the difference.
-- **What an operator notices.** A signer rule on the Runtime Control call that starts a module (`runtime-control` with
-  `targets: {signers: [...]}` and `start_module`) cannot allow the first start after a restart, because the handoff
-  runs during the start: name the module or the package there, or put the signer on the `module-execution` rule, which
-  is decided after the handoff. Grants and audit records made while the signer is missing have no signer in their
-  snapshot, so an `inspect` or `revoke` rule that names signers does not match them.
+- **What an operator notices.** After a restart, until the first start, what depends on the signer of an instance that is
+  not running fails instead of being decided: a route to its provider under a `providers: {signers: [...]}` rule, or
+  `issue_grant` to it under an `issue` rule that names signers. Its start is not affected: the `module-execution` rule is
+  decided after the handoff, and a `runtime-control` rule for `start_module` never covers by signer, known or not,
+  because the request names its target's module beside the instance (G295). Grants and audit records made while the
+  signer is missing have no signer in their snapshot, so an `inspect` or `revoke` rule that names signers does not match
+  them.
 - **Tests:** `tests/test_authority.nim` `[CAP-0278] [PKG-0423] [PKG-0424] [RUN-0996] [IMPL-DECISION G727]`.
 - **Status:** built 2026-12-02.
 
@@ -13851,7 +13852,7 @@ their history.
 - **Status:** built 2026-12-02.
 
 ### G729 — `logosctl permissions set` needs an operator rule (owner O3)
-- **Kind:** Owner decision O3 (2026-12-02) · **Specs:** RUNTIME §9.3 `update_permission_settings`; CA l.343-345; batch D4
+- **Kind:** Owner decision O3 (2026-12-02) · **Specs:** RUNTIME §9.3 l.2507-2510 (`update_permission_settings`); batch D4
   point 3; G295 (S3).
 - **Found by** the review of 2026-12-02 (C7): system rule S3 allowed every method `logosctl` uses, so the command worked
   with no rule of the operator's.

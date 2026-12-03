@@ -1443,7 +1443,7 @@ when defined(posix):
         waitPmReady(e, pm, "logos.meter", "1.0.0")
 
         # The selection retained across the restart reports its signer, and policy does not
-        # see it: it is provenance, and no handoff of this run stands (PM l.410; G726).
+        # see it: it is provenance, and no handoff of this run stands (PM l.411; G726).
         check summaryOf(rc, rtId, "m1").selection.get.signer.get.public_key == @orgPub1
         check facts.currentSigner.isNone
 

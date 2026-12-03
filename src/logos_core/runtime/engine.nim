@@ -4504,7 +4504,7 @@ proc putFacts(st: State, x: Inst, refresh = false) =
   ## an instance before it is exposed. For package-backed instances,
   ## `selection.package` is populated from creation, and `selection.signer` is
   ## `x.activeSigner`: never the retained selection's, which is provenance and
-  ## not current trust (PM l.410, PKG-0424; G726). A change of it with
+  ## not current trust (PM l.411, PKG-0424; G726). A change of it with
   ## `refresh` invalidates the cached decisions for `x`.
   let f = st.cfg.facts
   if f == nil:
@@ -6670,8 +6670,8 @@ proc createHandoffResolved(
   ## Package Manager handoff has returned, is verified (G730), and the creation
   ## is decided again (G731). Any PM unavailability, refusal, or validation
   ## failure answers `declaration-unavailable` without creating or retaining
-  ## anything (RUNTIME l.1822, l.3485), to an authorized caller; every other
-  ## one gets NOT_AUTHORISED (l.3487-3488).
+  ## anything (RUNTIME l.1822, l.3487), to an authorized caller; every other
+  ## one gets NOT_AUTHORISED (l.3488).
   st.pendingCreates.del(pc.id)
   if pc.cancelled:
     return
