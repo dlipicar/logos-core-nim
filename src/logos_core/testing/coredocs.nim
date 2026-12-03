@@ -4,19 +4,30 @@
 ## core's host configuration and Package Manager input (G293, G399).
 ##
 ## Nothing here is a working-directory path, so a generator in another repository reads the same
-## text from an installed core. Core's schemas are absolute paths from `coreSchemaDir`, in a
-## checkout and an installed package alike. The SDK's mirrors go through `mirror()`, which reads
-## the working directory's `spec/` and then the installed SDK's.
+## text from an installed core. Core's schemas are absolute paths below core's root as compiled
+## (`schemas.coreSchemaDir`'s place), in a checkout and an installed package alike, and on a phone
+## below `LCN_REPO_ROOT` (`logos_sdk_common/testing/repopaths`; DECISIONS G901). The SDK's mirrors
+## go through `mirror()`, which reads the working directory's `spec/` and then the installed SDK's.
 
 import std/[os, strutils]
-import logos_sdk_common/testing/specdata
-import ../schemas
+import logos_sdk_common/testing/[repopaths, specdata]
 
-const
-  hostConfigPrimary* = coreSchemaDir / "runtime" / "host_config.cddl"
-  policyPrimary* = coreSchemaDir / "authority" / "policy.cddl"
-  pmInputPrimary* = coreSchemaDir / "pm" / "input.cddl"
-    ## the Package Manager's protected input (G399)
+const coreRootBuilt = sourceDir(3)
+  ## core's root as compiled: a checkout's, or an installed package's directory
+
+template coreSchemas(): string =
+  ## `logos_core/`, as `schemas.coreSchemaDir` names it
+  rootIn("LCN_REPO_ROOT", coreRootBuilt) / "src" / "logos_core"
+
+template hostConfigPrimary*(): string =
+  coreSchemas / "runtime" / "host_config.cddl"
+
+template policyPrimary*(): string =
+  coreSchemas / "authority" / "policy.cddl"
+
+template pmInputPrimary*(): string =
+  ## the Package Manager's protected input (G399)
+  coreSchemas / "pm" / "input.cddl"
 
 const
   rcMirror* = "RNT/9.3.runtime-control.cddl"
