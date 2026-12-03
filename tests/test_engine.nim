@@ -13,7 +13,7 @@
 
 import std/[atomics, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
-import logos_sdk_common/testing/repopaths
+import logos_sdk_common/testing/[hosttools, repopaths]
 import ../src/logos_core/runtime/engine
 import ../src/logos_core/loader/contract
 import logos_sdk_common/abi/types
@@ -1366,47 +1366,50 @@ suite "run.engine: the host's bootstrap and shutdown (RUNTIME l.1553, §13.2, l.
 
 suite "run.engine: persistent state (I82)":
   test "[RUN-1030] [IMPL] after a restart a direct_dynamic instance is copied and verified again from its stored record":
-    let lib = buildKitLibrary("sensor_impl.nim", "engsensor")
-    let src = work / ("sensor-src" & LibraryExtension)
-    copyFile(lib, src)
-    proc digest(path: string): array[32, byte] =
-      var h: Blake3Hasher
-      h.init()
-      let bytes = readFile(path)
-      h.update(bytes.toOpenArrayByte(0, bytes.high))
-      h.finish()
+    when deviceTarget:
+      skipWithout "direct_dynamic, which a direct-static build refuses (G900), and module libraries the host's nim builds"
+    else:
+      let lib = buildKitLibrary("sensor_impl.nim", "engsensor")
+      let src = work / ("sensor-src" & LibraryExtension)
+      copyFile(lib, src)
+      proc digest(path: string): array[32, byte] =
+        var h: Blake3Hasher
+        h.init()
+        let bytes = readFile(path)
+        h.update(bytes.toOpenArrayByte(0, bytes.high))
+        h.finish()
 
-    let rec = ModuleRecord(
-      module: "sensor_module",
-      strategy: stDirectDynamic,
-      artifact: ArtifactRecord(
-        id: "sensor", localPath: src, hash: digest(src), hashSuite: HashSuiteId
-      ),
-    )
-    proc opened(): (Engine, string) =
-      var c = config()
-      c.runtimeInstanceId = ""
-      c.storeDir = Opt.some(work / "dyn-store")
-      (openEngine(c).tryGet, c.workDir)
+      let rec = ModuleRecord(
+        module: "sensor_module",
+        strategy: stDirectDynamic,
+        artifact: ArtifactRecord(
+          id: "sensor", localPath: src, hash: digest(src), hashSuite: HashSuiteId
+        ),
+      )
+      proc opened(): (Engine, string) =
+        var c = config()
+        c.runtimeInstanceId = ""
+        c.storeDir = Opt.some(work / "dyn-store")
+        (openEngine(c).tryGet, c.workDir)
 
-    var (e, _) = opened()
-    discard e.create(rec, "s1").tryGet
-    check e.start("s1").tryGet.state == msReady
-    e.finish()
-    # A new work directory: the artifact is copied there again and verified.
-    var (e2, dir) = opened()
-    check e2.start("s1").tryGet.state == msReady
-    var copies = 0
-    for f in walkDirRec(dir):
-      if f.endsWith(LibraryExtension):
-        inc copies
-    check copies == 1
-    e2.finish()
-    # The file changed since the record was accepted: it does not start.
-    let f = open(src, fmAppend)
-    f.write("x")
-    f.close()
-    var (e3, _) = opened()
-    let s1 = e3.start("s1").tryGet
-    check s1.failureOf == "loader-artifact-integrity-failed"
-    e3.finish()
+      var (e, _) = opened()
+      discard e.create(rec, "s1").tryGet
+      check e.start("s1").tryGet.state == msReady
+      e.finish()
+      # A new work directory: the artifact is copied there again and verified.
+      var (e2, dir) = opened()
+      check e2.start("s1").tryGet.state == msReady
+      var copies = 0
+      for f in walkDirRec(dir):
+        if f.endsWith(LibraryExtension):
+          inc copies
+      check copies == 1
+      e2.finish()
+      # The file changed since the record was accepted: it does not start.
+      let f = open(src, fmAppend)
+      f.write("x")
+      f.close()
+      var (e3, _) = opened()
+      let s1 = e3.start("s1").tryGet
+      check s1.failureOf == "loader-artifact-integrity-failed"
+      e3.finish()

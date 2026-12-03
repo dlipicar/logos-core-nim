@@ -19,7 +19,7 @@
 
 import std/[atomics, locks, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
-import logos_sdk_common/testing/repopaths
+import logos_sdk_common/testing/[hosttools, repopaths]
 import ../src/logos_core/runtime/[engine, host, store]
 import ../src/logos_core/runtime/host_config_types except
   LcnAuthorityPolicy, LcnAuthorityPolicyAuditMap
@@ -835,22 +835,25 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     # rejection and Cancel to a hosted provider). This case is the same path
     # taken by the orchestrator itself, through `openPreparation`.
     test "[IMPL-DECISION G562] the open limit (Fable): the orchestrator, direct_static in the Runtime's process, calls a hosted_dynamic provider over its own route":
-      let (rt, e) = bootPrep(prepDeployment(work / "prep-hosted", @[], hosted = true))
-      check waitUntil(e.isReady(HostedMeter))
-      check waitService()
-      let read = Preparation(
-        instance: HostedMeter,
-        methodName: "read",
-        request: encode(MeterReadRequest(channel: 5)).tryGet,
-        deadlineMs: ms(20_000),
-      )
-      let r = prepareForStop(RtId, MeterModule, HostedMeter, [read])
-      check r.available
-      check r.kindOf(HostedMeter) == Opt.some(poPrepared)
-      check "preparation hm read: prepared" in diagText()
-      check e.noRoutes()
-      check e.state(HostedMeter) == msReady
-      rt.finish()
+      when deviceTarget:
+        skipWithout "logos-module-host and a module library, which the host's nim builds; a direct-static build refuses hosted_dynamic (G900)"
+      else:
+        let (rt, e) = bootPrep(prepDeployment(work / "prep-hosted", @[], hosted = true))
+        check waitUntil(e.isReady(HostedMeter))
+        check waitService()
+        let read = Preparation(
+          instance: HostedMeter,
+          methodName: "read",
+          request: encode(MeterReadRequest(channel: 5)).tryGet,
+          deadlineMs: ms(20_000),
+        )
+        let r = prepareForStop(RtId, MeterModule, HostedMeter, [read])
+        check r.available
+        check r.kindOf(HostedMeter) == Opt.some(poPrepared)
+        check "preparation hm read: prepared" in diagText()
+        check e.noRoutes()
+        check e.state(HostedMeter) == msReady
+        rt.finish()
 
   test "[IMPL-DECISION G564] prepareForStop: the method runs before the stop's destroy, which sees it; the route is closed":
     let (rt, e) = bootPrep(prepDeployment(work / "prep-stop", @[0]))

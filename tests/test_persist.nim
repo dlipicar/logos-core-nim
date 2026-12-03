@@ -11,7 +11,7 @@ import std/[algorithm, atomics, monotimes, os, sequtils, strutils, times, typedt
 when defined(posix):
   import std/posix
 import unittest2
-import logos_sdk_common/testing/repopaths
+import logos_sdk_common/testing/[hosttools, repopaths]
 import ../src/logos_core/runtime/[engine, store, store_types]
 from logos_sdk_common/base/logtext import ForeignTextLimit
 from logos_sdk_common/pins import HashSuiteId
@@ -742,59 +742,64 @@ suite "run.persist: execution state across a restart (RUNTIME §9.3 l.3364-3371)
     check recordBytes(storedOf(base, "d2").record) == kept2
 
   test "[IMPL-DECISION G505] [RUN-1030] an adopted consumer-only record gets no provider record from a library that exports a call surface, and a Loader refusal names the hash the record expects":
-    # lcn_call's shape: no contract fact, so the provider check passes over what
-    # the module exports (RUNTIME §8 l.1350-1351).
-    let lib = buildKitLibrary("sensor_impl.nim", "persensor")
-    let base = freshBase()
-    createDir(base)
-    let src = base / ("sensor" & LibraryExtension)
-    copyFile(lib, src)
-    proc digest(path: string): array[32, byte] =
-      var h: Blake3Hasher
-      h.init()
-      let bytes = readFile(path)
-      h.update(bytes.toOpenArrayByte(0, bytes.high))
-      h.finish()
+    when deviceTarget:
+      skipWithout "direct_dynamic, which a direct-static build refuses (G900), and module libraries the host's nim builds"
+    else:
+      # lcn_call's shape: no contract fact, so the provider check passes over what
+      # the module exports (RUNTIME §8 l.1350-1351).
+      let lib = buildKitLibrary("sensor_impl.nim", "persensor")
+      let base = freshBase()
+      createDir(base)
+      let src = base / ("sensor" & LibraryExtension)
+      copyFile(lib, src)
+      proc digest(path: string): array[32, byte] =
+        var h: Blake3Hasher
+        h.init()
+        let bytes = readFile(path)
+        h.update(bytes.toOpenArrayByte(0, bytes.high))
+        h.finish()
 
-    proc sensor(hash: array[32, byte]): ModuleRecord =
-      ModuleRecord(
-        module: "sensor_module",
-        strategy: stDirectDynamic,
-        artifact: ArtifactRecord(
-          id: "sensor", localPath: src, hash: hash, hashSuite: HashSuiteId
-        ),
+      proc sensor(hash: array[32, byte]): ModuleRecord =
+        ModuleRecord(
+          module: "sensor_module",
+          strategy: stDirectDynamic,
+          artifact: ArtifactRecord(
+            id: "sensor", localPath: src, hash: hash, hashSuite: HashSuiteId
+          ),
+        )
+
+      let real = digest(src)
+      retainDyn(base, [("s1", sensor(hashOf(3)))])
+      var e = adopting(base, @["s1"])
+      check e.bootWith(@[BootstrapInstance(instance: "s1", record: sensor(real))]).isOk
+      check e.diagnosed(
+        "instance s1 adopted artifact sensor with digest " & hexOf(real)
       )
-
-    let real = digest(src)
-    retainDyn(base, [("s1", sensor(hashOf(3)))])
-    var e = adopting(base, @["s1"])
-    check e.bootWith(@[BootstrapInstance(instance: "s1", record: sensor(real))]).isOk
-    check e.diagnosed("instance s1 adopted artifact sensor with digest " & hexOf(real))
-    let v = e.start("s1").tryGet
-    check v.state == msReady
-    check not v.provider
-    check storedOf(base, "s1").providerId == ""
-    e.finish()
-    # The bytes change after the record took their hash: the Loader refuses them,
-    # naming the hash it expected.
-    let f = open(src, fmAppend)
-    f.write("x")
-    f.close()
-    e = adopting(base, @["s1"])
-    check e.bootWith(@[BootstrapInstance(instance: "s1", record: sensor(real))]).isOk
-    let failed = e.start("s1").tryGet
-    check failed.failure.isSome
-    if failed.failure.isSome:
-      check failed.failure.get.loader == lecArtifactIntegrityFailed
-      check (
-        "the accepted digest " & hexOf(real) & "; they hash to " & hexOf(digest(src))
-      ) in failed.failure.get.reason
-    # The host's log has it too.
-    check e.diagnosed(
-      "the realization of s1 failed: loader-artifact-integrity-failed: "
-    )
-    check e.diagnosed("the accepted digest " & hexOf(real))
-    e.finish()
+      let v = e.start("s1").tryGet
+      check v.state == msReady
+      check not v.provider
+      check storedOf(base, "s1").providerId == ""
+      e.finish()
+      # The bytes change after the record took their hash: the Loader refuses them,
+      # naming the hash it expected.
+      let f = open(src, fmAppend)
+      f.write("x")
+      f.close()
+      e = adopting(base, @["s1"])
+      check e.bootWith(@[BootstrapInstance(instance: "s1", record: sensor(real))]).isOk
+      let failed = e.start("s1").tryGet
+      check failed.failure.isSome
+      if failed.failure.isSome:
+        check failed.failure.get.loader == lecArtifactIntegrityFailed
+        check (
+          "the accepted digest " & hexOf(real) & "; they hash to " & hexOf(digest(src))
+        ) in failed.failure.get.reason
+      # The host's log has it too.
+      check e.diagnosed(
+        "the realization of s1 failed: loader-artifact-integrity-failed: "
+      )
+      check e.diagnosed("the accepted digest " & hexOf(real))
+      e.finish()
 
   test "[RUN-0922] [RUN-0947] [RUN-0948] [RUN-0949] names made after a restart never repeat earlier ones":
     let base = freshBase()

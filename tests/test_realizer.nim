@@ -467,8 +467,16 @@ suite "run.realizer: the publisher's contracts (INTERFACE l.3351; DECISIONS I106
 # `lcnDirectStaticOnly` (DECISIONS G900): a phone skips each case of `direct_dynamic`.
 
 let
-  meterLib = when deviceTarget: "" else: buildKitLibrary("meter_impl.nim", "rzmeter")
-  markerLib = when deviceTarget: "" else: buildKitLibrary("load_marker.nim", "rzmarker")
+  meterLib =
+    when deviceTarget:
+      ""
+    else:
+      buildKitLibrary("meter_impl.nim", "rzmeter")
+  markerLib =
+    when deviceTarget:
+      ""
+    else:
+      buildKitLibrary("load_marker.nim", "rzmarker")
 
 template dynamicTest(name: string, body: untyped) =
   ## A case that realizes `direct_dynamic`.
