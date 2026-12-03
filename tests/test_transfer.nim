@@ -159,11 +159,18 @@ proc setMode(dir: string, mode: int) =
   when defined(posix):
     doAssert chmod(cstring(dir), Mode(mode)) == 0
 
-proc makeFifo(path: string) =
+proc fifoRefused(path: string): bool =
+  ## Makes a FIFO at `path`. True only on Android when the system refuses it:
+  ## adb shell's SELinux domain (`shell`) may not make one (EACCES).
   when defined(posix):
-    doAssert mkfifo(cstring(path), Mode(0o600)) == 0
+    if mkfifo(cstring(path), Mode(0o600)) == 0:
+      return false
+    when defined(android):
+      if errno == EACCES:
+        return true
+    raiseAssert "mkfifo " & path & ": " & $strerror(errno)
   else:
-    doAssert false, "no FIFO on this platform"
+    raiseAssert "no FIFO on this platform"
 
 proc asRoot(): bool =
   when defined(posix):
@@ -919,10 +926,13 @@ suite "run.transfer: a replacement instance filled by copy (I96; RUNTIME l.3411-
     else:
       removeFile(stateOf(base, "a-state") / "sub" / "ln")
     when defined(posix):
-      # A FIFO.
-      makeFifo(stateOf(base, "a-state") / "sub" / "pipe")
-      check refused(cp("a", "b"), ecInvalidParams, "sub/pipe")
-      removeFile(stateOf(base, "a-state") / "sub" / "pipe")
+      # A FIFO. Where the system refuses one (Android's adb shell), the check is
+      # left out and the log says so.
+      if fifoRefused(stateOf(base, "a-state") / "sub" / "pipe"):
+        echo "  left out: a FIFO, which this process may not make (EACCES)"
+      else:
+        check refused(cp("a", "b"), ecInvalidParams, "sub/pipe")
+        removeFile(stateOf(base, "a-state") / "sub" / "pipe")
     # Over `max_bytes`: `data` and `inits` hold 14 bytes.
     check refused(cp("a", "b", 13), ecModule, "more than max_bytes (13)")
     # Deeper than `MaxTransferDepth`.
