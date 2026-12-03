@@ -602,6 +602,9 @@ when defined(posix) or defined(windows):
     # [G711] First what may still call back with `subs` and `asyncs`.
     h.releaseRemoteAsyncs()
     h.abandonAsyncs()
+    # None of these has a handler that can still begin: the ended host's releases
+    # came before the last reference went. `forwardEvent` retains the host, and
+    # from zero its drop would free it a second time.
     var rem = h.remotes
     h.remotes = nil
     while rem != nil:
