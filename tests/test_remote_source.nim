@@ -802,7 +802,7 @@ when defined(posix) or defined(windows):
     test "[IMPL-DECISION G575] unresponsive target synchronous RC call is bounded by consumer stop deadline":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(
-        w, s, partyA, partyB, partyC, PairOpts(srcStopDeadlineMs: 500 * Slow)
+        w, s, partyA, partyB, partyC, PairOpts(srcStopDeadlineMs: 4_000 * Slow)
       )
       defer:
         p.finish()

@@ -3497,7 +3497,7 @@ proc beginStop*(r: RemoteSrc, consumer, attempt: string, deadline: MonoTime) =
     if remNs <= 0:
       now
     else:
-      let marginNs = min(100_000_000'i64, remNs div 4)
+      let marginNs = min(1_000_000_000'i64, remNs div 4)
       now + initDuration(nanoseconds = max(10_000_000'i64, remNs - marginNs))
   discard r.ask(
     SrcMsg(kind: smBeginStop, textA: consumer, textB: attempt, deadline: effective)

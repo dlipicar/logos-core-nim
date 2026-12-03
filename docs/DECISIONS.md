@@ -10173,7 +10173,7 @@ their history.
 - **Decision (5-7a-4 plan §3.10; Fable §11.2):**
   - When a module instance enters stop (`engine.stopInstance`), admission closes on all its remote
     bindings and in-flight calls are signalled to cancel.
-  - Slightly inside the instance's stop deadline (`min(100 ms, remaining / 4)` before
+  - Inside the instance's stop deadline (`min(1 s, remaining / 4)` before
     `cleanup-timeout`), any remaining in-flight synchronous remote RC calls are aborted with
     `TRANSPORT_ERROR` and their target connections closed (no replay), unblocking module quiescence
     so `_MODULE_destroy` completes before `cleanup-timeout` and releases the failed binding once.
@@ -10183,6 +10183,16 @@ their history.
   `connect_remote` or a session ends with NOT_READY when its consumer's stop begins, and new ones are refused; a
   connection that opens after that is closed (G713). Only the `once` connection of a forwarded `close_route` or
   `renew_route` still opens, and it ends by the same time as the calls.
+- **Amended 2026-12-02 (the margin; planning, settled with Fable):** the margin was `min(100 ms, remaining / 4)`.
+  The abort fires within `StopPollMs` of its time, so 100 ms was all the module had to wake its thread, return and
+  finish destroy, and one loaded CI runner missed it. The call that is cut was already cancelled when the stop began,
+  and only a target that did not answer the cancel is cut.
+  - Below a stop deadline of 4 s the quarter decides: a 500 ms one leaves the module 125 ms (HOST-CONFIG.md,
+    `stop_deadlines`).
+  - Not changed now: inside a Runtime shutdown the margin is taken from the shutdown deadline (`stopInstance` in
+    `runtime/engine.nim`), and a prerequisite waits for its dependents (`shutdownStep`). A module whose remote call
+    does not answer is released only the margin before the grace ends, and its prerequisites in `ordering` get less
+    than that. The rule wanted there would be a bound on the wait after the cancel, not a margin.
 
 ### G97 — Today's lifecycle and configuration methods
 - **Kind:** FREE · **Specs:** INTERFACE §1.4 (contract content is the author's); CONFIG; RUNTIME §3.4.
