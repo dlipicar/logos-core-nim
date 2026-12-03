@@ -1,7 +1,9 @@
 ## A short private base directory for unix-stream endpoints (4b-2 plan §4.3):
-## TMPDIR when the deepest path a suite makes fits `sun_path` and its
-## filesystem holds sockets, else /tmp. Mode 0700, as `checkEndpointBase`
-## requires. Used by the suites with local-transport routes or a logosd.
+## the suites' scratch root (`scratchBase`: `LCN_TMP_DIR`, which the phone
+## runners set, DECISIONS G901), else TMPDIR, when the deepest path a suite
+## makes fits `sun_path` and its filesystem holds sockets, else /tmp. Mode
+## 0700, as `checkEndpointBase` requires. Used by the suites with
+## local-transport routes or a logosd.
 ##
 ## [IMPL] How a base ends:
 ## - A suite's base, one per process, holds endpoint sockets only: the exit
@@ -22,6 +24,7 @@
 ## manual clean-up. The bases are made and ended on the main thread only.
 
 import std/[exitprocs, os, sequtils, strutils]
+import logos_sdk_common/testing/repopaths
 import ../transport/io/sock
 when defined(posix):
   import std/posix
@@ -123,7 +126,9 @@ proc makeShortBase*(
       except system.OSError:
         discard
   else:
-    var root = getEnv("TMPDIR", "/tmp").strip(leading = false, chars = {'/'})
+    # [DECISIONS G901] A phone runner's LCN_TMP_DIR first; a desktop's TMPDIR.
+    var root =
+      scratchBase(getEnv("TMPDIR", "/tmp")).strip(leading = false, chars = {'/'})
     if root.len == 0 or root.len + 1 + name.len + deepest.len + 1 > int(sunPathMax()):
       root = "/tmp"
     result = root / name
