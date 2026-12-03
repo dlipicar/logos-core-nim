@@ -2253,8 +2253,12 @@ when defined(posix) or defined(windows):
           check c.materializeVia(0, route) == Opt.some(ecOk)
           let call = c.post(readLine(0, channel))
           check dir.heldAt(1)
+          # Its destroy is not held: with a provider that answers at once the
+          # stop can end between two looks at `stopping`, so the thread's join
+          # is the only wait here.
+          stopReply.store(-2)
           var t: Thread[(Engine, string)]
-          check e.stopping("c", t)
+          createThread(t, stopOn, (e, "c"))
           let outcome = c.outcome(call)
           joinThread(t)
           check stopReply.load == ord(msUnloaded)
