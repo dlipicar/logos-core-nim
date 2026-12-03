@@ -1879,6 +1879,18 @@ proc endServices(
         st.endCall(a, failure(ecNotReady, "the consumer's realization ended"), okEnded)
     elif a.provider == instance and not a.terminal:
       st.endUnanswered(a, failure(ecTransport, "the provider's realization ended"))
+  # [IMPL] The consumer's ended remote routes go with its attempt. Until then a
+  # record refuses a materialization that is past the source actor
+  # (`materializeRemote`, from the current attempt alone); from now on the actor
+  # refuses the route itself. [SPEC RUNTIME l.3086] Identity needs no tombstone.
+  let x = st.instances.getOrDefault(instance)
+  if x.isNil or x.current.len == 0 or x.current == token:
+    var gone: seq[(string, string)]
+    for k, r in st.srcRoutes:
+      if r.consumer == instance and r.isTerminal and not r.reachable:
+        gone.add(k)
+    for k in gone:
+      st.srcRoutes.del(k)
 
 proc endRegsGone(st: State, consumer: string, n: int) =
   ## [I86] `n` of the consumer's `observe_end` registrations fired or were
@@ -13042,6 +13054,8 @@ when defined(lcnTestHooks):
         if r.failure.isSome:
           text.add(" " & $r.failure.get)
       q.reply.answer(Reply(id: text))
+    of "src-routes":
+      q.reply.answer(Reply(conn: uint64(st.srcRoutes.len))) # `srcRoutesForTests`
     of "facade-remove":
       # [5-7b; RUN-1047] `removeFacadeForTests`: removes facade record and ends
       # directly-backed routes (never continuation-resolved routes).
@@ -16174,6 +16188,10 @@ when defined(lcnTestHooks):
         kind: rqTransportHook, reason: "src-route", instance: consumer, route: route
       )
     ).id
+
+  proc srcRoutesForTests*(e: Engine): int =
+    ## A test hook: how many records of remote routes the engine has.
+    int(e.call(Request(kind: rqTransportHook, reason: "src-routes")).conn)
 
   proc removeFacadeForTests*(e: Engine, provider: string) =
     ## A test hook (5-7b; RUN-1047): removes a facade record and ends directly-

@@ -1401,6 +1401,51 @@ when defined(posix) or defined(windows):
       check late.error.get.code == ecNotReady
       check late.error.get.message == "the remote route is failed"
 
+    test "[SPEC RUNTIME l.3086] [IMPL] the engine's records of a consumer's ended remote routes stay for its attempt and go with it":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFacades: @[mkFacadeCfg("fac-gone", partyB.id, dstPort, root)],
+        ),
+      )
+      defer:
+        p.finish()
+      var rc = p.c1Rc
+      for attempt in 1 .. 2:
+        checkpoint "attempt " & $attempt
+        var routes: seq[string]
+        for i in 1 .. 2:
+          let est = establishFacade(
+            rc, "gone-" & $attempt & "-" & $i, root, Opt.some("fac-gone")
+          )
+          require est.code == ecOk
+          routes.add(est.resp.routes[0].route)
+        # Only the first is materialized.
+        var h: LogosRouteHandle
+        require materializeOn(rc, routes[0], root, p.meterSchema, h).code == ecOk
+        h.vtable.release(addr h)
+        require stopFacadeRc(rc, MeterModule).code == ecOk
+        for route in routes:
+          check p.src.srcRouteForTests("c1", route) == "failed provider-unavailable"
+        check p.src.srcRoutesForTests() == 2
+        require p.src.stop("c1").tryGet.state == msUnloaded
+        check p.src.srcRoutesForTests() == 0
+        require p.src.start("c1").tryGet.state == msReady
+        rc = lastClientRc()
+        # The source actor refuses it from now on.
+        check materializeOn(rc, routes[0], root, p.meterSchema, h).code == ecNotReady
+        check p.src.srcRoutesForTests() == 0
+        require startFacadeRc(rc, MeterModule).code == ecOk
+
     test "[RUN-0580] [RUN-0609] [SPEC RUNTIME l.2444] [IMPL-DECISION G697] a route that ended with its facade takes no further call once the stop or the refresh is answered, whatever an evaluation of connect_remote waits for":
       resetFake()
       defer:
