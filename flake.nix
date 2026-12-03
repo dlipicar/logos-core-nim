@@ -105,7 +105,12 @@
               nimDerivation
               android
               ;
-            inherit (t) pkgs nim noTestHooks;
+            inherit (t)
+              pkgs
+              nim
+              noTestHooks
+              mobileAudit
+              ;
             version = sdk.lib.versionOf ./logos_core.nimble;
             lcnGen = sdk.packages.${system}.lcn-gen;
           };

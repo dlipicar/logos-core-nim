@@ -21,8 +21,9 @@ The Host Embedding C library for phones ([docs/HOST-CONFIG.md](docs/HOST-CONFIG.
 ```bash
 nix build .#logos-runtime-android-arm64 .#logos-runtime-android-x86_64 # on x86_64 Linux
 nix run .#build-ios-runtime -- build/ios                               # on Apple silicon with Xcode
-nix run .#mobile-audit -- --help                                       # the audit of any library for a phone
 ```
+
+Each passes the audit of a library for a phone, logos-sdk-common's `mobile-audit`.
 
 ### With Nimble
 

@@ -1391,9 +1391,9 @@ iOS and off everywhere else, so it also holds for a project of another tree that
   `.#logos-runtime-android-arm64` (`lib/liblogos_runtime.so` for API 33 and later, with the headers, on
   x86_64 Linux), and `nix run .#build-ios-runtime -- DIR` (`LogosRuntime.framework` for arm64 devices and
   for the arm64 simulator, iOS 15.0 and later, on Apple silicon with Xcode; the app that embeds it signs
-  it). Each exports `logos_runtime.h`'s six functions alone. `tools/mobile/libaudit.py`
-  (`nix run .#mobile-audit`) checks that and what the phone's loader asks of a library; it takes any
-  module's library with that library's export list.
+  it). Each exports `logos_runtime.h`'s six functions alone. logos-sdk-common's `tools/libaudit.py`
+  (its package `mobile-audit`) checks that and what the phone's loader asks of a library; it takes
+  any module's library with that library's export list.
 
 ## Module Hosts
 

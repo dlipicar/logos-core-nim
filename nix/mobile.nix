@@ -1,9 +1,9 @@
-# The Host Embedding C library for phones, and the audit of any library for one (DECISIONS G910):
-# `logos-runtime-android-{x86_64,arm64}`, built here with the pinned NDK, and `build-ios-runtime`,
-# which builds the frameworks with the host's Xcode when it runs (I47). Both are liblogos-runtime's
-# build (nix/core.nix) for another target, so `direct_static` alone is realized
-# (src/logos_core/directstatic.nim), and both are linked with the list of `logos_runtime.h`'s
-# functions: an app's linker sees the Host Embedding API and nothing else. [IMPL]
+# The Host Embedding C library for phones (DECISIONS G910): `logos-runtime-android-{x86_64,arm64}`,
+# built here with the pinned NDK, and `build-ios-runtime`, which builds the frameworks with the
+# host's Xcode when it runs (I47). Both are liblogos-runtime's build (nix/core.nix) for another
+# target, so `direct_static` alone is realized (src/logos_core/directstatic.nim), and both are
+# linked with the list of `logos_runtime.h`'s functions: an app's linker sees the Host Embedding API
+# and nothing else. Each library passes logos-sdk-common's audit for a phone (`mobile-audit`). [IMPL]
 {
   lib,
   pkgs,
@@ -15,17 +15,13 @@
   lcnGen,
   # The `noTestHooks` of the SDK's toolchain.
   noTestHooks,
+  # The audit of a library for a phone: logos-sdk-common's tools/libaudit.py, as its toolchain gives it.
+  mobileAudit,
   # The SDK's `android` outputs (common's nix/android.nix), null on hosts without them.
   android,
 }:
 let
-  audit = pkgs.writeShellApplication {
-    name = "mobile-audit";
-    runtimeInputs = [ pkgs.python3 ];
-    text = ''
-      exec python3 -I ${../tools/mobile/libaudit.py} "$@"
-    '';
-  };
+  audit = mobileAudit;
 
   # What a library that maps no library and starts no program has no use for (G900).
   refuse = lib.escapeShellArgs (
@@ -115,50 +111,6 @@ let
     abi: _: lib.nameValuePair "logos-runtime-android-${abi}" (androidRuntime abi)
   ) abis;
 
-  # The audit's own check: a library it takes, and planted faults it names.
-  auditPlanted = pkgs.runCommand "mobile-audit-planted" { } (
-    ''
-      echo 'int planted_call(void) { return 1; }' > good.c
-      echo 'int planted_gone(void); int planted_call(void) { return planted_gone(); }' > undefined.c
-      echo 'int planted_call(void) { return 1; } int planted_more(void) { return 2; }' > more.c
-      printf '%s\n' '#include <dlfcn.h>' \
-        'int planted_call(void) { return dlopen("x", RTLD_NOW) != 0; }' > mapping.c
-      echo '_planted_call' > planted.exports
-      refused() { # refused FAULT [ARG...]
-        if audit "''${@:2}" 2> faults; then
-          echo "not refused: $1"
-          exit 1
-        fi
-        cat faults
-        grep -qF -- "$1" faults
-      }
-    ''
-    + lib.concatMapStrings (abi: ''
-      audit() {
-        ${auditAndroid abi} --exports planted.exports "$@" libplanted.so
-      }
-      build() {
-        ${ndk}/bin/clang ${target abi} -shared -fPIC -Wl,-soname,libplanted.so \
-          -Wl,-z,max-page-size=16384 -o libplanted.so "$@"
-      }
-      build good.c
-      audit
-      build undefined.c
-      refused 'undefined symbol planted_gone: in no platform library it needs'
-      build more.c
-      refused 'exports planted_more, which is not on the list'
-      build mapping.c -ldl
-      refused 'refused symbol dlopen' --refuse=dlopen
-      build good.c -Wl,--no-as-needed -lc++_shared
-      refused 'needs libc++_shared.so'
-      build good.c -Wl,-z,max-page-size=4096
-      refused 'not 16 KiB'
-    '') (lib.attrNames abis)
-    + ''
-      touch $out
-    ''
-  );
-
   buildIosRuntime = pkgs.writeShellApplication {
     name = "build-ios-runtime";
     runtimeInputs = [
@@ -180,14 +132,10 @@ let
   };
 in
 {
-  packages = {
-    mobile-audit = audit;
-  }
-  // lib.optionalAttrs (android != null) androidPackages;
+  packages = lib.optionalAttrs (android != null) androidPackages;
   checks = lib.optionalAttrs (android != null) (
     androidPackages
     // {
-      mobile-audit-planted = auditPlanted;
       # The test-hook rule (D27) over these deployment outputs.
       no-test-hooks-android = noTestHooks (lib.attrValues androidPackages);
     }
