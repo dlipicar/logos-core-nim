@@ -100,8 +100,13 @@ when defined(posix) or defined(windows):
 
   proc shellStatus(command: string): int =
     ## The exit status of `sh -c command`.
-    let st = execShellCmd(command)
-    st
+    when defined(ios):
+      # Nim 2.2.14's `execShellCmd` calls C's `system`, which the iOS SDK marks
+      # unavailable; this suite does not run on a phone (tests/mobile.list).
+      raiseAssert "no shell on iOS: " & command
+    else:
+      let st = execShellCmd(command)
+      st
 
   suite "host.module: startup (plan §2.2)":
     test "[IMPL] H-1 started without a carrier on fd 3, or with fd 3 not a socket: exit 2":

@@ -31,7 +31,9 @@ proc moduleHostProgram*(): string =
       )
   built
 
-when defined(macosx):
+when defined(macosx) and not defined(ios):
+  # The iOS SDK has no `libproc.h`, and no suite that lists processes runs on a
+  # phone (tests/mobile.list): there `hostPids` finds none.
   proc procListAllPids(
     buf: pointer, size: cint
   ): cint {.importc: "proc_listallpids", header: "<libproc.h>".}
@@ -91,7 +93,7 @@ proc hostPids*(program = moduleHostProgram()): seq[int] =
       expandFilename(program)
     except OSError:
       program
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     var pids = newSeq[cint](16384)
     let n = procListAllPids(addr pids[0], cint(pids.len * sizeof(cint)))
     var buf: array[4096, char]
