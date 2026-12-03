@@ -13831,6 +13831,10 @@ their history.
   in the source actor, with the cause as its `failure`: the commit's class, `facade-failed` for a process that ended,
   `provider-unavailable` for a stop. Leaving it to its expiry at the Runtime that owns it is the usual case: the
   refresh's own connection is `once`, so a consumer has one there only if it called `connect_remote` itself.
+- **Amended 2026-12-03 (RUNTIME l.3122; `RUN-0580`):** both records end on the Runtime thread, before the stop or the refresh that
+  ended the route is answered. A call made after that answer is NOT_READY. The engine's record was ended later, by
+  the thread that also waits for `connect_remote` evaluations (G574): until then a call was admitted, and got the
+  loss of its connection or, if that came later, a value.
 - **Amended 2026-12-02 (RUN-1045, RUN-1048; l.3543-3547):** a start accepted before a stop does not start the facade after it: each
   stop has a number, and a start commits only under the number it was accepted with.
 - **Amended 2026-12-02 (review B5; `RUN-0529`, `RUN-1175`):** the configured `target.provider` is never replaced by a

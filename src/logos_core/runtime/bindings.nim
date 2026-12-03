@@ -993,9 +993,9 @@ proc hookBindingTarget(
     $st.targetRuntime
 
 proc hookEndFacadeRoutes(
-    src: pointer, provider, failure: string
-) {.nimcall, gcsafe, raises: [].} =
-  cast[RemoteSrc](src).endFacadeRoutes(provider, failure)
+    src: pointer, provider: string
+): seq[tuple[consumer, route: string]] {.nimcall, gcsafe, raises: [].} =
+  cast[RemoteSrc](src).endFacadeRoutes(provider)
 
 proc hookAuthorityChanged(src: pointer) {.nimcall, gcsafe, raises: [].} =
   cast[RemoteSrc](src).authorityChanged()

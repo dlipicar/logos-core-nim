@@ -627,11 +627,12 @@ type
     bindingTarget*: proc(binding: ptr LogosRuntimeControlBinding): string {.
       nimcall, gcsafe, raises: []
     .}
-    endFacadeRoutes*:
-      proc(src: pointer, provider, failure: string) {.nimcall, gcsafe, raises: [].}
+    endFacadeRoutes*: proc(
+      src: pointer, provider: string
+    ): seq[tuple[consumer, route: string]] {.nimcall, gcsafe, raises: [].}
       ## [5-7b; RUN-0610, TXT-0187] Terminates remote routes directly backed by
-      ## facade `provider` (never continuation-resolved routes), with their
-      ## `route_failure.code`.
+      ## facade `provider` (never continuation-resolved routes) in the source
+      ## actor, and names them: the engine ends its own records of them.
     resolveFacades*: proc(src: pointer, work: FacadeEstablishWork): FacadeResolveResult {.
       nimcall, gcsafe, raises: []
     .}

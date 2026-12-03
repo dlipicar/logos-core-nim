@@ -2134,6 +2134,16 @@ proc endSrcRoute(
   st.endRegsGone(r.consumer, r.handles.len)
   r.handles.setLen(0)
 
+proc endFacadeRoutes(st: State, provider: string, failure: RouteFailureCode) =
+  ## [SPEC RUNTIME l.3121-3122, l.2444; RUN-0580, RUN-0610; G697] The routes
+  ## directly backed by facade `provider` fail with the cause, in the source
+  ## actor and here, before what ended them is answered: no later call is
+  ## admitted on them, and the end of their connections is not their cause.
+  if st.shared.remoteSrc == nil or st.shared.remoteSrcHooks.endFacadeRoutes == nil:
+    return
+  for x in st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, provider):
+    st.endSrcRoute(st.srcRoutes.getOrDefault(x), rtFailed, Opt.some(failure))
+
 proc routesFollow(st: State, x: Inst) =
   ## [SPEC RUNTIME §3.4 l.589-591, §9.3 l.3121] A provider that is no longer
   ## `ready` fails its routes; a consumer that is no longer live closes its
@@ -6346,10 +6356,7 @@ proc lifecycleCall(st: State, q: Request, x: Inst) =
       f.procFailReason = Opt.none(string)
       f.procRun = 0
       f.reflected = ReflectedState()
-      if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
-        st.shared.remoteSrcHooks.endFacadeRoutes(
-          st.shared.remoteSrc, f.providerId, $rfProviderUnavailable
-        )
+      st.endFacadeRoutes(f.providerId, rfProviderUnavailable)
       st.emitFacadeState(f)
       let bytes = st.facadeLifecycleResponse(rmStopModule, f).valueOr:
         q.reply.answerError(ecModule, "the response cannot be encoded")
@@ -6418,10 +6425,7 @@ proc facadeProcEnded(st: State, provider: string, run: uint64, how: string) =
   f.procFailed = true
   f.procFailReason = Opt.some("facade process " & how)
   f.procRun = 0
-  if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
-    st.shared.remoteSrcHooks.endFacadeRoutes(
-      st.shared.remoteSrc, f.providerId, $rfFacadeFailed
-    )
+  st.endFacadeRoutes(f.providerId, rfFacadeFailed)
   st.emitFacadeState(f)
 
 func rcState(s: ModuleState): LogosNSRuntimeControlState =
@@ -7108,14 +7112,11 @@ proc facadeRefreshCommit(st: State, q: Request) =
     surface: surface,
     surfaceContracts: surfaceContracts,
   )
-  if not c.ready and st.shared.remoteSrc != nil and
-      st.shared.remoteSrcHooks.endFacadeRoutes != nil:
+  if not c.ready:
     # [RUN-0610, RUN-1176] Terminate existing directly-backed routes when fresh
     # reflection shows the target became unusable.
-    st.shared.remoteSrcHooks.endFacadeRoutes(
-      st.shared.remoteSrc,
-      f.providerId,
-      $toRouteFailureCode(f.reflected.failure.get(ffRemoteStateUnknown)),
+    st.endFacadeRoutes(
+      f.providerId, toRouteFailureCode(f.reflected.failure.get(ffRemoteStateUnknown))
     )
   st.emitFacadeState(f)
   q.reply.answer(Reply(ready: c.ready))
@@ -11420,15 +11421,9 @@ proc materializeRemote(st: State, q: Request) =
 
 proc closeRemoteRoute(st: State, q: Request) =
   ## [G416] Marks a source-side remote route closed and ends its links.
-  ## [SPEC RUNTIME l.3121, l.2444; G697] One that ended with its facade is
-  ## failed, with the cause (`q.reason`).
   let r = st.srcRoutes.getOrDefault((q.origin.instance, q.route))
   if r != nil and not r.isTerminal:
-    var failure = Opt.none(RouteFailureCode)
-    for f in RouteFailureCode:
-      if $f == q.reason:
-        failure = Opt.some(f)
-    st.endSrcRoute(r, (if failure.isSome: rtFailed else: rtClosed), failure)
+    st.endSrcRoute(r, rtClosed, Opt.none(RouteFailureCode))
   q.reply.answer(Reply())
 
 proc materialize(st: State, q: Request) =
@@ -13050,10 +13045,7 @@ when defined(lcnTestHooks):
         st.facades.del(q.instance)
         if not st.cfg.facts.isNil:
           discard st.cfg.facts.removeFacade(q.instance)
-        if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
-          st.shared.remoteSrcHooks.endFacadeRoutes(
-            st.shared.remoteSrc, q.instance, $rfProviderUnavailable
-          )
+        st.endFacadeRoutes(q.instance, rfProviderUnavailable)
         st.hintRc(InvKind.Modules, instanceSubject(f.module, "", f.providerId))
       q.reply.answer(Reply())
     else:
