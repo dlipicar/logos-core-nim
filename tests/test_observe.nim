@@ -12,6 +12,7 @@ import std/[algorithm, atomics, monotimes, os, sequtils, strutils, times, typedt
 import unittest2
 import ../src/logos_core/runtime/engine
 import ../src/logos_core/runtime/artifact
+import ./support/missingartifact
 import logos_sdk_common/abi/types
 import logos_sdk_common/cbor
 import logos_sdk_common/codegen/nimrt
@@ -504,7 +505,7 @@ suite "run.rc: list_modules (RUNTIME §9.3 l.3213-3217, l.3230-3271)":
     let x = rc.modules(instance = someText("x")).listed.modules
     check x.len == 1
     check x[0].state.kind == LogosNSRuntimeControlStateKind.Error
-    check x[0].failure == Opt.some("loader-artifact-unavailable")
+    check x[0].failure == Opt.some(MissingArtifact)
     check x[0].reason.isNone
     # A reported failure's own text, cut at a character boundary.
     let text = "é".repeat(300) # 600 bytes
@@ -651,7 +652,7 @@ suite "run.rc: get_execution_summary (RUNTIME §9.3 l.3378-3400)":
     check e.start("x").tryGet.state == msError
     let x = rc.summaryOf(e.address("x")).summarized
     check x.state.kind == LogosNSRuntimeControlStateKind.Error
-    check x.failure == Opt.some("loader-artifact-unavailable")
+    check x.failure == Opt.some(MissingArtifact)
     check x.realization.kind == Absent
     check x.selection.get.implementation.kind ==
       LogosNSRuntimeControlExecutionSelectionImplementationChoiceKind.Direct_dynamic

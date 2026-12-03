@@ -56,6 +56,7 @@ import logos_sdk_common/base/utf8clip
 import logos_sdk_common/crypto/blake3
 import logos_sdk_common/iface/outcome
 from ../coredumps import AllowCoreDumpsFlag
+from ../directstatic import DirectStaticOnly
 import ../remote/carrier
 import ../transport/tls/params
 import ./plumbing except Request
@@ -1534,7 +1535,10 @@ proc newRemoteSupervisor*(
     allowCoreDumps = false,
 ): RemoteSupervisor =
   ## Starts the supervision thread, which spawns every remote process. Nil on
-  ## unqualified Windows builds, or when the threads cannot start.
+  ## unqualified Windows builds, with `lcnDirectStaticOnly` (G900), or when the
+  ## threads cannot start.
+  if DirectStaticOnly:
+    return nil
   when defined(posix) or defined(windows):
     when defined(posix):
       var pipeFds: array[2, cint]

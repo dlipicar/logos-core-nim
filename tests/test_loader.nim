@@ -12,6 +12,7 @@
 import std/[algorithm, locks, os, sequtils, strutils, times]
 import unittest2
 import logos_sdk_common/cbor
+from ../src/logos_core/directstatic import DirectStaticOnly
 from ../src/logos_core/runtime/callside import nil
 from ../src/logos_core/runtime/config import liveConfigBlobs
 from ../src/logos_core/runtime/plumbing import CallTicket
@@ -255,7 +256,9 @@ suite "ldr.module: capabilities (LOADER §4)":
       LogosNSModuleLoaderListCapabilitiesRequest(),
       LogosNSModuleLoaderListCapabilitiesResponse,
     ).get.capabilities
-    check c.direct_static == Opt.some(true) and c.direct_dynamic == Opt.some(true)
+    check c.direct_static == Opt.some(true)
+    check c.direct_dynamic.isSome != DirectStaticOnly
+    check c.direct_dynamic.get(true)
     check c.hosted_dynamic.isNone and c.force_release.isNone
 
   test "[LDR-0030] [LDR-0034] [LDR-0035] [LDR-0051] with a Module Host program, hosted_dynamic in a process; still never force_release":
@@ -267,12 +270,16 @@ suite "ldr.module: capabilities (LOADER §4)":
       LogosNSModuleLoaderListCapabilitiesRequest(),
       LogosNSModuleLoaderListCapabilitiesResponse,
     ).get.capabilities
-    check c.direct_static == Opt.some(true) and c.direct_dynamic == Opt.some(true)
-    check c.hosted_dynamic.isSome
-    let p = c.hosted_dynamic.get
-    check p.process == Opt.some(true)
-    check p.sandbox.isNone and p.container.isNone
-    check c.force_release.isNone
+    when DirectStaticOnly: # test_direct_static has this build's answer (G900)
+      check c.hosted_dynamic.isNone
+      skip()
+    else:
+      check c.direct_static == Opt.some(true) and c.direct_dynamic == Opt.some(true)
+      check c.hosted_dynamic.isSome
+      let p = c.hosted_dynamic.get
+      check p.process == Opt.some(true)
+      check p.sandbox.isNone and p.container.isNone
+      check c.force_release.isNone
 
 suite "ldr.module: realize (LOADER §6, §7, §10)":
   teardown:
@@ -529,7 +536,9 @@ suite "ldr.module: realize (LOADER §6, §7, §10)":
       ),
     )
     let x = h.realizeAs(realizeRequest("d1", d))
-    check x.codeOf == lecArtifactUnavailable
+    # A direct-static build refuses the strategy before it looks (G900).
+    check x.codeOf ==
+      (if DirectStaticOnly: lecUnsupportedStrategy else: lecArtifactUnavailable)
     check path notin $x.response.get.errorOf and "missing" notin $x.response.get.errorOf
 
   test "[LDR-0165] [LDR-0089] [LDR-0038] [RUN-0847] a state mapping it cannot establish is realization-failed with no phase, before init":

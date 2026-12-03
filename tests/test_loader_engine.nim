@@ -23,6 +23,7 @@ import logos_sdk_common/codegen/common_types
 import ../src/logos_core/loader/contract
 import logos_sdk_common/pins
 from ../src/logos_core/runtime/artifact import ArtifactRecord
+import ./support/missingartifact
 import
   logos_sdk_common/testing/kitruntime,
   logos_sdk/testing/kitbuild,
@@ -447,7 +448,7 @@ suite "run.loader: classifications of a Loader realization (RUNTIME §9.3 l.3602
     )
     discard e.create(missing, "d").tryGet
     let d = e.start("d").tryGet
-    check d.failure.get.classification == "loader-artifact-unavailable"
+    check d.failure.get.classification == MissingArtifact
     # Without a state root, a state assignment cannot be established (LOADER §5.1).
     var stateful = meter()
     stateful.stateAssignment = Opt.some("s1")
@@ -456,7 +457,7 @@ suite "run.loader: classifications of a Loader realization (RUNTIME §9.3 l.3602
     check s.failure.get.classification == "loader-realization-failed"
     # Observation shows the classification, never the Loader's message.
     let summary = rc.summaryOf(e, "d")
-    check summary.failure == Opt.some("loader-artifact-unavailable")
+    check summary.failure == Opt.some(MissingArtifact)
     check summary.selection.get.implementation.kind == DynamicKind
     # The Loader itself is unaffected.
     check e.loaderOf.state == msReady

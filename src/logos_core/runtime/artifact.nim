@@ -16,7 +16,10 @@
 
 {.push raises: [].}
 
-import std/[dynlib, os]
+import std/os
+from ../directstatic import DirectStaticOnly
+when not DirectStaticOnly:
+  import std/dynlib
 when defined(posix):
   import std/posix
   # macOS declares `mkdtemp` in <unistd.h>, glibc and musl in <stdlib.h>.
@@ -189,10 +192,11 @@ when defined(posix):
     ## none made global. `logos_sdk_common/testing/bypath` loads with the same, and
     ## `tests/test_bypath_flags.nim` compares the two (N-5d T1).
 
-proc mapLibrary*(path: string): LibHandle =
-  ## [SPEC RUNTIME §2.1] Maps the staged copy; nil when the platform loader
-  ## refuses it. Runs the library's load-time code.
-  when defined(posix):
-    cast[LibHandle](dlopen(cstring(path), MapFlags))
-  else:
-    loadLib(path)
+when not DirectStaticOnly: # G900: no library is mapped
+  proc mapLibrary*(path: string): LibHandle =
+    ## [SPEC RUNTIME §2.1] Maps the staged copy; nil when the platform loader
+    ## refuses it. Runs the library's load-time code.
+    when defined(posix):
+      cast[LibHandle](dlopen(cstring(path), MapFlags))
+    else:
+      loadLib(path)

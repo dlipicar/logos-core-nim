@@ -59,6 +59,7 @@ import logos_sdk_common/base/[parentwatch, perthread, testhooks]
 import logos_sdk_common/base/utf8clip
 import logos_sdk_common/iface/[accept, surface]
 from ../coredumps import AllowCoreDumpsFlag
+from ../directstatic import DirectStaticOnly
 import ../transport/io/api except decodeMessage
 import ../transport/io/sock
 import ./[carrier, callside, events, hostio, hostlock, subend]
@@ -75,7 +76,8 @@ export carrier, hostio, hostlock
 testHooksMarker("hostsup")
 
 when defined(posix):
-  {.compile: "hostspawn.c".}
+  when not DirectStaticOnly: # G900: no program is started
+    {.compile: "hostspawn.c".}
 
   const HostSpawnHeader = currentSourcePath().parentDir / "hostspawn.h"
 
@@ -124,7 +126,9 @@ when defined(posix):
     ## signals such a pid: waitpid(-1) reaps any child, kill(-1) reaches
     ## every process the user owns, and kill(1) is init's.
     var r: cint
-    when defined(lcnTestHooks):
+    when DirectStaticOnly:
+      r = -ENOTSUP
+    elif defined(lcnTestHooks):
       if spawnNoPid.exchange(false):
         pid[] = -1
         r = 0
@@ -380,7 +384,10 @@ when defined(posix) or defined(windows):
     ## [R4] `envNames`: the variables every host gets, copied from this
     ## process's environment when set; nothing else reaches a host.
     ## `allowCoreDumps` [G795]: each host gets `AllowCoreDumpsFlag` (POSIX).
-    ## On Windows, returns nil on unqualified builds (TRN-0352, G333).
+    ## On Windows, returns nil on unqualified builds (TRN-0352, G333); with
+    ## `lcnDirectStaticOnly` always (G900).
+    if DirectStaticOnly:
+      return nil
     when defined(windows):
       if not unixStreamSupported():
         return nil

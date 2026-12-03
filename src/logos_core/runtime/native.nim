@@ -22,6 +22,7 @@ import results
 import logos_sdk_common/abi/[checks, types]
 import logos_sdk_common/cbor/utf8
 import logos_sdk_common/iface/[accept, cmap, names, provider]
+from ../directstatic import DirectStaticOnly
 
 export results
 
@@ -187,7 +188,10 @@ proc find*(code: ModuleCode, name: string): pointer =
   of codeStatic:
     code.table.getOrDefault(name)
   of codeDynamic:
-    code.library.symAddr(cstring(name))
+    when DirectStaticOnly: # G900: no library is mapped
+      nil
+    else:
+      code.library.symAddr(cstring(name))
 
 proc probeNative*(code: ModuleCode, module: string): Result[NativeProbe, string] =
   ## [SPEC RUNTIME §2.2, §2.4; LOADER §6 steps 1-3] The part of binding that

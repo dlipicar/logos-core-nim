@@ -50,6 +50,7 @@ import logos_sdk_common/hash/hashinput
 import logos_sdk_common/iface/[accept, names, outcome, surface]
 import logos_sdk_common/pins
 import ./[artifact, config, native]
+from ../directstatic import DirectStaticOnly, DirectStaticRule
 
 export artifact, native
 
@@ -317,15 +318,20 @@ template fail(code: LoaderErrorCode, message: string): untyped =
 proc newRealizer*(workDir: string, stateRoot = Opt.none(string)): Realizer =
   ## `workDir` holds the private directory for verified library copies;
   ## `stateRoot` the module state directories, one per assignment [G143].
-  ## The two direct drivers are registered (K7, K10).
+  ## The two direct drivers are registered (K7, K10); with
+  ## `lcnDirectStaticOnly` only `direct_static`'s [G900].
   var rnd: array[8, byte]
   doAssert urandom(rnd), "no system randomness"
   result = Realizer(prefix: hexOf(rnd), workDir: workDir, stateRoot: stateRoot)
   for s in [stDirectStatic, stDirectDynamic]:
-    result.drivers[s] = Opt.some(StrategyDriver(strategy: s, kind: dkInProcess))
+    if s == stDirectStatic or not DirectStaticOnly:
+      result.drivers[s] = Opt.some(StrategyDriver(strategy: s, kind: dkInProcess))
 
 proc registerDriver*(r: Realizer, d: StrategyDriver): Result[void, string] =
-  ## Adds the driver of a strategy no driver serves yet.
+  ## Adds the driver of a strategy no driver serves yet. With
+  ## `lcnDirectStaticOnly` none is added [G900].
+  if DirectStaticOnly:
+    return err(DirectStaticRule)
   if r.drivers[d.strategy].isSome:
     return err("the strategy " & $d.strategy & " already has a driver")
   if d.strategy == stHostedDynamic:
@@ -505,10 +511,13 @@ proc stageArtifact*(
 
 proc mapStaged*(path: string): Result[ModuleCode, LoaderError] {.gcsafe.} =
   ## [SPEC RUNTIME §2.1] Maps a verified staged copy; runs its load-time code.
-  let lib = mapLibrary(path)
-  if lib == nil:
-    return fail(lecArtifactUnavailable, "the platform loader refused the library")
-  ok(ModuleCode(kind: codeDynamic, library: lib))
+  when DirectStaticOnly: # G900; `begin` refuses the strategy before this
+    fail(lecUnsupportedStrategy, DirectStaticRule)
+  else:
+    let lib = mapLibrary(path)
+    if lib == nil:
+      return fail(lecArtifactUnavailable, "the platform loader refused the library")
+    ok(ModuleCode(kind: codeDynamic, library: lib))
 
 proc probeCode*(
     code: ModuleCode, module: string

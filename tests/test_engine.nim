@@ -25,7 +25,7 @@ import
   logos_sdk/testing/kitbuild,
   ../src/logos_core/testing/slowdown,
   ./support/withoutloader
-import ./support/relayfixture
+import ./support/[missingartifact, relayfixture]
 import logos_sdk/testing/fixtures/meter_impl
 
 let work = currentSourcePath().parentDir.parentDir / "build" / "engine" / kitVariant
@@ -657,7 +657,7 @@ suite "run.engine: readiness and failures (RUNTIME §3.3, §3.4, §3.6, §9.3, �
     )
     discard e.create(missing, "missing").tryGet
     let m = e.start("missing").tryGet
-    check m.failureOf == "loader-artifact-unavailable"
+    check m.failureOf == MissingArtifact
     check e.view("m").tryGet.state == msReady
     check live.load == 0
     # A failed instance starts again once its cleanup is complete.
