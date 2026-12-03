@@ -447,7 +447,7 @@ proc handle(c: var Core, q: sink Request) =
     if x.isErr:
       # [IMPL-DECISION G250] `_MODULE_init` failed, rejected its input or
       # broke its result contract: the attempt's phase is init.
-      c.side.setFailedPhase(q.instance, fpInit)
+      c.side.setFailedPhase(q.instance, fpInit, x.error.cause)
       reply.outcome = RecordResult.err(x.error)
       if orphan != nil:
         reply.orphan =
@@ -503,7 +503,7 @@ proc handle(c: var Core, q: sink Request) =
     if q.hostedOutcome.isErr:
       if q.hostedPhase == fpInit:
         # [IMPL-DECISION G250; batch A 3] the host's `_MODULE_init` failed
-        c.side.setFailedPhase(q.instance, fpInit)
+        c.side.setFailedPhase(q.instance, fpInit, q.hostedOutcome.error.cause)
       outcome = RecordResult.err(q.hostedOutcome.error)
     else:
       let x = c.r.completeHosted(a.request, q.hostedOutcome.get, q.host)

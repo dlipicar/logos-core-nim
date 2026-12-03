@@ -39,12 +39,16 @@ type GateMode = enum
   gmOkNull ## LOGOS_OK without a context
   gmFail ## MODULE_ERROR with no context
   gmFailContext ## MODULE_ERROR, and `failedContext` written out (INTERFACE l.1606-1608)
+  gmFailLong ## MODULE_ERROR, and a message with a line break, over a log line's bound
+  gmFailSilent ## MODULE_ERROR and no message
 
 var
   mode: Atomic[int]
   initGate, destroyGate: Atomic[bool] ## true while closed
   inits, destroys, live: Atomic[int]
   failedContext: int ## its address is the context a failing init writes out
+
+const LongMessage = "line one\nline two " & repeat('x', 300)
 
 proc gatedName(): cstring {.cdecl.} =
   "gated_consumer"
@@ -68,6 +72,11 @@ proc gatedInit(
     outContext[] = cast[ptr LogosModuleContext](addr failedContext)
     result.code = CErrorCode(ord(ecModule))
     result.message = "cannot start"
+  of gmFailLong:
+    result.code = CErrorCode(ord(ecModule))
+    result.message = LongMessage
+  of gmFailSilent:
+    result.code = CErrorCode(ord(ecModule))
 
 proc gatedDestroy(module: ptr LogosModuleContext) {.cdecl.} =
   if module == cast[ptr LogosModuleContext](addr failedContext):
@@ -654,6 +663,52 @@ suite "run.engine: readiness and failures (RUNTIME §3.3, §3.4, §3.6, §9.3, �
     # A failed instance starts again once its cleanup is complete.
     mode.store(ord(gmOk))
     check e.start("fail").tryGet.state == msReady
+    e.finish()
+
+  test "[IMPL-DECISION G796] what a failed `_MODULE_init` said is one line of the host's log, cut, quoted and attributed; the failure keeps the Runtime's words":
+    let e = newEngine(config())
+    proc linesOf(id: string): seq[string] =
+      for d in e.diagnostics():
+        if d.startsWith("the initialization of " & id & " failed: "):
+          result.add(d)
+
+    proc failing(id: string, m: GateMode): InstanceView =
+      mode.store(ord(m))
+      discard e.create(gated(), id).tryGet
+      result = e.start(id).tryGet
+      check result.failureOf == "initialization-failed"
+
+    let said = failing("said", gmFail)
+    check linesOf("said") ==
+      @[
+        "the initialization of said failed: MODULE_ERROR: \"cannot start\" (text from said)"
+      ]
+    check said.failure.get.reason == "_MODULE_init() failed with MODULE_ERROR"
+    # One line whatever the module wrote, at most `ForeignTextLimit` bytes of it.
+    discard failing("long", gmFailLong)
+    let l = linesOf("long")
+    check l.len == 1
+    if l.len == 1:
+      check ": \"line one line two xxx" in l[0]
+      check l[0].endsWith("xxx...\" (text from long)")
+      check l[0].split('"')[1].len == 256
+    # No message: the code alone. A status that breaks the contract: the check's
+    # own words, which no module supplied.
+    discard failing("silent", gmFailSilent)
+    check linesOf("silent") == @["the initialization of silent failed: MODULE_ERROR"]
+    discard failing("null", gmOkNull)
+    let n = linesOf("null")
+    check n.len == 1
+    if n.len == 1:
+      check n[0].startsWith("the initialization of null failed: MODULE_ERROR: ")
+      check "text from" notin n[0]
+    # Each failed attempt says it again; one that succeeds says nothing.
+    mode.store(ord(gmFail))
+    discard e.start("said").tryGet
+    check linesOf("said").len == 2
+    mode.store(ord(gmOk))
+    check e.start("said").tryGet.state == msReady
+    check linesOf("said").len == 2
     e.finish()
 
   test "[RUN-0295] [RUN-0297] an init that fails and still writes a context is initialization-failed, never ready, and that context is never destroyed (DECISIONS I88, deviation 2)":

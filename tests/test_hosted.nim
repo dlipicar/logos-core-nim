@@ -660,6 +660,32 @@ when defined(posix) or defined(windows):
       check hostsLeft().len == 0
       e.finish()
 
+    test "[IMPL-DECISION G796] S-6 what a failed `_MODULE_init` said is in the host's log, the same hosted and direct; the failure keeps the Runtime's words":
+      proc said(hosted: bool, command: string): seq[string] =
+        let cfg = hostedConfig(hosted)
+        discard cfg.prepare(command)
+        let e = fixtureEngine(cfg)
+        discard e.create(probe(hosted), "p").tryGet
+        let v = e.start("p").tryGet
+        check v.failureOf == "initialization-failed"
+        check v.failure.get.reason == "_MODULE_init() failed with MODULE_ERROR"
+        result = e.diagnostics().filterIt("the initialization of p failed" in it)
+        e.finish()
+
+      for hosted in [false, true]:
+        check said(hosted, "fail-init") ==
+          @[
+            "the initialization of p failed: MODULE_ERROR: " &
+              "\"the probe refused to start\" (text from p)"
+          ]
+        # A status that breaks the contract: the check's words, and the hosted
+        # module's process made the check.
+        let broken = said(hosted, "ok-null")
+        check broken.len == 1
+        if broken.len == 1:
+          check broken[0].startsWith("the initialization of p failed: MODULE_ERROR: ")
+          check broken[0].endsWith("\" (text from p)") == hosted
+
     test "[RUN-0284] S-6 a hosted record with a static binding and no artifact is refused":
       let e = fixtureEngine(hostedConfig())
       let r = e.create(

@@ -1881,9 +1881,13 @@ them to be documented).
 - **Failure text.** A module record carries the failure classification. Its `reason` is the
   Runtime's or the module's own text, cut to 512 bytes. A typed Module Loader error is classified
   `loader-<code>`, `loader-artifact-unavailable` for instance (RUNTIME l.3607), except a failed
-  `_MODULE_init`, which is `initialization-failed`; neither carries a `reason`, since the Loader's
-  message may name host paths (RUNTIME l.1793-1796). The message stays in the Runtime's diagnostics
-  and is not persisted. A failure of the bootstrap mechanism while it realizes the Loader itself is
+  `_MODULE_init`, which is `initialization-failed`. A `loader-<code>` carries no `reason`, since the
+  Loader's message may name host paths (RUNTIME l.1793-1796): the message stays in the Runtime's
+  diagnostics and is not persisted. An `initialization-failed` has the Runtime's own sentence,
+  `_MODULE_init() failed with` and the code. What a failed `_MODULE_init` itself said is one diagnostic line: "the
+  initialization of *instance* failed: *code*: "*message*" (text from *instance*)", the message cut to
+  256 bytes (DECISIONS G796). It is nowhere else, so a module should say there which value it refused,
+  never a secret one. A failure of the bootstrap mechanism while it realizes the Loader itself is
   `other` (DECISIONS G57). A consumer of
   module records, readiness results, module-state events or execution summaries must treat a
   classification it does not recognize as an unspecified failure and never derive a restart policy

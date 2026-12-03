@@ -14181,6 +14181,38 @@ their history.
 - **Tests:** `test_realizer`, `test_host` (Windows only: below a directory that gives Users modify).
 - **Status:** built (branch `review-windows`).
 
+### G796 — What a failed `_MODULE_init` said is in the host's log
+- **Kind:** IMPL · **Specs:** RUNTIME l.1149 (diagnostics are the implementation's), l.1793-1796 (the Loader's
+  message may name host paths), l.3602-3611 (`initialization-failed`); INTERFACE §2.7 (a failure status's
+  message), §1.4.1 (marked payloads; a configuration value is never one, l.211-215); BCP l.558. Amends I95's
+  2026-11-16 amendment and the last sentence of G400. (Lines at 6cac8335.)
+- **Description:** the Runtime recorded `_MODULE_init() failed with <code>` and nothing else: which field a
+  module refused was only in what the module itself wrote, if it wrote anything. The owner's "Keep it"
+  (2026-12-02) on delivery's refusal of three kernel-mode fields had this line as its condition.
+- **Decision:** a failed attempt whose error came from `_MODULE_init` is one diagnostic line, so one line of
+  logosd's log: "the initialization of *instance* failed: *code*: "*message*" (text from *instance*)". The
+  message is the module's: one line, cut to 256 bytes, quoted and attributed (`logtext.supplied`). When the
+  status broke the result contract the line has the check's words instead, quoted and attributed too for a
+  hosted module, whose own process made the check. With neither, the code alone. It covers direct and hosted
+  modules and the Module Loader's own start.
+- **Only the log has it.** `failure.reason`, the persisted record, Runtime Control answers and events keep the
+  Runtime's own sentence. The text takes the private handoff between the Loader and the Runtime (`sidetable`,
+  the attempt's inbound entry: code, message and reason cut to the bound, the detail left out), never the
+  Loader's contract error (`errorOf` still drops the cause), and goes when the entry is withdrawn. For a hosted
+  module the Runtime's side writes that sentence from the code the host sent, and does not read the host's
+  `message`: the module shares the host's process (Fable, 2026-12-02).
+- **Not withheld:** an instance with protected input (G400) is treated the same: the input is "not for secrets".
+  A module that quotes its configuration in a failure message puts that in the operator's log; it should not
+  quote a value that is a secret.
+- **A stopped, expired or already failed attempt says nothing:** its outcome is another event's.
+- **With it:** `moduleText` no longer counts `initialization-failed` as a module's text. The only such reason
+  that reached a diagnostic, the Module Loader's own, was quoted as that module's word, and the bootstrap
+  mechanism had written it.
+- **A module's own line stays.** The Package Manager still logs a refused input itself (G400), so a refusal there
+  can be in the log twice.
+- **Tests:** `test_engine`, `test_hosted` (direct and hosted). No test has a Module Host that sends other words.
+- **Status:** built 2026-12-02 (review fixes).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
