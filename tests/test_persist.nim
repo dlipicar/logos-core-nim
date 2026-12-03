@@ -12,6 +12,7 @@ when defined(posix):
   import std/posix
 import unittest2
 import logos_sdk_common/testing/[hosttools, repopaths]
+from ../src/logos_core/directstatic import DirectStaticOnly
 import ../src/logos_core/runtime/[engine, store, store_types]
 from logos_sdk_common/base/logtext import ForeignTextLimit
 from logos_sdk_common/pins import HashSuiteId
@@ -742,7 +743,7 @@ suite "run.persist: execution state across a restart (RUNTIME §9.3 l.3364-3371)
     check recordBytes(storedOf(base, "d2").record) == kept2
 
   test "[IMPL-DECISION G505] [RUN-1030] an adopted consumer-only record gets no provider record from a library that exports a call surface, and a Loader refusal names the hash the record expects":
-    when deviceTarget:
+    when deviceTarget or DirectStaticOnly:
       skipWithout "direct_dynamic, which a direct-static build refuses (G900), and module libraries the host's nim builds"
     else:
       # lcn_call's shape: no contract fact, so the provider check passes over what

@@ -19,6 +19,7 @@ elif defined(windows):
     winCheckPrivateDir, winCheckPrivateFile, winDisableBackupPrivileges, winProtectPath
 import unittest2
 import logos_sdk_common/testing/[hosttools, repopaths]
+from ../src/logos_core/directstatic import DirectStaticOnly
 import ../src/logos_core/runtime/realizer
 import logos_sdk_common/crypto/blake3
 import logos_sdk_common/abi/types
@@ -463,8 +464,9 @@ suite "run.realizer: the publisher's contracts (INTERFACE l.3351; DECISIONS I106
 
 # Dynamic libraries ----------------------------------------------------------------
 #
-# Built by the host's nim when the suite starts, and realized only by a build without
-# `lcnDirectStaticOnly` (DECISIONS G900): a phone skips each case of `direct_dynamic`.
+# Built by the host's nim when the suite starts (not on a phone), and realized only by a
+# build without `lcnDirectStaticOnly` (DECISIONS G900): a direct-static build skips each
+# case of `direct_dynamic`.
 
 let
   meterLib =
@@ -481,7 +483,7 @@ let
 template dynamicTest(name: string, body: untyped) =
   ## A case that realizes `direct_dynamic`.
   test name:
-    when deviceTarget:
+    when deviceTarget or DirectStaticOnly:
       skipWithout "direct_dynamic, which a direct-static build refuses (G900), and module libraries the host's nim builds"
     else:
       body

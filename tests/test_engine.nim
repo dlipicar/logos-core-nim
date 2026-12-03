@@ -14,6 +14,7 @@
 import std/[atomics, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
 import logos_sdk_common/testing/[hosttools, repopaths]
+from ../src/logos_core/directstatic import DirectStaticOnly
 import ../src/logos_core/runtime/engine
 import ../src/logos_core/loader/contract
 import logos_sdk_common/abi/types
@@ -1366,7 +1367,7 @@ suite "run.engine: the host's bootstrap and shutdown (RUNTIME l.1553, §13.2, l.
 
 suite "run.engine: persistent state (I82)":
   test "[RUN-1030] [IMPL] after a restart a direct_dynamic instance is copied and verified again from its stored record":
-    when deviceTarget:
+    when deviceTarget or DirectStaticOnly:
       skipWithout "direct_dynamic, which a direct-static build refuses (G900), and module libraries the host's nim builds"
     else:
       let lib = buildKitLibrary("sensor_impl.nim", "engsensor")

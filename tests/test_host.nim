@@ -8,6 +8,7 @@ import
   std/[atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads, unicode]
 import unittest2
 import logos_sdk_common/testing/[hosttools, repopaths]
+from ../src/logos_core/directstatic import DirectStaticOnly
 import ./support/requirelog
 import logos_sdk_common/cbor
 import logos_sdk_common/abi/[host, types]
@@ -984,244 +985,260 @@ suite "run.host-config: logos-core-nim.app-config.v1 (RUNTIME §13.3; G76)":
       check parse(c).get.allowCoreDumps == v
 
   test "[IMPL] [IMPL-DECISION G272] module_host is an absolute regular executable, of this user or root and writable by its owner only; module_host_env names each variable once; a hosted record needs module_host; no direct routing rule names a hosted module":
-    # Tier 4b step 4b-3 (plan §2.2, §3, R4; DECISIONS G264).
-    let dir = work / "module-host"
-    createDir(dir)
-    let program = dir / "logos-module-host"
-    writeFile(program, "#!/bin/sh\nexit 2\n")
-    when defined(posix):
-      check chmod(cstring(program), Mode(0o755)) == 0
-    elif defined(windows):
-      var errBuf: array[256, char]
-      check winProtectPath(cstring(program), 0'i32, addr errBuf[0], cint(errBuf.len)) ==
-        0
-    let hosted = LcnAppModule(
-      instance: "probe-1",
-      module: "probe_module",
-      implementation: LcnAppImplementation(
-        kind: LcnAppImplementationKind.Process_hosted_dynamic,
-        arm_Process_hosted_dynamic: LcnAppImplementationARProcessHostedDynamicMap(
-          artifact: LcnAppArtifact(
-            id: "probe", local_path: dir / "libprobe.so", hash: newSeq[byte](32)
-          )
-        ),
-      ),
-    )
-    var c = baseConfig()
-    c.modules.add(hosted)
-    check parse(c).rejects("module instance probe-1: hosted_dynamic needs module_host")
-    c.runtime.module_host = Opt.some(program)
-    when not (defined(posix) or defined(windows)):
-      # [plan §2.1] The host is a stub here.
-      check parse(c).rejects("module_host is not supported on this platform")
+    when DirectStaticOnly:
+      skipWithout "a build that realizes strategies other than direct_static, which a direct-static build refuses (G900)"
     else:
-      let accepted = parse(c)
-      check accepted.isOk
-      if accepted.isOk:
-        check accepted.get.moduleHost == Opt.some(program)
-        check accepted.get.moduleHostEnv.len == 0
-        let r = accepted.get.modules[^1].record
-        check r.strategy == stHostedDynamic and r.placement == "process"
-      c.runtime.module_host = Opt.some("logos-module-host")
-      check parse(c).rejects("module_host must be an absolute path")
-      c.runtime.module_host = Opt.some(program)
+      # Tier 4b step 4b-3 (plan §2.2, §3, R4; DECISIONS G264).
+      let dir = work / "module-host"
+      createDir(dir)
+      let program = dir / "logos-module-host"
+      writeFile(program, "#!/bin/sh\nexit 2\n")
       when defined(posix):
-        check chmod(cstring(program), Mode(0o775)) == 0
-        check parse(c).rejects("module_host is writable by its group or others")
-        check chmod(cstring(program), Mode(0o644)) == 0
-        check parse(c).rejects("module_host is not executable")
         check chmod(cstring(program), Mode(0o755)) == 0
-        let link = dir / "link"
-        removeFile(link)
-        createSymlink(program, link)
-        c.runtime.module_host = Opt.some(link)
-        check parse(c).rejects("module_host is a symbolic link")
       elif defined(windows):
-        check execCmdEx("icacls " & quoteShell(program) & " /grant *S-1-1-0:(W)")[1] == 0
-        check parse(c).rejects("module_host is writable by its group or others")
+        var errBuf: array[256, char]
         check winProtectPath(cstring(program), 0'i32, addr errBuf[0], cint(errBuf.len)) ==
           0
-      c.runtime.module_host = Opt.some(dir)
-      check parse(c).rejects("module_host is not a regular file")
-      c.runtime.module_host = Opt.some(dir / "missing")
-      check parse(c).rejects("module_host does not exist")
-      c.runtime.module_host = Opt.some(program)
-      # [G442] sanitizer-env: parsed only, no host starts
-      c.runtime.module_host_env = Opt.some(newSeq[string]())
-      check parse(c).rejects("module_host_env is present but empty")
-      # [G442] sanitizer-env: parsed only, no host starts
-      c.runtime.module_host_env = Opt.some(@["A=B"])
-      check parse(c).rejects("module_host_env names A=B badly or twice")
-      # [G442] sanitizer-env: parsed only, no host starts
-      c.runtime.module_host_env = Opt.some(@["TSAN_OPTIONS", "TSAN_OPTIONS"])
-      check parse(c).rejects("module_host_env names TSAN_OPTIONS badly or twice")
-      # [G442] sanitizer-env: parsed only, no host starts
-      c.runtime.module_host_env = Opt.some(@["TSAN_OPTIONS", "ASAN_OPTIONS"])
-      check parse(c).get.moduleHostEnv == @["TSAN_OPTIONS", "ASAN_OPTIONS"]
-      # A declaration needs it as a module does.
-      c = baseConfig()
-      c.declarations = Opt.some(
-        @[
-          LcnAppDeclaration(
-            module: "probe_module", implementation: hosted.implementation
-          )
-        ]
+      let hosted = LcnAppModule(
+        instance: "probe-1",
+        module: "probe_module",
+        implementation: LcnAppImplementation(
+          kind: LcnAppImplementationKind.Process_hosted_dynamic,
+          arm_Process_hosted_dynamic: LcnAppImplementationARProcessHostedDynamicMap(
+            artifact: LcnAppArtifact(
+              id: "probe", local_path: dir / "libprobe.so", hash: newSeq[byte](32)
+            )
+          ),
+        ),
       )
-      check parse(c).rejects(
-        "declaration probe_module: hosted_dynamic needs module_host"
-      )
-      # [Rev R10] A direct routing rule naming a hosted_dynamic module, as
-      # callee or as caller, is refused; local-transport is accepted.
-      c = baseConfig()
-      c.runtime.module_host = Opt.some(program)
+      var c = baseConfig()
       c.modules.add(hosted)
-      proc rule(
-          callee: string,
-          mode: LcnAppRoutingRuleModeChoiceKind,
-          caller = Opt.none(string),
-      ): LcnAppRoutingRule =
-        LcnAppRoutingRule(
-          callee: callee, caller: caller, mode: LcnAppRoutingRuleModeChoice(kind: mode)
+      check parse(c).rejects(
+        "module instance probe-1: hosted_dynamic needs module_host"
+      )
+      c.runtime.module_host = Opt.some(program)
+      when not (defined(posix) or defined(windows)):
+        # [plan §2.1] The host is a stub here.
+        check parse(c).rejects("module_host is not supported on this platform")
+      else:
+        let accepted = parse(c)
+        check accepted.isOk
+        if accepted.isOk:
+          check accepted.get.moduleHost == Opt.some(program)
+          check accepted.get.moduleHostEnv.len == 0
+          let r = accepted.get.modules[^1].record
+          check r.strategy == stHostedDynamic and r.placement == "process"
+        c.runtime.module_host = Opt.some("logos-module-host")
+        check parse(c).rejects("module_host must be an absolute path")
+        c.runtime.module_host = Opt.some(program)
+        when defined(posix):
+          check chmod(cstring(program), Mode(0o775)) == 0
+          check parse(c).rejects("module_host is writable by its group or others")
+          check chmod(cstring(program), Mode(0o644)) == 0
+          check parse(c).rejects("module_host is not executable")
+          check chmod(cstring(program), Mode(0o755)) == 0
+          let link = dir / "link"
+          removeFile(link)
+          createSymlink(program, link)
+          c.runtime.module_host = Opt.some(link)
+          check parse(c).rejects("module_host is a symbolic link")
+        elif defined(windows):
+          check execCmdEx("icacls " & quoteShell(program) & " /grant *S-1-1-0:(W)")[1] ==
+            0
+          check parse(c).rejects("module_host is writable by its group or others")
+          check winProtectPath(
+            cstring(program), 0'i32, addr errBuf[0], cint(errBuf.len)
+          ) == 0
+        c.runtime.module_host = Opt.some(dir)
+        check parse(c).rejects("module_host is not a regular file")
+        c.runtime.module_host = Opt.some(dir / "missing")
+        check parse(c).rejects("module_host does not exist")
+        c.runtime.module_host = Opt.some(program)
+        # [G442] sanitizer-env: parsed only, no host starts
+        c.runtime.module_host_env = Opt.some(newSeq[string]())
+        check parse(c).rejects("module_host_env is present but empty")
+        # [G442] sanitizer-env: parsed only, no host starts
+        c.runtime.module_host_env = Opt.some(@["A=B"])
+        check parse(c).rejects("module_host_env names A=B badly or twice")
+        # [G442] sanitizer-env: parsed only, no host starts
+        c.runtime.module_host_env = Opt.some(@["TSAN_OPTIONS", "TSAN_OPTIONS"])
+        check parse(c).rejects("module_host_env names TSAN_OPTIONS badly or twice")
+        # [G442] sanitizer-env: parsed only, no host starts
+        c.runtime.module_host_env = Opt.some(@["TSAN_OPTIONS", "ASAN_OPTIONS"])
+        check parse(c).get.moduleHostEnv == @["TSAN_OPTIONS", "ASAN_OPTIONS"]
+        # A declaration needs it as a module does.
+        c = baseConfig()
+        c.declarations = Opt.some(
+          @[
+            LcnAppDeclaration(
+              module: "probe_module", implementation: hosted.implementation
+            )
+          ]
         )
+        check parse(c).rejects(
+          "declaration probe_module: hosted_dynamic needs module_host"
+        )
+        # [Rev R10] A direct routing rule naming a hosted_dynamic module, as
+        # callee or as caller, is refused; local-transport is accepted.
+        c = baseConfig()
+        c.runtime.module_host = Opt.some(program)
+        c.modules.add(hosted)
+        proc rule(
+            callee: string,
+            mode: LcnAppRoutingRuleModeChoiceKind,
+            caller = Opt.none(string),
+        ): LcnAppRoutingRule =
+          LcnAppRoutingRule(
+            callee: callee,
+            caller: caller,
+            mode: LcnAppRoutingRuleModeChoice(kind: mode),
+          )
 
-      type M = LcnAppRoutingRuleModeChoiceKind
-      c.routing = Opt.some(@[rule("probe_module", M.Direct)])
-      check parse(c).rejects(
-        "routing: the direct routing rule any -> probe_module names probe_module, which is hosted_dynamic"
-      )
-      c.routing = Opt.some(@[rule("meter_module", M.Direct, Opt.some("probe_module"))])
-      check parse(c).rejects(
-        "routing: the direct routing rule probe_module -> meter_module names probe_module, which is hosted_dynamic"
-      )
-      c.routing = Opt.some(
-        @[
-          rule("probe_module", M.Local_transport),
-          rule("meter_module", M.Direct, Opt.some("client_module")),
-        ]
-      )
-      check parse(c).isOk
+        type M = LcnAppRoutingRuleModeChoiceKind
+        c.routing = Opt.some(@[rule("probe_module", M.Direct)])
+        check parse(c).rejects(
+          "routing: the direct routing rule any -> probe_module names probe_module, which is hosted_dynamic"
+        )
+        c.routing =
+          Opt.some(@[rule("meter_module", M.Direct, Opt.some("probe_module"))])
+        check parse(c).rejects(
+          "routing: the direct routing rule probe_module -> meter_module names probe_module, which is hosted_dynamic"
+        )
+        c.routing = Opt.some(
+          @[
+            rule("probe_module", M.Local_transport),
+            rule("meter_module", M.Direct, Opt.some("client_module")),
+          ]
+        )
+        check parse(c).isOk
 
   test "[PKG-0003] [PKG-0007] [PKG-0008] [IMPL-DECISION G490] package_manager marks a listed hosted_dynamic logos_package_manager instance; a mark naming no instance, another module, a direct instance, the orchestration or the authority instance is refused":
-    # Tier 5 step 5-6a-1 (Q1 (a)). Refused at `logos_runtime_create`, whose decode this is.
-    when defined(posix):
-      let dir = work / "module-host-pm"
-      createDir(dir)
-      let program = dir / "logos-module-host"
-      writeFile(program, "#!/bin/sh\nexit 2\n")
-      check chmod(cstring(program), Mode(0o755)) == 0
-      let artifact =
-        LcnAppArtifact(id: "pm", local_path: dir / "libpm.so", hash: newSeq[byte](32))
-      proc hostedEntry(instance, module: string): LcnAppModule =
-        LcnAppModule(
-          instance: instance,
-          module: module,
-          implementation: LcnAppImplementation(
-            kind: LcnAppImplementationKind.Process_hosted_dynamic,
-            arm_Process_hosted_dynamic:
-              LcnAppImplementationARProcessHostedDynamicMap(artifact: artifact),
-          ),
-        )
+    when DirectStaticOnly:
+      skipWithout "a build that realizes strategies other than direct_static, which a direct-static build refuses (G900)"
+    else:
+      # Tier 5 step 5-6a-1 (Q1 (a)). Refused at `logos_runtime_create`, whose decode this is.
+      when defined(posix):
+        let dir = work / "module-host-pm"
+        createDir(dir)
+        let program = dir / "logos-module-host"
+        writeFile(program, "#!/bin/sh\nexit 2\n")
+        check chmod(cstring(program), Mode(0o755)) == 0
+        let artifact =
+          LcnAppArtifact(id: "pm", local_path: dir / "libpm.so", hash: newSeq[byte](32))
+        proc hostedEntry(instance, module: string): LcnAppModule =
+          LcnAppModule(
+            instance: instance,
+            module: module,
+            implementation: LcnAppImplementation(
+              kind: LcnAppImplementationKind.Process_hosted_dynamic,
+              arm_Process_hosted_dynamic:
+                LcnAppImplementationARProcessHostedDynamicMap(artifact: artifact),
+            ),
+          )
 
-      var c = caConfig()
-      c.runtime.module_host = Opt.some(program)
-      c.modules.add(hostedEntry("pm", PackageManagerModule))
-      c.modules.add(hostedEntry("probe-1", "probe_module"))
-      c.modules.add(
-        LcnAppModule(
-          instance: "pm-direct",
-          module: PackageManagerModule,
-          implementation: LcnAppImplementation(
-            kind: LcnAppImplementationKind.Direct_dynamic,
-            arm_Direct_dynamic:
-              LcnAppImplementationARDirectDynamicMap(artifact: artifact),
-          ),
+        var c = caConfig()
+        c.runtime.module_host = Opt.some(program)
+        c.modules.add(hostedEntry("pm", PackageManagerModule))
+        c.modules.add(hostedEntry("probe-1", "probe_module"))
+        c.modules.add(
+          LcnAppModule(
+            instance: "pm-direct",
+            module: PackageManagerModule,
+            implementation: LcnAppImplementation(
+              kind: LcnAppImplementationKind.Direct_dynamic,
+              arm_Direct_dynamic:
+                LcnAppImplementationARDirectDynamicMap(artifact: artifact),
+            ),
+          )
         )
-      )
-      # Unmarked, the configuration is accepted: its host refuses the reserved name at
-      # the start, and the Runtime the surface (test_pm_module).
-      check c.decoded.isOk
-      check c.decoded.get.packageManager.isNone
-      c.package_manager = Opt.some("pm")
-      let marked = c.decoded
-      check marked.isOk
-      if marked.isOk:
-        check marked.get.packageManager == Opt.some("pm")
-      c.package_manager = Opt.some("nowhere")
-      check c.decoded.rejects("package_manager names no instance in modules")
-      c.package_manager = Opt.some("probe-1")
-      check c.decoded.rejects("package_manager's module is not logos_package_manager")
-      c.package_manager = Opt.some("pm-direct")
-      check c.decoded.rejects(
-        "package_manager must be a hosted_dynamic instance with placement process"
-      )
-      # The orchestration and authority instances are other modules; one that were the
-      # Package Manager's would be refused for its reserved name first.
-      c.package_manager = Opt.some("orch")
-      check c.decoded.rejects("package_manager's module is not logos_package_manager")
-      c.package_manager = Opt.some("ca")
-      check c.decoded.rejects("package_manager's module is not logos_package_manager")
-      c.package_manager = Opt.some("pm")
-      c.orchestration = "pm"
-      check c.decoded.rejects("reserved logos_ prefix")
+        # Unmarked, the configuration is accepted: its host refuses the reserved name at
+        # the start, and the Runtime the surface (test_pm_module).
+        check c.decoded.isOk
+        check c.decoded.get.packageManager.isNone
+        c.package_manager = Opt.some("pm")
+        let marked = c.decoded
+        check marked.isOk
+        if marked.isOk:
+          check marked.get.packageManager == Opt.some("pm")
+        c.package_manager = Opt.some("nowhere")
+        check c.decoded.rejects("package_manager names no instance in modules")
+        c.package_manager = Opt.some("probe-1")
+        check c.decoded.rejects("package_manager's module is not logos_package_manager")
+        c.package_manager = Opt.some("pm-direct")
+        check c.decoded.rejects(
+          "package_manager must be a hosted_dynamic instance with placement process"
+        )
+        # The orchestration and authority instances are other modules; one that were the
+        # Package Manager's would be refused for its reserved name first.
+        c.package_manager = Opt.some("orch")
+        check c.decoded.rejects("package_manager's module is not logos_package_manager")
+        c.package_manager = Opt.some("ca")
+        check c.decoded.rejects("package_manager's module is not logos_package_manager")
+        c.package_manager = Opt.some("pm")
+        c.orchestration = "pm"
+        check c.decoded.rejects("reserved logos_ prefix")
 
   test "[IMPL-DECISION G505] artifact_adoption lists dynamic instances: refused when empty, on a duplicate, and on an unknown, static, orchestration or authority instance":
-    # Tier 5 step 5-6 G160. Refused at `logos_runtime_create`, whose decode this is.
-    when defined(posix):
-      let dir = work / "module-host-adoption"
-      createDir(dir)
-      let program = dir / "logos-module-host"
-      writeFile(program, "#!/bin/sh\nexit 2\n")
-      check chmod(cstring(program), Mode(0o755)) == 0
-      let artifact = LcnAppArtifact(
-        id: "probe", local_path: dir / "libprobe.so", hash: newSeq[byte](32)
-      )
-      var c = caConfig()
-      c.runtime.module_host = Opt.some(program)
-      c.modules.add(
-        LcnAppModule(
-          instance: "probe-1",
-          module: "probe_module",
-          implementation: LcnAppImplementation(
-            kind: LcnAppImplementationKind.Process_hosted_dynamic,
-            arm_Process_hosted_dynamic:
-              LcnAppImplementationARProcessHostedDynamicMap(artifact: artifact),
-          ),
+    when DirectStaticOnly:
+      skipWithout "a build that realizes strategies other than direct_static, which a direct-static build refuses (G900)"
+    else:
+      # Tier 5 step 5-6 G160. Refused at `logos_runtime_create`, whose decode this is.
+      when defined(posix):
+        let dir = work / "module-host-adoption"
+        createDir(dir)
+        let program = dir / "logos-module-host"
+        writeFile(program, "#!/bin/sh\nexit 2\n")
+        check chmod(cstring(program), Mode(0o755)) == 0
+        let artifact = LcnAppArtifact(
+          id: "probe", local_path: dir / "libprobe.so", hash: newSeq[byte](32)
         )
-      )
-      c.modules.add(
-        LcnAppModule(
-          instance: "probe-2",
-          module: "probe_module",
-          implementation: LcnAppImplementation(
-            kind: LcnAppImplementationKind.Direct_dynamic,
-            arm_Direct_dynamic:
-              LcnAppImplementationARDirectDynamicMap(artifact: artifact),
-          ),
+        var c = caConfig()
+        c.runtime.module_host = Opt.some(program)
+        c.modules.add(
+          LcnAppModule(
+            instance: "probe-1",
+            module: "probe_module",
+            implementation: LcnAppImplementation(
+              kind: LcnAppImplementationKind.Process_hosted_dynamic,
+              arm_Process_hosted_dynamic:
+                LcnAppImplementationARProcessHostedDynamicMap(artifact: artifact),
+            ),
+          )
         )
-      )
-      check c.decoded.isOk
-      check c.decoded.get.artifactAdoption.len == 0
-      c.artifact_adoption = Opt.some(@["probe-1", "probe-2"])
-      let listed = c.decoded
-      check listed.isOk
-      if listed.isOk:
-        check listed.get.artifactAdoption == @["probe-1", "probe-2"]
-      c.artifact_adoption = Opt.some(newSeq[string]())
-      check c.decoded.rejects("artifact_adoption is present but empty")
-      c.artifact_adoption = Opt.some(@["probe-1", "probe-1"])
-      check c.decoded.rejects("artifact_adoption names probe-1 twice")
-      c.artifact_adoption = Opt.some(@["nowhere"])
-      check c.decoded.rejects(
-        "artifact_adoption names nowhere, which is not in modules"
-      )
-      c.artifact_adoption = Opt.some(@["orch"])
-      check c.decoded.rejects("artifact_adoption names the orchestration instance")
-      c.artifact_adoption = Opt.some(@["ca"])
-      check c.decoded.rejects("artifact_adoption names the authority instance")
-      c.artifact_adoption = Opt.some(@["meter-1"])
-      check c.decoded.rejects(
-        "artifact_adoption names meter-1, which is not a dynamic instance"
-      )
+        c.modules.add(
+          LcnAppModule(
+            instance: "probe-2",
+            module: "probe_module",
+            implementation: LcnAppImplementation(
+              kind: LcnAppImplementationKind.Direct_dynamic,
+              arm_Direct_dynamic:
+                LcnAppImplementationARDirectDynamicMap(artifact: artifact),
+            ),
+          )
+        )
+        check c.decoded.isOk
+        check c.decoded.get.artifactAdoption.len == 0
+        c.artifact_adoption = Opt.some(@["probe-1", "probe-2"])
+        let listed = c.decoded
+        check listed.isOk
+        if listed.isOk:
+          check listed.get.artifactAdoption == @["probe-1", "probe-2"]
+        c.artifact_adoption = Opt.some(newSeq[string]())
+        check c.decoded.rejects("artifact_adoption is present but empty")
+        c.artifact_adoption = Opt.some(@["probe-1", "probe-1"])
+        check c.decoded.rejects("artifact_adoption names probe-1 twice")
+        c.artifact_adoption = Opt.some(@["nowhere"])
+        check c.decoded.rejects(
+          "artifact_adoption names nowhere, which is not in modules"
+        )
+        c.artifact_adoption = Opt.some(@["orch"])
+        check c.decoded.rejects("artifact_adoption names the orchestration instance")
+        c.artifact_adoption = Opt.some(@["ca"])
+        check c.decoded.rejects("artifact_adoption names the authority instance")
+        c.artifact_adoption = Opt.some(@["meter-1"])
+        check c.decoded.rejects(
+          "artifact_adoption names meter-1, which is not a dynamic instance"
+        )
 
   test "[IMPL-DECISION G561] stop_deadlines: the instance's entry, else its module's, else stop_deadline_ms; refused when empty, ambiguous, repeated, unlisted, the Loader's, or out of range":
     proc entry(
@@ -2006,7 +2023,7 @@ suite "run.host-api: startup (RUNTIME §13.2, l.1553, l.3838-3940) [G191]":
     rt.finish()
 
   test "[RUN-0725] [RUN-0025] with no further host call, the orchestrator starts the deployment by conditional start":
-    when deviceTarget:
+    when deviceTarget or DirectStaticOnly:
       skipWithout "direct_dynamic, which a direct-static build refuses (G900), and module libraries the host's nim builds"
     else:
       orchMode.store(ord(omAutostart))
@@ -2679,235 +2696,242 @@ suite "run.host-api: the termination hook (RUNTIME l.3685-3688) [IMPL-DECISION G
     check outBinding.vtable == nil
 
   test "[5-8] host_config validates package-backed modules, declarations, default_package_permissions, and runtimeSetOnRetire":
-    # Build a minimal valid package-backed host config with package_manager + module_host.
-    let baseDir = work / "pkg-config-checks"
-    createDir(baseDir)
-    let fakeHost = baseDir / "fake-host"
-    writeFile(fakeHost, "#!/bin/sh\nexit 0\n")
-    when defined(posix):
-      setFilePermissions(fakeHost, {fpUserRead, fpUserWrite, fpUserExec})
+    when DirectStaticOnly:
+      skipWithout "a build that realizes strategies other than direct_static, which a direct-static build refuses (G900)"
+    else:
+      # Build a minimal valid package-backed host config with package_manager + module_host.
+      let baseDir = work / "pkg-config-checks"
+      createDir(baseDir)
+      let fakeHost = baseDir / "fake-host"
+      writeFile(fakeHost, "#!/bin/sh\nexit 0\n")
+      when defined(posix):
+        setFilePermissions(fakeHost, {fpUserRead, fpUserWrite, fpUserExec})
 
-    let pmMod = cborMap(
-      (cbor("instance"), cbor("pm")),
-      (cbor("module"), cbor("logos_package_manager")),
-      (
-        cbor("implementation"),
-        cborMap(
-          (cbor("strategy"), cbor("hosted_dynamic")),
-          (cbor("placement"), cbor("process")),
-          (
-            cbor("artifact"),
-            cborMap(
-              (cbor("id"), cbor("pm")),
-              (cbor("local_path"), cbor("/tmp/libpm.so")),
-              (cbor("hash"), cbor(newSeq[byte](32))),
-              (cbor("hash_suite"), cbor("logos.hash-suite.blake3-256")),
-            ),
-          ),
-        ),
-      ),
-    )
-    let orchMod = cborMap(
-      (cbor("instance"), cbor("orch")),
-      (cbor("module"), cbor("orch_mod")),
-      (
-        cbor("implementation"),
-        cborMap(
-          (cbor("strategy"), cbor("direct_static")), (cbor("binding"), cbor("orch"))
-        ),
-      ),
-    )
-    proc pkgMod(
-        inst, module, pkg, ver: string, extra: seq[(CborValue, CborValue)] = @[]
-    ): CborValue =
-      var entries = @[
-        (cbor("instance"), cbor(inst)),
-        (cbor("module"), cbor(module)),
+      let pmMod = cborMap(
+        (cbor("instance"), cbor("pm")),
+        (cbor("module"), cbor("logos_package_manager")),
         (
           cbor("implementation"),
           cborMap(
-            (cbor("strategy"), cbor("package")),
+            (cbor("strategy"), cbor("hosted_dynamic")),
             (cbor("placement"), cbor("process")),
             (
-              cbor("package"),
-              cborMap((cbor("package"), cbor(pkg)), (cbor("version"), cbor(ver))),
-            ),
-          ),
-        ),
-      ]
-      for e in extra:
-        entries.add(e)
-      CborValue(kind: ckMap, entries: entries)
-
-    proc buildCfg(
-        mods: seq[CborValue],
-        withPm = true,
-        withHost = true,
-        decls: seq[CborValue] = @[],
-        extra: seq[(CborValue, CborValue)] = @[],
-    ): Result[HostConfig, ConfigError] =
-      var rtEntries = @[(cbor("work_dir"), cbor(baseDir / "work"))]
-      if withHost:
-        rtEntries.add((cbor("module_host"), cbor(fakeHost)))
-      var entries = @[
-        (cbor("runtime"), CborValue(kind: ckMap, entries: rtEntries)),
-        (cbor("policy"), cborMap((cbor("kind"), cbor("allow-all")))),
-        (cbor("orchestration"), cbor("orch")),
-        (cbor("modules"), CborValue(kind: ckArray, items: mods)),
-      ]
-      if withPm:
-        entries.add((cbor("package_manager"), cbor("pm")))
-      if decls.len > 0:
-        entries.add((cbor("declarations"), CborValue(kind: ckArray, items: decls)))
-      for e in extra:
-        entries.add(e)
-      parseHostConfig(
-        AppConfigFormat, encodeCbor(CborValue(kind: ckMap, entries: entries))
-      )
-
-    when defined(posix):
-      # Valid form (a) and form (a2).
-      let decl = cborMap(
-        (cbor("module"), cbor("beta_mod")),
-        (
-          cbor("implementation"),
-          cborMap(
-            (cbor("strategy"), cbor("package")),
-            (cbor("placement"), cbor("process")),
-            (
-              cbor("package"),
+              cbor("artifact"),
               cborMap(
-                (cbor("package"), cbor("logos.beta")), (cbor("version"), cbor("2.0.0"))
+                (cbor("id"), cbor("pm")),
+                (cbor("local_path"), cbor("/tmp/libpm.so")),
+                (cbor("hash"), cbor(newSeq[byte](32))),
+                (cbor("hash_suite"), cbor("logos.hash-suite.blake3-256")),
               ),
             ),
           ),
         ),
       )
-      let okCfg = buildCfg(
-        @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
-        decls = @[decl],
+      let orchMod = cborMap(
+        (cbor("instance"), cbor("orch")),
+        (cbor("module"), cbor("orch_mod")),
+        (
+          cbor("implementation"),
+          cborMap(
+            (cbor("strategy"), cbor("direct_static")), (cbor("binding"), cbor("orch"))
+          ),
+        ),
       )
-      check okCfg.isOk
-      if okCfg.isOk:
-        check okCfg.get.modules[2].record.pendingPackage ==
-          Opt.some(PackagePin(package: "logos.alpha", version: "1.0.0"))
-        check okCfg.get.declarations[0].record.pendingPackage ==
-          Opt.some(PackagePin(package: "logos.beta", version: "2.0.0"))
-
-      # Missing package_manager refused.
-      let noPm = buildCfg(
-        @[orchMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")], withPm = false
-      )
-      check noPm.isErr and "package_manager" in noPm.error.message
-
-      # Missing module_host refused.
-      let noHost = buildCfg(
-        @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
-        withHost = false,
-      )
-      check noHost.isErr and "module_host" in noHost.error.message
-
-      # Invalid SemVer refused.
-      let badVer = buildCfg(
-        @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "v1.0.0")]
-      )
-      check badVer.isErr and "SemVer" in badVer.error.message
-
-      # Reserved logos_ module name refused.
-      let badMod = buildCfg(
-        @[orchMod, pmMod, pkgMod("app1", "logos_evil", "logos.alpha", "1.0.0")]
-      )
-      check badMod.isErr
-
-      # Explicit primary_contract refused on package-backed entry.
-      let badContract = buildCfg(
-        @[
-          orchMod,
-          pmMod,
-          pkgMod(
-            "app1",
-            "alpha_mod",
-            "logos.alpha",
-            "1.0.0",
-            @[
+      proc pkgMod(
+          inst, module, pkg, ver: string, extra: seq[(CborValue, CborValue)] = @[]
+      ): CborValue =
+        var entries = @[
+          (cbor("instance"), cbor(inst)),
+          (cbor("module"), cbor(module)),
+          (
+            cbor("implementation"),
+            cborMap(
+              (cbor("strategy"), cbor("package")),
+              (cbor("placement"), cbor("process")),
               (
-                cbor("primary_contract"),
-                cborMap(
-                  (cbor("commitment_model"), cbor("logos.commitment-model.2026-10")),
-                  (cbor("schema_root"), cbor(newSeq[byte](32))),
-                  (
-                    cbor("hash_profile"),
-                    cbor("logos.hash-profile.2026-08.choice-index"),
-                  ),
-                  (cbor("hash_suite"), cbor("logos.hash-suite.blake3-256")),
-                ),
-              )
-            ],
+                cbor("package"),
+                cborMap((cbor("package"), cbor(pkg)), (cbor("version"), cbor(ver))),
+              ),
+            ),
           ),
         ]
-      )
-      check badContract.isErr and "package-backed" in badContract.error.message
+        for e in extra:
+          entries.add(e)
+        CborValue(kind: ckMap, entries: entries)
 
-      # artifact_adoption cannot name a package-backed instance.
-      let badAdopt = buildCfg(
-        @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
-        extra = @[(cbor("artifact_adoption"), cborArray(cbor("app1")))],
-      )
-      check badAdopt.isErr and "artifact_adoption" in badAdopt.error.message
+      proc buildCfg(
+          mods: seq[CborValue],
+          withPm = true,
+          withHost = true,
+          decls: seq[CborValue] = @[],
+          extra: seq[(CborValue, CborValue)] = @[],
+      ): Result[HostConfig, ConfigError] =
+        var rtEntries = @[(cbor("work_dir"), cbor(baseDir / "work"))]
+        if withHost:
+          rtEntries.add((cbor("module_host"), cbor(fakeHost)))
+        var entries = @[
+          (cbor("runtime"), CborValue(kind: ckMap, entries: rtEntries)),
+          (cbor("policy"), cborMap((cbor("kind"), cbor("allow-all")))),
+          (cbor("orchestration"), cbor("orch")),
+          (cbor("modules"), CborValue(kind: ckArray, items: mods)),
+        ]
+        if withPm:
+          entries.add((cbor("package_manager"), cbor("pm")))
+        if decls.len > 0:
+          entries.add((cbor("declarations"), CborValue(kind: ckArray, items: decls)))
+        for e in extra:
+          entries.add(e)
+        parseHostConfig(
+          AppConfigFormat, encodeCbor(CborValue(kind: ckMap, entries: entries))
+        )
 
-      # permissions.default_package_permissions validated.
-      let okPerms = buildCfg(
-        @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
-        extra = @[
+      when defined(posix):
+        # Valid form (a) and form (a2).
+        let decl = cborMap(
+          (cbor("module"), cbor("beta_mod")),
           (
-            cbor("permissions"),
+            cbor("implementation"),
             cborMap(
-              (cbor("profile"), cbor("logos-core-nim.permission-profile.v1")),
+              (cbor("strategy"), cbor("package")),
+              (cbor("placement"), cbor("process")),
               (
-                cbor("initial"),
-                cborArray(
-                  cborMap(
-                    (cbor("module"), cbor("orch_mod")),
-                    (
-                      cbor("permissions"),
-                      cborArray(
-                        cborMap(
-                          (cbor("permission"), cbor("logos-core-nim.host-ambient")),
-                          (cbor("constraints"), cbor(encodeCbor(cborMap()))),
-                        )
-                      ),
-                    ),
-                  )
-                ),
-              ),
-              (
-                cbor("default_package_permissions"),
-                cborArray(
-                  cborMap(
-                    (cbor("permission"), cbor("logos-core-nim.host-ambient")),
-                    (cbor("constraints"), cbor(encodeCbor(cborMap()))),
-                  )
+                cbor("package"),
+                cborMap(
+                  (cbor("package"), cbor("logos.beta")),
+                  (cbor("version"), cbor("2.0.0")),
                 ),
               ),
             ),
-          )
-        ],
-      )
-      check okPerms.isOk
-      if okPerms.isOk:
-        check okPerms.get.defaultPackagePermissions.isSome
-        check okPerms.get.defaultPackagePermissions.get.len == 1
-        check okPerms.get.defaultPackagePermissions.get[0].permission ==
-          "logos-core-nim.host-ambient"
+          ),
+        )
+        let okCfg = buildCfg(
+          @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
+          decls = @[decl],
+        )
+        check okCfg.isOk
+        if okCfg.isOk:
+          check okCfg.get.modules[2].record.pendingPackage ==
+            Opt.some(PackagePin(package: "logos.alpha", version: "1.0.0"))
+          check okCfg.get.declarations[0].record.pendingPackage ==
+            Opt.some(PackagePin(package: "logos.beta", version: "2.0.0"))
 
-    # runtimeSetOnRetire validation: nil handle/hook refused; setting after start refused.
-    check runtimeSetOnRetire(nil, nil, nil).ec == ecInvalidParams
-    let rt = registered(deployment())
-    check runtimeSetOnRetire(rt, nil, nil).ec == ecInvalidParams
-    proc dummyRetire(data: pointer, instance: string) {.nimcall, gcsafe, raises: [].} =
-      discard
+        # Missing package_manager refused.
+        let noPm = buildCfg(
+          @[orchMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
+          withPm = false,
+        )
+        check noPm.isErr and "package_manager" in noPm.error.message
 
-    check runtimeSetOnRetire(rt, dummyRetire, nil).ec == ecOk
-    check runtimeStart(rt).ec == ecOk
-    check runtimeSetOnRetire(rt, dummyRetire, nil).ec == ecNotReady
-    rt.finish()
+        # Missing module_host refused.
+        let noHost = buildCfg(
+          @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
+          withHost = false,
+        )
+        check noHost.isErr and "module_host" in noHost.error.message
+
+        # Invalid SemVer refused.
+        let badVer = buildCfg(
+          @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "v1.0.0")]
+        )
+        check badVer.isErr and "SemVer" in badVer.error.message
+
+        # Reserved logos_ module name refused.
+        let badMod = buildCfg(
+          @[orchMod, pmMod, pkgMod("app1", "logos_evil", "logos.alpha", "1.0.0")]
+        )
+        check badMod.isErr
+
+        # Explicit primary_contract refused on package-backed entry.
+        let badContract = buildCfg(
+          @[
+            orchMod,
+            pmMod,
+            pkgMod(
+              "app1",
+              "alpha_mod",
+              "logos.alpha",
+              "1.0.0",
+              @[
+                (
+                  cbor("primary_contract"),
+                  cborMap(
+                    (cbor("commitment_model"), cbor("logos.commitment-model.2026-10")),
+                    (cbor("schema_root"), cbor(newSeq[byte](32))),
+                    (
+                      cbor("hash_profile"),
+                      cbor("logos.hash-profile.2026-08.choice-index"),
+                    ),
+                    (cbor("hash_suite"), cbor("logos.hash-suite.blake3-256")),
+                  ),
+                )
+              ],
+            ),
+          ]
+        )
+        check badContract.isErr and "package-backed" in badContract.error.message
+
+        # artifact_adoption cannot name a package-backed instance.
+        let badAdopt = buildCfg(
+          @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
+          extra = @[(cbor("artifact_adoption"), cborArray(cbor("app1")))],
+        )
+        check badAdopt.isErr and "artifact_adoption" in badAdopt.error.message
+
+        # permissions.default_package_permissions validated.
+        let okPerms = buildCfg(
+          @[orchMod, pmMod, pkgMod("app1", "alpha_mod", "logos.alpha", "1.0.0")],
+          extra = @[
+            (
+              cbor("permissions"),
+              cborMap(
+                (cbor("profile"), cbor("logos-core-nim.permission-profile.v1")),
+                (
+                  cbor("initial"),
+                  cborArray(
+                    cborMap(
+                      (cbor("module"), cbor("orch_mod")),
+                      (
+                        cbor("permissions"),
+                        cborArray(
+                          cborMap(
+                            (cbor("permission"), cbor("logos-core-nim.host-ambient")),
+                            (cbor("constraints"), cbor(encodeCbor(cborMap()))),
+                          )
+                        ),
+                      ),
+                    )
+                  ),
+                ),
+                (
+                  cbor("default_package_permissions"),
+                  cborArray(
+                    cborMap(
+                      (cbor("permission"), cbor("logos-core-nim.host-ambient")),
+                      (cbor("constraints"), cbor(encodeCbor(cborMap()))),
+                    )
+                  ),
+                ),
+              ),
+            )
+          ],
+        )
+        check okPerms.isOk
+        if okPerms.isOk:
+          check okPerms.get.defaultPackagePermissions.isSome
+          check okPerms.get.defaultPackagePermissions.get.len == 1
+          check okPerms.get.defaultPackagePermissions.get[0].permission ==
+            "logos-core-nim.host-ambient"
+
+      # runtimeSetOnRetire validation: nil handle/hook refused; setting after start refused.
+      check runtimeSetOnRetire(nil, nil, nil).ec == ecInvalidParams
+      let rt = registered(deployment())
+      check runtimeSetOnRetire(rt, nil, nil).ec == ecInvalidParams
+      proc dummyRetire(
+          data: pointer, instance: string
+      ) {.nimcall, gcsafe, raises: [].} =
+        discard
+
+      check runtimeSetOnRetire(rt, dummyRetire, nil).ec == ecOk
+      check runtimeStart(rt).ec == ecOk
+      check runtimeSetOnRetire(rt, dummyRetire, nil).ec == ecNotReady
+      rt.finish()

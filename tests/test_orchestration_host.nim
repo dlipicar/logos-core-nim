@@ -20,6 +20,7 @@
 import std/[atomics, locks, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
 import logos_sdk_common/testing/[hosttools, repopaths]
+from ../src/logos_core/directstatic import DirectStaticOnly
 import ../src/logos_core/runtime/[engine, host, store]
 import ../src/logos_core/runtime/host_config_types except
   LcnAuthorityPolicy, LcnAuthorityPolicyAuditMap
@@ -835,7 +836,7 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     # rejection and Cancel to a hosted provider). This case is the same path
     # taken by the orchestrator itself, through `openPreparation`.
     test "[IMPL-DECISION G562] the open limit (Fable): the orchestrator, direct_static in the Runtime's process, calls a hosted_dynamic provider over its own route":
-      when deviceTarget:
+      when deviceTarget or DirectStaticOnly:
         skipWithout "logos-module-host and a module library, which the host's nim builds; a direct-static build refuses hosted_dynamic (G900)"
       else:
         let (rt, e) = bootPrep(prepDeployment(work / "prep-hosted", @[], hosted = true))
