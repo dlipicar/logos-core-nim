@@ -409,7 +409,17 @@ when defined(posix):
           ", and this checkout is " & head.strip &
           ": rebuild it with storage_module's tools/fetch_bundle.nim"
       )
-    let set = acceptContractSet(readFile(dir / "storage_module.cddl"), [contractDoc]).valueOr:
+    # The interface documents the bundle's contract names, no more (INTERFACE §1.1):
+    # `lcn.storage_fetch`, and `lcn.metrics_source` when its `_implements` has that root
+    # (storage_module's v2 has it, its v1 does not).
+    let document = readFile(dir / "storage_module.cddl")
+    let metricsDoc = readFile(sdkContractDir / "lcn_metrics_source.cddl")
+    let metrics = acceptContractSet(metricsDoc).valueOr:
+      return err("lcn.metrics_source: " & $error)
+    var interfaces = @[contractDoc]
+    if ("h'" & hexOf(metrics.primary.root) & "'") in document:
+      interfaces.add(metricsDoc)
+    let set = acceptContractSet(document, interfaces).valueOr:
       return err("storage_module's contract: " & $error)
     let accepted = acceptConfiguration(
       bytesOf(readFile(dir / "configuration-declaration.cbor")),
@@ -428,10 +438,12 @@ when defined(posix):
         id: "storage", localPath: lib, hash: digestOf(lib), hashSuite: HashSuiteId
       ),
       primaryContract: Opt.some(set.primary.root),
-      implements: @[LcnStorageFetchRoot],
       stateAssignment: Opt.some("s"),
       configuration: Opt.some(accepted.digest),
     )
+    # [DECISIONS G393] Every interface the descriptor lists, not `lcn.storage_fetch` alone.
+    for c in set.interfaces:
+      b.record.implements.add(c.root)
     let fx = parseJson(readFile(dir / "fixture.json"))
     for o in fx["objects"]:
       var digest: Blake3Digest
