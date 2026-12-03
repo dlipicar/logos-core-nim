@@ -8,7 +8,8 @@
 ##
 ## Descriptors (`hostspawn.c`): fd 3 the control channel (a socket pair), fd 4
 ## the TCP listener, fd 5 the restart lock, into which the process writes its
-## pid. Arguments: `listener --parent=<logosd's pid>`.
+## pid. Arguments: `listener --parent=<logosd's pid>`, and
+## `--allow-core-dumps` when the configuration allows them (G795).
 ##
 ## Its end (plan §3.1 items 1, 2 and 5):
 ## - first thing, the parent watch is registered and then compared

@@ -3836,6 +3836,8 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   with `logos_remote`, G411): a mismatch exits 70, and an `argv` with no valid `--parent` is "not
   started by a Loader", exit 2. The host's watch on macOS stays its carrier. `test_module_host`
   H-1, H-14, H-16-H-18.
+- **Amended 2026-12-02 (G795):** with `runtime.allow_core_dumps` on, `argv` has a third element,
+  `--allow-core-dumps`. Without it `argv` is exactly the two above.
 
 ### G265 — Module Host supervision
 - **Kind:** FREE · **Specs:** RUNTIME l.664-669, l.3818-3826 (the Runtime ends hosted work through
@@ -13888,6 +13890,51 @@ their history.
   (`nim-unwrapped`) does not rebuild.
 - **Status:** built 2026-12-02 in logos-sdk-common (`068218a`). It reaches the others with its next release.
 
+### G795 — Core dumps are off in every program of ours, with a switch
+- **Kind:** IMPL · **Specs:** the purpose of INTERFACE l.361-362 (erase the buffers of a marked payload)
+  and l.375 (a marked payload never enters a diagnostic); RUNTIME l.3899 (the configuration format is
+  ours). No rule asks for this on the profile we build; CREDENTIAL STORE l.449 does where a Credential
+  Store is deployed, which is not built (G159). (Lines at 6cac8335.)
+- **Description:** a crash can write a process's memory to disk or to the system's crash collector, and
+  with it marked payloads and keys that erasure (I92) has not reached yet. The operating systems allow
+  that by default.
+- **Decision (owner, 2026-12-02: "Off, with a switch"; review item G14):**
+  - **Who:** `logosd`, `logosctl`, `logos_keyholder`, `logos-module-host` (before it loads a module),
+    `logos_remote` in every role and `lcn-pkg`, each for itself as its first act
+    (`logos_core/coredumps.nim`), whatever it inherited. A library never does it: `liblogos_runtime`,
+    `liblcn_call` and the module libraries would change their host process. An embedding application
+    decides for itself (HOST-CONFIG.md).
+  - **Linux, two measures:** `RLIMIT_CORE` soft and hard at 1, and `0` in `/proc/self/coredump_filter`.
+    core(5) says the limit is not enforced for a piped `core_pattern`, so 0 stops nothing there. The
+    kernel does abort a piped dump when the soft limit is exactly 1: a convention of `fs/coredump.c`
+    against recursive dumps, which core(5) does not state and a kernel may change. For a file, 1 is
+    below the smallest dump. The filter is documented and holds whatever the pattern and the limit: a
+    dump has no heap, stack or static data, though it still has the registers. An inherited hard limit
+    of 0 cannot be raised, so it stays 0 and for a pipe only the filter acts.
+  - **macOS:** `RLIMIT_CORE` soft and hard at 0. **Windows:** nothing; Windows Error Reporting's dumps
+    are the operator's setting.
+  - **A failure** to set one is one line in the program's log or on standard error; the program goes on.
+  - **The switch:** `? allow_core_dumps: bool` in `lcn.app_runtime` (HOST-CONFIG.md) and in logosd's
+    `lcn.dc_runtime`, which composes it; default false. It is for debugging. When it is on, each process
+    it reaches writes one warning line at its start. `logosctl`, `logos_keyholder` and `lcn-pkg` have no
+    Host configuration and no switch.
+  - **logosd's order:** a hard limit cannot be raised again and the switch is in the configuration, so
+    logosd first sets the soft limit and the filter off and leaves the hard limit. Once the
+    configuration is read, and before any key is, it lowers the hard limit, or with the switch on
+    restores the soft limit and the filter it found.
+  - **Passing it on:** the Runtime adds the argument `--allow-core-dumps` to each Module Host's and
+    `logos_remote` process's command line, only when the switch is on (G264, G411); only that exact
+    argument counts. `logosctl daemon start` hands the limits it found to the logosd it starts and takes
+    them down for itself: a lowered hard limit would be inherited, and the switch could not work.
+- **Outside this:** root (`prlimit`, ptrace), a debugger of the same user, macOS's crash reports and a
+  `core_pattern` that names a socket (both not verified), swap, and a program a module starts that writes
+  its own dump.
+- **Tests:** `test_coredumps`, `test_host`, `test_hosted`, `test_remote_routes`; in the daemon
+  `test_logosd`, `test_daemon_start`, `test_daemon_config`, `test_remote_lifecycle`. On Linux they read
+  the limits from outside (`/proc`); none crashes a process.
+- **Status:** built 2026-12-02. Tested on Linux. On macOS only the two steps are (`test_coredumps`' probe);
+  Windows, where the helper does nothing, is type-checked.
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14293,6 +14340,8 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G767 | `PKG-0453`, `PKG-0460`, `PKG-0466`, `PKG-0467` and `PKG-0518` bind without the provenance profile (corrects G702) | Reading | 12 |
 | G768 | the complete-system claim holds for a session with a `package_manager` section, on Linux and macOS (narrows G702) | SCOPE | 12 |
 | G769 | a nix build starts as many C compilers as its `cores`, not the machine's processors | IMPL | 12 |
+
+| G795 | core dumps off in every program of ours, with the switch `allow_core_dumps` | IMPL | 12 |
 
 ---
 

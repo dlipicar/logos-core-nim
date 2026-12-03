@@ -818,6 +818,8 @@ type
     moduleHostEnv*: seq[string]
       ## [R4; G264] the variables every Module Host gets from this process's
       ## environment; nothing else reaches a host
+    allowCoreDumps*: bool
+      ## [IMPL-DECISION G795] Module Hosts are started with `AllowCoreDumpsFlag`
     permissions*: ProfileSource
       ## [I93; G279] the selected permission profile, as the constructor each
       ## thread that needs it builds its own value from (the Runtime thread,

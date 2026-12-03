@@ -9,7 +9,8 @@
 ##   the local family, or the host was not started by a Loader and exits 2;
 ##   fd 4 (a provider's listener, 4b-3.2) and fd 5 (the restart lock, 4b-3.1b)
 ##   are kept and never inherited by module children. Nothing per instance
-##   comes from `argv` or the environment.
+##   comes from `argv` or the environment. Core dumps are settled before this
+##   module's code runs (`logos_module_host.nim`; G795).
 ## - **The main thread** reads the carrier and never runs module code. Lane-0
 ##   requests go to the lifecycle thread in order, lane-1 replies to the
 ##   thread that waits for them, deliveries and completions to their workers.

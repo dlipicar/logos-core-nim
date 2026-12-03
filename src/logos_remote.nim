@@ -4,9 +4,11 @@
 ## (`logos_core/remote/listener.nim`); 5-7a-4 adds the target role.
 
 from std/cmdline import commandLineParams
+import logos_core/coredumps
 import logos_core/remote/[listener, target]
 
 let args = commandLineParams()
+guardCoreDumps("logos_remote", args) # [G795] before the snapshot and any key
 if args.len > 0 and args[0] == RoleTarget:
   runTarget()
 else:

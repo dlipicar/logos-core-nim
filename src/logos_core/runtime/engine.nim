@@ -15716,7 +15716,7 @@ proc openEngine*(cfg: EngineConfig): Result[Engine, EngineError] =
     discard e.side.addProtected(instance, bytes)
   if cfg.moduleHost.isSome:
     # [plan §2.3; G265] Its threads start with the first spawn.
-    e.hosts = newSupervisor(cfg.moduleHost.get, cfg.moduleHostEnv)
+    e.hosts = newSupervisor(cfg.moduleHost.get, cfg.moduleHostEnv, cfg.allowCoreDumps)
     setEndNotify(cast[HostSupervisor](e.hosts), hostEndSink, cast[pointer](e))
   when defined(lcnTestHooks):
     e.ownFaults = cfg.loaderFaults.isNil

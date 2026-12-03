@@ -147,6 +147,10 @@ enabled once the process listens. The process authenticates each peer against th
 snapshot and relays to logosd only what Runtime Control needs; no module payload passes through logosd.
 A process that ends while its record is enabled is started again after 1 s, doubling to 30 s.
 
+Before it reads its control channel, each `logos_remote` process turns its own core dumps off, as a
+Module Host does ([HOST-CONFIG.md](HOST-CONFIG.md), "Module Hosts", "Core dumps"; DECISIONS G795). With
+`runtime.allow_core_dumps` it gets the argument `--allow-core-dumps` and says so in one warning line.
+
 The process ends with logosd however logosd ends (owner decision B3), and its connections with it:
 
 | logosd | How the process ends |

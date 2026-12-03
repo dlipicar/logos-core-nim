@@ -54,6 +54,7 @@ lcn.app_runtime = {
   ? module_host: lcn.app_path,
   ? module_host_env: [* lcn.app_env_name],
   ? remote_program: lcn.app_path,
+  ? allow_core_dumps: bool,
 }
 
 ; module_host: the logos-module-host program, an absolute path (Tier 4b step
@@ -62,6 +63,8 @@ lcn.app_runtime = {
 ; remote_program: the logos_remote program, an absolute path (Tier 5 step
 ; 5-7a-2; DECISIONS G411); without it no remote profile is enabled here, and
 ; enabling a remote listener is MODULE_ERROR (G412).
+; allow_core_dumps: Module Hosts and remote processes may dump core (DECISIONS
+; G795); absent or false: they turn it off.
 lcn.app_env_name = tstr .size (1..128)
 
 lcn.app_path = tstr .size (1..4096)
