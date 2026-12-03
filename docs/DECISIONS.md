@@ -12916,7 +12916,37 @@ their history.
     bound be documented.
   - **Built** in logos-sdk-rust `642e22f` and `c20b2dc`; accepted by planning 2026-12-03 at `ca21451`. **Tests:**
     `an_event_that_does_not_decode_ends_its_subscription`, `an_ended_subscription_is_unsubscribed_later`.
-- **Not here yet:** the C++ SDK's part, which follows. That SDK is still being changed.
+- **Addition 2026-12-03, the C++ SDK [IMPL] (Fable's `cpp-rust-undecodable-event.md`, as above): an event that does
+  not decode.** There is no `on_invalid`. A typed event that does not decode, or that there is no memory to decode,
+  ends its subscription with MODULE_ERROR (INTERFACE l.1472, l.1479).
+  - No later handler begins. What waits behind it is erased and dropped, not drained. The binding is unsubscribed
+    once and `on_end` runs once: not after the author's own unsubscription, nor on a failed instance. One line on
+    standard error names the event, never its payload. Raw subscriptions get the bytes as they are.
+  - **An event without bytes** ends any C++ subscription as the bound does, after the events before it. The bound is
+    1024 events for each subscription.
+  - **Built** in logos-sdk-cpp `a26aad8` and `0f7467f`; accepted by planning 2026-12-03 at `bbdecda`. **Tests:**
+    `c5_typed_event_that_does_not_decode_ends_the_subscription`,
+    `c5_typed_event_that_does_not_decode_drops_what_waits`, `c5_event_that_does_not_decode_ends_nothing_else`,
+    `c5_typed_event_without_memory_to_decode_ends_the_subscription`, `c5_event_without_bytes_ends_the_subscription`.
+- **Addition 2026-12-03, one text for the three SDKs [IMPL] (Fable's
+  `tier5-plans/fable-checks/cpp-unsubscribe-and-release-built.md`, taken by planning): a failed `unsubscribe`.**
+  INTERFACE l.1422 and l.1428 bind the binding; the helper's part is the SDK's promise.
+  - A failed `unsubscribe` changes nothing for the author: the subscription and its queue stay, events go on, and
+    the next call asks the binding again, unless the bound was passed meanwhile, which ends it as always. One at a
+    time, a second is NOT_READY. Releases, SDK-made ends and an unsubscription the SDK makes later (C++: inside an
+    end callback or an operation of its own route, where `unsubscribe()` answers OK before the binding is asked)
+    stay whatever the binding answers.
+  - **A route keeps the state of every subscription ever made on it until its release,** in the C++ and the Rust
+    SDK, so a route that lives long and subscribes often grows. A follow-up. The Nim kit frees a subscription's
+    state earlier ("Lifetimes", above), except one that the binding refused to end.
+  - **Where:** the Nim kit fits at `0c7c045` (above). Rust: G789. C++: logos-sdk-cpp `339cb89`, the evidence checked
+    by planning at `c3db846`; who comes second there is in G794.
+  - **Tests** (C++): `c5_failed_unsubscription_changes_nothing`,
+    `c5_failed_unsubscription_in_the_own_handler_changes_nothing`,
+    `c5_end_after_a_failed_unsubscription_is_reported`, `c5_second_unsubscription_while_one_runs_is_refused`,
+    `c5_deferred_unsubscription_that_fails_is_left_to_the_release`,
+    `c5_release_ends_a_subscription_whose_unsubscription_fails`,
+    `c5_end_by_the_sdk_stays_when_its_unsubscription_fails`, `c5_undecodable_event_during_an_unsubscription`.
 
 ### G340 — A library leaves its host's signal dispositions alone
 - **Kind:** Choice [IMPL] · **Specs:** none; RUNTIME §13 (a host embeds `liblogos_runtime`) and
@@ -16080,9 +16110,9 @@ their history.
   - its MODULE-KIT: `e1d1ac2`, `931305f`, `e7d1c5f`; citations: `de2f167`; tests alone: `db2a615`, `76f3177`,
     `f8d05a0`.
 
-### G790 — The C++ SDK: a failed instance begins none of the module's code
+### G790 — The C++ SDK: a failed instance begins none of the module's code, and what a `co_await` answers
 - **Kind:** IMPL (review items F1 and F15; Fable's rulings, planning agrees, 2026-12-02), on G611, G612 · **Specs:**
-  INTERFACE l.2107-2111 (the cancel hook's duties).
+  INTERFACE l.2107-2111 (the cancel hook's duties), l.2024, l.2041 (the release of a submitted call).
 - **Decision:**
   - A failed instance begins none of the module's handlers, tasks or callbacks. The SDK's own part of each is made,
     and an awaited call answers MODULE_ERROR.
@@ -16094,15 +16124,32 @@ their history.
   - **The one exception:** when a confined instance fails, the closures of the waiting calls run once, on the thread
     that recorded the failure, or at once when registered later. What they throw changes nothing more, and the call
     reads as cancelled by the Runtime.
-- **Not here yet:** what a coroutine suspended at a `co_await` does on a failed instance. That part was accepted
-  later, and the SDK is still being changed.
+  - **A coroutine suspended at a `co_await` when the instance fails:** confined resumes nothing and answers the
+    waiting calls. Shared still resumes it on the service thread, so the author's code after a `co_await` runs on a
+    failed instance. The reason: the shared mode cannot keep the author's code from running on a failed instance,
+    and the confined mode can. No spec line is against it. Code after a `co_await` may never run, in either mode and
+    also without a failure. Destructors do run, so put no duty there that a destructor cannot do.
+  - **An awaited call** is answered on the completion's thread in both modes; only the resume is posted. A submitted
+    call whose state goes without a completion answers CANCELLED, "async call released without a completion"
+    (INTERFACE l.2041, l.2024). The refusal of `submit_now` stays NOT_READY.
+  - **A frame destroyed while it is suspended on an SDK awaitable,** `run_on_lane`, `publish_async` and
+    `cancelled()` included, is never resumed, if it is destroyed on the thread that would resume it or after that
+    thread has ended; else the race is the author's. A lane job that still runs keeps what it captured.
+- **Limit, a follow-up:** no memory in `CancelledAwaitable::await_suspend` ends the process.
 - **Tests:** `c5_failed_instance_begins_no_callback`, `c5_failed_instance_answers_an_awaited_call`,
   `entry_shared_failed_instance_starts_no_handler`,
   `entry_sync_handler_of_an_instance_that_fails_answers_module_error`,
   `entry_async_handler_of_an_instance_that_fails_answers_module_error`,
-  `entry_cancel_closure_that_throws_fails_its_call`, `entry_cancel_closures_run_on_a_failed_instance`.
+  `entry_cancel_closure_that_throws_fails_its_call`, `entry_cancel_closures_run_on_a_failed_instance`. Awaited calls
+  and frames: `c5_awaited_call_is_answered_when_its_call_is_released`,
+  `c5_awaited_call_released_before_its_submission_is_answered`,
+  `c5_released_call_answers_the_coroutine_that_is_there`, `entry_frame_destroyed_while_its_lane_job_runs`,
+  `entry_frame_destroyed_while_its_event_is_published`, `entry_frame_destroyed_while_it_waits_for_its_cancel`.
 - **Status:** built 2026-12-02 (logos-sdk-cpp `24d5c44`, `b83915b`, `dc9952c`); accepted by planning the same day at
-  `111c272`.
+  `111c272`. The coroutine on a failed instance: accepted 2026-12-03 at `bbdecda` (its MODULE-KIT `68bdce2`).
+  Awaited calls and frames: built 2026-12-03 (`9ca3c52`, `827a928`, `5f5911f`, `c2ca285`, `c9dc1c7`), after Fable's
+  `tier5-plans/fable-checks/cpp-last-delta-built.md` and planning's ruling on CANCELLED; the evidence checked by
+  planning at `c3db846`.
 
 ### G791 — The C++ SDK: an event handler ends its own subscription only
 - **Kind:** [SPEC INTERFACE l.1937-1940] for the rule; [IMPL] for the answers (review item F3) · **Specs:**
@@ -16143,16 +16190,67 @@ their history.
 - **Tests:** `c4_lane_whose_worker_cannot_start_is_refused`.
 - **Status:** built 2026-12-02 (logos-sdk-cpp `f873fcc`); accepted by planning the same day at `111c272`.
 
-### G794 — The C++ SDK: how long callback state lives, and subscription identifier 0
+### G794 — The C++ SDK: how long callback state lives, subscription identifier 0, and who releases second
 - **Kind:** [SPEC INTERFACE l.1436-1437] for the lifetime; [IMPL] for the rest (review item F15; Fable's ruling on
-  identifier 0, planning agrees, 2026-12-02) · **Specs:** INTERFACE l.1395, l.1436-1437.
+  identifier 0, planning agrees, 2026-12-02; on second releases, planning's ruling of 2026-12-03 after Fable's
+  `tier5-plans/fable-checks/cpp-last-delta-built.md`) · **Specs:** INTERFACE l.1395, l.1434, l.1436-1437,
+  l.1483-1484, l.1957, l.2041, l.2045.
 - **What was wrong:** a `subscribe` that answered OK with the identifier 0 was an error to the SDK. It freed the
-  handler's state, while the binding held an active subscription.
-- **Decision:** callback state lives to the route's release when an unsubscription fails or a registration may
-  remain. Identifier 0 is valid: l.1395 does not exclude it. A flag says whether there is an identifier.
-- **Not here yet:** the addition on a `subscribe` that failed for memory, which the SDK is still being changed for.
-- **Tests:** `c5_callback_state_outlives_a_registration_that_may_remain`, `c5_subscription_identifier_may_be_zero`.
+  handler's state, while the binding held an active subscription. And who came second to a release or a close
+  returned while the first one still waited for a callback, so that what the callback uses could be freed under it.
+- **Decision:**
+  - **Callback state** lives to the route's release when an unsubscription fails or a registration may remain.
+    Identifier 0 is valid: l.1395 does not exclude it. A flag says whether there is an identifier.
+  - **A `subscribe` that failed for memory:** the route keeps the state from before the binding's `subscribe`, so it
+    also outlives one that failed for memory (l.1436). The binding is unsubscribed and the worker joined.
+  - **Who comes second:** whoever releases or closes second returns after the first one, and after everything in
+    progress within what it ended. A route or Runtime Control call that a callback handed off stays the set's, so a
+    later closer waits for it. Before, a close from outside returned while that callback still ran.
+  - **Exempt, per thread** [IMPL]: any completion, event handler or end callback, an operation on a route, a call or
+    Runtime Control, any release up to the end of what it drops, a subscription's worker, a callback on the module
+    thread, and the service thread. There it returns at once, and what it ends of its own callback is handed off.
+  - **One rule for both SDKs:** the Rust SDK's (G789). The search for releases that wait for each other is gone: it
+    could not see a first release that waits in the Runtime for a completion which makes another one.
+  - **The sweep** takes entries one by one, then waits for the releases of other threads (l.1957).
+- **Limits,** follow-ups:
+  - `Route::set_on_end` destroys the replaced handler under `end_mu`.
+  - A first release of a call inside its own `submit` or `cancel` waits for itself (Rust too, G789).
+  - Where there is no memory to put a call or a route that was handed off back into the set, the service thread
+    still releases it, but a close on a thread that waits does not wait for its callback.
+  - A route that a callback's close handed off stays listed until the next close. It holds the route's state and
+    nothing else.
+- **Limits, out of memory only** (read at `bbdecda`):
+  - Allocations inside `noexcept` end the process: the `close()` functions' empty deques, `SerialExecutor`'s
+    constructor, `pending_sub_ends.emplace`, `ReleaseSet::sweep_all`, `OutstandingSet::snapshot`, the list in
+    `close_children_and_release_handle`, and `keep_worker_for_join`.
+  - `on_cancel` loses a closure it cannot allocate. `wipe_typed` leaves what it cannot reach. A confined event post
+    that cannot be allocated is not made up for.
+  - `materialize` would leak the handle of an OK result that carries a message or a detail which there is no memory
+    to copy.
+- **Tests:**
+  - State: `c5_callback_state_outlives_a_registration_that_may_remain`, `c5_subscription_identifier_may_be_zero`,
+    `c5_subscription_out_of_memory_is_ended`.
+  - Who comes second: `c4_release_set_waits_for_a_release_on_another_thread`,
+    `c5_second_closer_waits_for_the_handler`, `c5_second_release_waits_for_the_callback`,
+    `c5_scope_of_a_call_outlives_its_completion`, `c5_closer_waits_for_a_handler_that_ended_its_own_subscription`,
+    `c5_unsubscription_after_a_deferred_one_waits_for_the_handler`,
+    `c5_closer_waits_for_a_callback_that_closed_first`,
+    `c5_closer_waits_for_a_call_that_the_first_did_not_wait_for`,
+    `c5_closer_waits_for_a_callback_that_a_third_close_took`.
+  - The exempt places: the eleven cases `c5_…_waits_for_no_other_release`,
+    `c5_handler_does_not_wait_for_its_closer`, `c5_callback_does_not_wait_for_its_closer`,
+    `c5_nested_callback_does_not_wait_for_a_closer_of_the_outer_one`,
+    `c5_closer_in_what_a_callback_held_does_not_wait`,
+    `c5_completion_does_not_wait_for_a_release_that_drops_its_call`,
+    `c5_completion_does_not_wait_for_a_handler_that_drops_its_call`.
+  - The sweep: `c4_release_set_sweep_leaves_the_next_entry`, `c5_sweep_waits_for_a_release_on_another_thread`,
+    `c5_sweep_inside_a_release_does_not_wait_for_it`, `entry_destroy_waits_for_the_release_of_a_detached_job`.
 - **Status:** built 2026-12-02 (logos-sdk-cpp `a082802`, `7323528`); accepted by planning the same day at `111c272`.
+  The `subscribe` without memory: `99d10ed`, accepted 2026-12-03 at `bbdecda`. Who comes second and the sweep: built
+  2026-12-03 (`07ea9f5`, `f4c3e06`, `04b01b1`, `80b9be1`, and for the page `43cbe5c`, `5d1c418`); the evidence
+  checked by planning at `c3db846`. Fable's `cpp-freeze-delta-built.md` found one change: `RouteSet::close()` looked
+  twice, at what is in progress and at what is listed, and a third close could begin between the two. It looks once
+  since `3aae4a3`.
 
 ## 13. Implementation defaults chosen without a separate question
 
@@ -16647,11 +16745,11 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G787 | the Rust SDK: a confined typed call is decided once, and what was partly read is wiped | SPEC, IMPL | 12 |
 | G788 | the Rust SDK: a failed instance starts none of the author's handlers | IMPL | 12 |
 | G789 | the Rust SDK: routes, sets and the uses of the Runtime's bindings | SPEC, IMPL | 12 |
-| G790 | the C++ SDK: a failed instance begins none of the module's code | IMPL | 12 |
+| G790 | the C++ SDK: a failed instance begins none of the module's code, and what a `co_await` answers | IMPL | 12 |
 | G791 | the C++ SDK: an event handler ends its own subscription only | SPEC, IMPL | 12 |
 | G792 | the C++ SDK's terminate handler writes a fixed text, and keeps its library loaded | IMPL | 12 |
 | G793 | the C++ SDK: a lane that cannot start every worker is not created | IMPL | 12 |
-| G794 | the C++ SDK: how long callback state lives, and subscription identifier 0 | SPEC, IMPL | 12 |
+| G794 | the C++ SDK: how long callback state lives, subscription identifier 0, and who releases second | SPEC, IMPL | 12 |
 
 ---
 
