@@ -11581,6 +11581,32 @@ their history.
 - **Status:** built 2026-12-02 (logos-delivery `369830603` the freeze, `0c6d39012` the refusal); accepted by
   planning 2026-12-03 at `60b1407d8`.
 
+### G754 — `lcn.metrics_source`: one interface for a node module's metrics
+- **Kind:** IMPL (built 2026-12-01 with the module ports the owner approved that day; this row was missing, review
+  of 2026-12-02, item G10) · **Specs:** INTERFACE l.318-322 (`_implements`, and the bare names of all a module's
+  contracts are unique); INTERFACE §1.4 (a contract's content is its author's); D20 (c).
+- **Description:** openmetrics_module collects the metrics of every module it is told of. Each module had its own
+  metrics method, or none, and a consumer would need each one's contract.
+- **Decision:**
+  - **One interface contract,** `lcn.metrics_source`, in logos-sdk-common
+    (`logos_sdk_common/contracts/lcn_metrics_source.cddl`), root
+    `3ada1c27f23d15cce47a06364185cf528b5131f94025a5ba4e66434b4b381cd3`. A provider names that root in `_implements`.
+  - **Two methods.** `collect_metrics` answers typed metrics: name, kind (`counter`, `gauge`, `histogram`,
+    `gaugehistogram`, `summary`, `info`, `stateset` or `unknown`), help, labels, and the value as text of 1 to 64
+    bytes. `collect_open_metrics_text` answers one OpenMetrics text of at most 1 MiB. Both have a `failure` arm with
+    `unavailable`, `metrics-off`, `too-large` or `failed`, and an optional detail.
+  - **A provider serves the one that fits its library** and answers `unavailable` to the other, naming the one to
+    use: storage the typed one, blockchain and delivery the text. For blockchain the text is G470's second recorded
+    exception (G756).
+  - **The consumer** names each provider in its configuration: a target's `format` is `data` for `collect_metrics`
+    (the default) and `text` for `collect_open_metrics_text`. It calls over ordinary routes.
+  - **Authority.** The interface has a root of its own, so a policy grants its methods on that root; no policy class
+    of the blockchain module holds them (G756).
+- **Tests:** openmetrics_module's `logos_module/tests/run_hosted_e2e.py`; storage's `test_module_hosted`; delivery's
+  `test_contract_delivery` and `test_contract_freeze`; blockchain's T13, T21 and T9.
+- **Status:** built 2026-12-01: logos-sdk-common `1da5c8c`, blockchain `d15f99940`, storage `fe43ffae`, delivery
+  `c8184bf65`, openmetrics_module `5eb2de2` (its review fixes `21e6c10` and `b055d8f`, 2026-12-02).
+
 ### G755 — The blockchain module's contract v3, and its configuration schema v3 (amends G469; owner O1)
 - **Kind:** Owner (2026-12-02, "Publish as v3"; review of 2026-12-02, its item O1), and IMPL · **Specs:** COMMITMENT
   l.966-976; INTERFACE l.1693-1711; CONFIGURATION l.145, l.255.
@@ -11764,32 +11790,6 @@ their history.
   - **Never `direct_dynamic`:** there the process is the Runtime's.
 - **Tests:** G783's lost-host checks.
 - **Status:** decided and documented 2026-12-02 (logos-rln-modules `42c2dd3`); accepted by planning the same day.
-
-### G754 — `lcn.metrics_source`: one interface for a node module's metrics
-- **Kind:** IMPL (built 2026-12-01 with the module ports the owner approved that day; this row was missing, review
-  of 2026-12-02, item G10) · **Specs:** INTERFACE l.318-322 (`_implements`, and the bare names of all a module's
-  contracts are unique); INTERFACE §1.4 (a contract's content is its author's); D20 (c).
-- **Description:** openmetrics_module collects the metrics of every module it is told of. Each module had its own
-  metrics method, or none, and a consumer would need each one's contract.
-- **Decision:**
-  - **One interface contract,** `lcn.metrics_source`, in logos-sdk-common
-    (`logos_sdk_common/contracts/lcn_metrics_source.cddl`), root
-    `3ada1c27f23d15cce47a06364185cf528b5131f94025a5ba4e66434b4b381cd3`. A provider names that root in `_implements`.
-  - **Two methods.** `collect_metrics` answers typed metrics: name, kind (`counter`, `gauge`, `histogram`,
-    `gaugehistogram`, `summary`, `info`, `stateset` or `unknown`), help, labels, and the value as text of 1 to 64
-    bytes. `collect_open_metrics_text` answers one OpenMetrics text of at most 1 MiB. Both have a `failure` arm with
-    `unavailable`, `metrics-off`, `too-large` or `failed`, and an optional detail.
-  - **A provider serves the one that fits its library** and answers `unavailable` to the other, naming the one to
-    use: storage the typed one, blockchain and delivery the text. For blockchain the text is G470's second recorded
-    exception (G756).
-  - **The consumer** names each provider in its configuration: a target's `format` is `data` for `collect_metrics`
-    (the default) and `text` for `collect_open_metrics_text`. It calls over ordinary routes.
-  - **Authority.** The interface has a root of its own, so a policy grants its methods on that root; no policy class
-    of the blockchain module holds them (G756).
-- **Tests:** openmetrics_module's `logos_module/tests/run_hosted_e2e.py`; storage's `test_module_hosted`; delivery's
-  `test_contract_delivery` and `test_contract_freeze`; blockchain's T13, T21 and T9.
-- **Status:** built 2026-12-01: logos-sdk-common `1da5c8c`, blockchain `d15f99940`, storage `fe43ffae`, delivery
-  `c8184bf65`, openmetrics_module `5eb2de2` (its review fixes `21e6c10` and `b055d8f`, 2026-12-02).
 
 ---
 
@@ -15586,6 +15586,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G536 | D5 for delivery_module: typed configuration, no environment, no path | IMPL | 11 |
 | G537 | D6 for delivery_module: `_init` builds the node and does not wait for its start | Owner (Q5 (a)), IMPL | 11 |
 | G720 | delivery_module's contract and configuration schema freeze as v1 | FREE | 11 |
+| G754 | `lcn.metrics_source`: one interface for a node module's metrics | IMPL | 11 |
 | G755 | the blockchain module's contract v3 and configuration schema v3 (amends G469; O1) | Owner, IMPL | 11 |
 | G756 | `lcn.metrics_source`'s text is the second recorded exception (amends G470) | IMPL | 11 |
 | G757 | the blockchain module does not start the library's HTTP API (amends G474, G422; O5) | Owner | 11 |
@@ -15600,7 +15601,6 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G782 | lez_rln_module's payer queue takes its bounds and two crate calls from its constructor | IMPL | 11 |
 | G783 | the whole-module tests of rln_module and lez_rln_module | IMPL | 11 |
 | G784 | both RLN crates keep `panic = "abort"` | IMPL | 11 |
-| G754 | `lcn.metrics_source`: one interface for a node module's metrics | IMPL | 11 |
 | G482 | an inspection holds its contracts as their encodings | IMPL | 9 |
 | G490 | the Package Manager's system mark | IMPL (Q1 (a)) | 9 |
 | G491 | `logosd` composes the Package Manager | IMPL (owner, Q2) | 9 |
