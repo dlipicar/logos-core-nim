@@ -13799,9 +13799,11 @@ their history.
 - **Outside this:** root (`prlimit`, ptrace), a debugger of the same user, macOS's crash reports and a
   `core_pattern` that names a socket (both not verified), swap, and a program a module starts that writes
   its own dump.
-- **Tests:** `test_coredumps`, `test_hosted`, `test_host`; in the daemon `test_logosd`,
-  `test_daemon_start`, `test_daemon_config`. They read the limits from outside; none crashes a process.
-- **Status:** built 2026-12-02. Linux tested; the macOS code is compiled in CI.
+- **Tests:** `test_coredumps`, `test_host`, `test_hosted`, `test_remote_routes`; in the daemon
+  `test_logosd`, `test_daemon_start`, `test_daemon_config`, `test_remote_lifecycle`. On Linux they read
+  the limits from outside (`/proc`); none crashes a process.
+- **Status:** built 2026-12-02. Tested on Linux. On macOS only the two steps are (`test_coredumps`' probe);
+  Windows, where the helper does nothing, is type-checked.
 
 ## 13. Implementation defaults chosen without a separate question
 
