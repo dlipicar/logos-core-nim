@@ -16,7 +16,7 @@ when defined(posix):
 elif defined(windows):
   import std/osproc
   from ../src/logos_core/transport/io/sock import
-    winCheckPrivateDir, winCheckPrivateFile, winDisableBackupPrivileges
+    winCheckPrivateDir, winCheckPrivateFile, winDisableBackupPrivileges, winProtectPath
 import unittest2
 import ../src/logos_core/runtime/realizer
 import logos_sdk_common/crypto/blake3
@@ -411,8 +411,16 @@ suite "run.realizer: implementation binding (RUNTIME §1.2, §2.2-§2.4; LOADER 
       createDir(root / "w3")
       let user = getEnv("USERNAME")
       let w3 = quoteShell(root / "w3")
-      check run("icacls " & w3 & " /inheritance:r /grant " & quoteShell(user & ":(M)"))
+      # One entry first, then that entry replaced (`/grant:r` replaces one with
+      # the same inheritance only). `/inheritance:r` alone is not enough: below a
+      # directory with a CREATOR OWNER entry, as `D:\`, it leaves the creator's
+      # entry, for an elevated process Administrators with every right.
+      check winProtectPath(
+        cstring(root / "w3"), 1'i32, addr errBuf[0], cint(errBuf.len)
+      ) == 0
+      check run("icacls " & w3 & " /grant:r " & quoteShell(user & ":(OI)(CI)(M)"))
       if run("icacls " & w3 & " /setowner *S-1-5-19"):
+        check run("icacls " & w3) # its entries, shown if what follows fails
         check winDisableBackupPrivileges() == 0
         let o = r.realize(staticRequest("w3", "meter_module", "meter", Opt.some("w3")))
         check o.isErr and o.error.code == lecRealizationFailed
