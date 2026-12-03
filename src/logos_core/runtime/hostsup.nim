@@ -1646,7 +1646,9 @@ when defined(posix) or defined(windows):
     ## [G271] The direct handler of a hosted subscription, on a Runtime event
     ## worker: the entry goes to the host, and this returns once the host's
     ## handler has (or the host has ended). Its worker holds a reference to the
-    ## host (`engine.handOver`).
+    ## host (`engine.handOver`). A remote binding's lane has none: the binding's
+    ## release waits for this handler, except one this handler's own `unsubscribe`
+    ## ran into on this thread. So it takes one.
     bindingEnter()
     when defined(lcnTestHooks):
       discard forwardsBegun.fetchAdd(1)
@@ -1654,6 +1656,7 @@ when defined(posix) or defined(windows):
         sleep(1)
     let p = cast[ptr ProxySubObj](userData)
     let h = p.host
+    retain(h)
     var data = newSeq[byte](int(cborDataLen))
     for i in 0 ..< data.len:
       data[i] = cborData[i]
@@ -1688,6 +1691,7 @@ when defined(posix) or defined(windows):
         wait(h.cond, h.lock)
     p.delivering = false
     release(h.lock)
+    dropHost(h)
 
   proc asyncDone(
       userData: pointer,
