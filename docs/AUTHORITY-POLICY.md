@@ -328,8 +328,9 @@ A pattern covers a requested scope when everything the scope asks for is inside 
   included (see "Never narrowing" below; DECISIONS G402). To keep a module from seeing records, grant
   it no list method.
   A lifecycle or observation request names its target's module beside the instance, and only
-  `targets` with `modules` alone cover it (G295). So a `deny` whose `targets` name instances, signers
-  or packages refuses none of those requests; the load report warns on each such scope.
+  `targets` with `modules` alone cover it (G295). So the `targets` of a `deny` scope name modules
+  alone; any other is refused at load, since it would refuse none of those requests. An `allow` with
+  other `targets` loads, and allows none of them.
 - **`module-execution`.** Starting or stopping instances matching `targets`. `modes` and `placements`
   restrict how; `placements` needs `modes` to be exactly `["local-transport"]`.
 - **`permission`.** A permission the selected permission profile defines (`docs/PERMISSIONS.md`), with

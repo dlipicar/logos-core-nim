@@ -26,8 +26,7 @@ import ../transport/io/api
 from ../transport/io/sock import unixStreamSupported
 from ../transport/framing import MinFrameLimit
 from ../authority/policy import
-  denyTargetsReport, isRuntimeIdV4, loadPolicy, narrowedRemoteControlReport,
-  runtimeRefs, unenrolledReport
+  isRuntimeIdV4, loadPolicy, narrowedRemoteControlReport, runtimeRefs, unenrolledReport
 from logos_sdk_common/iface/names import checkModuleName
 from ./authscopes import AuthorityModule, caRoots
 import ../permissions
@@ -122,8 +121,7 @@ type
     policyRuntimes: seq[tuple[what, id: string]]
       ## [G415] the Runtimes the authority policy names, with where
     policyNarrowed: seq[string]
-      ## [G574] remote runtime-control rules with methods/events/targets, and
-      ## [G295] denies whose targets name more than modules
+      ## [G574] remote runtime-control rules with methods/events/targets
     policyReport*: seq[string]
       ## [G415] the policy's load report: each Runtime it names that is not
       ## actively enrolled
@@ -453,7 +451,7 @@ proc checkAuthority(
   let loaded = loadPolicy(bytes, profile, c.runtimeInstanceId).valueOr:
     return err(configError(error))
   c.policyRuntimes = loaded.runtimeRefs
-  c.policyNarrowed = loaded.narrowedRemoteControlReport & loaded.denyTargetsReport
+  c.policyNarrowed = loaded.narrowedRemoteControlReport
   c.authority = Opt.some(
     AuthorityPolicy(
       instance: p.authority,

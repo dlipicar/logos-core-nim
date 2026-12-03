@@ -513,6 +513,17 @@ proc compileRule(
           return err(
             what & ".scopes[" & $i & "]: a target-denied rule's pattern names no target"
           )
+    # [G295] A lifecycle or observation request of the Runtime names its target's
+    # module beside the instance, and only modules-only targets hold a module
+    # (`patternContains`). Such a deny would refuse none of them, so it is
+    # refused here: a deny must not fail open.
+    for i, p in r.deny:
+      if p.kind == pkControl and p.runtimes.isNone and p.targets.isSome and
+          not p.targets.get.modulesOnly:
+        return err(
+          what & ".scopes[" & $i & "]: the targets of a runtime-control deny name " &
+            "modules alone: any other refuses no lifecycle or observation request"
+        )
     ok(r)
   of LcnApRuleKind.lcn_Ap_issue:
     let a = x.arm_lcn_Ap_issue
@@ -963,23 +974,6 @@ func narrowedRemoteControlReport*(p: Policy): seq[string] =
       checkScopes(what, r.issue)
     else:
       discard
-
-func denyTargetsReport*(p: Policy): seq[string] =
-  ## [G295] One line per `runtime-control` scope of a `deny` rule whose
-  ## `targets` do not name modules alone: a lifecycle or observation request names
-  ## its target's module beside the instance, which only a modules-only
-  ## `targets` covers, so such a scope refuses none of them.
-  for i, r in p.rules:
-    if r.kind != rkDeny:
-      continue
-    for j, pat in r.deny:
-      if pat.kind == pkControl and pat.runtimes.isNone and pat.targets.isSome and
-          not pat.targets.get.modulesOnly:
-        result.add(
-          "rules[" & $i & "].scopes[" & $j &
-            "] is a runtime-control deny whose targets do not name modules alone: it refuses " &
-            "no lifecycle or observation request, which names its target's module (G295)"
-        )
 
 func unenrolledReport*(
     refs: openArray[tuple[what, id: string]], enrolled: openArray[string]

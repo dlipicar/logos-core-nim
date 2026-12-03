@@ -1138,7 +1138,7 @@ suite "cap.evaluate: decisions":
     check e.evaluate("m-a", @[onP]).decisionOf.denialOf == DenialKind.Scope_denied
     e.close()
 
-  test "[IMPL-DECISION G295] the load report names each runtime-control deny whose targets do not name modules alone: it refuses no lifecycle request":
+  test "[IMPL-DECISION G295] a runtime-control deny whose targets do not name modules alone is refused at load, and at a replacement; a modules-only one refuses a lifecycle request":
     let retire = decls(@[declName("retire_module")])
 
     proc policyWith(t: LcnApSubject): seq[byte] =
@@ -1159,39 +1159,39 @@ suite "cap.evaluate: decisions":
         instances: Opt.some(@["m-b"]),
       )
     )
+    var e = open(policyWith(subject(modules = @["beta"])))
+    check not e.evaluate("m-a", @[request]).decisionOf.allowed
     for t in [
       subject(instances = @["m-b"]),
       subject(signers = @[newSeq[byte](48)]),
       subject(packages = @["logos-b"]),
       subject(instances = @["m-b"], modules = @["beta"]),
+      anyone(),
     ]:
-      let report = loadPolicy(policyWith(t)).get.denyTargetsReport
-      check report.len == 1
-      if report.len == 1:
-        check report[0].contains("is a runtime-control deny whose targets")
-      var e = open(policyWith(t))
-      check e.evaluate("m-a", @[request]).decisionOf.allowed
-      e.close()
-    let byModule = policyWith(subject(modules = @["beta"]))
-    check loadPolicy(byModule).get.denyTargetsReport.len == 0
-    var e = open(byModule)
+      let refused = loadPolicy(policyWith(t))
+      check refused.isErr
+      if refused.isErr:
+        check refused.error.contains("name modules alone")
+      check e.a.replacePolicy(policyWith(t)).isErr
+    # The policy in force is still the first.
     check not e.evaluate("m-a", @[request]).decisionOf.allowed
     e.close()
-    # An allow rule with such targets, and a deny without targets, are not named.
-    let quiet = policyBytes(
-      @[
-        allowRule(
-          anyone(),
-          @[
-            rcPattern(
-              methods = retire, targets = Opt.some(subject(instances = @["m-b"]))
-            )
-          ],
-        ),
-        denyRule(anyone(), @[rcPattern(methods = retire)]),
-      ]
-    )
-    check loadPolicy(quiet).get.denyTargetsReport.len == 0
+    # An allow with such targets, and a deny without targets, load.
+    check loadPolicy(
+      policyBytes(
+        @[
+          allowRule(
+            anyone(),
+            @[
+              rcPattern(
+                methods = retire, targets = Opt.some(subject(instances = @["m-b"]))
+              )
+            ],
+          ),
+          denyRule(anyone(), @[rcPattern(methods = retire)]),
+        ]
+      )
+    ).isOk
 
   test "[CAP-0093] [CAP-0094] the commitment is the union of request, rule and grant":
     let retain = LcnApCommitment(response: Opt.some("retain-root"))
@@ -1409,7 +1409,7 @@ suite "cap.evaluate: decisions":
             @[
               rcPattern(
                 methods = decls(@[declName("list_modules")]),
-                targets = Opt.some(subject(instances = @["m-b"])),
+                targets = Opt.some(subject(modules = @["beta"])),
               )
             ],
             Opt.some(LcnApDenyCodeChoiceKind.Target_denied),
@@ -1426,18 +1426,18 @@ suite "cap.evaluate: decisions":
     let d = e.evaluate("m-a", @[whole]).decisionOf
     check d.allowed
     check same(d.allowed_scopes.get, d.requested_scopes)
-    let naming = proc(instance: string): Scope =
+    let naming = proc(module: string): Scope =
       toScope(
         RuntimeControlScope(
           runtime: Rt,
           contract: rcContract(),
           methods: Opt.some(@[listM]),
-          instances: Opt.some(@[instance]),
+          modules: Opt.some(@[module]),
         )
       )
-    check e.evaluate("m-a", @[naming("m-b")]).decisionOf.denialOf ==
+    check e.evaluate("m-a", @[naming("beta")]).decisionOf.denialOf ==
       DenialKind.Target_denied
-    check e.evaluate("m-a", @[naming("m-a")]).decisionOf.allowed
+    check e.evaluate("m-a", @[naming("alpha")]).decisionOf.allowed
     e.close()
 
   test "[IMPL-DECISION G161] a method-only Runtime Control deny does not block RC events, an event-only deny does not block RC methods, and wildcard or empty-methods denies keep their scope":
