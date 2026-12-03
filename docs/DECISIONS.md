@@ -10442,6 +10442,7 @@ their history.
   (`git diff e0d79cc25 -- c-bindings` is empty), so both archives are the library as it is, with the same
   entries, and the test archive differs only by its profile. T1 finds `start_lb_node` inside, hidden, and no
   test hook of the module's in a release artifact (no `lbg_test_` symbol, no hook string).
+- **Note 2026-12-02 (G759):** c-bindings is upstream's at tag 0.4.0 now: `git diff 0.4.0 -- c-bindings` is empty.
 
 ### G420 — The blockchain module's threads: a confined kit over C workers
 - **Kind:** IMPL, on G335, G338, G111 · **Specs:** INTERFACE l.1955, l.2100, l.2114-2115 (destroy and
@@ -10548,6 +10549,8 @@ their history.
 - **Tests:** T4, T5, T11, T6 (the devnet with a placed keystore), `test_units`; T9 checks the configuration
   the module renders under logosd.
 - **Status:** built 2026-11-22 (Tier 5 step N-3.2; I118).
+- **Amended 2026-12-02 (G757; the owner's O5):** the library's HTTP API does not run, so "no HTTP API" holds again
+  and the 2026-11-23 amendment's sentence on it is history. The configuration schema is v3 since G755.
 
 ### G423 — D6 for blockchain: `_init` starts the node, an unprepared destroy stops it
 - **Kind:** IMPL, for the owner with the stepN-3 plan (Q4 (a)) · **Specs:** INTERFACE l.2100; RUNTIME
@@ -10943,6 +10946,12 @@ their history.
   marked, the roots against the binding the Runtime accepts); v1's suites on the v2 build; T9 (v2 under logosd,
   `extends` v1).
 - **Status:** built 2026-11-22 (Tier 5 step N-5.1) and completed by N-5.3, 2026-11-23; frozen (above; I126).
+- **Amended 2026-12-02 (G755; the owner's O1):** the text that had changed in place since the freeze is contract v3,
+  which extends v2 and v1; `contracts/v2.cddl` and `contracts/config-v2.cddl` are the frozen texts again, byte for
+  byte, with their `.freeze` files. "Its comments stay free" no longer holds for the configuration schema: from
+  publication on it is not edited at all. The contract's comments stay free. The exceptions to "the library's text
+  never reaches a response" are two, `open_metrics` (G470) and `lcn.metrics_source`'s `collect_open_metrics_text`
+  (G756).
 
 ### G470 — v2's typed results and requests; `unmapped`; `open_metrics` as the recorded exception
 - **Kind:** IMPL, on D20 (c); the owner's Q5 (a), 2026-11-22; planning's P2 · **Specs:** INTERFACE §1.1-§1.7;
@@ -10980,6 +10989,8 @@ their history.
 - **Tests:** T13 `test_reads` (the goldens field by field, the full `u64` range, the `unmapped` entries, `blocks`'
   paging, every read on the devnet, and the stream against the core-form reads), T14 `test_events_v2`, `test_units`.
 - **Status:** built 2026-11-22 (N-5.1; I126).
+- **Amended 2026-12-02 (G756):** `open_metrics` is no longer the only recorded exception: `lcn.metrics_source`'s
+  `collect_open_metrics_text` carries the library's text too.
 
 ### G471 — The blockchain module's worker classes, delayed Responses, and spends never abandoned
 - **Kind:** IMPL, on G420, G338 · **Specs:** INTERFACE l.2018-2028 (the caller's timeout and cancel); TRANSPORT
@@ -11074,6 +11085,9 @@ their history.
   deposits into it, a note raced), T18 `test_two_nodes` (Blend's join on three nodes; upstream draft 219),
   `test_units`.
 - **Status:** built 2026-11-22 (N-5.2) and amended 2026-11-23 (n5-2b; I126).
+- **Amended 2026-12-02 (G763; Fable and planning):** `interrupted` means that the module cannot know the outcome,
+  for one of three causes: the process that ran the spend ended (as above), the spend's job panicked, or the node's
+  answer was lost. `failed` still says that nothing was spent.
 
 ### G473 — The blockchain module's keys: a copy and a rename, applying at the next start
 - **Kind:** IMPL, for the owner with the stepN-5 plan (Q2 (c), 2026-11-22); planning's rulings of 2026-11-23 on
@@ -11164,6 +11178,12 @@ their history.
   while the digest holds), T9 (I133's case under logosd), T12 (no module source names `show_config`),
   `test_units`.
 - **Status:** built 2026-11-22 (N-5.1; I126).
+- **Amended 2026-12-02 (the owner's O4 and O5):**
+  - the stock start is replaced by the module's own `start_lb_node`, which leaves the library's HTTP API out, and
+    the acceptance of 2026-11-22 goes with it (G757). `SystemSig` and G340's exception are unchanged;
+  - `pow_start_mining` and `pow_stop_mining` are methods of v3, as toggles of the running node (G758). The
+    configuration still decides what a start does;
+  - c-bindings is upstream's at tag 0.4.0 (G759).
 
 ### G475 — Blockchain's v2 D6 row: no preparation method, provisionally
 - **Kind:** IMPL, for the owner with the stepN-5 plan (Q4 (i), 2026-11-22, on desktops and servers, Linux and
@@ -11218,6 +11238,10 @@ their history.
 - **Tests:** T12 (the format, the roots against the binding the Runtime accepts, every method and event in exactly
   one class under each contract, a v1 name in the same class under both roots), T9 (the scopes under logosd).
 - **Status:** built 2026-11-22 (N-5.1; `spend` and `keys` filled by N-5.2 and N-5.3; I126).
+- **Amended 2026-12-02 (G758, G756):** a sixth class, `pow-mining`, for `pow_start_mining` and `pow_stop_mining`, in
+  v3 only and apart from `spend`, with `"remote": "never"` [IMPL]. An entry's contract is `v1`, `v2` or `v3`, and
+  T21 takes over the class tests from T12. The methods of `lcn.metrics_source` are in no class: they are granted on
+  that interface's own root.
 
 ### G479 — What a module contract keeps of its library's surface: the specified, even undelivered
 - **Kind:** FREE (planning's rulings on Fable's `tier5-plans/fable-checks/stepN-5-blend-withdraw.md` and
@@ -11243,6 +11267,8 @@ their history.
   - **An accepted risk:** a fixing bump that adds an argument, such as a fee limit, cannot be carried by frozen v2;
     the module passes none, as for `transfer_funds` (G481).
 - **Status:** decided 2026-11-22 (planning); built in N-5.2 (I126).
+- **Amended 2026-12-02 (G761; the owner):** `blend_withdraw` still fails with the library at 0.4.0, and
+  `POST /sdp/withdrawal`, the way out the README named, is gone with the HTTP API (G757).
 
 ### G480 — When storage_module's contract and configuration schema freeze
 - **Kind:** FREE (Tier 5 step N-4; planning's ruling 2026-11-22, the rule blockchain's v2 has) · **Specs:** INTERFACE
@@ -11397,6 +11423,125 @@ their history.
   kernel entry layer").
 - **Status:** built 2026-12-02 (logos-delivery `369830603` the freeze, `0c6d39012` the refusal); accepted by
   planning 2026-12-03 at `60b1407d8`.
+
+### G755 — The blockchain module's contract v3, and its configuration schema v3 (amends G469; owner O1)
+- **Kind:** Owner (2026-12-02, "Publish as v3"; review of 2026-12-02, its item O1), and IMPL · **Specs:** COMMITMENT
+  l.966-976; INTERFACE l.1693-1711; CONFIGURATION l.145, l.255.
+- **What was wrong:** the frozen contract and configuration schema (G469) had changed in place.
+- **Decision:**
+  - The text that had changed in place since the freeze (`a834055da`) is published as **v3**: v2's 36 methods and
+    three events, plus `pow_start_mining` and `pow_stop_mining`, and `lcn.metrics_source` (G754) under
+    `_implements`. It extends v2 and v1 (COMMITMENT l.966-976), so the module offers all three as exact contract
+    views, and the descriptor and the record name v1's and v2's roots under `extends` (INTERFACE l.1693-1711; G393).
+  - `contracts/v2.cddl` and `contracts/config-v2.cddl` are the frozen texts, byte for byte. `contracts/*.freeze`
+    name the commit, `contracts/roots` the schema roots:
+    - v1 `03645da28cfc6dde572d4afbca2a062c28c72213be887c160c656b91923df0ec`
+    - v2 `b2e01cef3f8b542af86ebe9ed86521b5e8da16f7a64992e0e6b66c950bc9a97f`
+    - v3 `fb776fef9a6b27cf6ecc646dbf7af82dd243321908bac4394c3a92adc5be6fc2`
+    - configuration v2 `0c6cbb3165180783969a9405230c9c7e8c7c14f049cd61168ed08b4d383ec0f0`
+    - configuration v3 `635882383116664479bf5b29788e09b90a14ecc03cc487943af7e871c7191403`
+  - **Configuration v3** adds one optional member, `metrics`: the reason for a new version. A configuration schema
+    has no extension, so a value retained under v2's commitment is not eligible (CONFIGURATION l.145), and a changed
+    binding makes a new instance (l.255). The binding holds the document's text (core's `bindingDigest`, G480), so
+    from publication on `blockchain_config.cddl` is not edited at all, comments included. This replaces G469's "its
+    comments stay free" for the configuration schema. The contract's comments stay free.
+  - **The last comments** went in with the closing commit `40be4fb35`, before publication (planning, 2026-12-03). No
+    root moved.
+  - **An operator with an instance of an earlier version replaces it** (DAEMON.md, "Replacing an instance"): the old
+    value from `logosctl config get`, a new instance id and state assignment, the v3 record, the complete value as
+    `provisioned_configuration`, and a `state_transfers` entry with `move`.
+- **Tests:** T2, T12 `test_contract_v2` (v2 against v1, both freezes), T21 `test_contract_v3` (v3, and every root in
+  `contracts/roots`), T9 (under logosd: a call and `describe` through v1's and v2's views), v1's and v2's suites
+  unchanged on the v3 build.
+- **Status:** built 2026-12-02 (logos-blockchain `d5f52f748`, `20b5d9a97`; `40be4fb35` of 2026-12-03); accepted by
+  planning 2026-12-03.
+
+### G756 — `lcn.metrics_source`'s text is the second recorded exception (amends G470)
+- **Kind:** IMPL · **Specs:** D20 (c); INTERFACE §1.4 (a contract's content is its author's).
+- **Decision:** `lcn.metrics_source`'s `collect_open_metrics_text` is the second recorded exception that carries the
+  library's text, beside `open_metrics`. Its methods are in no policy class: they are granted on that interface's
+  own root (G754).
+- **Tests:** T13, T21, T9.
+- **Status:** built 2026-12-01 (logos-blockchain `d15f99940`), recorded 2026-12-02; accepted by planning 2026-12-03.
+
+### G757 — The blockchain module does not start the library's HTTP API (amends G474 and G422; owner O5)
+- **Kind:** Owner (2026-12-02, "Turn it off", and the same day "keep it off"; review item O5) · **Specs:** none: the
+  API is the library's, outside the Runtime.
+- **What was wrong:** the stock start ran an unauthenticated API on a local port, where any local process could
+  spend and sign outside the policy classes (G474, DEPLOYMENT §26).
+- **Decision:** `node::start_lb_node` takes the list that the library's `get_services_to_start` gives and leaves
+  `RuntimeServiceId::Http` out. No library patch, and no other service uses it (the devnet suites). **It stays off
+  and gets no switch:** no configuration member, environment variable or call starts it. The rendered user
+  configuration still names `127.0.0.1:0`, which nothing binds [IMPL]. G474's "stock start" is replaced by the
+  module's own `start_lb_node`; `SystemSig` and G340's exception are unchanged.
+- **Tests:** T4 and T11 (the node has no TCP listener).
+- **Status:** built 2026-12-02 (logos-blockchain `9f57937ba`, `7f2cf4df6`); accepted by planning 2026-12-03.
+
+### G758 — `pow_start_mining` and `pow_stop_mining` are toggles of the running node (amends G474 and G476; owner O4)
+- **Kind:** Owner (2026-12-02, "Keep, documented"; review item O4), and IMPL · **Specs:** INTERFACE §1.4 (a
+  contract's content is its author's).
+- **What was wrong:** G474 (Q3 (a)) had dropped the toggles, and `d15f99940` (2026-12-01) had added these two.
+- **Decision:** both are kept. A toggle lasts until the next start, a restart policy's included, and changes no
+  configuration; `pow_status.mining` is the running state. They have a policy class of their own, `pow-mining`, in
+  v3 only, apart from `spend`, with `"remote": "never"` [IMPL].
+- **Tests:** T4, T13, T21, which takes over the class tests from T12.
+- **Status:** built 2026-12-02 (logos-blockchain `08c8ec11c`); accepted by planning 2026-12-03.
+
+### G759 — c-bindings is upstream's at tag 0.4.0 (amends G474 and G419)
+- **Kind:** IMPL (review item G12) · **Specs:** none.
+- **Decision:** `git diff 0.4.0 -- c-bindings` is empty. The `rlib` crate-type that `ac459f26a` had added is gone;
+  no crate used it.
+- **Status:** built 2026-12-02 (logos-blockchain `951123402`); accepted by planning 2026-12-03.
+
+### G760 — A job that panics is answered
+- **Kind:** IMPL (review item G4) · **Specs:** RUNTIME l.3655 (an ordinary invocation failure is not by itself a
+  failure of the realization).
+- **What was wrong** (by reading; the trigger was plausible, not shown): the Rust port (`ac459f26a`) had lost the
+  containment of a panic in a job, which left the call unanswered and `_destroy` waiting.
+- **Decision:** the worker catches the unwind. The call answers `library-error` (a recorded spend: G763), the worker
+  goes on and `destroy` returns. The panic's text stays on standard error, never in an answer.
+- **Tests:** T7's two cases labelled `[G4]` (the review's item), with the hook `panic_job=network|long`.
+- **Status:** built 2026-12-02 (logos-blockchain `690dfdc18`); accepted by planning 2026-12-03.
+
+### G761 — A stake locked by `blend_join_as_core_node` stays locked until the library is fixed (amends G479)
+- **Kind:** Owner (2026-12-02, with "keep it off", G757) · **Specs:** INTERFACE §1.4 (a contract's content is its
+  author's).
+- **Decision:** `blend_withdraw` fails with the library at 0.4.0 (upstream draft 217), and the way out the README
+  named, `POST /sdp/withdrawal`, is gone with G757. So a stake locked by `blend_join_as_core_node` stays locked
+  until a library version that fixes 217. The contract's comment, the README and the daemon's guides say so before
+  the join.
+- **Status:** documented 2026-12-02 and 2026-12-03 (logos-blockchain `d5f52f748`, `9f57937ba`, `7f2cf4df6`,
+  `40be4fb35`; logosd-nim `997a923`).
+
+### G762 — The blockchain module keeps `report_failure`'s call until it has an outcome
+- **Kind:** IMPL (a defect of the Rust port `ac459f26a`, found by T9) · **Specs:** INTERFACE l.2041 (§2.9.1: the
+  release of a submitted call that has no outcome cancels it); RUNTIME l.3654.
+- **What was wrong:** the module dropped the prepared call as soon as it was submitted. That released it, so the
+  Runtime often never ran the report, and the instance stayed `ready` with a stopped node.
+- **Decision:** the module keeps `report_failure`'s prepared call in its state until `_destroy`, which closes it
+  before the binding goes.
+- **Tests:** T9's SIGINT step. On framework.lan it failed 6 to 7 times of 8 before the fix and 0 of 8 after it.
+- **Status:** built 2026-12-02 (logos-blockchain `e888f025e`); accepted by planning 2026-12-03.
+
+### G763 — A spend whose outcome the module cannot know is recorded `interrupted` (amends G472)
+- **Kind:** IMPL (Fable's ruling, taken by planning, 2026-12-02;
+  `tier5-plans/fable-checks/blockchain-v3-panicked-spend.md`) · **Specs:** INTERFACE l.2026; RUNTIME l.3787.
+- **What was wrong:** `failed` promises that nothing was spent and that a retry takes a new id. A job can panic, or
+  an answer be lost, after the post, so a caller that obeyed the contract would pay twice.
+- **Decision:** such a spend is recorded `interrupted`, never `failed`. The answer is `request-interrupted`, from
+  the record, as for a repeat of the id.
+  - **Cases:** the process ended first (as before); the job panicked (`JobOutcome.panicked`, set only by the
+    worker's catch, never decided by status or text); the node's answer was lost (a match in `REPLY_LOST` [IMPL],
+    each text held to its source by a unit test). A text that the library changes falls back to `failed`. No probe
+    of the node: right after the error it can still say running.
+  - `submit_signed_transaction` (no record), `wallet_fund_tx` (posts nothing) and the reads keep `library-error`.
+    `node-stopped` stays a `failed` spend's code: both statuses behind it are given before the post.
+  - The contract's comments and the README name the three causes. v2's frozen text names the first, and the code was
+    already among those its methods answer. No root changes.
+  - An interrupted record is never dropped (1024 places). The README says so; no ageing.
+- **Tests:** T7 "[G4] a spend whose job panics is recorded interrupted, and destroy returns"; the unit tests
+  `a_lost_reply_is_told_from_a_refusal` and the record table's. The lost reply has a unit test only.
+- **Status:** built 2026-12-02 (logos-blockchain `b1b51ca2e`, `091c53e9f`); accepted by planning 2026-12-03.
 
 ### G754 — `lcn.metrics_source`: one interface for a node module's metrics
 - **Kind:** IMPL (built 2026-12-01 with the module ports the owner approved that day; this row was missing, review
@@ -15012,6 +15157,15 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G480 | when storage_module's contract and configuration schema freeze | FREE | 11 |
 | G481 | the blockchain module's spends carry no fee reserve: an accepted risk | FREE | 11 |
 | G720 | delivery_module's contract and configuration schema freeze as v1 | FREE | 11 |
+| G755 | the blockchain module's contract v3 and configuration schema v3 (amends G469; O1) | Owner, IMPL | 11 |
+| G756 | `lcn.metrics_source`'s text is the second recorded exception (amends G470) | IMPL | 11 |
+| G757 | the blockchain module does not start the library's HTTP API (amends G474, G422; O5) | Owner | 11 |
+| G758 | `pow_start_mining` and `pow_stop_mining` are toggles of the running node (amends G474, G476; O4) | Owner, IMPL | 11 |
+| G759 | c-bindings is upstream's at tag 0.4.0 (amends G474, G419) | IMPL | 11 |
+| G760 | a job of the blockchain module that panics is answered | IMPL | 11 |
+| G761 | a stake locked by `blend_join_as_core_node` stays locked until the library is fixed (amends G479) | Owner | 11 |
+| G762 | the blockchain module keeps `report_failure`'s call until it has an outcome | IMPL | 11 |
+| G763 | a spend whose outcome the module cannot know is recorded `interrupted` (amends G472) | IMPL | 11 |
 | G754 | `lcn.metrics_source`: one interface for a node module's metrics | IMPL | 11 |
 | G482 | an inspection holds its contracts as their encodings | IMPL | 9 |
 | G490 | the Package Manager's system mark | IMPL (Q1 (a)) | 9 |
