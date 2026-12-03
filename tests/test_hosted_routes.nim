@@ -2235,6 +2235,43 @@ when defined(posix) or defined(windows):
       let invalid = (Opt.some(ecInvalidParams), Opt.some(ecInvalidParams))
       check malformed == @[invalid, invalid]
 
+    test "[IMPL-DECISION G260] S-18b a consumer stopped while a thread of its own is inside a synchronous route call, hosted and direct: a provider that answers its cancellation ends the call at once, and one that does not is left at the stop deadline, TRANSPORT_ERROR; destroy, which joins that thread, returns, and the stop completes":
+      ## The module's side of INTERFACE l.1957-1958: the Runtime's call has no
+      ## cancel, so a module that waits for its threads in `_MODULE_destroy`
+      ## depends on the Runtime to return from it.
+      for hostedConsumer in [true, false]:
+        for channel in [22'u32, 23]: # 23 waits for `open` alone
+          checkpoint("hosted consumer " & $hostedConsumer & ", channel " & $channel)
+          var cfg = hosted()
+          cfg.stopDeadline = initDuration(seconds = 2 * Slow)
+          let dir = cfg.stateOf()
+          var c = cfg.serving()
+          let e = fixtureEngine(cfg)
+          discard e.started(hostedMeter(), "hm")
+          discard e.started(consumerRecord(hostedConsumer), "c")
+          let route = c.establishVia("k")
+          check c.materializeVia(0, route) == Opt.some(ecOk)
+          let call = c.post(readLine(0, channel))
+          check dir.heldAt(1)
+          var t: Thread[(Engine, string)]
+          check e.stopping("c", t)
+          let outcome = c.outcome(call)
+          joinThread(t)
+          check stopReply.load == ord(msUnloaded)
+          check c.linesOf("destroyed").len == 1 # it ran to its end
+          check not fileExists(dir / "open")
+          if channel == 22:
+            check readingOf(outcome).isSome
+          else:
+            check codeIn(outcome) == Opt.some(ecTransport)
+            check waitUntil(
+              proc(): bool =
+                fileExists(dir / "cancelled")
+            )
+          dir.open()
+          e.finish()
+          check noHostLeft()
+
     test "[IMPL-DECISION G339] C-14 a consumer written with the typed helpers, hosted and direct_dynamic: kit/routes opens its route at initialization, the typed subscribe hears the meter's event, the typed invoke reads through the route, and its RouteSet closes at destroy; a failed initialization closes the set before it returns":
       for (listenerHosted, providerHosted) in [
         (true, false), (true, true), (false, true)

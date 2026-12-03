@@ -3764,7 +3764,7 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   | `close_route` | drain | `stop_deadline` from the end `[IMPL]` |
   | a provider stop (an execution-authority stop included) | drain | the provider's stop deadline |
   | shutdown | drain | the shutdown grace |
-  | a consumer stop `[IMPL]` | drain | the consumer's stop deadline |
+  | a consumer stop `[IMPL]` | drain | G575's margin before the consumer's stop deadline (amended 2026-12-03) |
   | a consumer failure, a provider failure `[IMPL]` | drain | the drain deadline of the failed instance's cleanup release |
 
   Batch B 7 named the provider stop, shutdown and `close_route`. The consumer's stop and failure and
@@ -3805,6 +3805,24 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   `io_terminate` carries the code and the phase. A session draining for readiness that its authority
   then ends rises to NOT_AUTHORISED and never falls (RUNTIME l.1267). The "close with no ProtocolError"
   above stays only for the rows that close at once.
+- **Amended 2026-12-03 (the consumer stop's bound; found by a test Fable asked for; Fable and planning agree):** the
+  bound was the consumer's stop deadline itself. A module thread inside a synchronous call to a hosted provider that
+  ignores its cancellation then came back at the moment in which a hosted consumer's host is ended, so
+  `_MODULE_destroy`, which joins that thread (INTERFACE l.1957-1958), never finished; a direct consumer's stop had
+  answered with `cleanup-timeout`. Now the drain ends G575's margin before the deadline (`plumbing.insideStop`): min(1 s,
+  a quarter of what is left), never after the deadline.
+  - **What it can lose:** the answer of a provider that ignored its cancellation and finishes within the margin. The
+    caller gets TRANSPORT_ERROR, which claims nothing about the execution (RUNTIME l.1271-1272).
+  - **Not changed:** a shutdown. There every route's end is the shutdown row, whose bound is the grace itself, at which
+    every host is ended: a hosted consumer inside such a call does not finish its destroy. So inside a shutdown a remote
+    call is cut the margin before the grace and a call to a local hosted provider is not. The rule wanted there is a
+    bound after the cancel (G575's last note). The consumer-failure row keeps the cleanup deadline: a failed instance
+    owes nobody an orderly destroy.
+  - A direct provider's synchronous call runs on the consumer's own thread and cannot be ended. The spec does not say
+    whether the Runtime must end a stopping instance's own calls before destroy (comments document, `3b136443`).
+  - **Test:** `test_hosted_routes` S-18b, hosted and direct consumer, a provider that answers its cancellation and one
+    that does not.
+  - The amended row is on the owner's list for the next approval.
 
 ### G261 — Event output overflow on a transported subscriber
 - **Kind:** FREE (TRANSPORT l.804-817 leaves the bound to the implementation; D3) · **Specs:** TRANSPORT
@@ -10249,6 +10267,8 @@ their history.
     `runtime/engine.nim`), and a prerequisite waits for its dependents (`shutdownStep`). A module whose remote call
     does not answer is released only the margin before the grace ends, and its prerequisites in `ordering` get less
     than that. The rule wanted there would be a bound on the wait after the cancel, not a margin.
+- **Scope 2026-12-03:** the margin holds for a stopping consumer's calls on transported local routes too, outside a
+  shutdown (G260's amendment of that day).
 
 ### G97 — Today's lifecycle and configuration methods
 - **Kind:** FREE · **Specs:** INTERFACE §1.4 (contract content is the author's); CONFIG; RUNTIME §3.4.
@@ -14849,6 +14869,88 @@ their history.
 - **Tests:** `test_realizer`, `test_host` (Windows only: below a directory that gives Users modify).
 - **Status:** built (branch `review-windows`).
 
+### G770 — What logosd does with a Windows console's events
+- **Kind:** IMPL · **Specs:** RUNTIME's two-phase shutdown (the preparation, then the shutdown); no spec names a console.
+- **What was wrong (review of the daemon port, 2026-12-02, H5 and H6; measured on winvm.lan):** Windows ends a
+  process as soon as its handler returns for a window's close, so every close was a kill. The handler was removed
+  before `destroy`, so a second Ctrl+C ended logosd in the middle of it.
+- **Decision:**
+  - Ctrl+C and Ctrl+Break are SIGINT and SIGTERM, the later ones included, until the process ends: the handler stays.
+    Events that came together are each handled alone, as `sigwait` gives them.
+  - For the window's close, and a logoff or system shutdown where the event arrives, the handler does not return. The
+    event is a first signal, and 2 s later there is a second one for a preparation that is still going; the rest of the
+    5 s Windows gives is the shutdown's. A shutdown that needs longer is an unclean end.
+  - `logosctl daemon stop --wait` is the clean stop of a logosd without a console to type in. It waits on a handle
+    opened before the stop, never on a pid. The advice for a logosd whose socket does not answer names
+    `taskkill /F /PID` and says that it is an unclean end.
+- **Limit:** closing the window ends the Module Hosts and the remote processes at once (G746), so a hosted module gets
+  neither a preparation nor an orderly stop then. Logoff and system shutdown are not tested.
+- **Tests:** `test_logosd`, "the console's events on Windows" (over a pseudo-console; the other cases stop logosd by a
+  test build's event), with logosd, its Module Host and its key holder on one console.
+- **Status:** built (daemon, branch `review-windows`).
+
+### G771 — `cli.v1` on Windows: the exit status comes after the output
+- **Kind:** IMPL · **Specs:** none; our protocol (DAEMON.md §7a).
+- **What was wrong (review of the daemon port, H3, M2, M4, M7):** the launcher dropped its output queue on `done`, so a
+  failure's envelope or the end of a slow reader's output was lost while the exit status was still reported; a write
+  that failed was acknowledged; `lcn_call`'s stop shut the sockets, so neither 130 nor `closing` could be sent; and an
+  acknowledgement looked like a cancel to the Runtime Control and nested calls.
+- **Decision:**
+  - `lcn_call` answers `done` only after the launcher acknowledged every stdout chunk, or said that its reader closed.
+    What `lcn_call` itself gave up on is written for at most 1 s after `done`; 130 drops the queue at once.
+  - A stdout that cannot be written for another reason than a reader that closed ends the command with 2, as on POSIX.
+  - One manual-reset event of the server ends every wait for a launcher. The socket stays whole, and a launcher has 1 s
+    (`StopGraceMs`) to take a frame that is being sent or to acknowledge output.
+- **Tests:** `test_lcn_call` (L-3 on every platform, L-11, and the Windows frames' unit tests).
+- **Status:** built (daemon, branch `review-windows`).
+
+### G772 — Who may own and read a session file on Windows
+- **Kind:** IMPL · **Specs:** none; G742's questions for the daemon's files.
+- **What was wrong (review of the daemon port, L5 and M12.5):** the owner that passed was the token's default owner,
+  whatever the token says, and an access list entry that was neither a plain allow nor a deny (a conditional one) was
+  passed over, so a file others may read under a condition counted as this user's alone.
+- **Decision:** the owner is this user, SYSTEM, Administrators (to whom an elevated process' files belong) or
+  TrustedInstaller, as for a directory (G742). The access list is the user's alone. The daemon's own check
+  (`winDaclSelfOnly`) judges it and refuses an entry it does not know; core's is not asked first.
+- **Follow-up:** with the next core pin, `durable.checkPrivateFile` may take over the owner, link and ancestor checks.
+  `winDaclSelfOnly` stays, being stricter.
+- **Tests:** `test_remote_trust` (the trust file and the enforcement mark: others may read it, another owner, a link, a
+  conditional entry). The owner cases need an elevated shell and say so where there is none.
+- **Status:** built (daemon, branch `review-windows`).
+
+### G773 — logosd does not serve below a directory that others may change (Windows)
+- **Kind:** IMPL · **Specs:** none; G332's socket rules.
+- **What was wrong (review of the daemon port, M10):** logosctl refused a socket with a directory above it that others
+  may change (a second drive's root lets every signed-in user), and logosd served there all the same.
+- **Decision:** both use one check (`checkSocketParents`): logosd at its start, for the control and the CLI socket
+  (exit 1), and logosctl before it speaks. DEPLOYMENT.md §0 says which places pass.
+- **Tests:** `test_logosd` ("a directory above the control socket that others may change"), `test_ctl_module`.
+- **Status:** built (daemon, branch `review-windows`).
+
+### G774 — The key holder on Windows
+- **Kind:** IMPL · **Specs:** none; G409's separate process.
+- **What was wrong (review of the daemon port, M1, M6, L3):** core's spawn gives a child the user's PATH unless the
+  caller names one, so the process that has the TLS key looked its DLLs up through it. And what the holder had counted
+  since its last write was lost when the console's window closed.
+- **Decision:** logosd starts it with an empty PATH; it is linked with a static libgcc, so it needs no DLL from there.
+  Its console follows G746's rule: logosd's own when that is where its stderr is, in a process group that Ctrl+C does
+  not reach, else one without a window. Its handler does not return for the window's close, so the main thread writes
+  the count first.
+- **Limit:** a logosd that is killed takes the holder with it at once (the Job Object), before its parent watch could
+  write: what it counted since the last write, 60 s at most, is lost.
+- **Tests:** `test_remote_lifecycle` (the window closed: the count is written), `test_logosd` (the shared console).
+  The empty PATH and the static libgcc have no case of their own.
+- **Status:** built (daemon, branch `review-windows`).
+
+### G775 — A console read that gave nothing waits for the cancel event (Windows)
+- **Kind:** IMPL · **Specs:** none.
+- **What was wrong (review of the daemon port, M3; measured on winvm.lan):** Ctrl+C ends a console's `ReadFile` with
+  success and no bytes, as Ctrl+Z does, so `@-` took it for the end and could send a cut argument. Windows calls the
+  handler 0.4 to 0.6 ms after that, and the last error stays 0.
+- **Decision:** a console read that gave no bytes waits up to 1 s for the cancel event before it counts as the end.
+- **Tests:** `test_logosd`, "the console's events on Windows".
+- **Status:** built (daemon, branch `review-windows`).
+
 ### G796 — What a failed `_MODULE_init` said is in the host's log
 - **Kind:** IMPL · **Specs:** RUNTIME l.1149 (diagnostics are the implementation's), l.1793-1796 (the Loader's
   message may name host paths), l.3602-3611 (`initialization-failed`); INTERFACE §2.7 (a failure status's
@@ -15704,6 +15806,12 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G751 | the Windows leg runs every suite of its shard (amends G334) | IMPL | 12 |
 | G752 | a private key file on Windows (amends G149, I41) | IMPL | 12 |
 | G753 | the artifact directory, and a new work_dir or state_root, are private on Windows (amends I74, I100) | IMPL | 12 |
+| G770 | what logosd does with a Windows console's events | IMPL | 12 |
+| G771 | `cli.v1` on Windows: the exit status comes after the output | IMPL | 12 |
+| G772 | who may own and read a session file on Windows | IMPL | 12 |
+| G773 | logosd does not serve below a directory that others may change (Windows) | IMPL | 12 |
+| G774 | the key holder on Windows | IMPL | 12 |
+| G775 | a console read that gave nothing waits for the cancel event (Windows) | IMPL | 12 |
 | G725 | each `implements` entry against the primary contract (`PKG-0287`) | Reading | 12 |
 | G726 | signer facts are this run's: none before its first handoff, none after a refused one | Choice | 12 |
 | G727 | a missing signer fails an evaluation that depends on it, and no other | Reading | 12 |

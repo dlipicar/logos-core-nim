@@ -1945,7 +1945,9 @@ proc drainDeadline(st: State, r: Route, bound: DrainBound): MonoTime =
   of dbProviderStop:
     st.stopDeadlineOf(r.providerInstance)
   of dbConsumerStop:
-    st.stopDeadlineOf(r.consumer)
+    # The consumer's threads are inside these calls, and its `_MODULE_destroy`
+    # may join them (INTERFACE l.1957-1958).
+    insideStop(st.stopDeadlineOf(r.consumer))
   of dbShutdownGrace:
     st.shutdownDeadline
   of dbFromEnd:
