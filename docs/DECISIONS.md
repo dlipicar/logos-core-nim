@@ -10808,6 +10808,9 @@ their history.
     the Runtime's diagnostic in logosd's log (`the Module Host of storage ended unexpectedly`).
 
   The close takes 0 to 2 ms, so a kill strictly inside it would need a test build; the README says so.
+- **Note 2026-12-03 (core `b0603509`, G268's addition):** a core before that fix can log
+  `ended: the carrier to the Module Host failed: the carrier failed (104)` for a killed host on Linux; the suite
+  accepts either line.
 
 ### G431 — storage_module's toolchain
 - **Kind:** IMPL (Tier 5 step N-4; plan §3.2, §5.1, §5.2) · **Specs:** INTERFACE l.3353-3355;
@@ -11278,6 +11281,57 @@ their history.
 - **Frozen** at N-4.5's merge into `logos-core-module`, storage `ca6b8687` (2026-11-23; I119): `storage_module.cddl`,
   `storage_module_configuration.cddl` and `config.nim`'s defaults as they are there (unchanged since `a536b833`). From
   here a change to any of them is a new version, and N-6a is told.
+- **Amended 2026-12-02 (the owner: "New v2, a break"; review of 2026-12-02, its items G1 and O1).** `fe43ffae`
+  (2026-12-01) edited the frozen contract in place. v1 is kept as a record: `contracts/v1.cddl` and
+  `contracts/v1_configuration.cddl`, the texts at `ca6b8687`, roots
+  `e3ba2e46526d0b2e049eec3c7835bb90316545cc2765a2aa2d1e5605159ed8e4` and
+  `479fd7adbdbc145be594dd2f7842bcf5a5f01201517aad688e6a8c558031b781`. The current text is **v2, and v2 does not
+  extend v1** (COMMITMENT l.966-976): `storage.collect_metrics` went with its request, response, `storage.metric`
+  and `storage.metric_label`, and cannot come back beside `lcn.metrics_source` (G754), whose method has the same
+  bare name (INTERFACE l.319-322). Every other v1 declaration is in v2 unchanged; v2 adds the `storage.name_*`
+  methods and implements `lcn.metrics_source`.
+- **v2 frozen** at storage `ef6f353e` (the declarations of `fe43ffae`), root
+  `21c2461c37aef74bf882f13d77254f328275215a3225323b5b2953b415f5cf28`; `contracts/v2.cddl`, `v2.freeze`. The
+  configuration schema is byte for byte v1's, so v2 has none of its own and a configuration retained under v1 stays
+  eligible (CONFIGURATION l.145). A `.freeze` line is `<commit> <path> <schema root>` [IMPL].
+- **Effects that changed under the frozen schema** with storage v0.6.0 (`a8baf69d`, storage `4fe02344` to
+  `31291f47`). No new version: the members, their types and the module's defaults stay. The README has the list, and
+  it holds where the schema's comments say otherwise:
+  - `nat_tuning.max_queue_size` and `min_confidence_permille` have no effect. `max_queue_size: 0` was refused at
+    `ca6b8687` and is accepted now; a `min_confidence_permille` over 1000 is still refused.
+  - `nat_tuning.num_peers_to_ask`: was the peers an AutoNAT round contacts; now the target number of connected peers
+    eligible for AutoNAT callbacks, which the node looks for through service discovery.
+  - `nat_tuning.observed_addr_min_replies`: was the identify replies that must show an address before it is used;
+    now the distinct peers that must report it before AutoNAT probes it. Capped at the number of bootstrap nodes,
+    before and now.
+  - `nat_tuning.schedule_interval_ms` is also the interval of the service lookups (with `mix.enabled`, at `extip`
+    too); `max_relays` is also how many relays the node keeps looking for.
+  - `mix.dht_proxies`: every value accepted before is accepted at `_init`, which only parses it. A record is used
+    only with a `/mix` address of its own peer, and is skipped silently without one. The protocol is
+    `/storage/dht-proxy/2.0.0`, so nodes older than v0.6.0 do not answer. Only a node run with storage's
+    `--dht-proxy-server` serves it, which the module never sets, so another storage_module with `mix.enabled` no
+    longer does. Proxies found by service discovery are used too; with none usable, private lookups fail.
+  - `mix.dht_proxy_max_in_flight` has no effect. `mix.pool` was the whole pool; its members stay, and discovered
+    relays are added. `mix.enabled` at `extip` also advertises the node as a Mix relay; `autonat_server` and
+    `relay_server` are also advertised in service discovery.
+- **Comments.** The contract's are free (COMMITMENT l.196); the kit embeds its text, so `generated/` is written
+  again after a change. The configuration schema's are not, which replaces "its comments stay free" above: the
+  freeze compares declarations, but core compares bindings by `bindingDigest` (`src/logos_core/runtime/config.nim`),
+  blake3 of the binding's CBOR, document text included. A comment edit there changes the binding, so every existing
+  instance must be replaced (CONFIGURATION l.255: state transfer, configuration supplied again). Not without a
+  reason worth that.
+- **`name_publish` and `name_stop_publishing` are administrative** (planning and Fable): the contract's header names
+  them, and asks that a policy which gives a caller the data methods names those (`access.methods`) and leaves the
+  administrative ones out. `seqnum` is the caller's; the README has what a publish at the highest value does.
+- **At each bump of the wrapped library** (a rule of Fable's and planning's, not the owner's): diff its
+  configuration (removed settings, defaults, descriptions, validation) and record every change of effect under the
+  frozen schema. The baseline is every value that a released version accepted under the same schema commitment: a
+  change that makes one fail `_init`, or changes what an absent member does, goes to planning before the bump
+  merges.
+- **Tests** of the amendment: `test_contract_freeze` (flake check `test-contract-freeze`); `test_module_config`
+  ("refusals name the configuration's field": `max_queue_size` 0 is accepted); `test_module_hosted`, which runs v2
+  under logosd with both interfaces. Built 2026-12-02 (storage `9527f240`), accepted by planning 2026-12-03 at
+  storage `f672d7de`.
 
 ### G481 — The blockchain module's spends carry no fee reserve: an accepted risk
 - **Kind:** FREE (planning's ruling on Fable's `tier5-plans/fable-checks/stepN-5-2-store-and-fee.md`, 2026-11-22) ·
@@ -11304,6 +11358,71 @@ their history.
     (`epochRoom`).
 - **Status:** decided 2026-11-22 (planning); the README's limit and the contract's comments at the three methods
   built in N-5.2 and n5-2b (I126).
+
+### G720 — delivery_module's contract and configuration schema freeze as v1
+- **Kind:** FREE (the owner, 2026-12-02: "Freeze it now"; review of 2026-12-02, its items G1 and O1) · **Specs:**
+  INTERFACE §1.4; COMMITMENT l.966-976; CONFIGURATION l.145, l.183-186, l.241, l.246, l.255.
+- **Description:** no record froze the contract, and `c8184bf65` changed it in place.
+- **Decision:** the texts are frozen as v1 at `c8184bf65`: every declaration of `delivery_module.cddl` (root
+  `6d61598a06751a798889b886a81f63381720e5ee57a2b9a9a997212e3b49b89e`) and of `delivery_module_configuration.cddl`
+  (root `ebdaf65388b81cb251ac0ec042bdac6ea0b30b362a47651cec9e31a6436266ee`, subtree root of `delivery.configuration`
+  `3027cf933b92f03086e10988d8a735ce410c35efab5bf3b5ec133075555721be`). A change is a new version with its own
+  record. `contracts/v1.cddl`, `v1_configuration.cddl`, `v1.freeze`.
+- **The defaults and refusals are `src/module/config.nim`'s at `0c6d39012`.** With the kernel entry layer, `mode`,
+  `reliability` and `rate_limit` are refused at `_init` (review item G12) [IMPL]. That refusal is part of v1 (the
+  owner, 2026-12-02: "Keep it"). lcn-node v0.4.1 locks `c8184bf65`, which accepted the three there and ignored them,
+  and nobody was running it. This is no precedent. What `_init` refuses among schema-valid values is part of the
+  freeze: a new refusal later is a new version or the owner's call, and dropping one is free.
+- **Defaults config.nim sets itself, frozen:** `entry_layer` messaging; `mode` Core (messaging and channels);
+  `listen_ip` 127.0.0.1, `nat` none, `tcp_port` 0, `quic` true, `discv5_udp_port` 0; `static_nodes`,
+  `bootstrap_enrs`, `kad_bootstrap_nodes` empty; `store_client` false, `log_level` warn, `send_queue_capacity` 1000
+  (0 is read as 1000); `rln.epoch_size_sec` 0, `rln.max_epoch_gap` 0, `rln.provider_instance` empty; `mix` true when
+  `mix_rln` is given; `discovery` none without a preset, builtin_kad with one; without a preset only, `cluster_id`
+  3, `num_shards` 1, and `discv5`, `mix`, `reliability` false. Always off: store server, peer persistence, REST,
+  metrics server, websocket, on-chain RLN.
+- **The rest is logos-delivery's at the pin, not frozen** (`defaultKernelConf` and the preset's contents): `relay`,
+  `filter`, `lightpush`, the two kad lookup intervals, `mix_rln.rln_identifier`, the details of `rate_limit`, and
+  with a preset its cluster, shards, discv5, mix and reliability. Read again at each bump. A preset that upstream
+  renames, removes or moves to on-chain RLN makes a retained value fail at `_init`.
+- **A retained configuration the module refuses** stays current and each start fails (CONFIGURATION l.241, l.246);
+  the operator stages a replacement under the same schema (l.183-186). Core's log has what the module said (G796).
+- **Comments.** As G480 has it: free in the contract, not in the configuration schema (`bindingDigest`,
+  CONFIGURATION l.255).
+- **At each bump of the wrapped library** (a rule of Fable's and planning's, not the owner's): diff its
+  configuration (removed settings, defaults, descriptions, validation) and record every change of effect under the
+  frozen schema. The baseline is every value that a released version accepted under the same schema commitment: a
+  change that makes one fail `_init`, or changes what an absent member does, goes to planning before the bump
+  merges.
+- **Tests:** `test_contract_freeze`; `test_contract_delivery` ("refuses mode, reliability and rate_limit with the
+  kernel entry layer").
+- **Status:** built 2026-12-02 (logos-delivery `369830603` the freeze, `0c6d39012` the refusal); accepted by
+  planning 2026-12-03 at `60b1407d8`.
+
+### G754 — `lcn.metrics_source`: one interface for a node module's metrics
+- **Kind:** IMPL (built 2026-12-01 with the module ports the owner approved that day; this row was missing, review
+  of 2026-12-02, item G10) · **Specs:** INTERFACE l.318-322 (`_implements`, and the bare names of all a module's
+  contracts are unique); INTERFACE §1.4 (a contract's content is its author's); D20 (c).
+- **Description:** openmetrics_module collects the metrics of every module it is told of. Each module had its own
+  metrics method, or none, and a consumer would need each one's contract.
+- **Decision:**
+  - **One interface contract,** `lcn.metrics_source`, in logos-sdk-common
+    (`logos_sdk_common/contracts/lcn_metrics_source.cddl`), root
+    `3ada1c27f23d15cce47a06364185cf528b5131f94025a5ba4e66434b4b381cd3`. A provider names that root in `_implements`.
+  - **Two methods.** `collect_metrics` answers typed metrics: name, kind (`counter`, `gauge`, `histogram`,
+    `gaugehistogram`, `summary`, `info`, `stateset` or `unknown`), help, labels, and the value as text of 1 to 64
+    bytes. `collect_open_metrics_text` answers one OpenMetrics text of at most 1 MiB. Both have a `failure` arm with
+    `unavailable`, `metrics-off`, `too-large` or `failed`, and an optional detail.
+  - **A provider serves the one that fits its library** and answers `unavailable` to the other, naming the one to
+    use: storage the typed one, blockchain and delivery the text. For blockchain the text is G470's second recorded
+    exception (G756).
+  - **The consumer** names each provider in its configuration: a target's `format` is `data` for `collect_metrics`
+    (the default) and `text` for `collect_open_metrics_text`. It calls over ordinary routes.
+  - **Authority.** The interface has a root of its own, so a policy grants its methods on that root; no policy class
+    of the blockchain module holds them (G756).
+- **Tests:** openmetrics_module's `logos_module/tests/run_hosted_e2e.py`; storage's `test_module_hosted`; delivery's
+  `test_contract_delivery` and `test_contract_freeze`; blockchain's T13, T21 and T9.
+- **Status:** built 2026-12-01: logos-sdk-common `1da5c8c`, blockchain `d15f99940`, storage `fe43ffae`, delivery
+  `c8184bf65`, openmetrics_module `5eb2de2` (its review fixes `21e6c10` and `b055d8f`, 2026-12-02).
 
 ---
 
@@ -14892,6 +15011,8 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G479 | what a module contract keeps of its library's surface: the specified, even undelivered | FREE | 11 |
 | G480 | when storage_module's contract and configuration schema freeze | FREE | 11 |
 | G481 | the blockchain module's spends carry no fee reserve: an accepted risk | FREE | 11 |
+| G720 | delivery_module's contract and configuration schema freeze as v1 | FREE | 11 |
+| G754 | `lcn.metrics_source`: one interface for a node module's metrics | IMPL | 11 |
 | G482 | an inspection holds its contracts as their encodings | IMPL | 9 |
 | G490 | the Package Manager's system mark | IMPL (Q1 (a)) | 9 |
 | G491 | `logosd` composes the Package Manager | IMPL (owner, Q2) | 9 |
