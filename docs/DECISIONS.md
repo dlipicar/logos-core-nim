@@ -10126,6 +10126,20 @@ their history.
 - **Status:** read and built 2026-11-26 (planning's go, after Fable's check
   `tier5-plans/fable-checks/step5-7a-3-run0587.md`), in 5-7a-3's core part. RUN-0587 claimed for a
   listener. `DAEMON.md` §10's line comes with the daemon commit after X0.5.
+- **Amended 2026-12-03, the source's side (RUNTIME l.3140-3154, l.3144 `RUN-0587`, l.3146 `RUN-0589`; G574):** a
+  `connect_remote` this Runtime refuses leaves one of three records: "not enrolled" (RUN-0587), "refused under
+  decision *id*" (a deny, or an allow narrower than the scope), "no authority decision could be obtained or
+  validated (*id*)". RUN-0589 tells the last two apart.
+  - **Repeats fold** in windows of 1 s doubling to 60 s [IMPL], one line with their count. The key is the consumer
+    and the kind, plus the Runtime for the last two. The not-enrolled line counts all Runtimes and says so. One
+    retained line may stand for several outcomes of one consumer and kind, with their count [IMPL], until the spec
+    says it (the remark is logos-lips `b730c79a`).
+  - **The decisions counted** are in the authority's audit records, for as long as `audit.records` keeps them. A
+    failed evaluation made no decision, and its id is the Runtime's own.
+  - **Built** in core `da8c7a1c` and `0d84937d` (`runtime/remotesrc.nim` `noteRefused`; `remote/failfold.nim`, now
+    generic over its key; `docs/REMOTE.md`). **Tests:** `tests/test_remote_source.nim`, the three cases with
+    [RUN-0589].
+  - A caller's failed check of the Hello response is in G416's amendment of this day.
 
 ### G416 — Source side of remote routes: `logos_remote target`, outbound Runtime Control, and C Host API boundary
 - **Kind:** FREE / IMPL · **Specs:** RUNTIME §4.4, §9.3; INTERFACE §5.2; TRANSPORT §8.1.1, §8.4.1.
@@ -10150,6 +10164,14 @@ their history.
   - Dial-side TLS handshake failures are folded by `(cause, step)` and recorded via `diagnose` naming
     no peer (RUN-0587; G571).
 - **Status:** built 2026-11-30 in step 5-7a-4 (`logos-core-nim` v0.2.1).
+- **Amended 2026-12-03 (TRANSPORT l.503-518, `TRN-0277`; G571):** after a failed check of the Hello response the
+  target process sends a ProtocolError with the check's code, within 500 ms [IMPL], and none after the peer's own
+  ProtocolError. NOT_AUTHORISED for this Runtime's own failed check of the target is [IMPL]: the spec prescribes no
+  code for it, and the remark is in the spec comments (logos-lips `5d83ce7e`). Core `d0a27252` (`remote/target.nim`
+  `dialAndHello`, `dialErrorCode`). Test: `tests/test_remote_source.nim` ([TRN-0277] "a Hello response with another
+  module, a token or another root …").
+- **Evidence 2026-12-03:** TRN-0231 is claimed by inspection (`conformance/inspection/TRN.toml`, core `85dde12a`):
+  the value that the caller's side keeps has no effect a test can see.
 
 ### G572 — Target process lifecycle: on-demand spawn, 2 s idle grace, no crash restart, once-only renew/close
 - **Kind:** IMPL · **Specs:** RUNTIME l.225-232, l.1836, §9.3; INTERFACE §5.2.
@@ -10190,13 +10212,17 @@ their history.
   spec says: at the stop the Runtime that owns each route is asked to close it, best effort, over the connections this
   consumer already has there, before l.594 invalidates them. A Runtime that sees a connection end may refuse a request
   it has just read there, so a connection with such a request unanswered outlives its invalidated binding, out of the
-  consumer's reach, until the answer or for 2 s at most; nothing else goes over it (l.1697). A consumer that comes back
-  needs a new `request_key`: a replay of the old one answers a route that its own stop closed, which is never set back
-  (l.3078-3082).
+  consumer's reach, until the answer or for 2 s at most; nothing else goes over it (l.1698-1699). A consumer that comes
+  back needs a new `request_key`: a replay of the old one answers a route that its own stop closed, which is never set
+  back (l.3078-3082).
 - **Amended 2026-12-02 (review A10):** a remote route's one-time ticket, the local leg's ticket and the Hello that
   carries the first are erased in what `remotesrc` holds of them: the kept record, the reply to the session's opener,
   the decoded records, and the message to the target process. As for G414, the codec's temporaries and the frames
   queued to the process are not, and a refc build's channels copy their messages.
+- **Amended 2026-12-03 [IMPL]:** a provider session is closed when its materialization fails after it was opened,
+  where it stayed until its local ticket's 60 s ended. Core `98b46c2c` (`runtime/bindings.nim`
+  `materializeRemoteHandle`, `hookMaterializeHosted`; `remotesrc.closeSession`). Test:
+  `tests/test_remote_source.nim` ([IMPL] "a provider session whose materialization then fails ends at once, …").
 
 ### G574 — Source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal
 - **Kind:** IMPL · **Specs:** RUNTIME l.1824-1833, §9.3; CA §3.4 (TXT-0360); AUTHORITY-POLICY.md.
@@ -10241,6 +10267,11 @@ their history.
 - **Tests:** `tests/test_remote_source.nim` (`[SPEC CA l.929-943] [IMPL-DECISION G574]`); `tests/test_authority.nim`
   ([IMPL-DECISION G574] "a runtime-control deny with runtimes that lists methods, events or targets is refused at
   load, and at a replacement; …").
+- **Amended 2026-12-03 [IMPL]:** the closes of the engine's route records have a thread of their own, apart from the
+  evaluations, so a prepared `close_route` that was answered does not wait for an evaluation. Core `35b38479`
+  (`runtime/remotesrc.nim` `closeMain`). Test: `tests/test_remote_source.nim` ([IMPL-DECISION G574] "an answered
+  close_route completes while an evaluation of connect_remote still waits for its decision").
+- **The record of a refused `connect_remote`** is in G571's amendment of 2026-12-03 (`RUN-0587`, `RUN-0589`).
 
 ### G575 — Stop-deadline abort of in-flight calls on remote bindings
 - **Kind:** IMPL · **Amends:** G260 · **Specs:** RUNTIME §10.1, l.225-232 (RUN-0045).
@@ -14439,6 +14470,13 @@ their history.
   older `ready` one returns no route when the later one found the target unusable.
 - **Amended 2026-12-02 (review B7 (c)):** a `stop_module` ends the facade's process only if the facade is still stopped
   once the stop has the remote lock: a start accepted after it may have committed on that process first.
+- **Amended 2026-12-03 (`RUN-1049`, RUNTIME l.3548):** a facade's end leaves a failed record for a route the engine
+  did not have yet, so a first materialization that arrives after the end is refused. A consumer's ended remote
+  route records go with its attempt (no tombstone, l.3086) [IMPL]. Ended routes of an attempt that never ends stay
+  until it ends. Core `64c1bf07` and `a94a9cba` (`runtime/engine.nim` `endFacadeRoutes`, `endServices`). Tests:
+  `tests/test_remote_facades.nim` ([RUN-1049] [IMPL-DECISION G697] "a materialization that reaches the Runtime
+  thread after its facade's end is refused"; [IMPL] "the engine's records of a consumer's ended remote routes stay
+  for its attempt and go with it").
 
 ### G698 — Transparent continuation resolution, final-provider independence, and route-ID collision refusal
 - **Kind:** Choice (owner Batch B7, rows 37 & 38) · **Specs:** RUNTIME §9.3.13 (`RUN-0554`, `RUN-0560`–`RUN-0562`, `RUN-0941`, `RUN-1167`, `TXT-0182`–`TXT-0188`), §9.3.14 (`RUN-0868`, `RUN-0935`–`RUN-0937`).
@@ -15199,6 +15237,12 @@ their history.
     calls and the bindings of an ended host, which waits, before it frees the records their callbacks use. Those
     callbacks end with the host.
 - **Tests:** `tests/test_remote_source.nim`, `tests/test_hosted_routes.nim` (`[IMPL-DECISION G711]`, under ASan too).
+- **Amended 2026-12-03 [IMPL]:** an ended host's local prepared calls are given up at its last reference
+  (`abandonCall`, never waiting for the Runtime thread). Before, each kept its place in `MaxAsyncCalls`, and a late
+  completion used the host's freed record. Core `0edec93f` (`runtime/asynccall.nim` `abandonCall`,
+  `runtime/hostsup.nim` `abandonAsyncs`). Tests: `tests/test_hosted_routes.nim` ([SPEC INTERFACE l.2038-2046] "a
+  killed host's prepared Runtime Control calls give their places back, submitted or not" and "a killed host is not
+  freed under the completion callback of its prepared Runtime Control call").
 
 ### G712 — Subscription ends of a `connect_remote` binding
 - **Kind:** IMPL · **Specs:** INTERFACE l.1400, l.1474-1484.
