@@ -16671,8 +16671,13 @@ their history.
   contract (`realize` answers `unsupported-strategy` to `direct_dynamic` and `hosted_dynamic` and copies
   nothing), an instance created at run time, and `create`'s refusals. `test_loader`, `test_engine`,
   `test_loader_engine` and `test_observe` expect the refusal under the define
-  (`tests/support/missingartifact.nim`). Every phone suite is built with it (G904), and the phone libraries'
-  audit refuses the symbols above (G910).
+  (`tests/support/missingartifact.nim`). A case that configures or realizes what the define refuses is
+  skipped by name in a build with it, a desktop's included (`when deviceTarget or DirectStaticOnly`):
+  `test_host`'s `module_host` (G272), `package_manager` (G490), `artifact_adoption` (G505) and
+  package-backed (5-8) configuration cases and RUN-0725, `test_engine`'s RUN-1030, `test_persist`'s G505 case,
+  `test_orchestration_host`'s hosted G562 case and `test_realizer`'s `direct_dynamic` cases. They were found
+  by running core's suites on a desktop with the define set. Every phone suite is built with it (G904), and
+  the phone libraries' audit refuses the symbols above (G910).
 - **Docs:** `docs/HOST-CONFIG.md`, "Direct-static builds".
 - **Status:** built 2026-12-03 (core branch `mobile-m1`).
 
@@ -16707,8 +16712,15 @@ their history.
 - **In core:** every suite's `repo` is `repoRoot(1)` (`repoRoot(2)` under `tests/support`) and its scratch is
   `scratchBase(repoRoot(1) / "build") / …`. `childbuild.coreSrcDir` and `kittree`'s three directories are
   templates over `rootIn("LCN_REPO_ROOT", sourceDir(3)) / "src" / …`, so a dependent's suites still find core's
-  installed files. What only the compiling host reads takes `sourceDir`: `tests/support/hostbuild.nim`,
-  `tests/support/tlspeers.nim`, `test_windows_profile`.
+  installed files. So are `testing/coredocs.nim`'s three schema paths (`hostConfigPrimary`, `policyPrimary`,
+  `pmInputPrimary`), which `test_gen_current` and `test_rmap_system` read; `schemas.coreSchemaDir`, product
+  code, keeps its compiled place. `testing/shortdir`'s endpoint bases start from `scratchBase` too, so a
+  phone's are under `LCN_TMP_DIR` when it holds sockets (a desktop's under `TMPDIR`, as before). What only
+  the compiling host reads takes `sourceDir`: `tests/support/hostbuild.nim`, `tests/support/tlspeers.nim`,
+  `test_windows_profile`.
+  - **Open:** core's helpers follow `LCN_REPO_ROOT`, the repository under test. A dependent's suites on a phone
+    (none today: logosd-nim has no list) would set it to their own tree, so core's files would need a root of
+    their own (`LCN_CORE_ROOT`), as common's and sdk-nim's have.
 - **Amends G435 and G690:** testdirs' and kittree's directories are no longer constants found through
   `currentSourcePath` with one answer per layout. They are templates that follow the run-time roots.
 - **Tests:** the phone runs (G904); every desktop suite with the variables unset.
@@ -16773,7 +16785,23 @@ their history.
   - it maps module libraries or children the host's `nim` builds when it starts;
   - it is Windows alone.
 
-  A case of a `run` suite that needs a host tool, or maps a library, is skipped by name in the suite.
+  A case of a `run` suite that needs a host tool, or maps a library, is skipped by name in the suite, and so
+  is one that needs what a direct-static build refuses (G900). Of core's 94 suites, 23 are skipped whole on
+  both phones (14 start `logos-module-host`, 4 `logos_remote`, and `test_module_host`, `test_standin_runtime`,
+  `test_host_dylib`, `test_coredumps`, `test_windows_profile`). So 71 run on iOS and 64 on Android.
+  - **Android's seven more** bind unix-stream endpoints: `test_async_lt`, `test_events_lt`,
+    `test_events_ca_lt`, `test_routes_lt`, `test_routes_ca_lt`, `test_transport_io` and `test_transported`.
+    The runner starts each suite through `adb shell`, whose SELinux domain (`shell`, enforcing on the API 35
+    emulator) may not bind one in any directory it can write: `testing/shortdir`'s probe binds none in
+    `LCN_TMP_DIR` (under `/data/local/tmp`), and `bind` is EACCES in `/tmp`, both `shell_data_file`. Every
+    route they make over local transport fails at its endpoint (measured on framework.lan, 2026-12-03). So
+    Android's run tests no local transport; the iOS simulator's does. For the same reason `test_transfer`
+    leaves out its FIFO check on Android when `mkfifo` is EACCES, and says so in the log. An app's own
+    process runs in another SELinux domain; whether the suites can run there is open (M2).
+  - **Every suite builds for iOS,** skipped ones included, as the runner builds them. Two guards make that so:
+    `testing/modulehostbuild.nim` lists processes with `libproc.h` on macOS only (Nim's `defined(macosx)`
+    holds for `--os:ios`, whose SDK has no such header), and `test_module_host`'s `shellStatus` does not call
+    `execShellCmd`, whose C `system` the iOS SDK prohibits (upstream draft 246).
 - **Status:** built 2026-12-03 (common `mobile-m1` 3031988, 2acbd8d, b947fa3; sdk-nim `mobile-m1` 1fc525c;
   core `mobile-m1`).
 
