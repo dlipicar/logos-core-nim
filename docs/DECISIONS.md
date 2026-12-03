@@ -12125,6 +12125,10 @@ their history.
   `direct_dynamic` and hosted: a completion, a cancellation that reaches its async handler, a deadline.
   The regenerated ledger kit and the new confined sensor kit (`sdk/tests/generated/confined/`).
 - **Status:** built 2026-11-20 (N-1 sub-part 4; I101).
+- **Note 2026-12-03 (Fable, 2026-12-02; no change of behaviour):** NOT_READY is not among the codes a provider may
+  complete with, and an ABI caller treats such a result as MODULE_ERROR (INTERFACE l.3308-3311). A handler that
+  destroy cancelled meets this only under a Runtime that broke l.2114: it had to cancel or drain the invocation
+  before it began the destruction. A caller that applies l.3311 then sees MODULE_ERROR.
 
 ### G339 — lcn-gen's consumer helpers and interface-only provider kits
 - **Kind:** IMPL · **Specs:** INTERFACE §2.5 (l.1393-1489: subscriptions, `observe_end`,
@@ -12263,6 +12267,35 @@ their history.
 - **Status:** plain consumer helpers built 2026-11-20 (N-1 sub-part 2; I101); the confined mode built
   2026-11-20 (sub-part 3); `invokeAsync` 2026-11-20 (sub-part 4, G338); interface-only provider kits
   and `--extends` 2026-11-20 (sub-part 5).
+- **Addition 2026-12-02, the Nim kit [IMPL] (review of 2026-12-02; Fable's
+  `tier5-plans/fable-checks/cpp-rust-undecodable-event.md` and `nim-kit-undecodable-event.md`): an event that does
+  not decode.** With `onInvalid` set nothing changes: it is told there, and the subscription goes on. With none, the
+  event was dropped in silence. A binding may not discard an admitted event (INTERFACE l.1472), and the typed helper
+  is the last step of that promise, so now it ends the subscription with MODULE_ERROR (l.1479).
+  - No later handler begins, what waits behind the event is dropped, one line on standard error names the event and
+    never its payload, and `onEnd` runs once. When the binding reports an end too, the one that came first gives the
+    reason.
+  - **Who unsubscribes.** A confined kit's subscription is unsubscribed from the binding at once. Any other one's is
+    unsubscribed by the author's `unsubscribe`, `close` or `release`, after `onEnd` has returned (inside it
+    `unsubscribe` is NOT_READY), because only that waits for handlers on other threads. Until then the binding still
+    has it, and its deliveries are dropped.
+  - **Built** in logos-sdk-nim `e9e8b0d` and `11e6d20` (the guide). **Tests:** `tests/test_consumert.nim`, the six
+    cases of an event that does not decode; five fail on the old source.
+- **Addition 2026-12-03, the Nim kit [IMPL] (Fable's
+  `tier5-plans/fable-checks/unsubscribe-failure-and-second-close.md`, taken by planning): an unsubscription the
+  binding refuses.** INTERFACE l.1422 and l.1428 bind the binding. The kit owes its author the same by its own
+  promise: a refused `unsubscribe` changes nothing, and may be made again.
+  - **A delivery that arrives on a confined kit while an unsubscription runs is queued,** where it was dropped at
+    once (above: "marked closing first, so a delivery still running drops its event", which still holds for a
+    release). It is dropped after OK and handled, in order, after a failure. One that finds the queue full meanwhile
+    ends the subscription with MODULE_ERROR after a failure, and is not reported after OK.
+  - **The helper's own unsubscription at a full queue** may be refused too. The subscription ends all the same, the
+    author's `unsubscribe` asks the binding again, and a state that the binding still has as its user data stays
+    until the route's release; for Runtime Control, until the process ends (l.1436-1437). The same for a
+    subscription that `close` of a binding's subscriptions could not end.
+  - **Built** in logos-sdk-nim `0c7c045`. **Tests:** `tests/test_consumert.nim`, the nine cases of a binding that
+    refuses; five fail on the old source.
+- **Not here yet:** the same additions for the Rust and C++ SDKs, which are still being changed.
 
 ### G340 — A library leaves its host's signal dispositions alone
 - **Kind:** Choice [IMPL] · **Specs:** none; RUNTIME §13 (a host embeds `liblogos_runtime`) and
@@ -15038,6 +15071,170 @@ their history.
   module callback that does not return is waited for 2 s; its thread and the source side's memory then stay.
 - **Tests:** `tests/test_remote_source.nim` (`[IMPL-DECISION G714]`).
 
+### G609 — The Rust and C++ SDKs: one destroy order for both modes
+- **Kind:** IMPL (Fable's S6, S7 and S9; `tier5-plans/stepSDK-plan.md` §12; row added 2026-12-03), on G338 ·
+  **Specs:** INTERFACE l.1956-1961, l.2100, l.2114.
+- **Decision:** shared and confined instances destroy in one order:
+  1. cancellation is requested on every outstanding invocation;
+  2. the author's `destroy` runs, by reference;
+  3. the lanes are closed and joined, and what is still outstanding is waited for as G338 does (2 s, then
+     NOT_READY);
+  4. the releases; the SDK's threads are joined; in C++, the suspended frames of the SDK's task type are destroyed;
+  5. the module is dropped.
+  - Whoever runs a release takes the entry out of the set under its lock first, as the kit does. An RAII object
+    whose handle is already released does nothing.
+- **Status:** built with the SDKs (v0.1.0, 2026-11-30); the Rust SDK's shared mode, whose teardown came before the
+  author's `destroy`, was put in this order on 2026-12-02 (logos-sdk-rust `dbdfd57`). Its `destroy` takes the module
+  there, so steps 2 and 5 are one. In confined mode its MODULE-KIT §5 states a limit against this order, which goes
+  with G788 (not written yet).
+- **Amended 2026-12-02 (Fable's ruling, planning agrees; review of 2026-12-02, section F):** where a confined module
+  is destroyed. In Rust, on the module thread: the type may be `!Send`. In C++, on the thread that called
+  `_MODULE_destroy`: `destroy()` is the last of the author's code on the module thread, and the destructor, the
+  frames still suspended and the closures still queued come after it, there (logos-sdk-cpp `d38575d`, its
+  MODULE-KIT). Confining all destruction in C++ would be a new destroy order and a row of its own, if the owner ever
+  wants it.
+
+### G611 — The Rust and C++ SDKs: a panic or an exception fails the call and the instance
+- **Kind:** Owner (Q4 (a), 2026-11-26) and IMPL (`tier5-plans/stepSDK-plan.md` §3.4, §12; row added 2026-12-03) ·
+  **Specs:** RUNTIME l.3654-3655; INTERFACE l.1480.
+- **Description:** a defect in a Nim module ends the process, and the Nim kit has no failed-instance state. RUNTIME
+  l.3654 asks a ready module to report an unrecoverable internal failure, and l.3655 says that an ordinary
+  invocation failure is not by itself one, so the spec admits (a) and (c).
+- **Options:** **(a)** fail the call and the instance, and report; (b) abort, as a Nim module does; (c) fail that
+  call alone. The owner chose (a): after a panic the instance's state may be half changed.
+- **Decision:** every exported entry, trampoline and SDK thread runs its body under a catch. The first one caught in
+  a ready instance:
+  - answers the call MODULE_ERROR, and every later call too, since the instance is failed for good;
+  - calls Runtime Control `report_failure` once, through a prepared call in both modes, from the thread that caught
+    it, with a completion that only logs. The Runtime then applies the deployment's restart policy.
+  - One caught inside a binding's own end callback marks the instance failed at once. Its report is made after that
+    callback has returned, from the service thread, because the callback must not use the binding that reports the
+    end (INTERFACE l.1480).
+  - One during `init` fails `init` and makes no report. One during `destroy` is logged, and destroy completes.
+- **What the SDKs cannot catch** ends the process: a crate built with `panic = "abort"` (G784), a panic or exception
+  raised while another unwinds, a stack overflow, an allocation failure that aborts, and C++ without exceptions.
+  Such a module is placed in a process of its own.
+- **Tests:** logos-sdk-rust `crates/logos-sdk/tests/confined.rs` and `shared.rs`; logos-sdk-cpp
+  `tests/test_c5_consumer.cpp` and `tests/probe/host.c`.
+- **Status:** decided 2026-11-26; built with the SDKs (v0.1.0, 2026-11-30).
+
+### G612 — The Rust and C++ SDKs: what a failure report carries, and what a failed instance still runs
+- **Kind:** IMPL (Fable's P7 and P12, and planning's ruling on running lane jobs, 2026-11-26;
+  `tier5-plans/stepSDK-plan.md` §3.4, §12; row added 2026-12-03), on G611 · **Specs:** INTERFACE l.375 (marked
+  payloads must not enter logs or diagnostics).
+- **Decision:**
+  - **The report's reason and the failed call's message** are fixed text and the method's name
+    (`panic in <method>`), never the panic's message and never an exception's `what()`. `Sensitive<T>` prints no
+    value.
+  - **A failed instance runs none of the author's handlers:** its event handlers, completions and posted closures
+    are not run, and their owners are cleared. Queued lane jobs are answered MODULE_ERROR. A lane job already
+    running runs to its end, and its call is answered MODULE_ERROR in place of its result.
+  - At destroy the SDK's own teardown runs in full, and the author's `destroy` runs under its own catch.
+  - A report that itself fails is logged and not tried again.
+- **Status:** decided 2026-11-26; built with the SDKs (v0.1.0, 2026-11-30).
+- **Amended 2026-12-02 (review item F4; ruled by Fable and planning):** the panic's message goes nowhere. The plan
+  had let it go to the module's standard error, but a hosted module's standard error is the daemon's log, and
+  INTERFACE l.375 binds it. A Rust library's hook prints the location and a fixed text inside code the SDK guards,
+  and leads to the hook before it elsewhere (logos-sdk-rust `c8a2862`). C++'s is G792.
+- **More of it:** G790 says for C++ what a failed instance begins and answers. The Rust SDK's row, G788, is not
+  written yet.
+
+### G613 — The Rust and C++ SDKs: a broken precondition aborts the process
+- **Kind:** IMPL (`tier5-plans/stepSDK-plan.md` §3.2, §12; row added 2026-12-03), on G338 · **Specs:** none: the
+  caller broke the ABI.
+- **Decision:** as the Nim kit does. A null or malformed provider invocation, destroy called on the instance's own
+  module thread, or a null poster or callback writes one line to standard error and aborts. It means that the caller
+  broke the ABI, not that the module failed, so G611 does not apply.
+- **Status:** built with the SDKs (v0.1.0, 2026-11-30): `fatal` in logos-sdk-rust's `panic.rs` and in
+  logos-sdk-cpp's `config.hpp`.
+
+### G724 — The C++ SDK's converters build in place, so a refused request is erased
+- **Kind:** [SPEC INTERFACE l.361-362] for the erasure; [IMPL] for how (review item F2; split from G794 by Fable and
+  planning, 2026-12-02).
+- **What was wrong:** a typed entry that refused a request after part of it had been converted erased the tree that
+  the part was attached to. Some converters built beside that tree, so what they had read of a marked request was
+  freed as it was.
+- **Decision:** the converters fill the value in place, in the rendered code and in the common types, and a guard
+  erases what an allocation that throws leaves half converted.
+- **Tests:** `c2_partly_converted_input_is_erased`, `entry_partly_converted_common_types_are_erased`,
+  `entry_partly_converted_input_is_erased_when_a_step_throws`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `eb9699d`; `a5914af` for the other places where an allocation can
+  fail); accepted by planning the same day at `111c272`.
+
+### G790 — The C++ SDK: a failed instance begins none of the module's code
+- **Kind:** IMPL (review items F1 and F15; Fable's rulings, planning agrees, 2026-12-02), on G611, G612 · **Specs:**
+  INTERFACE l.2107-2111 (the cancel hook's duties).
+- **Decision:**
+  - A failed instance begins none of the module's handlers, tasks or callbacks. The SDK's own part of each is made,
+    and an awaited call answers MODULE_ERROR.
+  - What a handler or lane job that is still running gives is replaced with MODULE_ERROR, except the call's own
+    panic text. One rule for the four paths: the synchronous handler, the lane job, the async handler, and the
+    bridge from a synchronous entry.
+  - **`on_cancel` closures** run on any thread and must not block. An exception in one fails its call and the
+    instance.
+  - **The one exception:** when a confined instance fails, the closures of the waiting calls run once, on the thread
+    that recorded the failure, or at once when registered later. What they throw changes nothing more, and the call
+    reads as cancelled by the Runtime.
+- **Not here yet:** what a coroutine suspended at a `co_await` does on a failed instance. That part was accepted
+  later, and the SDK is still being changed.
+- **Tests:** `c5_failed_instance_begins_no_callback`, `c5_failed_instance_answers_an_awaited_call`,
+  `entry_shared_failed_instance_starts_no_handler`,
+  `entry_sync_handler_of_an_instance_that_fails_answers_module_error`,
+  `entry_async_handler_of_an_instance_that_fails_answers_module_error`,
+  `entry_cancel_closure_that_throws_fails_its_call`, `entry_cancel_closures_run_on_a_failed_instance`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `24d5c44`, `b83915b`, `dc9952c`); accepted by planning the same day at
+  `111c272`.
+
+### G791 — The C++ SDK: an event handler ends its own subscription only
+- **Kind:** [SPEC INTERFACE l.1937-1940] for the rule; [IMPL] for the answers (review item F3) · **Specs:**
+  INTERFACE l.1416-1419, l.1431-1433, l.1937-1940.
+- **What was wrong:** `unsubscribe` from a handler ended any subscription of the route, and two handlers that ended
+  each other's waited for each other for ever.
+- **Decision:**
+  - A handler's `unsubscribe` of another subscription of its route is NOT_READY, since OK would promise that the
+    subscription's handlers have returned and no later one begins (l.1416-1419). It changes nothing.
+  - A `Subscription` dropped there ends on the service thread.
+  - In end callbacks the route's subscriptions are already deactivated (l.1431-1433), so the hand-off that answers
+    OK is right there.
+  - A handler's own subscription is known by the address of its state, so one that began before `subscribe` had
+    returned may end its own too.
+- **Tests:** `c5_handler_ends_no_other_subscription_of_its_route`,
+  `c5_handler_waits_for_the_handler_of_another_route`,
+  `c5_handler_that_begins_before_subscribe_returns_ends_its_own_subscription`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `bd57510`, `1dc9111`); accepted by planning the same day at `111c272`.
+
+### G792 — The C++ SDK's terminate handler writes a fixed text, and keeps its library loaded
+- **Kind:** IMPL (review item F5; Fable's ruling on the pin, planning agrees, 2026-12-02), on G612 · **Specs:**
+  INTERFACE l.375; RUNTIME l.370 (a direct binding's code is never unmapped while its process runs).
+- **What was wrong:** an exception that no `catch` can have reached the C++ runtime's own terminate handler, which
+  writes its `what()` to standard error.
+- **Decision:** `_MODULE_init` sets a handler that writes a fixed text on the threads the SDK guards, and leads to
+  the handler before it elsewhere. It pins the library, on Linux too, unconditionally: a handler that led into
+  unmapped code would be worse, and RUNTIME l.370 forbids the unmapping anyway. If the pin fails, init goes on and
+  the earlier handler stays.
+- **Tests:** `an_exception_that_meets_terminate_is_not_written`, `entry_init_sets_the_terminate_handler`,
+  `tests/probe/host.c` through `tests/run-leg.sh`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `4e4d3b2`, `8f38e93`); accepted by planning the same day at `111c272`.
+
+### G793 — The C++ SDK: a lane that cannot start every worker is not created
+- **Kind:** IMPL (review item F6) · **Specs:** none.
+- **What was wrong:** the creation failed, and the workers that had started were destroyed without being joined,
+  which ends the process.
+- **Decision:** such a lane is not created (`add_lane` gives null), and the workers that did start are joined first.
+- **Tests:** `c4_lane_whose_worker_cannot_start_is_refused`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `f873fcc`); accepted by planning the same day at `111c272`.
+
+### G794 — The C++ SDK: how long callback state lives, and subscription identifier 0
+- **Kind:** [SPEC INTERFACE l.1436-1437] for the lifetime; [IMPL] for the rest (review item F15; Fable's ruling on
+  identifier 0, planning agrees, 2026-12-02) · **Specs:** INTERFACE l.1395, l.1436-1437.
+- **What was wrong:** a `subscribe` that answered OK with the identifier 0 was an error to the SDK. It freed the
+  handler's state, while the binding held an active subscription.
+- **Decision:** callback state lives to the route's release when an unsubscription fails or a registration may
+  remain. Identifier 0 is valid: l.1395 does not exclude it. A flag says whether there is an identifier.
+- **Not here yet:** the addition on a `subscribe` that failed for memory, which the SDK is still being changed for.
+- **Tests:** `c5_callback_state_outlives_a_registration_that_may_remain`, `c5_subscription_identifier_may_be_zero`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `a082802`, `7323528`); accepted by planning the same day at `111c272`.
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -15498,6 +15695,16 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G712 | subscription ends of a `connect_remote` binding | IMPL | 12 |
 | G713 | connections and route identifiers of the source side | IMPL | 12 |
 | G714 | order of the remote side's shutdown | IMPL | 12 |
+| G609 | the Rust and C++ SDKs: one destroy order for both modes | IMPL | 12 |
+| G611 | the Rust and C++ SDKs: a panic or an exception fails the call and the instance | Owner (Q4 (a)), IMPL | 12 |
+| G612 | the Rust and C++ SDKs: what a failure report carries, and what a failed instance still runs | IMPL | 12 |
+| G613 | the Rust and C++ SDKs: a broken precondition aborts the process | IMPL | 12 |
+| G724 | the C++ SDK's converters build in place, so a refused request is erased | SPEC, IMPL | 12 |
+| G790 | the C++ SDK: a failed instance begins none of the module's code | IMPL | 12 |
+| G791 | the C++ SDK: an event handler ends its own subscription only | SPEC, IMPL | 12 |
+| G792 | the C++ SDK's terminate handler writes a fixed text, and keeps its library loaded | IMPL | 12 |
+| G793 | the C++ SDK: a lane that cannot start every worker is not created | IMPL | 12 |
+| G794 | the C++ SDK: how long callback state lives, and subscription identifier 0 | SPEC, IMPL | 12 |
 
 ---
 
