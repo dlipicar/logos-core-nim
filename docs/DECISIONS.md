@@ -16015,7 +16015,8 @@ their history.
     are over, on the preparing thread. So no close and no destroy waits for that drop either, and it may close the
     set.
   - **The task form of a call** that is released unsubmitted ends with NOT_READY [IMPL] (MODULE_ERROR on a failed
-    instance), and its waker runs once, outside the locks.
+    instance), and its waker runs once, outside the locks. A poll of the task form runs no code of the author's
+    under the waiter's lock.
   - **A release, or a drop, of a prepared call** waits for the release of it that another thread began (INTERFACE
     l.2041, l.2045), except inside a completion, a handler or an operation, and on a service thread, where that
     release or a close may be waiting for it [IMPL].
@@ -16032,7 +16033,9 @@ their history.
     drop.
   - Two places where a second release does not wait are easy to miss: a release that drops a handler which held the
     call (one that never ran, or a released route's), and a method that another module called while this module's
-    own synchronous call to it was waiting.
+    own synchronous call to it was waiting. The SDK's MODULE-KIT names both.
+  - A publication's future still clones a waker and drops the one it replaces under its waiter's lock
+    (`executor.rs`). It is a follow-up.
   - A route released inside an operation on its handle still ends the process with one line. That is left for a
     Runtime that runs a completion inside a preparation, against l.1995.
 - **API:** `Services` is `Clone` and no longer `Copy`, and `runtime_control()` is null once destroy has ended the
@@ -16055,7 +16058,8 @@ their history.
     `a_refused_preparations_handler_may_close_the_set`, `no_close_waits_for_what_a_refused_handler_captured`,
     `a_task_ends_whose_call_is_swept_before_its_submission`, `a_task_that_submits_at_a_close_ends`,
     `a_release_waits_for_the_one_on_another_thread`, `a_release_does_not_wait_for_a_sweep_that_waits_for_it`,
-    `a_release_does_not_wait_where_a_close_waits_for_it`. In `report.rs`: `a_report_frees_its_completions_state`.
+    `a_release_does_not_wait_where_a_close_waits_for_it`, `a_poll_drops_the_old_waker_outside_the_lock`. In
+    `report.rs`: `a_report_frees_its_completions_state`.
   - Uses and destroy: `bindings.rs` `the_end_waits_for_the_uses_on_other_threads` and `a_use_is_not_send`;
     `tests/confined.rs` `destroy_waits_for_a_detached_jobs_operation`, `no_operation_begins_while_destroy_waits`,
     `destroy_waits_for_a_detached_jobs_invocation`, `destroy_closes_the_sets_that_are_open`,
@@ -16065,12 +16069,12 @@ their history.
     `destroy_waits_for_a_detached_threads_use`, `destroy_ends_a_detached_threads_wait_for_an_outcome`,
     `a_close_inside_a_runtime_control_call_goes_on`, `a_failed_init_ends_the_uses`;
     `a_set_made_at_destroy_is_refused_as_a_use_is` in both. Lanes: `a_lane_without_all_its_workers_is_refused`.
-- **Status:** built 2026-12-02 and 2026-12-03; accepted by planning 2026-12-03 at `a460338`. Commits in
-  logos-sdk-rust:
+- **Status:** built 2026-12-02 and 2026-12-03; accepted by planning 2026-12-03 at `b24461d` (tree
+  `46ed16bb`). Commits in logos-sdk-rust:
   - routes and subscriptions: `2b13ec9`, `947a575`, `d6eb3eb`, `ff61a54`, `9894a83`, `2f4de4e`, `198dceb`,
     `0061acd`, `c20b2dc`, `53c3acf`; lanes: `e4fade2`;
   - closes and calls: `9f61ba9`, `cc5b347`, `c00f573`, `5610583`, `026899b`, `cbd3cc1`, `3dd5051`, `8d1e0c5`,
-    `4ec2e55`, `a460338`;
+    `4ec2e55`, `a460338`, `b24461d`;
   - uses and destroy: `63122cc` and `ca21451`, on `ef0df5c` (the uses of an invocation's context) and `4c35348`,
     whose `binding_open` it replaces;
   - its MODULE-KIT: `e1d1ac2`, `931305f`, `e7d1c5f`; citations: `de2f167`; tests alone: `db2a615`, `76f3177`,
