@@ -14,6 +14,8 @@
 
 {.used.}
 import std/[atomics, os]
+when defined(posix):
+  from std/posix import Pthread, pthread_detach
 import logos_sdk_common/abi/types
 import logos_sdk_common/iface/outcome
 from logos_sdk_common/base/entry import lcnCallback, lcnNoNimHeap
@@ -162,6 +164,10 @@ proc submit(
       )
     except ResourceExhaustedError:
       doAssert false, "no thread for a deferred call"
+    when defined(posix):
+      # Nobody joins it, and ThreadSanitizer reports an ended thread that is
+      # neither joined nor detached when its host exits.
+      discard pthread_detach(cast[Pthread](laterThreads[channel].handle))
     return
   if DeferredMode(mode.load) == dmInline:
     settle(module, inv)
