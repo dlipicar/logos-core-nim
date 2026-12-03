@@ -13975,6 +13975,9 @@ their history.
 - **Build switches a package cannot set** stay the guide's §8 build line: a library's own `config.nims`
   does not travel with it, so a dependent's build line carries the switches the library needs.
 - **Status:** built in W2-P.2 (I120).
+- **Amended 2026-12-03 (G901):** testdirs' fixture, generated and contract directories are templates now. Each
+  gives the compiler the place it was compiled from, and the program `LCN_COMMON_ROOT`'s when that is set, so a
+  suite on a phone finds the package's files; a `const` made from one keeps the compiled path.
 
 ### G436 — Nimble 0.26.2, the lock, and the Nim pin
 - **Kind:** Choice [IMPL] · **Plan:** `tier5-plans/stepW2-P-plan.md` §3.4 (blockers 2 and 7; the spike's
@@ -15025,6 +15028,10 @@ their history.
   `sdkSpecDirs`' parent arm (G459) in the SDK's. A cleanup commit in each repository removes them after the
   lift (the end list's item 9).
 - **Status:** built in X0.8.
+- **Amended 2026-12-03 (G901):** `sdkSrcDir`, `fixtureDir`, `generatedDir` and `sdkContractDir`, and core's
+  `kittree` directories and `childbuild.coreSrcDir`, are templates over the package's compiled root: still one
+  answer per layout on a desktop, and on a phone the root its variable names (`LCN_COMMON_ROOT`,
+  `LCN_REPO_ROOT`).
 
 ### G691 — Package-backed creation forms `(a)`, `(a2)` and `(b)` (Batch D1)
 - **Kind:** FREE (owner Batch D1, `tier5-plans/owner-decisions.md` row 77) · **Specs:** RUNTIME §9.3.18 l.3480-3490,
@@ -16632,6 +16639,181 @@ their history.
     what is left (`3aae4a3`; finding 1 of Fable's `tier5-plans/fable-checks/cpp-freeze-delta-built.md`). It looked
     twice, and a third close could begin between the two. `26a6352` is the page.
 
+### G900 — A direct-static build: the Module Loader realizes `direct_static` alone (`lcnDirectStaticOnly`)
+- **Kind:** IMPL · **Specs:** LOADER l.252-255 (what the Loader advertises), l.377 (`unsupported-strategy`);
+  RUNTIME §13.3 (`logos_runtime_create`'s refusals). SECURITY's SEC-0044 is retired at 6cac8335 and l.474-476
+  bind nothing: this is our hardening, not a requirement. (Lines at 6cac8335.)
+- **Plan:** `tier5-plans/mobile-m1-m2-plan.md` §3, M1.5; Fable's answers B and E (§8), changes [F5] and [F7].
+- **Why.** On Android and iOS every module is part of the app (D11, D19, G106): the Runtime maps no library
+  and starts no program there. A library that kept the code for both would link `dlopen`, `dlsym` and
+  `posix_spawn` for nothing.
+- **Decision:**
+  - **The define** `lcnDirectStaticOnly` takes its default from a constant in core's source
+    (`src/logos_core/directstatic.nim`): on for Android and iOS, off everywhere else. Nim reads `config.nims`
+    only for a project in core's own tree, so a constant also holds for another tree that compiles core [F7].
+    `-d:lcnDirectStaticOnly` turns it on, and `-d:lcnDirectStaticOnly=false` off on a phone.
+  - **Nothing is mapped or started.** `runtime/artifact.nim` and `runtime/native.nim` leave out `dlopen` and
+    `dlsym`, `runtime/hostspawn.c` is not compiled, and no Module Host or remote supervisor is made.
+  - **The Module Loader** advertises `direct_static` alone and refuses every other strategy with
+    `unsupported-strategy`, also for an instance that `create_module` makes at run time, which the
+    configuration admits.
+  - **`logos_runtime_create` refuses**, with `LOGOS_ERR_INVALID_PARAMS` and a message ending "is refused: this
+    build realizes direct_static alone (lcnDirectStaticOnly)":
+    - a `modules` entry or a declaration of another strategy, a package-backed one included;
+    - `runtime.module_host` and `runtime.remote_program`, whatever the path names.
+  - **No rule for `package_manager`** [F5]. Its mark needs a `hosted_dynamic` instance (G490), and that check
+    alone answers. Whether a phone runs a Package Manager is open with M12 (G105).
+  - `module_host_env` and `allow_core_dumps` are accepted and have no effect.
+- **G125's mobile half stays with M12.** Remote transport runs in a program of its own today, so the define
+  refuses `remote_program`. A form for phones needs no such program; the define's default does not reverse G125.
+- **Desktop builds are unchanged.**
+- **Tests:** `test_direct_static`, whose `.nims` turns the define on, so a desktop runs it too: the Loader's
+  contract (`realize` answers `unsupported-strategy` to `direct_dynamic` and `hosted_dynamic` and copies
+  nothing), an instance created at run time, and `create`'s refusals. `test_loader`, `test_engine`,
+  `test_loader_engine` and `test_observe` expect the refusal under the define
+  (`tests/support/missingartifact.nim`). Every phone suite is built with it (G904), and the phone libraries'
+  audit refuses the symbols above (G910).
+- **Docs:** `docs/HOST-CONFIG.md`, "Direct-static builds".
+- **Status:** built 2026-12-03 (core branch `mobile-m1`).
+
+### G901 — A suite's paths and scratch on a phone
+- **Kind:** IMPL · **Specs:** none. **Plan:** `tier5-plans/mobile-m1-m2-plan.md` §3, M1.2; Fable's review of
+  the four choices of M1.1 to M1.4 (2026-12-03): keep all four.
+- **Why.** A suite built for a phone runs on another machine than the compiler did: a path the compiler saw
+  names nothing there. Gemini's emulator runs failed on such paths in every repository.
+- **Decision:**
+  - **The roots.** `logos_sdk_common/testing/repopaths.nim` keeps a compile-time path relative to the
+    compile-time root of the repository it belongs to, and joins it to that repository's root at run time:
+    `LCN_REPO_ROOT` (the repository under test, also the suite's working directory), `LCN_COMMON_ROOT` and
+    `LCN_SDK_NIM_ROOT` (the packages whose helpers the suites above them compile from their dependencies).
+    Unset, as on a desktop, each is the compiled place. `repoRoot(n)` is for a `let`; `sourceDir(n)` for what
+    the compiler itself reads; `rootIn` for a template. A `const` made from one keeps the compiled path
+    (`repopaths.nim` l.41-42).
+  - **Host tools.** `logos_sdk_common/testing/hosttools.nim` says whether the target is a phone
+    (`deviceTarget`). A case that needs a program of the host's is skipped by name (`skipWithout`), and says
+    what it needs.
+  - **Scratch.** `scratchBase`: `LCN_TMP_DIR`, else `TMPDIR` on Android and iOS only, else today's place.
+    - What the phone-only clause changes: on a POSIX desktop `TMPDIR` already counts for every caller that
+      takes the default, through Nim's `getTempDir` (Nim 2.2.14, `lib/std/private/osappdirs.nim` l.134). It
+      changes Android, where `getTempDir` is the constant `/data/local/tmp` (l.172), and the callers whose
+      usual place is `build`: common's `test_abi`, `test_codegen` and `test_rmap`, sdk-nim's `test_kit`, and
+      core's suites, whose work directories are `scratchBase(<root>/build)/<suite>/<variant>`.
+    - Why: macOS and every Nix build set `TMPDIR`, so without the clause those directories would move in each
+      check.
+    - By hand on a phone with `LCN_TMP_DIR` unset, common's and sdk-nim's four write fixed names (`codegen`,
+      `rmap`, `kit-layout`) into the shared temp directory. The runners always set it.
+  - **A check** (`mobile-paths`, `tools/mobile.py paths` of logos-sdk-common): no other `currentSourcePath`
+    under a `tests/` or `testing/` directory.
+- **In core:** every suite's `repo` is `repoRoot(1)` (`repoRoot(2)` under `tests/support`) and its scratch is
+  `scratchBase(repoRoot(1) / "build") / …`. `childbuild.coreSrcDir` and `kittree`'s three directories are
+  templates over `rootIn("LCN_REPO_ROOT", sourceDir(3)) / "src" / …`, so a dependent's suites still find core's
+  installed files. What only the compiling host reads takes `sourceDir`: `tests/support/hostbuild.nim`,
+  `tests/support/tlspeers.nim`, `test_windows_profile`.
+- **Amends G435 and G690:** testdirs' and kittree's directories are no longer constants found through
+  `currentSourcePath` with one answer per layout. They are templates that follow the run-time roots.
+- **Tests:** the phone runs (G904); every desktop suite with the variables unset.
+- **Status:** built 2026-12-03 (common `mobile-m1` 9bf9a30, 46a5c59; sdk-nim `mobile-m1` 967f629; core
+  `mobile-m1`).
+
+### G902 — Five sdk-nim suites do not run on a phone
+- **Kind:** IMPL · **Specs:** none. **Plan:** M1.3.
+- **Decision:** `test_conform_kit`, `test_kit_dylib`, `test_testing_bypath` and `test_testing_standin` build
+  module libraries with the host's `nim` when they start, and `test_module_kit_guide` runs `lcn-gen` and `nim`.
+  sdk-nim's `tests/mobile.list` skips them whole on Android and iOS, so sdk-nim runs 11 of its 16 suites on a
+  phone.
+- **Not split:** `test_testing_standin` and `test_testing_bypath` run every case in a child process, so even
+  their cases that need no library need a child each, which no phone app can start and a direct-static build
+  (G900) has no code for. They test a module author's desktop tools. Counted from the source, cases needing no
+  library: test_testing_standin 0 of 50 (its 15 raw and 13 witness cases load the meter library through
+  `raw()`; the 5 ledger and 17 watch cases use libraries too), test_testing_bypath 6 of 18 ("failed check",
+  "exception", "hang", "abort", "a long response", "a reused slot"). Both build their libraries at module
+  level, before any case runs.
+- **To revisit at M2.2 (b),** where module libraries first run on a phone: prebuilt libraries through
+  `kitbuild.buildKitLibrary` rather than a split (the children already take library paths from the
+  environment).
+- **Amends I46 and I47:** "tests that compile C report SKIPPED; their other checks run" does not hold for these
+  five, whose other checks do not run either.
+- **Status:** built 2026-12-03 (sdk-nim `mobile-m1` 1fc525c).
+
+### G903 — The Android emulator's memory
+- **Kind:** IMPL · **Specs:** none. **Plan:** M1.4.
+- **Decision:** the runner starts the emulator with `-memory 4096`.
+- **Measured:** at the AVD's default 2 GiB the device went offline in `test_rmap-refc` every time (also
+  Gemini's lost device); at 4096 it passes under all three variants.
+  - `test_rmap`'s peaks on the Mac (max RSS, `/usr/bin/time -l`): refc 2702 MiB, orc 1650 MiB, orc-release
+    1662 MiB. The peak is its suite "ifc.c-reverse: lcn-gen cddl" (T9.5 to T9.8, whose cases build on one
+    another; T9.5b alone is 1132 MiB under orc), not the G321 limit cases (about 230 MiB). It tests the C
+    reverse mapper and lcn-gen, host tools, so a phone app's need is not sized from it.
+  - With `-memory 4096` the guest reports after boot MemTotal 4014880 kB (about 3.83 GiB) and MemAvailable
+    3091736 to 3166788 kB (about 2.95 to 3.02 GiB; two boots, framework.lan). The runner prints both. A suite
+    must stay below what the device reports free after boot: `test_rmap` under refc (2702 MiB) leaves about
+    300 MiB. The guest's 4 GiB is the host's memory.
+- **A green run's summary** names each device replaced and the suite it was lost in, so a suite at the edge of
+  memory that passes on a second device is seen.
+- **Amends I46** (the emulator's set-up).
+- **Status:** built 2026-12-03 (common `mobile-m1` 2acbd8d, b0331ea).
+
+### G904 — The phone runners' inputs, and the list in each repository
+- **Kind:** IMPL · **Specs:** none. **Plan:** M1.3, M1.4.
+- **Decision:**
+  - `t.android` and `t.ios` take `mobileList` (required) and `variants`; `t.android` also takes `packageRoots`
+    (`LCN_COMMON_ROOT`, `LCN_SDK_NIM_ROOT`). `sdk.lib.repoChecks` takes `mobileList ? null`: a repository with
+    no list (logosd-nim) gets no mobile checks.
+  - **The list** (`tests/mobile.list`, `tools/mobile.py` of logos-sdk-common) has a verdict for every suite and
+    platform: `run`, or `skip` with its reason. The check `mobile-list` fails for a suite without one.
+  - `mobile.py report` fails for a built suite the list does not know, so a repository that gives the list to
+    the runners and not to `repoChecks` cannot build a suite for a phone, never run it, and stay green. A `run`
+    suite that did not run to its end, failed, or ran no case fails the run, by name.
+  - **A repository adds `tests/mobile.list` in the same commit that takes this common.** Otherwise its flake
+    stops evaluating on x86_64 Linux and the Mac (core's packages force the Android and iOS runners there).
+- **In core:** orc alone, for both runners; the emulator gets common's and sdk-nim's sources beside core's. Core
+  skips a suite whole only when it cannot run on a phone, and says why on its line:
+  - it starts `logos-module-host` or `logos_remote` (programs the host's `nim` builds, and `module_host` and
+    `remote_program` a direct-static build refuses, G900);
+  - it maps module libraries or children the host's `nim` builds when it starts;
+  - it is Windows alone.
+
+  A case of a `run` suite that needs a host tool, or maps a library, is skipped by name in the suite.
+- **Status:** built 2026-12-03 (common `mobile-m1` 3031988, 2acbd8d, b947fa3; sdk-nim `mobile-m1` 1fc525c;
+  core `mobile-m1`).
+
+### G910 — The Host Embedding library for phones, and one audit of any library for a phone
+- **Kind:** IMPL · **Specs:** RUNTIME §13 (the Host Embedding API, `logos_runtime.h`); none for what the
+  platforms' loaders ask. **Plan:** M1.6.
+- **Decision:**
+  - **Android** (`nix/mobile.nix`, x86_64 Linux, pure Nix): `logos-runtime-android-x86_64` and `-arm64`,
+    liblogos-runtime's build (`nix/core.nix`) with the NDK of common's Android SDK for API 33 (I46): orc,
+    `-d:release`, `-d:noSignalHandler`, the direct-static build by its default (G900). `liblogos_runtime.so`
+    has its file name as its SONAME, 16 KiB pages, and a version script that exports `logos_runtime.h`'s
+    functions alone; it is stripped, and the headers are beside it.
+  - **iOS:** the app `build-ios-runtime DIR` (Apple silicon with Xcode; Xcode is the one input Nix does not
+    pin, D31, so it builds when it runs, as I47). `LogosRuntime.framework` for arm64 devices and for the arm64
+    simulator, iOS 15.0, install name `@rpath/LogosRuntime.framework/LogosRuntime`, the same functions through
+    an ld64 export list, a module map and an `Info.plist`. Neither is signed: the app that embeds one signs it.
+  - **The export list is written twice,** each from its own source: from the library's exported procedures,
+    which the linkers take, and from the generated header, which the audit holds the result against. A
+    function only one of them has is a fault.
+  - **The audit** (`tools/libaudit.py` of logos-sdk-common; its toolchain's `mobileAudit`, package
+    `mobile-audit`) reads ELF and Mach-O itself, so it runs on any host, and takes any module's library with
+    that library's export list:
+    - both platforms: the exports are exactly the list's (and `--allow-export`); only the platform's
+      libraries are needed (Android: libc, libm, libdl, liblog; iOS: libSystem and libc++), and
+      `--allow-needed`; no undefined symbol matches a `--refuse` pattern; never `libc++_shared.so`;
+    - Android: a position-independent shared object for the ABI, every loaded segment aligned to 16 KiB, every
+      undefined symbol defined by a library it needs among the NDK's stub libraries of API 33;
+    - iOS: a thin arm64 dynamic library for the platform (a device, or the simulator) and iOS 15.0, its install
+      name under `@rpath/`, every undefined symbol bound to a library it needs.
+  - **Core's libraries** refuse `dlopen`, `android_dlopen_ext`, `dlsym`, `dlvsym`, `posix_spawn*`, `fork`,
+    `vfork`, `exec*`, `fexecve`, `system` and `popen` (G900). The frameworks may need the Security framework,
+    for Nim's random bytes. The audit runs in each Android package's build and on each framework when
+    `build-ios-runtime` runs, so a fault fails the build.
+- **Reused in M2** for every module's library, each with its own export list.
+- **Tests:** common's check `mobile-audit-planted`, which moved with the tool: for both ABIs a library the NDK
+  builds passes, and an undefined symbol, an export off the list, a refused symbol, `libc++_shared.so` and
+  4 KiB pages are each named. Core's checks `logos-runtime-android-x86_64`, `-arm64` and
+  `no-test-hooks-android` (D27 over the two).
+- **Status:** built 2026-12-03 (core branch `mobile-m1`; the audit in common `mobile-m1` a811f43).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -17135,6 +17317,12 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G792 | the C++ SDK's terminate handler writes a fixed text, and keeps its library loaded | IMPL | 12 |
 | G793 | the C++ SDK: a lane that cannot start every worker is not created | IMPL | 12 |
 | G794 | the C++ SDK: how long callback state lives, subscription identifier 0, and who releases second | SPEC, IMPL | 12 |
+| G900 | a direct-static build: the Module Loader realizes `direct_static` alone (`lcnDirectStaticOnly`) | IMPL | 12 |
+| G901 | a suite's paths and scratch on a phone: the run-time roots, `skipWithout`, `scratchBase` (amends G435, G690) | IMPL | 12 |
+| G902 | five sdk-nim suites do not run on a phone (amends I46, I47) | IMPL | 12 |
+| G903 | the Android emulator's memory (amends I46) | IMPL | 12 |
+| G904 | the phone runners' inputs, and `tests/mobile.list` in each repository | IMPL | 12 |
+| G910 | the Host Embedding library for phones, and one audit of any library for a phone | IMPL | 12 |
 
 ---
 
@@ -17193,8 +17381,8 @@ of work follows the tiers in `docs/SPEC-STATUS.md`: most settled areas first.
 | I43 | IMPL | PKG claims (Phase 3) | Claimed: §2, §3, §4, §4.1, §4.3, §5, §7.1, §8, §9, §16, plus the §11 manifest units and the §14 code enum. Unit deferrals: Nix, catalog and Storage metadata, verification caches, rotation and revocation, installed records, extraction and installation (tier 5); configuration schema validation and the §9 contract checks (tier 4); PKG-0275 (G156). PKG-0033 is out of scope (G45: manifest.json is never read). **Re-pin P7a (2026-11-19, 6cac8335; I110):** PKG-0275 leaves the claims (stale; G156 settled). PKG-0273 is deferred by name to 5-10 and PKG-0274 to 5-5, and PKG-0293 and PKG-0418 are named as the carriers of TXT-0472 (5-5) and TXT-0463 (5-3a) (G362). **Tier 5 step 5-3a-2 (2026-11-20, I114):** PKG-0418 to PKG-0421 and PKG-0083 leave their deferrals and are claimed through §4.1; PKG-0166 and PKG-0169 are claimed by name while §4.5 stays deferred to 5-11; TXT-0463 is cleared with PKG-0418. PKG-0167 is 5-3b's (planning's rulings Q8, Q18, Q19). | 2026-11-10 |
 | I44 | IMPL | Linking C++ dependencies | nixpkgs' Nim configuration sets `gcc.linkerexe = $CC` (and `clang.linkerexe`), so Nim's switch to the C++ driver for mixed C/C++ builds never happens under Nix, and on Linux BoringSSL's C++ objects lose libstdc++. `crypto/ed25519.nim`, the one module that imports BoringSSL, passes `-lstdc++` on Linux; outside Nix the C++ driver links and the flag is redundant. On macOS the same configuration links without it (the darwin checks pass), so the flag is Linux-only. A future C++ dependency needs the same. Dormant since I68: nothing links BoringSSL until TLS and QUIC (D28) do. **Corrected 2026-11-17 (step 5-0):** `crypto/ed25519.nim` was removed with I68, and the flag with it; `nim-boringssl` stays required in `logos_core.nimble` and imported by nothing at `3c6f3c3`, so the first module that imports it again (the `tls-tcp` carrier, Tier 5 step 5-2) brings back `-lstdc++` on Linux, and I46's static libc++ on Android. | 2026-11-10 |
 | I45 | IMPL | Windows builds (G126) | The Nimble path builds and tests natively on Windows x86_64 with MinGW-w64 gcc and nasm on `PATH`. nim-boringssl assembles its Windows x86_64 sources with nasm while compiling; Windows keeps that assembly rather than BoringSSL's portable C (`-d:BORINGSSL_USE_ASM=false`), so all three desktop platforms test the same code and the TLS/QUIC modules get AES-GCM assembly later (owner's answer). `.gitattributes` stores and checks out text as LF on every platform: Git for Windows sets `core.autocrlf=true`, and mirrors, vectors and expected C headers are compared byte for byte. Tests use no `std/re`, which loads PCRE at run time and is missing from a Nim built from source. The C11 header test compiles with `$CC`, else the first of `cc`, `gcc`, `clang`. Nix does not build for Windows; llvm-mingw is not evaluated yet. Since I68 no binary compiles BoringSSL, so nasm is not needed until TLS and QUIC (D28) bring it back. | 2026-11-10 |
-| I46 | IMPL | Android validation (G124) | The Android SDK is pinned in the flake from nixpkgs' androidenv; the owner chose this, which accepts the Android SDK license, and only `nix/android.nix` uses that package set: platform 35, NDK 29.0.14206865, emulator 36.3.10, the AOSP `default` x86_64 system image. Every suite is cross-compiled under orc, refc and orc+release for x86_64 and aarch64, for Android 13 (API 33) and later (owner); each binary must be a PIE for its ABI that needs only libc, libm, libdl and liblog. `nix run .#test-android` (x86_64 Linux with KVM) boots a headless emulator, pushes the x86_64 suites, the repository and two nim-boringssl vector files, and runs each suite from the repository root; the aarch64 suites are built and checked, not run (G124). Nim's `linux` includes Android, so `crypto/ed25519.nim` links the NDK's libc++ statically (`-lc++_static -lc++abi`) there instead of I44's `-lstdc++`. Device runs need: tests that compile C report SKIPPED (no compiler on a device; their other checks run), `LCN_BORINGSSL_DIR` locates the Ed25519 vectors, and the PKG ownership scan reads `src/` relative to the repository root. Not part of `nix flake check`. Since I68 no binary links BoringSSL's C++, so the static libc++ flags left with `crypto/ed25519.nim`; TLS (D28) brings them back. **Revised 2026-11-19 (owner):** the floor was Android 10 (API 29) [IMPL] and is now API 33, because bionic has `backtrace()` only from API 33 and the wipe audit (`base/wipeaudit.c`) needs it. | 2026-11-10 |
-| I47 | IMPL | iOS validation | `nix run .#test-ios` (Apple silicon with Xcode and an iOS simulator runtime) builds every suite with Xcode's clang under orc, refc and orc+release for the arm64 iOS simulator, and under orc for arm64 iOS devices, for iOS 15 and later [IMPL]. Each binary must carry the right platform (7 simulator, 2 device). It creates a simulator on the newest iOS runtime, runs the simulator suites from the repository root through a launcher that changes directory (`simctl spawn` has no working directory), and deletes the simulator; device builds are not run. Xcode is the one input Nix does not pin (D31), so the build happens when the app runs, not in a derivation. The device-run test changes are I46's. | 2026-11-10 |
+| I46 | IMPL | Android validation (G124) | The Android SDK is pinned in the flake from nixpkgs' androidenv; the owner chose this, which accepts the Android SDK license, and only `nix/android.nix` uses that package set: platform 35, NDK 29.0.14206865, emulator 36.3.10, the AOSP `default` x86_64 system image. Every suite is cross-compiled under orc, refc and orc+release for x86_64 and aarch64, for Android 13 (API 33) and later (owner); each binary must be a PIE for its ABI that needs only libc, libm, libdl and liblog. `nix run .#test-android` (x86_64 Linux with KVM) boots a headless emulator, pushes the x86_64 suites, the repository and two nim-boringssl vector files, and runs each suite from the repository root; the aarch64 suites are built and checked, not run (G124). Nim's `linux` includes Android, so `crypto/ed25519.nim` links the NDK's libc++ statically (`-lc++_static -lc++abi`) there instead of I44's `-lstdc++`. Device runs need: tests that compile C report SKIPPED (no compiler on a device; their other checks run), `LCN_BORINGSSL_DIR` locates the Ed25519 vectors, and the PKG ownership scan reads `src/` relative to the repository root. Not part of `nix flake check`. Since I68 no binary links BoringSSL's C++, so the static libc++ flags left with `crypto/ed25519.nim`; TLS (D28) brings them back. **Revised 2026-11-19 (owner):** the floor was Android 10 (API 29) [IMPL] and is now API 33, because bionic has `backtrace()` only from API 33 and the wipe audit (`base/wipeaudit.c`) needs it. **Amended 2026-12-03 (G902, G903):** a suite runs where `tests/mobile.list` says, under the variants its repository gives (G904). sdk-nim's five suites that build module libraries or run `lcn-gen` with the host's tools when they start are skipped whole, so for them "their other checks run" does not hold (G902). The emulator starts with 4 GiB (G903). | 2026-11-10 |
+| I47 | IMPL | iOS validation | `nix run .#test-ios` (Apple silicon with Xcode and an iOS simulator runtime) builds every suite with Xcode's clang under orc, refc and orc+release for the arm64 iOS simulator, and under orc for arm64 iOS devices, for iOS 15 and later [IMPL]. Each binary must carry the right platform (7 simulator, 2 device). It creates a simulator on the newest iOS runtime, runs the simulator suites from the repository root through a launcher that changes directory (`simctl spawn` has no working directory), and deletes the simulator; device builds are not run. Xcode is the one input Nix does not pin (D31), so the build happens when the app runs, not in a derivation. The device-run test changes are I46's. **Amended 2026-12-03 (G902):** the simulator runs what `tests/mobile.list` says (G904); sdk-nim's five suites that need the host's tools when they start are skipped whole (G902). | 2026-11-10 |
 | R4 | SCOPE (revises D28, G135) | Spec revision 6a4dfa28 and the signature algorithm | The pin moved to `6a4dfa28` and every mirror, pin, vector and requirement ID was recomputed (pins as data: the new roots needed no code change beyond the model id). PM-06 replaced Ed25519 with SLH-DSA-SHA2-192s, which nim-boringssl 0.0.14 cannot provide. Options for the owner: (a) our own Nim FIPS 205 for SHA2-192s only, checked against NIST ACVP and a Python oracle; (b) vendor a portable C FIPS 205 implementation, as BLAKE3 is; (c) OpenSSL ≥ 3.5 beside BoringSSL; (d) liboqs. Fetching the ACVP vectors is a download. **Decided 2026-11-10 (owner: "proceed with your recommendations"):** (b). slhdsa-c (github.com/pq-code-package/slhdsa-c, commit `47451432bb04faf8217ffe8a961a75b542bf88e8`; Apache-2.0 OR ISC OR MIT; portable C90, all FIPS 205 parameter sets, passes the 1248 ACVP cases upstream) is vendored like BLAKE3, compiling only SHA2-192s and the pure and internal functions (no SHAKE, no HashSLH-DSA, which PM §4.3 forbids). Its README still calls it work in progress and not yet recommended for production; the ACVP SHA2-192s subset (ACVP-Server v1.1.0.43: 10 keyGen, 28 sigGen, 28 sigVer cases, every sigVer failure reason) is our independent check. Key generation and hedged signing take randomness from the OS CSPRNG and fail without it (PM §4.3). Ed25519 (I50) stays until the switch lands; the switch replaces the COSE profile, the trust input's 48-byte keys, `lcn-pkg` and the oracle vectors together. **Built 2026-11-10** (owner, asked whether the downloaded code may be compiled here: "You're allowed to compile the code"): see I68. | 2026-11-10 |
 | I48 | IMPL | CBOR at 6a4dfa28 (G38, G59) | The decoder rejects floating-point items as `non-deterministic` unless `allowFloats` asks for the generic data model (diagnostics, the float encoder's tests). `maxDepth` counts arrays and maps only (INTERFACE §4.5.1: a root container is depth one); tags have their own `maxTagDepth` (default 1024) so they cannot nest without bound; indefinite strings add no level. `MinMaxDepth = 128`; the default stays 1024. The encoder is iterative, like the decoder, so encoding costs no call stack at any supported depth. The oracle and vectors record both classes (`expect` for Logos CBOR, `data_model` where floats differ). **Amended 2026-11-18 (6cac8335):** tags and every simple value except `false` and `true` are rejected as `non-deterministic` unless `allowExtended` asks for them (G38). `maxTagDepth` applies only to a decode that keeps tags: a strict decode holds no frame for a tag, a break straight after one is malformed, and a chain of any length is `non-deterministic`. `data_model` in the vectors now also records tags and simple values. | 2026-11-10 |
 | I49 | IMPL | LGX at 6a4dfa28 (G41, G45, G73) | A root `manifest.json` is `invalid-package`; `writeLgx` and `lcn-pkg lgx pack` no longer take one. After the two end blocks only whole zero blocks may follow. Collisions are checked with `PathRules` (ignore case; Windows names) describing the installation filesystem: `openLgx` takes them, defaulting to `hostPathRules()` (case-insensitive on darwin, ios and windows, Windows names on windows), and an installer passes its root's rules. Platform values outside `DefinedOs`, `DefinedArchitectures` and `DefinedAbis` never match, even themselves. | 2026-11-10 |
