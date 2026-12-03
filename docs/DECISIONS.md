@@ -13841,7 +13841,8 @@ their history.
     the protected input that shows only later, a catalog pin the document does not match or a binding whose instance
     never appears, is answered `package-unavailable`, which l.1308 supports.
 - **Status:** 2026-12-02. Core PKG 478 (was 473), 113 out of scope; core 2,595 (was 2,590); all four packages 4,019
-  (was 4,014).
+  (was 4,014). Core's tests came with these rows. logosd's two, the selection under the trust file's revision and the
+  closed section, come with logosd-nim's branch `review-evidence` (`a7fb0c6`, `0751592`); no claim of core's rests on them.
 
 ### G768 — The complete-system claim holds for a session with a Package Manager (narrows G702, E1)
 - **Kind:** SCOPE · **Specs:** SYSTEM BCP §5.1 l.283-296; TF-43 (G310).
@@ -13854,6 +13855,38 @@ their history.
   decision. DEPLOYMENT.md, which named the qualified Windows builds beside the claim since M12, now keeps them apart
   from it.
 - **Status:** 2026-12-02.
+
+### G769 — A nix build starts as many C compilers as its `cores`
+- **Kind:** IMPL · **Specs:** none (build infrastructure).
+- **Found.** Nim counts the machine's processors and starts that many C compilers. It does not read `NIX_BUILD_CORES`, so
+  a build given `--option cores 4` started 24 on a machine with 24, and a suite that builds kit libraries as many again.
+- **Decision** [IMPL]. The Nim wrapper of logos-sdk-common's `nix/nim-overlay.nix` appends to its `config.nims`, where
+  nixpkgs already takes `$CC` from the environment: `parallelBuild` is `NIX_BUILD_CORES` when that is set. It holds for every
+  `nim c` of the four repositories' flakes, for the compilers a running suite starts (they inherit the wrapper's
+  `NIM_CONFIG_PATH`) and for the build of Nimble (`nix/nimble.nix`). A `--parallelBuild` on the command line still wins.
+  - **Not in a dev shell** (`IN_NIX_SHELL`). Its `NIX_BUILD_CORES` is the one its environment was built with: a second
+    `nix develop` with `--option cores 5` still had the first one's 3. There Nim counts as before, and a command that must be
+    held passes `--parallelBuild`.
+  - **Tried and dropped:** a `nim.cfg` in the build's home, written by `nix/nim-derivation.nix`. It gave the same numbers
+    and failed logos-sdk-nim's `test_kit_dylib` ([G435]): every build then read a file that is neither the compiler's,
+    the installation's nor under the host's search paths. The test is right and unchanged.
+- **Measured** 2026-12-02 on framework.lan (x86_64, 24 processors), `--max-jobs 1 --option cores 2`, with other jobs running
+  on the machine: load 11 when the two suites' "before" runs began, 4 to 9 at the others' starts. The most `cc1` processes
+  at once, sampled about every 20 ms:
+
+  | Build | Before | After |
+  |---|---|---|
+  | Nimble 0.26.2 | 24 (22 s, `--rebuild`) | 2 (57 s) |
+  | logos-sdk-common `test_rmap-orc` | 24 (81 s) | 2 (88 s) |
+  | logos-sdk-nim `test_kit_dylib-orc`, its own compilation | 24 | 2 |
+  | the same, the builds the running suite starts | 24 (122 s in all) | 2 (206 s in all; 24 tests OK) |
+
+  The times are of a shared machine and say little. With `cores` 0, nix's default, `NIX_BUILD_CORES` is the machine's count,
+  so CI starts as many as before.
+- **What it invalidates.** The wrapper, and so every derivation that uses this Nim, in the four repositories and in every
+  repository that takes `overlays.default`: the next logos-sdk-common release rebuilds them once. The compiler itself
+  (`nim-unwrapped`) does not rebuild.
+- **Status:** built 2026-12-02 in logos-sdk-common (`068218a`). It reaches the others with its next release.
 
 ## 13. Implementation defaults chosen without a separate question
 
@@ -14259,6 +14292,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G766 | an inspection item and a document name files that exist; the gate counts inspection-only units apart | IMPL | 12 |
 | G767 | `PKG-0453`, `PKG-0460`, `PKG-0466`, `PKG-0467` and `PKG-0518` bind without the provenance profile (corrects G702) | Reading | 12 |
 | G768 | the complete-system claim holds for a session with a `package_manager` section, on Linux and macOS (narrows G702) | SCOPE | 12 |
+| G769 | a nix build starts as many C compilers as its `cores`, not the machine's processors | IMPL | 12 |
 
 ---
 
