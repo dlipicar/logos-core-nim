@@ -1387,6 +1387,13 @@ iOS and off everywhere else, so it also holds for a project of another tree that
 - **No rule for `package_manager`.** Its mark needs a `hosted_dynamic` instance (G490), and that check
   alone answers for it. Whether a phone runs a Package Manager is open (DECISIONS G105).
 - `module_host_env` and `allow_core_dumps` are accepted and have no effect.
+- **The library for phones** [IMPL; DECISIONS G910]: `nix build .#logos-runtime-android-x86_64` and
+  `.#logos-runtime-android-arm64` (`lib/liblogos_runtime.so` for API 33 and later, with the headers, on
+  x86_64 Linux), and `nix run .#build-ios-runtime -- DIR` (`LogosRuntime.framework` for arm64 devices and
+  for the arm64 simulator, iOS 15.0 and later, on Apple silicon with Xcode; the app that embeds it signs
+  it). Each exports `logos_runtime.h`'s six functions alone. `tools/mobile/libaudit.py`
+  (`nix run .#mobile-audit`) checks that and what the phone's loader asks of a library; it takes any
+  module's library with that library's export list.
 
 ## Module Hosts
 

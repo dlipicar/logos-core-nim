@@ -40,7 +40,12 @@
         );
       };
       core = import ./nix/core.nix {
-        inherit nixpkgs common sdk overrides;
+        inherit
+          nixpkgs
+          common
+          sdk
+          overrides
+          ;
         tree = {
           root = ./.;
           inherit nimSources;
@@ -66,12 +71,25 @@
             inherit (t) nim;
             inherit deps;
           };
-        in
-        {
-          inherit (t) pkgs;
           android = t.android {
             inherit nimDerivation nimSources;
             inherit (core) testFiles;
+          };
+        in
+        {
+          inherit (t) pkgs;
+          inherit android;
+          mobile = import ./nix/mobile.nix {
+            inherit
+              lib
+              nimSources
+              deps
+              nimDerivation
+              android
+              ;
+            inherit (t) pkgs nim noTestHooks;
+            version = sdk.lib.versionOf ./logos_core.nimble;
+            lcnGen = sdk.packages.${system}.lcn-gen;
           };
           ios = t.ios {
             inherit (t) nim;
@@ -111,6 +129,7 @@
           s = bySystem.${system};
         in
         core.packages.${system}
+        // s.mobile.packages
         // lib.optionalAttrs (s.android != null) {
           android-suites-x86_64 = s.android.suites-x86_64;
           android-suites-arm64 = s.android.suites-arm64;
@@ -123,6 +142,7 @@
           s = bySystem.${system};
         in
         core.apps.${system}
+        // s.mobile.apps
         // lib.optionalAttrs (s.android != null) {
           test-android = {
             type = "app";
@@ -140,6 +160,7 @@
       checks = sdk.lib.forAllSystems (
         system:
         core.checks.${system}
+        // bySystem.${system}.mobile.checks
         // sdk.lib.repoChecks {
           inherit system;
           package = "core";

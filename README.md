@@ -16,6 +16,14 @@ nix build .#logos-module-host .#logos-remote .#lcn-pkg
 nix run .#lcn-gen -- --help
 ```
 
+The Host Embedding C library for phones ([docs/HOST-CONFIG.md](docs/HOST-CONFIG.md), "Direct-static builds"):
+
+```bash
+nix build .#logos-runtime-android-arm64 .#logos-runtime-android-x86_64 # on x86_64 Linux
+nix run .#build-ios-runtime -- build/ios                               # on Apple silicon with Xcode
+nix run .#mobile-audit -- --help                                       # the audit of any library for a phone
+```
+
 ### With Nimble
 
 Every Nimble command passes `--useSystemNim` so Nimble uses the pinned Nim 2.2.14 compiler on `PATH` and never writes a `nim` entry into `nimble.lock`:
