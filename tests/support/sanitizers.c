@@ -12,7 +12,10 @@ HOOK const char *__asan_default_options(void) {
 HOOK const char *__ubsan_default_options(void) { return "print_stacktrace=1"; }
 
 HOOK const char *__tsan_default_options(void) {
-  return "halt_on_error=1:second_deadlock_stack=1";
+  /* atexit_sleep_ms: by default the runtime sleeps 1 s in _exit while other threads run.
+     That is every Module Host's end, and as long as the margin a stopping consumer has
+     before its deadline (DECISIONS G575). */
+  return "halt_on_error=1:second_deadlock_stack=1:atexit_sleep_ms=0";
 }
 
 HOOK const char *__tsan_default_suppressions(void) {
