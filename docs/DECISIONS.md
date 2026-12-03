@@ -13881,15 +13881,17 @@ their history.
 - **Status:** built 2026-12-02.
 
 ### G731 — A `create_module` that waited for its handoff is authorized again
-- **Kind:** Reading, correction of 5-8 · **Specs:** CA l.929-931 (`CAP-0188`); RUNTIME l.3487-3488; PACKAGE MANAGER §12.
+- **Kind:** Reading, correction of 5-8 · **Specs:** CA l.931-933 (`CAP-0188`); RUNTIME l.3487-3488; PACKAGE MANAGER §12.
 - **Found by** the review of 2026-12-02 (C11): a package-backed `create_module` was decided before the request to the
   Package Manager, which may take as long as its deadline, and the instance was then made whatever the policy had become.
 - **Decision (`runtime/engine.nim` `createVerified`):** making the record is the admission of the protected operation, so
   the creation is decided again when the verified handoff is there: from the cache while the decision still holds, else by
   the authority. One that is no longer allowed is `NOT_AUTHORISED` for every request that joined the key, and nothing is
   made or retained. The handoff's own failures also wait for that decision, because `declaration-unavailable` is for an
-  authorized caller only. A start was already decided again (its facts are the handoff's).
-- **Tests:** `tests/test_package_selection.nim` `[CAP-0188] [IMPL-DECISION G731]`.
+  authorized caller only. A start was already decided again (its facts are the handoff's). Shutdown accepted while the
+  second decision is being made is `NOT_READY` for all of them, a request whose handoff failed at once (no Package
+  Manager binding) included.
+- **Tests:** `tests/test_package_selection.nim` `[CAP-0188] [IMPL-DECISION G731]` and `[IMPL-DECISION G731]`.
 - **Status:** built 2026-12-02.
 
 ### G732 — Completions and `request_cancel` in the Module Host need no dispatch worker

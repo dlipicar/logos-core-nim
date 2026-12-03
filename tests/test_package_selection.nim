@@ -1067,6 +1067,9 @@ when defined(posix):
     )
     j.done.store(true)
 
+  proc sideShutdown(j: ptr SideCall) {.thread.} =
+    j.e.shutdown()
+
   suite "run.pkg-selection: end-to-end package-backed selection, handoff, restart, upgrades, CA":
     test "[PKG-0335] [PKG-0338] [PKG-0345] [PKG-0347] [PKG-0354] [PKG-0626] [PKG-0627] [RUN-0258] [RUN-0637] [RUN-0994] [RUN-0995] form (a) configured entry: PM not ready -> not installed -> installed -> ready -> summary & config":
       let cfg = hostedConfig(trustOnlyKey1, catMain)
@@ -1803,6 +1806,49 @@ when defined(posix):
       check createViaRc(rc, MeterModule, "held-k1").kind ==
         LogosNSRuntimeControlCreateModuleResponseKind.Map_instance_module
       check e.list().countIt(it.module == MeterModule) == 1
+
+    test "[IMPL-DECISION G731] a create_module whose handoff failed at once is answered when shutdown ends its second decision":
+      fakeca.resetFake()
+      var cfg = hostedConfig(trustOnlyKey1, catMain)
+      cfg.statics.add(fakeca.fakeCaRegistration())
+      cfg.authority = Opt.some(
+        AuthorityPolicy(instance: "ca", evaluationDeadline: initDuration(seconds = 60))
+      )
+      let e = openEngine(cfg).tryGet
+      check e.started(fakeca.fakeCaRecord(), "ca").state == msReady
+      check e.authorityBound()[0]
+      check e.started(client(), "c").state == msReady
+      check e.setPackagePin(MeterModule, "logos.meter", "1.0.0").isOk
+      # No Package Manager is bound, so the handoff fails inside the request. The
+      # first decision allows; with no `valid_until` it is not kept, and the second
+      # one is being evaluated when shutdown begins.
+      fakeca.setScript(
+        fakeca.Rule(what: "rc:create_module", verdict: fakeca.vHang, validMs: 0)
+      )
+      fakeca.hold(passes = 1)
+      let job = createShared(SideCall)
+      job.e = e
+      job.rc = latestClientRc()
+      let threads = createShared(array[2, Thread[ptr SideCall]])
+      createThread(threads[0], sideCreate, job)
+      doAssert waitUntil(
+        proc(): bool =
+          fakeca.hanging.load == 1
+      )
+      check not job.done.load
+      createThread(threads[1], sideShutdown, job)
+      # On a failure nothing is freed: the call still waits for its answer.
+      doAssert waitUntil(
+        proc(): bool =
+          job.done.load
+      )
+      check ErrorCode(job.code.load) == ecNotReady
+      fakeca.release()
+      joinThread(threads[0])
+      joinThread(threads[1])
+      check e.close()
+      deallocShared(threads)
+      deallocShared(job)
 
     test "[PKG-0289] [PKG-0349] [PKG-0350] [PKG-0351] [TXT-0545] a realized provider whose primary contract, implements or extends differ from the handoff's is refused at bind, with the cause; the exact set is accepted":
       let cfg = hostedConfig(trustOnlyKey1, catMain)

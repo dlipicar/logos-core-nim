@@ -6739,10 +6739,11 @@ proc createHandoffResolved(
   )
 
 proc createVerified(st: State, pc: PendingCreate, verdict: HandoffVerdict) =
-  ## [SPEC CA l.929-931; IMPL-DECISION G731] The creation was decided before the
+  ## [SPEC CA l.931-933; IMPL-DECISION G731] The creation was decided before the
   ## wait for the handoff, and a policy, grant or validity may have ended since.
   ## It is decided again before the record is made: from the cache while the
-  ## decision still holds. Shutdown answers it through `pendingCreates`.
+  ## decision still holds. Shutdown meanwhile is NOT_READY, also for a creation
+  ## that is not in `pendingCreates` because its handoff failed at once.
   if pc.cancelled:
     return
   st.decideDetached(
@@ -6750,7 +6751,7 @@ proc createVerified(st: State, pc: PendingCreate, verdict: HandoffVerdict) =
     proc(got: seq[AuthzAnswer]) =
       st.createHandoffResolved(pc, got[0].allows, verdict),
     proc() =
-      discard,
+      st.createHandoffResolved(pc, authorised = false, verdict),
   )
 
 proc createModule(st: State, q: Request, x: Inst) =
