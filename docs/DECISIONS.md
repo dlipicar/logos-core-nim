@@ -12337,6 +12337,18 @@ their history.
     subscription that `close` of a binding's subscriptions could not end.
   - **Built** in logos-sdk-nim `0c7c045`. **Tests:** `tests/test_consumert.nim`, the nine cases of a binding that
     refuses; five fail on the old source.
+- **Addition 2026-12-03, the Nim kit [IMPL] (Fable's `tier5-plans/fable-checks/nim-second-closers.md` and
+  `nim-second-closers-built.md`, taken by planning): who releases second.** One release for each handle and call; a
+  second is refused and does not wait, NOT_READY through the set while the first runs, INVALID_PARAMS directly.
+  - **A prepared call's `release`** waits for a `submit` or `cancel` on another thread (INTERFACE l.2039, l.2044),
+    and is refused NOT_READY from inside them, as from its completion (l.2043). Before, a `submit` or `cancel` could
+    reach the binding during or after another thread's release of that call, and the Runtime could read freed
+    memory.
+  - **`close(set)`** waits for a release of one of its items on another thread and releases what a handler or
+    completion added meanwhile. Operations that begin while it runs answer NOT_READY, `adopt` excepted. It does not
+    wait for the handlers and completions of what the set does not hold: the author releases those first.
+  - **Built** in logos-sdk-nim `5062085` and `34773ed` (Fable's three notes on the first). **Tests:**
+    `tests/test_calls.nim`, the last suite (five cases); four fail on `0c7c045`.
 - **Addition 2026-12-03, the Rust SDK [IMPL] (Fable's `cpp-rust-undecodable-event.md` and
   `unsubscribe-failure-and-second-close.md`, as above): an event that does not decode.** There is no `onInvalid`. A
   typed event that does not decode ends its subscription with MODULE_ERROR (INTERFACE l.1472, l.1479).
