@@ -11586,9 +11586,9 @@ their history.
   planning 2026-12-03 at `60b1407d8`.
 
 ### G754 — `lcn.metrics_source`: one interface for a node module's metrics
-- **Kind:** IMPL (built 2026-12-01 with the module ports the owner approved that day; this row was missing, review
-  of 2026-12-02, item G10) · **Specs:** INTERFACE l.318-322 (`_implements`, and the bare names of all a module's
-  contracts are unique); INTERFACE §1.4 (a contract's content is its author's); D20 (c).
+- **Kind:** IMPL (built 2026-12-01 in the Gemini session, which left no row; no answer of the owner is recorded for
+  it; row added 2026-12-03, review item G10) · **Specs:** INTERFACE l.318-322 (`_implements`, and the bare names of
+  all a module's contracts are unique); INTERFACE §1.4 (a contract's content is its author's); D20 (c).
 - **Description:** openmetrics_module collects the metrics of every module it is told of. Each module had its own
   metrics method, or none, and a consumer would need each one's contract.
 - **Decision:**
@@ -15366,6 +15366,8 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G205 | the Capability Authority's error codes and order of outcomes | GAP, settled in part (6cac8335, re-pin P6a); **OPEN** (TL-04, extended) | 7 |
 | G206 | the audit record of a repeated revoke | GAP, settled by spec text (6cac8335, re-pin P6a), reversed | 7 |
 | G207 | scope combinations in one `evaluate` | GAP, **OPEN** (TL-04, extended) | 7 |
+| G215 | the code for a routed authority call that names another consumer or carries `execution_renewal` | GAP (TF-31), interim | 7 |
+| G216 | how an established route is re-authorized after a policy change or a grant's end | GAP, settled by spec text (6cac8335, re-pin P4c) | 7 |
 | G217 | the permission scopes of an execution decision | GAP, settled by spec text (6cac8335, re-pin P6a) | 7 |
 | G218 | the state an expired route enters | GAP, settled by spec text (6cac8335, re-pin P4c) | 7 |
 | G225 | a Runtime Control subscription ended without a signal | GAP, settled by spec text (6cac8335, re-pin P3a) | 6 |
@@ -15490,6 +15492,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G357 | a completed shutdown's last record at the next open | GAP (TF-58), interim with an [IMPL] store record | 6 |
 | G358 | the lifecycle table: the audit and four readings | Reading | 6 |
 | G359 | when a blocking failure of an `unloaded` instance clears (UF-42) | GAP, interim | 6 |
+| G360 | when the Module Loader has failed, and what its failure does to what it owns | GAP (TF-57, UF-47), interim | 6 |
 | G361 | the resolver limits' maxima | Choice | 9 |
 | G362 | units and text deferred past re-pin P7 | Choice | 9 |
 | G363 | Appendix A's copies of rules the sections state | Choice | 9 |
@@ -15674,10 +15677,8 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G767 | `PKG-0453`, `PKG-0460`, `PKG-0466`, `PKG-0467` and `PKG-0518` bind without the provenance profile (corrects G702) | Reading | 12 |
 | G768 | the complete-system claim holds for a session with a `package_manager` section, on Linux and macOS (narrows G702) | SCOPE | 12 |
 | G769 | a nix build starts as many C compilers as its `cores`, not the machine's processors | IMPL | 12 |
-
 | G795 | core dumps off in every program of ours, with the switch `allow_core_dumps` | IMPL | 12 |
 | G796 | what a failed `_MODULE_init` said is in the host's log | IMPL | 12 |
-
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
 | G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |
@@ -15692,7 +15693,6 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G751 | the Windows leg runs every suite of its shard (amends G334) | IMPL | 12 |
 | G752 | a private key file on Windows (amends G149, I41) | IMPL | 12 |
 | G753 | the artifact directory, and a new work_dir or state_root, are private on Windows (amends I74, I100) | IMPL | 12 |
-
 | G725 | each `implements` entry against the primary contract (`PKG-0287`) | Reading | 12 |
 | G726 | signer facts are this run's: none before its first handoff, none after a refused one | Choice | 12 |
 | G727 | a missing signer fails an evaluation that depends on it, and no other | Reading | 12 |
@@ -15701,7 +15701,6 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G730 | a handoff is decoded and verified on a worker of its own | IMPL | 12 |
 | G731 | a `create_module` that waited for its handoff is authorized again | Reading | 12 |
 | G732 | completions and `request_cancel` in the Module Host need no dispatch worker | IMPL | 12 |
-
 | G710 | prepared calls, callback threads and the event bound of a `connect_remote` binding | IMPL | 12 |
 | G711 | what gives a remote binding's callback state back waits for the callback | IMPL | 12 |
 | G712 | subscription ends of a `connect_remote` binding | IMPL | 12 |
