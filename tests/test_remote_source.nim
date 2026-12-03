@@ -1300,8 +1300,9 @@ when defined(posix) or defined(windows):
       w: var Watch,
       call: var LogosAsyncCall,
       timeoutMs = -1,
+      meth = "get_self",
+      params = @[0xA0'u8],
   ): ErrorCode =
-    var params = @[0xA0'u8]
     var opts = LogosAsyncOptions(
       abiVersion: AsyncCallAbiVersion,
       structSize: csize_t(sizeof(LogosAsyncOptions)),
@@ -1316,8 +1317,8 @@ when defined(posix) or defined(windows):
     )
     let r = rb.vtable.prepareCall(
       rb,
-      "get_self",
-      cast[ptr UncheckedArray[uint8]](addr params[0]),
+      cstring(meth),
+      cast[ptr UncheckedArray[uint8]](unsafeAddr params[0]),
       csize_t(params.len),
       addr opts,
       addr cbs,
@@ -1977,6 +1978,59 @@ when defined(posix) or defined(windows):
         check call(rb) == ecNotAuthorised
         c.vtable.release(addr c)
         rb.vtable.release(addr rb)
+
+    test "[IMPL-DECISION G574] an answered close_route completes while an evaluation of connect_remote still waits for its decision":
+      resetFake()
+      defer:
+        resetFake()
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC, PairOpts(srcFakeCa: true))
+      defer:
+        p.finish()
+      let st = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smGoodDescRejectSession,
+          providerName: "meter_module",
+          providerRoot: p.meterRoot,
+          routeId: "route-late",
+        )
+      )
+      defer:
+        stopScriptedTarget(st)
+      var rb: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+      require establishOn(addr rb, "k1", p.meterRoot, "p-scripted").code == ecOk
+      var d: Watch
+      var c: LogosAsyncCall
+      st.holdClose.store(true)
+      require prepareOn(
+        addr rb,
+        d,
+        c,
+        meth = "close_route",
+        params =
+          encode(LogosNSRuntimeControlCloseRouteRequest(route: "route-late")).tryGet,
+      ) == ecOk
+      c.vtable.submit(addr c)
+      check until(st.held.load == 1)
+      # The change makes the source ask for its binding's next decision.
+      setScript(rule(vHang, "rc:?", "c1"))
+      hold()
+      defer:
+        release()
+      check publish(
+        PolicyChangedName, policyChanged(0, 1, Opt.some(newSeq[(string, string)]()))
+      )
+      check until(hanging.load == 1)
+      st.holdClose.store(false)
+      check until(d.returned.load == 1)
+      check hanging.load == 1
+      check ErrorCode(d.code.load) == ecOk
+      release()
+      c.vtable.release(addr c)
+      rb.vtable.release(addr rb)
 
     test "[IMPL-DECISION G714] what uses the remote side while the Runtime closes it is answered, and nothing of it is used after":
       let (w, s) = nextCaseDir()

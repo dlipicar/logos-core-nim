@@ -328,14 +328,15 @@ type
     engine: Engine
     sup: RemoteSupervisor
     inbox: Channel[SrcMsg]
-    engineJobs: Channel[EngineJob]
+    engineJobs: Channel[EngineJob] ## evaluations, one after the other
+    closeJobs: Channel[EngineJob] ## closes, which no evaluation holds up
     stopped: ptr CbLane ## stopped lanes not reaped; the actor thread's
     eventBound: int ## [G710] events waiting for one subscription's handler
     slotLock: Lock
     freeSlots: ptr SrcReplySlot
     allSlots: ptr SrcReplySlot
     actorThread: Thread[ptr RemoteSrcObj]
-    engineThread: Thread[ptr RemoteSrcObj]
+    engineThread, closeThread: Thread[ptr RemoteSrcObj]
     actorStarted: bool
     engineStarted: bool
     closing: Atomic[bool]
@@ -433,7 +434,10 @@ proc tell(r: RemoteSrc, m: sink SrcMsg) =
 
 proc postEngine(r: RemoteSrc, j: sink EngineJob) =
   if r.engineStarted:
-    r.engineJobs.send(j)
+    if j.bid != 0:
+      r.engineJobs.send(j)
+    else:
+      r.closeJobs.send(j)
 
 proc randomBytes(n: int): Result[seq[byte], string] =
   var buf = newSeq[byte](n)
@@ -501,9 +505,9 @@ proc noteRefused(
     )
   )
 
-proc engineMain(r: RemoteSrc) {.thread.} =
+proc runJobs(r: RemoteSrc, jobs: var Channel[EngineJob]) =
   while true:
-    let j = r.engineJobs.recv()
+    let j = jobs.recv()
     if j.stop:
       return
     if j.bid != 0:
@@ -530,6 +534,12 @@ proc engineMain(r: RemoteSrc) {.thread.} =
       )
     if j.asyncId != 0:
       r.tell(SrcMsg(kind: smRouteClosed, u64: j.asyncId))
+
+proc engineMain(r: RemoteSrc) {.thread.} =
+  r.runJobs(r.engineJobs)
+
+proc closeMain(r: RemoteSrc) {.thread.} =
+  r.runJobs(r.closeJobs)
 
 # Route descriptor validation (pure) ---------------------------------------------------------
 
@@ -3608,12 +3618,18 @@ proc newRemoteSrc*(
   initLock(r.slotLock)
   r.inbox.open()
   r.engineJobs.open()
+  r.closeJobs.open()
   r.inbox.send(SrcMsg(kind: smInit, textA: localRuntimeId, list: enrolled))
   try:
     createThread(r.engineThread, engineMain, r)
-    r.engineStarted = true
+    try:
+      createThread(r.closeThread, closeMain, r)
+      r.engineStarted = true
+    except ResourceExhaustedError:
+      r.engineJobs.send(EngineJob(stop: true))
+      joinThread(r.engineThread)
   except ResourceExhaustedError:
-    r.engineStarted = false
+    discard
   try:
     createThread(r.actorThread, actorMain, r)
     r.actorStarted = true
@@ -3649,7 +3665,9 @@ proc stopRemoteSrc*(r: RemoteSrc) =
   r.refuseRest()
   if r.engineStarted:
     r.engineJobs.send(EngineJob(stop: true))
+    r.closeJobs.send(EngineJob(stop: true))
     joinThread(r.engineThread)
+    joinThread(r.closeThread)
     r.engineStarted = false
   let until = getMonoTime() + initDuration(milliseconds = LaneStopMs)
   r.reapLanes()
@@ -3667,6 +3685,7 @@ proc freeRemoteSrc*(r: RemoteSrc) =
     return
   r.inbox.close()
   r.engineJobs.close()
+  r.closeJobs.close()
   r.closeSlots()
   deinitLock(r.slotLock)
   freeShared(r)

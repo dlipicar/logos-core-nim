@@ -111,6 +111,7 @@ when defined(posix) or defined(windows):
       holdList*: Atomic[bool] ## and `list_modules`
       holdSelf*: Atomic[bool] ## and `get_self`
       holdHello*: Atomic[bool] ## and the Runtime Control Hello
+      holdClose*: Atomic[bool] ## and `close_route`
       muteClose*: Atomic[bool] ## `close_route` gets no answer
       refusedWith*: Atomic[int]
         ## the code of the ProtocolError that answered the Hello response; -1: none
@@ -538,6 +539,7 @@ when defined(posix) or defined(windows):
         discard t.closeRequests.fetchAdd(1)
         if t.muteClose.load:
           continue
+        await t.waitHeld(addr t.holdClose)
         let cr = LogosNSRuntimeControlCloseRouteRequest.decode(encodeCbor(req.params)).valueOr:
           return
         let resp = encode(
