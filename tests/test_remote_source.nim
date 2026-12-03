@@ -1178,6 +1178,10 @@ when defined(posix) or defined(windows):
     w.code.store(int(reason))
     w.inside()
 
+  const SentMs = 1_000
+    ## A timeout that ends a call the target has already received, also on a
+    ## loaded machine.
+
   proc prepareOn(
       rb: ptr LogosRuntimeControlBinding,
       w: var Watch,
@@ -1253,7 +1257,7 @@ when defined(posix) or defined(windows):
         checkpoint "a timeout"
         var d: Watch
         var call: LogosAsyncCall
-        check prepareOn(addr rb, d, call, 100 * Slow) == ecOk
+        check prepareOn(addr rb, d, call, SentMs) == ecOk
         call.vtable.submit(addr call)
         check until(d.returned.load == 1)
         check ErrorCode(d.code.load) == ecTimeout
@@ -1342,8 +1346,8 @@ when defined(posix) or defined(windows):
         require connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
         var d: Watch
         var call: LogosAsyncCall
-        check prepareOn(addr rb, d, call, (if first == fiTimeout: 100 * Slow
-          else: -1)) == ecOk
+        check prepareOn(addr rb, d, call, (if first == fiTimeout: SentMs else: -1)) ==
+          ecOk
         d.hold.store(true)
         let held = st.held.load
         st.holdSelf.store(first != fiResult)
@@ -1761,7 +1765,9 @@ when defined(posix) or defined(windows):
         startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
       defer:
         stopScriptedTarget(st)
-      const Connect = "rc:?"
+      const
+        Connect = "rc:?"
+        ValidMs = max(2_000, 400 * Slow) ## the dial ends within it
       proc asked(): int =
         received().countIt(it.what == Connect and it.consumer == "c1")
 
@@ -1788,12 +1794,12 @@ when defined(posix) or defined(windows):
         if refusal == "grant":
           setScript(allow(Connect, "c1", grants = @["g1"]))
         elif refusal == "validity":
-          setScript(allow(Connect, "c1", validMs = 400 * Slow))
+          setScript(allow(Connect, "c1", validMs = ValidMs))
         check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
         if refusal == "validity":
           # [SPEC CA l.942] Its decision's end is as good as a notice.
           setScript(rule(vDeny, Connect, "c1"))
-          sleep(500 * Slow)
+          sleep(ValidMs + 100 * Slow)
           check call(rb) == ecNotAuthorised
           check until(st.activeConns.load == 0)
           rb.vtable.release(addr rb)

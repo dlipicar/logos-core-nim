@@ -1234,14 +1234,21 @@ when defined(posix) or defined(windows):
           if rec.provider.isSome and rec.provider.get.provider == "fac-view":
             return rec.remote.get.provider
 
-      proc status(): tuple[state: LogosNSRuntimeControlStateKind, failure: string] =
+      # An object: `check` leaks the tuple a nested proc returns (Nim, ARC/ORC).
+      type Status = object
+        state: LogosNSRuntimeControlStateKind
+        failure: string
+
+      proc status(): Status =
         let r = getReadinessByProvider(p.c1Rc, MeterModule, "fac-view")
         require r.code == ecOk
-        (r.resp.state.kind, r.resp.failure.get(""))
+        Status(state: r.resp.state.kind, failure: r.resp.failure.get(""))
 
       const
-        Ready = (LogosNSRuntimeControlStateKind.Ready, "")
-        Unknown = (LogosNSRuntimeControlStateKind.Error, "remote-state-unknown")
+        Ready = Status(state: LogosNSRuntimeControlStateKind.Ready)
+        Unknown = Status(
+          state: LogosNSRuntimeControlStateKind.Error, failure: "remote-state-unknown"
+        )
 
       # The first refresh, without a selector: NOT_READY is c2's answer alone.
       st.hidden.store(true)
@@ -1682,7 +1689,9 @@ when defined(posix) or defined(windows):
       defer:
         stopScriptedTarget(stMismatch)
       let deadPort = freePort()
-      let freshnessMs = uint32(if Slow > 1 or defined(windows): 5_000 else: 500)
+      # A refresh's calls have this time too (`min(max(freshnessMs, 500), 5_000)`),
+      # and what it learned is asked for within it: a loaded machine needs 5 s.
+      const freshnessMs = 5_000'u32
 
       let p = newRemotePair(
         w,
@@ -2093,7 +2102,7 @@ when defined(posix) or defined(windows):
       # Let any in-flight events from the pre-disable start settle before snapshotting.
       var prevCount = watch.meterEvents.load
       for _ in 0 ..< 20:
-        sleep(100 * Slow)
+        sleep(max(500, 100 * Slow))
         let cur = watch.meterEvents.load
         if cur == prevCount:
           break
