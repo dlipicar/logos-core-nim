@@ -9057,6 +9057,10 @@ their history.
   `docs/DAEMON.md` §5). `test_daemon_config`'s [IMPL-DECISION G377] test.
 - **Amended 2026-12-02 (G729, owner O3):** `update_permission_settings`, added to S3's methods with `logosctl permissions
   set`, is taken out of them again: an operator rule allows it.
+- **Note 2026-12-03 [IMPL]:** "The load report names each `runtime-control` scope of a deny rule whose `targets` do
+  not name modules alone." (`policy.denyTargetsReport`; logosd logs it at the start.) Such a rule refuses no
+  lifecycle or observation request, as above. The matching itself is unchanged. `test_authority`'s
+  [IMPL-DECISION G295] test; core `0867a5e3`.
 
 ### G296 — The logosctl instance and its socket
 - **Kind:** Choice (G-ctl; K20, as approved: U4; D13(a) with its four conditions; decision 9; the G83
@@ -14949,6 +14953,9 @@ their history.
 - **Tests:** daemon `tests/test_daemon_config.nim` (S15, the index), `tests/test_logosd_pkg_selection.nim`
   `[IMPL-DECISION G728]`.
 - **Status:** built 2026-12-02.
+- **Note 2026-12-03 [IMPL]:** `logosd` issues one instance's automatic grants at a time (`issueLock`), so two
+  creates with one request key on two workers issue once. Before, both could issue, and the second record replaced
+  the first's grant ids. Daemon `41444ea`; no test races the two.
 
 ### G729 — `logosctl permissions set` needs an operator rule (owner O3)
 - **Kind:** Owner decision O3 (2026-12-02) · **Specs:** RUNTIME §9.3 l.2507-2510 (`update_permission_settings`); batch D4
@@ -15665,6 +15672,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G769 | a nix build starts as many C compilers as its `cores`, not the machine's processors | IMPL | 12 |
 
 | G795 | core dumps off in every program of ours, with the switch `allow_core_dumps` | IMPL | 12 |
+| G796 | what a failed `_MODULE_init` said is in the host's log | IMPL | 12 |
 
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
