@@ -9057,6 +9057,17 @@ their history.
   `docs/DAEMON.md` §5). `test_daemon_config`'s [IMPL-DECISION G377] test.
 - **Amended 2026-12-02 (G729, owner O3):** `update_permission_settings`, added to S3's methods with `logosctl permissions
   set`, is taken out of them again: an operator rule allows it.
+- **Note 2026-12-03 [IMPL]:** "The load refuses a `runtime-control` scope of a deny rule whose `targets` do not name
+  modules alone: it would refuse no lifecycle or observation request, which names its target's module beside the
+  instance." Built in `policy.compileRule` (core `643f7706`, branch `review-deny`, in place of the load report of
+  `0867a5e3`), so it holds at a start and at a live replacement. An `allow` with such `targets` loads, and allows
+  none of those requests. Fable's check is `tier5-plans/fable-checks/rc-deny-targets-matching.md`. The matching
+  itself is unchanged; changing it, with a rule for signers (G727), is a follow-up. Test: `test_authority`,
+  [IMPL-DECISION G295] "a runtime-control deny whose targets do not name modules alone is refused at load, and at a
+  replacement; a modules-only one refuses a lifecycle request".
+  `targets: {}` is refused too, although such a deny did refuse a facade selected by its provider: its writer meant
+  every target, and the refusal says to leave `targets` out (Fable's second check,
+  `tier5-plans/fable-checks/rc-deny-load-refusal-and-remote.md`; core `80ba7388`).
 
 ### G296 — The logosctl instance and its socket
 - **Kind:** Choice (G-ctl; K20, as approved: U4; D13(a) with its four conditions; decision 9; the G83
@@ -10203,7 +10214,15 @@ their history.
     evaluations run one after the other on a thread of their own, each within the evaluation deadline. Connections a
     facade or a continuation opened have no G574 decision (5-7b) and are not concerned.
   - Under an internal policy nothing changes while the Runtime runs.
-- **Tests:** `tests/test_remote_source.nim` (`[SPEC CA l.929-943] [IMPL-DECISION G574]`).
+- **Amended 2026-12-03 [IMPL]:** the load refuses a deny rule whose remote `runtime-control` scope has `methods`,
+  `events`, or `targets`. The source asks once, with no list, so such a deny never matched, and with an allow for that
+  Runtime the consumer connected: a deny must not fail open. A deny with `runtimes` alone refuses the connection, and
+  a rule in the target Runtime's policy refuses a part. The warning above stays for an allow and an issue rule, which
+  fail closed. Core `80ba7388` (`policy.compileRule`); Fable's check as in G295's note of the same day. Unlike
+  G295's follow-up, no change of the matching can give that deny its meaning.
+- **Tests:** `tests/test_remote_source.nim` (`[SPEC CA l.929-943] [IMPL-DECISION G574]`); `tests/test_authority.nim`
+  ([IMPL-DECISION G574] "a runtime-control deny with runtimes that lists methods, events or targets is refused at
+  load, and at a replacement; …").
 
 ### G575 — Stop-deadline abort of in-flight calls on remote bindings
 - **Kind:** IMPL · **Amends:** G260 · **Specs:** RUNTIME §10.1, l.225-232 (RUN-0045).
@@ -10442,6 +10461,7 @@ their history.
   (`git diff e0d79cc25 -- c-bindings` is empty), so both archives are the library as it is, with the same
   entries, and the test archive differs only by its profile. T1 finds `start_lb_node` inside, hidden, and no
   test hook of the module's in a release artifact (no `lbg_test_` symbol, no hook string).
+- **Note 2026-12-02 (G759):** c-bindings is upstream's at tag 0.4.0 now: `git diff 0.4.0 -- c-bindings` is empty.
 
 ### G420 — The blockchain module's threads: a confined kit over C workers
 - **Kind:** IMPL, on G335, G338, G111 · **Specs:** INTERFACE l.1955, l.2100, l.2114-2115 (destroy and
@@ -10548,6 +10568,8 @@ their history.
 - **Tests:** T4, T5, T11, T6 (the devnet with a placed keystore), `test_units`; T9 checks the configuration
   the module renders under logosd.
 - **Status:** built 2026-11-22 (Tier 5 step N-3.2; I118).
+- **Amended 2026-12-02 (G757; the owner's O5):** the library's HTTP API does not run, so "no HTTP API" holds again
+  and the 2026-11-23 amendment's sentence on it is history. The configuration schema is v3 since G755.
 
 ### G423 — D6 for blockchain: `_init` starts the node, an unprepared destroy stops it
 - **Kind:** IMPL, for the owner with the stepN-3 plan (Q4 (a)) · **Specs:** INTERFACE l.2100; RUNTIME
@@ -10808,6 +10830,9 @@ their history.
     the Runtime's diagnostic in logosd's log (`the Module Host of storage ended unexpectedly`).
 
   The close takes 0 to 2 ms, so a kill strictly inside it would need a test build; the README says so.
+- **Note 2026-12-03 (core `b0603509`, G268's addition):** a core before that fix can log
+  `ended: the carrier to the Module Host failed: the carrier failed (104)` for a killed host on Linux; the suite
+  accepts either line.
 
 ### G431 — storage_module's toolchain
 - **Kind:** IMPL (Tier 5 step N-4; plan §3.2, §5.1, §5.2) · **Specs:** INTERFACE l.3353-3355;
@@ -10940,6 +10965,12 @@ their history.
   marked, the roots against the binding the Runtime accepts); v1's suites on the v2 build; T9 (v2 under logosd,
   `extends` v1).
 - **Status:** built 2026-11-22 (Tier 5 step N-5.1) and completed by N-5.3, 2026-11-23; frozen (above; I126).
+- **Amended 2026-12-02 (G755; the owner's O1):** the text that had changed in place since the freeze is contract v3,
+  which extends v2 and v1; `contracts/v2.cddl` and `contracts/config-v2.cddl` are the frozen texts again, byte for
+  byte, with their `.freeze` files. "Its comments stay free" no longer holds for the configuration schema: from
+  publication on it is not edited at all. The contract's comments stay free. The exceptions to "the library's text
+  never reaches a response" are two, `open_metrics` (G470) and `lcn.metrics_source`'s `collect_open_metrics_text`
+  (G756).
 
 ### G470 — v2's typed results and requests; `unmapped`; `open_metrics` as the recorded exception
 - **Kind:** IMPL, on D20 (c); the owner's Q5 (a), 2026-11-22; planning's P2 · **Specs:** INTERFACE §1.1-§1.7;
@@ -10977,6 +11008,8 @@ their history.
 - **Tests:** T13 `test_reads` (the goldens field by field, the full `u64` range, the `unmapped` entries, `blocks`'
   paging, every read on the devnet, and the stream against the core-form reads), T14 `test_events_v2`, `test_units`.
 - **Status:** built 2026-11-22 (N-5.1; I126).
+- **Amended 2026-12-02 (G756):** `open_metrics` is no longer the only recorded exception: `lcn.metrics_source`'s
+  `collect_open_metrics_text` carries the library's text too.
 
 ### G471 — The blockchain module's worker classes, delayed Responses, and spends never abandoned
 - **Kind:** IMPL, on G420, G338 · **Specs:** INTERFACE l.2018-2028 (the caller's timeout and cancel); TRANSPORT
@@ -11071,6 +11104,9 @@ their history.
   deposits into it, a note raced), T18 `test_two_nodes` (Blend's join on three nodes; upstream draft 219),
   `test_units`.
 - **Status:** built 2026-11-22 (N-5.2) and amended 2026-11-23 (n5-2b; I126).
+- **Amended 2026-12-02 (G763; Fable and planning):** `interrupted` means that the module cannot know the outcome,
+  for one of three causes: the process that ran the spend ended (as above), the spend's job panicked, or the node's
+  answer was lost. `failed` still says that nothing was spent.
 
 ### G473 — The blockchain module's keys: a copy and a rename, applying at the next start
 - **Kind:** IMPL, for the owner with the stepN-5 plan (Q2 (c), 2026-11-22); planning's rulings of 2026-11-23 on
@@ -11161,6 +11197,12 @@ their history.
   while the digest holds), T9 (I133's case under logosd), T12 (no module source names `show_config`),
   `test_units`.
 - **Status:** built 2026-11-22 (N-5.1; I126).
+- **Amended 2026-12-02 (the owner's O4 and O5):**
+  - the stock start is replaced by the module's own `start_lb_node`, which leaves the library's HTTP API out, and
+    the acceptance of 2026-11-22 goes with it (G757). `SystemSig` and G340's exception are unchanged;
+  - `pow_start_mining` and `pow_stop_mining` are methods of v3, as toggles of the running node (G758). The
+    configuration still decides what a start does;
+  - c-bindings is upstream's at tag 0.4.0 (G759).
 
 ### G475 — Blockchain's v2 D6 row: no preparation method, provisionally
 - **Kind:** IMPL, for the owner with the stepN-5 plan (Q4 (i), 2026-11-22, on desktops and servers, Linux and
@@ -11215,6 +11257,10 @@ their history.
 - **Tests:** T12 (the format, the roots against the binding the Runtime accepts, every method and event in exactly
   one class under each contract, a v1 name in the same class under both roots), T9 (the scopes under logosd).
 - **Status:** built 2026-11-22 (N-5.1; `spend` and `keys` filled by N-5.2 and N-5.3; I126).
+- **Amended 2026-12-02 (G758, G756):** a sixth class, `pow-mining`, for `pow_start_mining` and `pow_stop_mining`, in
+  v3 only and apart from `spend`, with `"remote": "never"` [IMPL]. An entry's contract is `v1`, `v2` or `v3`, and
+  T21 takes over the class tests from T12. The methods of `lcn.metrics_source` are in no class: they are granted on
+  that interface's own root.
 
 ### G479 — What a module contract keeps of its library's surface: the specified, even undelivered
 - **Kind:** FREE (planning's rulings on Fable's `tier5-plans/fable-checks/stepN-5-blend-withdraw.md` and
@@ -11240,6 +11286,8 @@ their history.
   - **An accepted risk:** a fixing bump that adds an argument, such as a fee limit, cannot be carried by frozen v2;
     the module passes none, as for `transfer_funds` (G481).
 - **Status:** decided 2026-11-22 (planning); built in N-5.2 (I126).
+- **Amended 2026-12-02 (G761; the owner):** `blend_withdraw` still fails with the library at 0.4.0, and
+  `POST /sdp/withdrawal`, the way out the README named, is gone with the HTTP API (G757).
 
 ### G480 — When storage_module's contract and configuration schema freeze
 - **Kind:** FREE (Tier 5 step N-4; planning's ruling 2026-11-22, the rule blockchain's v2 has) · **Specs:** INTERFACE
@@ -11278,6 +11326,57 @@ their history.
 - **Frozen** at N-4.5's merge into `logos-core-module`, storage `ca6b8687` (2026-11-23; I119): `storage_module.cddl`,
   `storage_module_configuration.cddl` and `config.nim`'s defaults as they are there (unchanged since `a536b833`). From
   here a change to any of them is a new version, and N-6a is told.
+- **Amended 2026-12-02 (the owner: "New v2, a break"; review of 2026-12-02, its items G1 and O1).** `fe43ffae`
+  (2026-12-01) edited the frozen contract in place. v1 is kept as a record: `contracts/v1.cddl` and
+  `contracts/v1_configuration.cddl`, the texts at `ca6b8687`, roots
+  `e3ba2e46526d0b2e049eec3c7835bb90316545cc2765a2aa2d1e5605159ed8e4` and
+  `479fd7adbdbc145be594dd2f7842bcf5a5f01201517aad688e6a8c558031b781`. The current text is **v2, and v2 does not
+  extend v1** (COMMITMENT l.966-976): `storage.collect_metrics` went with its request, response, `storage.metric`
+  and `storage.metric_label`, and cannot come back beside `lcn.metrics_source` (G754), whose method has the same
+  bare name (INTERFACE l.319-322). Every other v1 declaration is in v2 unchanged; v2 adds the `storage.name_*`
+  methods and implements `lcn.metrics_source`.
+- **v2 frozen** at storage `ef6f353e` (the declarations of `fe43ffae`), root
+  `21c2461c37aef74bf882f13d77254f328275215a3225323b5b2953b415f5cf28`; `contracts/v2.cddl`, `v2.freeze`. The
+  configuration schema is byte for byte v1's, so v2 has none of its own and a configuration retained under v1 stays
+  eligible (CONFIGURATION l.145). A `.freeze` line is `<commit> <path> <schema root>` [IMPL].
+- **Effects that changed under the frozen schema** with storage v0.6.0 (`a8baf69d`, storage `4fe02344` to
+  `31291f47`). No new version: the members, their types and the module's defaults stay. The README has the list, and
+  it holds where the schema's comments say otherwise:
+  - `nat_tuning.max_queue_size` and `min_confidence_permille` have no effect. `max_queue_size: 0` was refused at
+    `ca6b8687` and is accepted now; a `min_confidence_permille` over 1000 is still refused.
+  - `nat_tuning.num_peers_to_ask`: was the peers an AutoNAT round contacts; now the target number of connected peers
+    eligible for AutoNAT callbacks, which the node looks for through service discovery.
+  - `nat_tuning.observed_addr_min_replies`: was the identify replies that must show an address before it is used;
+    now the distinct peers that must report it before AutoNAT probes it. Capped at the number of bootstrap nodes,
+    before and now.
+  - `nat_tuning.schedule_interval_ms` is also the interval of the service lookups (with `mix.enabled`, at `extip`
+    too); `max_relays` is also how many relays the node keeps looking for.
+  - `mix.dht_proxies`: every value accepted before is accepted at `_init`, which only parses it. A record is used
+    only with a `/mix` address of its own peer, and is skipped silently without one. The protocol is
+    `/storage/dht-proxy/2.0.0`, so nodes older than v0.6.0 do not answer. Only a node run with storage's
+    `--dht-proxy-server` serves it, which the module never sets, so another storage_module with `mix.enabled` no
+    longer does. Proxies found by service discovery are used too; with none usable, private lookups fail.
+  - `mix.dht_proxy_max_in_flight` has no effect. `mix.pool` was the whole pool; its members stay, and discovered
+    relays are added. `mix.enabled` at `extip` also advertises the node as a Mix relay; `autonat_server` and
+    `relay_server` are also advertised in service discovery.
+- **Comments.** The contract's are free (COMMITMENT l.196); the kit embeds its text, so `generated/` is written
+  again after a change. The configuration schema's are not, which replaces "its comments stay free" above: the
+  freeze compares declarations, but core compares bindings by `bindingDigest` (`src/logos_core/runtime/config.nim`),
+  blake3 of the binding's CBOR, document text included. A comment edit there changes the binding, so every existing
+  instance must be replaced (CONFIGURATION l.255: state transfer, configuration supplied again). Not without a
+  reason worth that.
+- **`name_publish` and `name_stop_publishing` are administrative** (planning and Fable): the contract's header names
+  them, and asks that a policy which gives a caller the data methods names those (`access.methods`) and leaves the
+  administrative ones out. `seqnum` is the caller's; the README has what a publish at the highest value does.
+- **At each bump of the wrapped library** (a rule of Fable's and planning's, not the owner's): diff its
+  configuration (removed settings, defaults, descriptions, validation) and record every change of effect under the
+  frozen schema. The baseline is every value that a released version accepted under the same schema commitment: a
+  change that makes one fail `_init`, or changes what an absent member does, goes to planning before the bump
+  merges.
+- **Tests** of the amendment: `test_contract_freeze` (flake check `test-contract-freeze`); `test_module_config`
+  ("refusals name the configuration's field": `max_queue_size` 0 is accepted); `test_module_hosted`, which runs v2
+  under logosd with both interfaces. Built 2026-12-02 (storage `9527f240`), accepted by planning 2026-12-03 at
+  storage `f672d7de`.
 
 ### G481 — The blockchain module's spends carry no fee reserve: an accepted risk
 - **Kind:** FREE (planning's ruling on Fable's `tier5-plans/fable-checks/stepN-5-2-store-and-fee.md`, 2026-11-22) ·
@@ -11304,6 +11403,408 @@ their history.
     (`epochRoom`).
 - **Status:** decided 2026-11-22 (planning); the README's limit and the contract's comments at the three methods
   built in N-5.2 and n5-2b (I126).
+
+### G531 — delivery_module: a confined kit in a process of its own, one instance per process
+- **Kind:** IMPL (Tier 5 step N-5d.5; `tier5-plans/stepN-5d-plan.md` §3.2; numbered in the plan's §11, row added
+  2026-12-03), on G111, G421 · **Specs:** INTERFACE l.1955, l.2100, l.2114-2115 (destroy and calls in flight).
+- **Decision:** a confined kit with `--async-api`. The node lives on the module thread, with the broker scope
+  delivery's library uses. Placement `hosted_dynamic`, one instance per process (G111), as G421, for two reasons:
+  - process-wide state: the RLN plugin's callback table, the logging settings, the metrics registry, the broker
+    timeouts;
+  - threads that can outlive `_destroy`: the discovery worker after its grace, and `getaddrinfo` reapers. A host
+    never unloads the library and ends with the process.
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
+
+### G532 — delivery_module links delivery's own `rln_stubs.c`, and refuses what would reach a stub
+- **Kind:** IMPL (Q2 (c): planning's ruling of 2026-11-26, after Fable's F2 and the addendum's §10.3 and §10.4 in
+  `tier5-plans/fable-checks/stepN-5d-plan.md`; row added 2026-12-03) · **Specs:** CONFIGURATION l.241 (a failed
+  initialization); plan §3.6.
+- **Description:** delivery's on-chain RLN backend links zerokit. The module runs the external backend only, through
+  rln_module (G533), and delivery built with `-d:disable_rln` refuses any configuration that turns RLN relay on,
+  that one too (`node_factory.nim`).
+- **Decision:**
+  - The module is built without `-d:disable_rln` and compiles delivery's
+    `logos_delivery/waku/rln/rln_evm/rln_stubs.c` in place: no copy, no zerokit, no LTO. All 41 stubs abort when
+    called.
+  - **`_init` refuses** any resolved configuration that turns on the on-chain backend, the preset's fields included
+    (`twn`, `cluster_id` 1), since configuration alone could otherwise end the process in `abort`; and one with
+    `rlnDisableValidation` true, which an environment variable can set. The module does not expose that field.
+  - **RLN is never silently off.** With `rln` configured, `_init` checks right after `new` that the node's backend
+    is the external one; with `mix_rln`, that Mix's is mounted. Otherwise delivery would log that RLN is off and
+    accept every message.
+  - **Three build checks** keep the argument true over delivery's bumps: symbols (all 41 stubs defined, no undefined
+    zerokit symbol), sources (`tools/check_rln_sources.nim`) and counts (41 stubs, 41 imported names).
+- **Not chosen:** (a) linking zerokit's `librln` as delivery's own flake does (a Rust build, a download, two zerokit
+  versions in one node); (b) a delivery patch that makes `-d:disable_rln` refuse the on-chain backend alone (G432).
+- **Tests:** `test_contract_delivery` ("refuses empty dns_name_servers and on-chain RLN presets", "refuses env
+  rlnDisableValidation and ignores hostile env vars"); `test_impl_rln_bridge` ("shipped presets: twn refused,
+  non-onchain presets accepted without rln_evm (F2)", and the external mount check on a real node); the three build
+  checks.
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
+
+### G533 — delivery_module's RLN bridge to rln_module
+- **Kind:** IMPL (plan §3.2, with Fable's F4 and F6 and the addendum's §10.3 and §10.5; row added 2026-12-03) ·
+  **Specs:** none: both sides of the callbacks are delivery's.
+- **Decision:** delivery's RLN plugin callbacks and Mix's fire on the node's thread, which is the module thread, so
+  the bridge needs no foreign thread. Each makes an `invokeAsync` on the route to rln_module and answers through
+  `logosdelivery_rln_response`.
+  - **The bridge never makes a verdict.** A timeout, a refusal, a lost route or a reply it cannot read is answered
+    as an error, in the dialect of the call it answers, and delivery drops the message.
+  - **Deadlines:** delivery's own timeout less a margin, so that the bridge's answer arrives first: 13 s for the
+    local calls (delivery waits 15 s, the plugin's and Mix's alike) and 95 s for the registry and proof calls
+    (delivery waits 100 s) [IMPL].
+  - **No busy answer for validation** under normal load: a send whose validation is not answered fails for good, and
+    its message id is spent. Calls are held up to the deadline; the bound is 512 [IMPL], far above delivery's 64 for
+    Mix, and what it refuses is counted in `node_info` (`rln-refused-calls`).
+  - **When the provider goes away,** pending calls are answered as transient failures and the route is established
+    again at the next call. The bridge keeps no other state.
+  - The module does not set delivery's proof-rejected hook, which upstream leaves nil for the external backend on
+    purpose. The limit is documented.
+  - The route is bound to the rln instance by name (`rln.provider_instance`, and the policy): a verdict is worth
+    what the route's binding is worth.
+- **Tests:** `test_impl_rln_bridge` (the four plugin calls, a bad proof rejected, never a verdict; more than 64
+  validations held, the refusal cap counted, a provider's drop and recovery; a real node with Mix's RLN and its cap
+  of 64).
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
+
+### G534 — delivery_module's discovery bridge to libp2p_module
+- **Kind:** IMPL (the owner's Q4 (a), 2026-11-26: plugin mode through libp2p_module; plan §3.2, under Fable's F5 to
+  F7; row added 2026-12-03), on G98, G420 · **Specs:** none: the plugin's verbs are delivery's.
+- **Decision:** the verbs of delivery's service-discovery plugin run on delivery's worker thread. They post to the
+  module thread and wait, under six conditions (F5):
+  1. One slot per call in C shared memory, with three states under a lock: waiting, answered, abandoned. Whoever
+     finds the other side gone frees the slot.
+  2. No Nim value crosses the threads: arguments, results and the lookup's JSON use one allocator, and so does the
+     vtable's `freeString`.
+  3. The waiting slots are in a list. They are woken with an error before the node stops, and a verb that comes
+     after the close is answered at once.
+  4. The wait is shorter than the declared timeout: `requestTimeoutMs` is 30 s and the wait 25 s; `start` waits 18
+     s, under delivery's own 20 s; `stop` and `stop_advertising` wait 5 s (F7).
+  5. The bridge's state is static and never freed, so an abandoned worker may call after destroy (G420's rule; G111
+     makes it safe).
+  6. `start` is idempotent: it can come twice with no `stop` between.
+  - **What the bridge keeps** (F6): the advertisements and interests it was handed, since delivery hands each over
+    once. They are replayed on the new route after libp2p_module has restarted.
+  - **The lease:** an advertisement carries one, 120 s [IMPL], which the bridge renews at half its time while the
+    route lives. libp2p_module drops an advertisement whose lease lapses, so a delivery that died does not stay
+    advertised.
+- **Tests:** `test_impl_disco_bridge` (the six conditions, the lease, a provider's drop and the replay, a verb after
+  destroy; a real node with a hung lookup stops in under 15 s).
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
+
+### G535 — delivery_module's contract v1: the node's flow, and `correlation`
+- **Kind:** FREE, on D20 (c), G97, G99, G100 (plan §3.3, with Fable's F13; row added 2026-12-03) · **Specs:**
+  INTERFACE §1.4 (a contract's content is its author's); TRANSPORT l.832-834; RUNTIME l.1190-1191.
+- **Decision:**
+  - **v1:** `start`, `stop`, `node_state`, `send`, `subscribe`, `unsubscribe`, `connection_status`, `node_info`,
+    `available_node_info_ids` and `version`, and seven events: four for a send (`message_queued`, `message_sent`,
+    `message_propagated`, `message_error`), `message_received`, `connection_status_changed` and
+    `node_state_changed`. All typed, payloads as `bstr`, no path (G99). A method that needs a running node answers
+    the typed `not-started`.
+  - **`correlation`:** a `send`'s events may reach the caller before the Response, and delivery's request id is in
+    the Response alone, so it must not be the only means to recognize them (TRANSPORT l.832-833). `send` takes a
+    value of the caller's, at most 32 bytes, and the module echoes it in every event of that send. Four rules:
+    - The empty value means that the caller does not correlate.
+    - A message already in delivery's queue gets the queued task's request id, so two sends can share one. Each
+      event is published once for each correlation value.
+    - The map is bounded by delivery's send queue and by age; an event whose entry is gone carries the empty value.
+    - Every subscriber sees every send's events and values: they are neither authority (TRANSPORT l.834) nor
+      private.
+  - **Subscriptions are the node's, not the caller's:** a second `subscribe` does nothing, and one `unsubscribe`
+    ends the topic for every consumer. Every subscriber gets every topic's messages.
+  - **A send that failed on RLN** has a typed reason (`rln-…`) in `message_error_event`, with `retryable` true. A
+    retry is a new send and spends a new message id.
+  - **v2 was planned and is not built:** reliable channels, `store_query` bounded by bytes with a cursor, and the
+    kernel's debug calls.
+- **Tests:** `test_contract_delivery` (two nodes on loopback, send and receive with correlation; the lifecycle and
+  `not-started`); `test_impl_rln_bridge` (the correlation map, the error classification).
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`); `lcn.metrics_source` (G754) and the kernel entry layer
+  added 2026-12-01 (`c8184bf65`); frozen as v1 (G720).
+
+### G536 — D5 for delivery_module: typed configuration, no environment, no path
+- **Kind:** IMPL (plan §3.6, with Fable's F19; row added 2026-12-03), on G422 · **Specs:** CONFIGURATION l.223 (a
+  start uses one configuration record, selected before it); PM l.1183 (a module may get resource locations through
+  its configuration).
+- **Decision:**
+  - `delivery_module_configuration.cddl`'s typed configuration alone, with no path in it. Its defaults, and what
+    `_init` refuses, are G720's.
+  - The module always sets itself: local storage at `<state_dir>/data`, the archive, peer persistence, REST and the
+    metrics server off. No port mapping: `nat` is `none` or `extip`.
+  - `dns_name_servers` is required and not empty: an empty list reaches a const-seq branch of delivery that crashes
+    under refc (upstream draft 226), and it aims the online probe, so an offline node names `127.0.0.1`.
+  - **The node key** is made at the first `_init` in `<state_dir>/node.key`, with mode 0600 in the call that creates
+    it, and reused afterwards. A key file that others can read or write is refused. `<state_dir>/data` is made 0700.
+- **Tests:** `test_contract_delivery` ("node.key created 0600, reused across restart, loose perms refused", "refuses
+  empty dns_name_servers and on-chain RLN presets", "refuses env rlnDisableValidation and ignores hostile env
+  vars").
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`); frozen as v1 (G720).
+
+### G537 — D6 for delivery_module: `_init` builds the node and does not wait for its start
+- **Kind:** Owner (Q5 (a), 2026-11-26, asked twice) and IMPL (plan §3.7; row added 2026-12-03) · **Specs:** RUNTIME
+  l.3739 (declared methods before an administrative stop); INTERFACE l.2100.
+- **Decision:**
+  - **`_init`** resolves and checks the configuration, installs the RLN bridge, builds the node, checks the RLN
+    backend (G532) and installs the discovery bridge, so a bad configuration fails `_init`. Then it starts the node
+    on the module thread and returns.
+  - **`ready` is not running.** `node_state` and its event say `starting`, `running`, or `failed` with delivery's
+    reason. Delivery's start does not fail on membership: it waits up to 100 s for the check and starts regardless,
+    so an `_init` that waited would block that long and learn nothing more. What (b), waiting, would have bought: a
+    start that fails, for one on a port in use, fails `_init`.
+  - **`stop`** is the declared preparation method (RUNTIME l.3739), and `start` starts a stopped node again.
+  - **An unprepared `_destroy`** does what `stop` does, then drops the listeners. The discovery bridge's bounds
+    (G534) keep either under 15 s: the waiting verbs are woken first.
+- **Tests:** `test_contract_delivery` ("lifecycle, version, node_info, not-started, and restart");
+  `test_impl_disco_bridge` (a real node with a hung lookup stops in under 15 s).
+- **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
+
+### G720 — delivery_module's contract and configuration schema freeze as v1
+- **Kind:** FREE (the owner, 2026-12-02: "Freeze it now"; review of 2026-12-02, its items G1 and O1) · **Specs:**
+  INTERFACE §1.4; COMMITMENT l.966-976; CONFIGURATION l.145, l.183-186, l.241, l.246, l.255.
+- **Description:** no record froze the contract, and `c8184bf65` changed it in place.
+- **Decision:** the texts are frozen as v1 at `c8184bf65`: every declaration of `delivery_module.cddl` (root
+  `6d61598a06751a798889b886a81f63381720e5ee57a2b9a9a997212e3b49b89e`) and of `delivery_module_configuration.cddl`
+  (root `ebdaf65388b81cb251ac0ec042bdac6ea0b30b362a47651cec9e31a6436266ee`, subtree root of `delivery.configuration`
+  `3027cf933b92f03086e10988d8a735ce410c35efab5bf3b5ec133075555721be`). A change is a new version with its own
+  record. `contracts/v1.cddl`, `v1_configuration.cddl`, `v1.freeze`.
+- **The defaults and refusals are `src/module/config.nim`'s at `0c6d39012`.** With the kernel entry layer, `mode`,
+  `reliability` and `rate_limit` are refused at `_init` (review item G12) [IMPL]. That refusal is part of v1 (the
+  owner, 2026-12-02: "Keep it"). lcn-node v0.4.1 locks `c8184bf65`, which accepted the three there and ignored them,
+  and nobody was running it. This is no precedent. What `_init` refuses among schema-valid values is part of the
+  freeze: a new refusal later is a new version or the owner's call, and dropping one is free.
+- **Defaults config.nim sets itself, frozen:** `entry_layer` messaging; `mode` Core (messaging and channels);
+  `listen_ip` 127.0.0.1, `nat` none, `tcp_port` 0, `quic` true, `discv5_udp_port` 0; `static_nodes`,
+  `bootstrap_enrs`, `kad_bootstrap_nodes` empty; `store_client` false, `log_level` warn, `send_queue_capacity` 1000
+  (0 is read as 1000); `rln.epoch_size_sec` 0, `rln.max_epoch_gap` 0, `rln.provider_instance` empty; `mix` true when
+  `mix_rln` is given; `discovery` none without a preset, builtin_kad with one; without a preset only, `cluster_id`
+  3, `num_shards` 1, and `discv5`, `mix`, `reliability` false. Always off: store server, peer persistence, REST,
+  metrics server, websocket, on-chain RLN.
+- **The rest is logos-delivery's at the pin, not frozen** (`defaultKernelConf` and the preset's contents): `relay`,
+  `filter`, `lightpush`, the two kad lookup intervals, `mix_rln.rln_identifier`, the details of `rate_limit`, and
+  with a preset its cluster, shards, discv5, mix and reliability. Read again at each bump. A preset that upstream
+  renames, removes or moves to on-chain RLN makes a retained value fail at `_init`.
+- **A retained configuration the module refuses** stays current and each start fails (CONFIGURATION l.241, l.246);
+  the operator stages a replacement under the same schema (l.183-186). Core's log has what the module said (G796).
+- **Comments.** As G480 has it: free in the contract, not in the configuration schema (`bindingDigest`,
+  CONFIGURATION l.255).
+- **At each bump of the wrapped library** (a rule of Fable's and planning's, not the owner's): diff its
+  configuration (removed settings, defaults, descriptions, validation) and record every change of effect under the
+  frozen schema. The baseline is every value that a released version accepted under the same schema commitment: a
+  change that makes one fail `_init`, or changes what an absent member does, goes to planning before the bump
+  merges.
+- **Tests:** `test_contract_freeze`; `test_contract_delivery` ("refuses mode, reliability and rate_limit with the
+  kernel entry layer").
+- **Status:** built 2026-12-02 (logos-delivery `369830603` the freeze, `0c6d39012` the refusal); accepted by
+  planning 2026-12-03 at `60b1407d8`.
+
+### G754 — `lcn.metrics_source`: one interface for a node module's metrics
+- **Kind:** IMPL (built 2026-12-01 in the Gemini session, which left no row; no answer of the owner is recorded for
+  it; row added 2026-12-03, review item G10) · **Specs:** INTERFACE l.318-322 (`_implements`, and the bare names of
+  all a module's contracts are unique); INTERFACE §1.4 (a contract's content is its author's); D20 (c).
+- **Description:** openmetrics_module collects the metrics of every module it is told of. Each module had its own
+  metrics method, or none, and a consumer would need each one's contract.
+- **Decision:**
+  - **One interface contract,** `lcn.metrics_source`, in logos-sdk-common
+    (`logos_sdk_common/contracts/lcn_metrics_source.cddl`), root
+    `3ada1c27f23d15cce47a06364185cf528b5131f94025a5ba4e66434b4b381cd3`. A provider names that root in `_implements`.
+  - **Two methods.** `collect_metrics` answers typed metrics: name, kind (`counter`, `gauge`, `histogram`,
+    `gaugehistogram`, `summary`, `info`, `stateset` or `unknown`), help, labels, and the value as text of 1 to 64
+    bytes. `collect_open_metrics_text` answers one OpenMetrics text of at most 1 MiB. Both have a `failure` arm with
+    `unavailable`, `metrics-off`, `too-large` or `failed`, and an optional detail.
+  - **A provider serves the one that fits its library** and answers `unavailable` to the other, naming the one to
+    use: storage the typed one, blockchain and delivery the text. For blockchain the text is G470's second recorded
+    exception (G756).
+  - **The consumer** names each provider in its configuration: a target's `format` is `data` for `collect_metrics`
+    (the default) and `text` for `collect_open_metrics_text`. It calls over ordinary routes.
+  - **Authority.** The interface has a root of its own, so a policy grants its methods on that root; no policy class
+    of the blockchain module holds them (G756).
+- **Tests:** openmetrics_module's `logos_module/tests/run_hosted_e2e.py`; storage's `test_module_hosted`; delivery's
+  `test_contract_delivery` and `test_contract_freeze`; blockchain's T13, T21 and T9.
+- **Status:** built 2026-12-01: logos-sdk-common `1da5c8c`, blockchain `d15f99940`, storage `fe43ffae`, delivery
+  `c8184bf65`, openmetrics_module `5eb2de2` (its review fixes `21e6c10` and `b055d8f`, 2026-12-02).
+
+### G755 — The blockchain module's contract v3, and its configuration schema v3 (amends G469; owner O1)
+- **Kind:** Owner (2026-12-02, "Publish as v3"; review of 2026-12-02, its item O1), and IMPL · **Specs:** COMMITMENT
+  l.966-976; INTERFACE l.1693-1711; CONFIGURATION l.145, l.255.
+- **What was wrong:** the frozen contract and configuration schema (G469) had changed in place.
+- **Decision:**
+  - The text that had changed in place since the freeze (`a834055da`) is published as **v3**: v2's 36 methods and
+    three events, plus `pow_start_mining` and `pow_stop_mining`, and `lcn.metrics_source` (G754) under
+    `_implements`. It extends v2 and v1 (COMMITMENT l.966-976), so the module offers all three as exact contract
+    views, and the descriptor and the record name v1's and v2's roots under `extends` (INTERFACE l.1693-1711; G393).
+  - `contracts/v2.cddl` and `contracts/config-v2.cddl` are the frozen texts, byte for byte. `contracts/*.freeze`
+    name the commit, `contracts/roots` the schema roots:
+    - v1 `03645da28cfc6dde572d4afbca2a062c28c72213be887c160c656b91923df0ec`
+    - v2 `b2e01cef3f8b542af86ebe9ed86521b5e8da16f7a64992e0e6b66c950bc9a97f`
+    - v3 `fb776fef9a6b27cf6ecc646dbf7af82dd243321908bac4394c3a92adc5be6fc2`
+    - configuration v2 `0c6cbb3165180783969a9405230c9c7e8c7c14f049cd61168ed08b4d383ec0f0`
+    - configuration v3 `635882383116664479bf5b29788e09b90a14ecc03cc487943af7e871c7191403`
+  - **Configuration v3** adds one optional member, `metrics`: the reason for a new version. A configuration schema
+    has no extension, so a value retained under v2's commitment is not eligible (CONFIGURATION l.145), and a changed
+    binding makes a new instance (l.255). The binding holds the document's text (core's `bindingDigest`, G480), so
+    from publication on `blockchain_config.cddl` is not edited at all, comments included. This replaces G469's "its
+    comments stay free" for the configuration schema. The contract's comments stay free.
+  - **The last comments** went in with the closing commit `40be4fb35`, before publication (planning, 2026-12-03). No
+    root moved.
+  - **An operator with an instance of an earlier version replaces it** (DAEMON.md, "Replacing an instance"): the old
+    value from `logosctl config get`, a new instance id and state assignment, the v3 record, the complete value as
+    `provisioned_configuration`, and a `state_transfers` entry with `move`.
+- **Tests:** T2, T12 `test_contract_v2` (v2 against v1, both freezes), T21 `test_contract_v3` (v3, and every root in
+  `contracts/roots`), T9 (under logosd: a call and `describe` through v1's and v2's views), v1's and v2's suites
+  unchanged on the v3 build.
+- **Status:** built 2026-12-02 (logos-blockchain `d5f52f748`, `20b5d9a97`; `40be4fb35` of 2026-12-03); accepted by
+  planning 2026-12-03.
+
+### G756 — `lcn.metrics_source`'s text is the second recorded exception (amends G470)
+- **Kind:** IMPL · **Specs:** D20 (c); INTERFACE §1.4 (a contract's content is its author's).
+- **Decision:** `lcn.metrics_source`'s `collect_open_metrics_text` is the second recorded exception that carries the
+  library's text, beside `open_metrics`. Its methods are in no policy class: they are granted on that interface's
+  own root (G754).
+- **Tests:** T13, T21, T9.
+- **Status:** built 2026-12-01 (logos-blockchain `d15f99940`), recorded 2026-12-02; accepted by planning 2026-12-03.
+
+### G757 — The blockchain module does not start the library's HTTP API (amends G474 and G422; owner O5)
+- **Kind:** Owner (2026-12-02, "Turn it off", and the same day "keep it off"; review item O5) · **Specs:** none: the
+  API is the library's, outside the Runtime.
+- **What was wrong:** the stock start ran an unauthenticated API on a local port, where any local process could
+  spend and sign outside the policy classes (G474, DEPLOYMENT §26).
+- **Decision:** `node::start_lb_node` takes the list that the library's `get_services_to_start` gives and leaves
+  `RuntimeServiceId::Http` out. No library patch, and no other service uses it (the devnet suites). **It stays off
+  and gets no switch:** no configuration member, environment variable or call starts it. The rendered user
+  configuration still names `127.0.0.1:0`, which nothing binds [IMPL]. G474's "stock start" is replaced by the
+  module's own `start_lb_node`; `SystemSig` and G340's exception are unchanged.
+- **Tests:** T4 and T11 (the node has no TCP listener).
+- **Status:** built 2026-12-02 (logos-blockchain `9f57937ba`, `7f2cf4df6`); accepted by planning 2026-12-03.
+
+### G758 — `pow_start_mining` and `pow_stop_mining` are toggles of the running node (amends G474 and G476; owner O4)
+- **Kind:** Owner (2026-12-02, "Keep, documented"; review item O4), and IMPL · **Specs:** INTERFACE §1.4 (a
+  contract's content is its author's).
+- **What was wrong:** G474 (Q3 (a)) had dropped the toggles, and `d15f99940` (2026-12-01) had added these two.
+- **Decision:** both are kept. A toggle lasts until the next start, a restart policy's included, and changes no
+  configuration; `pow_status.mining` is the running state. They have a policy class of their own, `pow-mining`, in
+  v3 only, apart from `spend`, with `"remote": "never"` [IMPL].
+- **Tests:** T4, T13, T21, which takes over the class tests from T12.
+- **Status:** built 2026-12-02 (logos-blockchain `08c8ec11c`); accepted by planning 2026-12-03.
+
+### G759 — c-bindings is upstream's at tag 0.4.0 (amends G474 and G419)
+- **Kind:** IMPL (review item G12) · **Specs:** none.
+- **Decision:** `git diff 0.4.0 -- c-bindings` is empty. The `rlib` crate-type that `ac459f26a` had added is gone;
+  no crate used it.
+- **Status:** built 2026-12-02 (logos-blockchain `951123402`); accepted by planning 2026-12-03.
+
+### G760 — A job that panics is answered
+- **Kind:** IMPL (review item G4) · **Specs:** RUNTIME l.3655 (an ordinary invocation failure is not by itself a
+  failure of the realization).
+- **What was wrong** (by reading; the trigger was plausible, not shown): the Rust port (`ac459f26a`) had lost the
+  containment of a panic in a job, which left the call unanswered and `_destroy` waiting.
+- **Decision:** the worker catches the unwind. The call answers `library-error` (a recorded spend: G763), the worker
+  goes on and `destroy` returns. The panic's text stays on standard error, never in an answer.
+- **Tests:** T7's two cases labelled `[G4]` (the review's item), with the hook `panic_job=network|long`.
+- **Status:** built 2026-12-02 (logos-blockchain `690dfdc18`); accepted by planning 2026-12-03.
+
+### G761 — A stake locked by `blend_join_as_core_node` stays locked until the library is fixed (amends G479)
+- **Kind:** Owner (2026-12-02, with "keep it off", G757) · **Specs:** INTERFACE §1.4 (a contract's content is its
+  author's).
+- **Decision:** `blend_withdraw` fails with the library at 0.4.0 (upstream draft 217), and the way out the README
+  named, `POST /sdp/withdrawal`, is gone with G757. So a stake locked by `blend_join_as_core_node` stays locked
+  until a library version that fixes 217. The contract's comment, the README and the daemon's guides say so before
+  the join.
+- **Status:** documented 2026-12-02 and 2026-12-03 (logos-blockchain `d5f52f748`, `9f57937ba`, `7f2cf4df6`,
+  `40be4fb35`; logosd-nim `997a923`).
+
+### G762 — The blockchain module keeps `report_failure`'s call until it has an outcome
+- **Kind:** IMPL (a defect of the Rust port `ac459f26a`, found by T9) · **Specs:** INTERFACE l.2041 (§2.9.1: the
+  release of a submitted call that has no outcome cancels it); RUNTIME l.3654.
+- **What was wrong:** the module dropped the prepared call as soon as it was submitted. That released it, so the
+  Runtime often never ran the report, and the instance stayed `ready` with a stopped node.
+- **Decision:** the module keeps `report_failure`'s prepared call in its state until `_destroy`, which closes it
+  before the binding goes.
+- **Tests:** T9's SIGINT step. On framework.lan it failed 6 to 7 times of 8 before the fix and 0 of 8 after it.
+- **Status:** built 2026-12-02 (logos-blockchain `e888f025e`); accepted by planning 2026-12-03.
+
+### G763 — A spend whose outcome the module cannot know is recorded `interrupted` (amends G472)
+- **Kind:** IMPL (Fable's ruling, taken by planning, 2026-12-02;
+  `tier5-plans/fable-checks/blockchain-v3-panicked-spend.md`) · **Specs:** INTERFACE l.2026; RUNTIME l.3787.
+- **What was wrong:** `failed` promises that nothing was spent and that a retry takes a new id. A job can panic, or
+  an answer be lost, after the post, so a caller that obeyed the contract would pay twice.
+- **Decision:** such a spend is recorded `interrupted`, never `failed`. The answer is `request-interrupted`, from
+  the record, as for a repeat of the id.
+  - **Cases:** the process ended first (as before); the job panicked (`JobOutcome.panicked`, set only by the
+    worker's catch, never decided by status or text); the node's answer was lost (a match in `REPLY_LOST` [IMPL],
+    each text held to its source by a unit test). A text that the library changes falls back to `failed`. No probe
+    of the node: right after the error it can still say running.
+  - `submit_signed_transaction` (no record), `wallet_fund_tx` (posts nothing) and the reads keep `library-error`.
+    `node-stopped` stays a `failed` spend's code: both statuses behind it are given before the post.
+  - The contract's comments and the README name the three causes. v2's frozen text names the first, and the code was
+    already among those its methods answer. No root changes.
+  - An interrupted record is never dropped (1024 places). The README says so; no ageing.
+- **Tests:** T7 "[G4] a spend whose job panics is recorded interrupted, and destroy returns"; the unit tests
+  `a_lost_reply_is_told_from_a_refusal` and the record table's. The lost reply has a unit test only.
+- **Status:** built 2026-12-02 (logos-blockchain `b1b51ca2e`, `091c53e9f`); accepted by planning 2026-12-03.
+
+### G780 — rln_module's `_destroy` fails the outbound calls that wait (amends G554's status)
+- **Kind:** IMPL (review of 2026-12-02, its item G13), on G554 · **Specs:** INTERFACE l.2100 (`_MODULE_destroy`
+  stops or joins residual work).
+- **What was wrong:** G554 has `_destroy` fail every outbound call before the crate's `stop()`. The port to the Rust
+  SDK only refused new calls. One that was already out ended with the route's close, after the lanes had waited
+  their 200 ms, so its worker was left in a handler.
+- **Decision:** each outbound call registers its completion. `_destroy` fails those still waiting, right after it
+  takes the dispatch away and before `stop()`. Whatever ends a call first takes the completion, so it runs once.
+- **Where G554 is:** G542, G550 to G559 and G650 to G656 are the delivery set's rows on the branch `n5d-core-docs`,
+  not merged yet. This row's amendment goes into G554 when they come.
+- **Tests:** `destroy_with_a_read_out`, which failed before with four lane workers left; it also checks that the
+  fast lane answers while the general one is held.
+- **Status:** built 2026-12-02 (logos-rln-modules `311e251`); accepted by planning the same day at `42c2dd3`.
+
+### G781 — lez_rln_module's timer reads its deadlines again after it wakes any
+- **Kind:** IMPL (review item G13), on G652 · **Specs:** none.
+- **What was wrong:** the timer thread computed its next deadline, let the lock go to wake the ones that were due,
+  and then waited for the deadline it had computed before. One set in between was slept past, for good when nothing
+  else was set. The payer queue's polls, the end of the hold and the 150 s bound all come from this timer (G652).
+- **Decision:** it looks at its deadlines again after waking any.
+- **Tests:** `the_timer_keeps_a_deadline_set_while_it_wakes_another`, which failed before.
+- **Status:** built 2026-12-02 (logos-rln-modules `1832adc`); accepted by planning the same day at `42c2dd3`.
+
+### G782 — lez_rln_module's payer queue takes its bounds and two crate calls from its constructor
+- **Kind:** IMPL (review item G13), on G652 to G655 · **Specs:** INTERFACE l.2112, l.2114-2115, l.3309 (the note).
+- **Decision:** the queue takes its bounds and its two crate calls from its constructor, so that a test gives short
+  ones over a fake crate. The shipped values are unchanged: 150 s, 300 s, 2 s and 4. A test names them.
+- **Tests:** the payer queue's cases (`payer_tests.rs`), on a module thread and a lane of the test's own.
+- **Status:** built 2026-12-02 (logos-rln-modules `0aff845`); accepted by planning the same day at `42c2dd3`.
+- **Note 2026-12-02 (G655; Fable's ruling, taken by planning;
+  `tier5-plans/fable-checks/g655-destroy-sent-registration.md`):** when the queue stops, it ends the waiter whose
+  registration was already sent as cancelled, as the Nim queue did, and keeps `stopping` for those not yet sent
+  (`8250e39`; the test `stop_answers_every_caller_and_leaves_no_task` asserts it). G655's sentence, for its row on
+  `n5d-core-docs`: "The caller of a registration already sent is answered CANCELLED when the Runtime cancels before
+  destroy, and NOT_READY by the SDK when it does not (G338). In both cases the registration may have left, and may
+  land." The README says to read `get_membership` after any invocation failure before sending again, and what a
+  retry can cost (`1d515bf`).
+
+### G783 — The whole-module tests of rln_module and lez_rln_module
+- **Kind:** IMPL (review item G13), on G111, G555 · **Specs:** RUNTIME l.3657 (a lost realization is `error`, and
+  its routes fail).
+- **What was wrong:** the suites that drove the whole module went with the port to the Rust SDK.
+- **Decision:**
+  - A test drives the module through its exports, as a Module Host does, and answers its route and its calls to
+    lez_rln_module from a script. One process holds one instance (G111), so each suite is one test binary.
+  - On macOS they run only as a Nix build user (G555's guard).
+  - **The lost-host test** runs a module hosted under a real logosd, with the SDK's hosted harness and the logosd of
+    its lock, calls it, and ends its host with SIGABRT: for the Runtime that is the end a panic makes (G784). No
+    panic trigger ships.
+- **Tests:** `one_dispatch_per_call`, `destroy_while_waiting_for_funds`, `destroy_with_a_read_out`;
+  `test_host_lost.py` with the checks `rln-module-host-lost` and `lez-rln-module-host-lost`, on Linux.
+- **Status:** built 2026-12-02 (logos-rln-modules `ea11f6f`, `0902b8d`); accepted by planning the same day at
+  `42c2dd3`.
+
+### G784 — Both RLN crates keep `panic = "abort"`
+- **Kind:** IMPL (Fable's ruling, taken by planning, 2026-12-02; review item G13) · **Specs:** RUNTIME l.3657.
+- **Decision:** both crates keep `[profile.release] panic = "abort"`, as upstream ships it. Their own threads are
+  outside the SDK's guard and were shipped fail-stop: without `abort`, a panic on one of them would end that thread
+  only, and the instance would keep serving.
+  - **What it costs,** in both READMEs' Limits: a panic ends the host process, with no `MODULE_ERROR` answer, no
+    `report_failure`, no `_destroy` and no SDK teardown, and the wipes owed on a failure path do not run.
+  - **Never `direct_dynamic`:** there the process is the Runtime's.
+- **Tests:** G783's lost-host checks.
+- **Status:** decided and documented 2026-12-02 (logos-rln-modules `42c2dd3`); accepted by planning the same day.
 
 ---
 
@@ -11643,6 +12144,10 @@ their history.
   `direct_dynamic` and hosted: a completion, a cancellation that reaches its async handler, a deadline.
   The regenerated ledger kit and the new confined sensor kit (`sdk/tests/generated/confined/`).
 - **Status:** built 2026-11-20 (N-1 sub-part 4; I101).
+- **Note 2026-12-03 (Fable, 2026-12-02; no change of behaviour):** NOT_READY is not among the codes a provider may
+  complete with, and an ABI caller treats such a result as MODULE_ERROR (INTERFACE l.3308-3311). A handler that
+  destroy cancelled meets this only under a Runtime that broke l.2114: it had to cancel or drain the invocation
+  before it began the destruction. A caller that applies l.3311 then sees MODULE_ERROR.
 
 ### G339 — lcn-gen's consumer helpers and interface-only provider kits
 - **Kind:** IMPL · **Specs:** INTERFACE §2.5 (l.1393-1489: subscriptions, `observe_end`,
@@ -11781,6 +12286,35 @@ their history.
 - **Status:** plain consumer helpers built 2026-11-20 (N-1 sub-part 2; I101); the confined mode built
   2026-11-20 (sub-part 3); `invokeAsync` 2026-11-20 (sub-part 4, G338); interface-only provider kits
   and `--extends` 2026-11-20 (sub-part 5).
+- **Addition 2026-12-02, the Nim kit [IMPL] (review of 2026-12-02; Fable's
+  `tier5-plans/fable-checks/cpp-rust-undecodable-event.md` and `nim-kit-undecodable-event.md`): an event that does
+  not decode.** With `onInvalid` set nothing changes: it is told there, and the subscription goes on. With none, the
+  event was dropped in silence. A binding may not discard an admitted event (INTERFACE l.1472), and the typed helper
+  is the last step of that promise, so now it ends the subscription with MODULE_ERROR (l.1479).
+  - No later handler begins, what waits behind the event is dropped, one line on standard error names the event and
+    never its payload, and `onEnd` runs once. When the binding reports an end too, the one that came first gives the
+    reason.
+  - **Who unsubscribes.** A confined kit's subscription is unsubscribed from the binding at once. Any other one's is
+    unsubscribed by the author's `unsubscribe`, `close` or `release`, after `onEnd` has returned (inside it
+    `unsubscribe` is NOT_READY), because only that waits for handlers on other threads. Until then the binding still
+    has it, and its deliveries are dropped.
+  - **Built** in logos-sdk-nim `e9e8b0d` and `11e6d20` (the guide). **Tests:** `tests/test_consumert.nim`, the six
+    cases of an event that does not decode; five fail on the old source.
+- **Addition 2026-12-03, the Nim kit [IMPL] (Fable's
+  `tier5-plans/fable-checks/unsubscribe-failure-and-second-close.md`, taken by planning): an unsubscription the
+  binding refuses.** INTERFACE l.1422 and l.1428 bind the binding. The kit owes its author the same by its own
+  promise: a refused `unsubscribe` changes nothing, and may be made again.
+  - **A delivery that arrives on a confined kit while an unsubscription runs is queued,** where it was dropped at
+    once (above: "marked closing first, so a delivery still running drops its event", which still holds for a
+    release). It is dropped after OK and handled, in order, after a failure. One that finds the queue full meanwhile
+    ends the subscription with MODULE_ERROR after a failure, and is not reported after OK.
+  - **The helper's own unsubscription at a full queue** may be refused too. The subscription ends all the same, the
+    author's `unsubscribe` asks the binding again, and a state that the binding still has as its user data stays
+    until the route's release; for Runtime Control, until the process ends (l.1436-1437). The same for a
+    subscription that `close` of a binding's subscriptions could not end.
+  - **Built** in logos-sdk-nim `0c7c045`. **Tests:** `tests/test_consumert.nim`, the nine cases of a binding that
+    refuses; five fail on the old source.
+- **Not here yet:** the same additions for the Rust and C++ SDKs, which are still being changed.
 
 ### G340 — A library leaves its host's signal dispositions alone
 - **Kind:** Choice [IMPL] · **Specs:** none; RUNTIME §13 (a host embeds `liblogos_runtime`) and
@@ -14434,6 +14968,9 @@ their history.
 - **Tests:** daemon `tests/test_daemon_config.nim` (S15, the index), `tests/test_logosd_pkg_selection.nim`
   `[IMPL-DECISION G728]`.
 - **Status:** built 2026-12-02.
+- **Note 2026-12-03 [IMPL]:** `logosd` issues one instance's automatic grants at a time (`issueLock`), so two
+  creates with one request key on two workers issue once. Before, both could issue, and the second record replaced
+  the first's grant ids. Daemon `41444ea`; no test races the two.
 
 ### G729 — `logosctl permissions set` needs an operator rule (owner O3)
 - **Kind:** Owner decision O3 (2026-12-02) · **Specs:** RUNTIME §9.3 l.2507-2510 (`update_permission_settings`); batch D4
@@ -14556,6 +15093,170 @@ their history.
   module callback that does not return is waited for 2 s; its thread and the source side's memory then stay.
 - **Tests:** `tests/test_remote_source.nim` (`[IMPL-DECISION G714]`).
 
+### G609 — The Rust and C++ SDKs: one destroy order for both modes
+- **Kind:** IMPL (Fable's S6, S7 and S9; `tier5-plans/stepSDK-plan.md` §12; row added 2026-12-03), on G338 ·
+  **Specs:** INTERFACE l.1956-1961, l.2100, l.2114.
+- **Decision:** shared and confined instances destroy in one order:
+  1. cancellation is requested on every outstanding invocation;
+  2. the author's `destroy` runs, by reference;
+  3. the lanes are closed and joined, and what is still outstanding is waited for as G338 does (2 s, then
+     NOT_READY);
+  4. the releases; the SDK's threads are joined; in C++, the suspended frames of the SDK's task type are destroyed;
+  5. the module is dropped.
+  - Whoever runs a release takes the entry out of the set under its lock first, as the kit does. An RAII object
+    whose handle is already released does nothing.
+- **Status:** built with the SDKs (v0.1.0, 2026-11-30); the Rust SDK's shared mode, whose teardown came before the
+  author's `destroy`, was put in this order on 2026-12-02 (logos-sdk-rust `dbdfd57`). Its `destroy` takes the module
+  there, so steps 2 and 5 are one. In confined mode its MODULE-KIT §5 states a limit against this order, which goes
+  with G788 (not written yet).
+- **Amended 2026-12-02 (Fable's ruling, planning agrees; review of 2026-12-02, section F):** where a confined module
+  is destroyed. In Rust, on the module thread: the type may be `!Send`. In C++, on the thread that called
+  `_MODULE_destroy`: `destroy()` is the last of the author's code on the module thread, and the destructor, the
+  frames still suspended and the closures still queued come after it, there (logos-sdk-cpp `d38575d`, its
+  MODULE-KIT). Confining all destruction in C++ would be a new destroy order and a row of its own, if the owner ever
+  wants it.
+
+### G611 — The Rust and C++ SDKs: a panic or an exception fails the call and the instance
+- **Kind:** Owner (Q4 (a), 2026-11-26) and IMPL (`tier5-plans/stepSDK-plan.md` §3.4, §12; row added 2026-12-03) ·
+  **Specs:** RUNTIME l.3654-3655; INTERFACE l.1480.
+- **Description:** a defect in a Nim module ends the process, and the Nim kit has no failed-instance state. RUNTIME
+  l.3654 asks a ready module to report an unrecoverable internal failure, and l.3655 says that an ordinary
+  invocation failure is not by itself one, so the spec admits (a) and (c).
+- **Options:** **(a)** fail the call and the instance, and report; (b) abort, as a Nim module does; (c) fail that
+  call alone. The owner chose (a): after a panic the instance's state may be half changed.
+- **Decision:** every exported entry, trampoline and SDK thread runs its body under a catch. The first one caught in
+  a ready instance:
+  - answers the call MODULE_ERROR, and every later call too, since the instance is failed for good;
+  - calls Runtime Control `report_failure` once, through a prepared call in both modes, from the thread that caught
+    it, with a completion that only logs. The Runtime then applies the deployment's restart policy.
+  - One caught inside a binding's own end callback marks the instance failed at once. Its report is made after that
+    callback has returned, from the service thread, because the callback must not use the binding that reports the
+    end (INTERFACE l.1480).
+  - One during `init` fails `init` and makes no report. One during `destroy` is logged, and destroy completes.
+- **What the SDKs cannot catch** ends the process: a crate built with `panic = "abort"` (G784), a panic or exception
+  raised while another unwinds, a stack overflow, an allocation failure that aborts, and C++ without exceptions.
+  Such a module is placed in a process of its own.
+- **Tests:** logos-sdk-rust `crates/logos-sdk/tests/confined.rs` and `shared.rs`; logos-sdk-cpp
+  `tests/test_c5_consumer.cpp` and `tests/probe/host.c`.
+- **Status:** decided 2026-11-26; built with the SDKs (v0.1.0, 2026-11-30).
+
+### G612 — The Rust and C++ SDKs: what a failure report carries, and what a failed instance still runs
+- **Kind:** IMPL (Fable's P7 and P12, and planning's ruling on running lane jobs, 2026-11-26;
+  `tier5-plans/stepSDK-plan.md` §3.4, §12; row added 2026-12-03), on G611 · **Specs:** INTERFACE l.375 (marked
+  payloads must not enter logs or diagnostics).
+- **Decision:**
+  - **The report's reason and the failed call's message** are fixed text and the method's name
+    (`panic in <method>`), never the panic's message and never an exception's `what()`. `Sensitive<T>` prints no
+    value.
+  - **A failed instance runs none of the author's handlers:** its event handlers, completions and posted closures
+    are not run, and their owners are cleared. Queued lane jobs are answered MODULE_ERROR. A lane job already
+    running runs to its end, and its call is answered MODULE_ERROR in place of its result.
+  - At destroy the SDK's own teardown runs in full, and the author's `destroy` runs under its own catch.
+  - A report that itself fails is logged and not tried again.
+- **Status:** decided 2026-11-26; built with the SDKs (v0.1.0, 2026-11-30).
+- **Amended 2026-12-02 (review item F4; ruled by Fable and planning):** the panic's message goes nowhere. The plan
+  had let it go to the module's standard error, but a hosted module's standard error is the daemon's log, and
+  INTERFACE l.375 binds it. A Rust library's hook prints the location and a fixed text inside code the SDK guards,
+  and leads to the hook before it elsewhere (logos-sdk-rust `c8a2862`). C++'s is G792.
+- **More of it:** G790 says for C++ what a failed instance begins and answers. The Rust SDK's row, G788, is not
+  written yet.
+
+### G613 — The Rust and C++ SDKs: a broken precondition aborts the process
+- **Kind:** IMPL (`tier5-plans/stepSDK-plan.md` §3.2, §12; row added 2026-12-03), on G338 · **Specs:** none: the
+  caller broke the ABI.
+- **Decision:** as the Nim kit does. A null or malformed provider invocation, destroy called on the instance's own
+  module thread, or a null poster or callback writes one line to standard error and aborts. It means that the caller
+  broke the ABI, not that the module failed, so G611 does not apply.
+- **Status:** built with the SDKs (v0.1.0, 2026-11-30): `fatal` in logos-sdk-rust's `panic.rs` and in
+  logos-sdk-cpp's `config.hpp`.
+
+### G724 — The C++ SDK's converters build in place, so a refused request is erased
+- **Kind:** [SPEC INTERFACE l.361-362] for the erasure; [IMPL] for how (review item F2; split from G794 by Fable and
+  planning, 2026-12-02).
+- **What was wrong:** a typed entry that refused a request after part of it had been converted erased the tree that
+  the part was attached to. Some converters built beside that tree, so what they had read of a marked request was
+  freed as it was.
+- **Decision:** the converters fill the value in place, in the rendered code and in the common types, and a guard
+  erases what an allocation that throws leaves half converted.
+- **Tests:** `c2_partly_converted_input_is_erased`, `entry_partly_converted_common_types_are_erased`,
+  `entry_partly_converted_input_is_erased_when_a_step_throws`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `eb9699d`; `a5914af` for the other places where an allocation can
+  fail); accepted by planning the same day at `111c272`.
+
+### G790 — The C++ SDK: a failed instance begins none of the module's code
+- **Kind:** IMPL (review items F1 and F15; Fable's rulings, planning agrees, 2026-12-02), on G611, G612 · **Specs:**
+  INTERFACE l.2107-2111 (the cancel hook's duties).
+- **Decision:**
+  - A failed instance begins none of the module's handlers, tasks or callbacks. The SDK's own part of each is made,
+    and an awaited call answers MODULE_ERROR.
+  - What a handler or lane job that is still running gives is replaced with MODULE_ERROR, except the call's own
+    panic text. One rule for the four paths: the synchronous handler, the lane job, the async handler, and the
+    bridge from a synchronous entry.
+  - **`on_cancel` closures** run on any thread and must not block. An exception in one fails its call and the
+    instance.
+  - **The one exception:** when a confined instance fails, the closures of the waiting calls run once, on the thread
+    that recorded the failure, or at once when registered later. What they throw changes nothing more, and the call
+    reads as cancelled by the Runtime.
+- **Not here yet:** what a coroutine suspended at a `co_await` does on a failed instance. That part was accepted
+  later, and the SDK is still being changed.
+- **Tests:** `c5_failed_instance_begins_no_callback`, `c5_failed_instance_answers_an_awaited_call`,
+  `entry_shared_failed_instance_starts_no_handler`,
+  `entry_sync_handler_of_an_instance_that_fails_answers_module_error`,
+  `entry_async_handler_of_an_instance_that_fails_answers_module_error`,
+  `entry_cancel_closure_that_throws_fails_its_call`, `entry_cancel_closures_run_on_a_failed_instance`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `24d5c44`, `b83915b`, `dc9952c`); accepted by planning the same day at
+  `111c272`.
+
+### G791 — The C++ SDK: an event handler ends its own subscription only
+- **Kind:** [SPEC INTERFACE l.1937-1940] for the rule; [IMPL] for the answers (review item F3) · **Specs:**
+  INTERFACE l.1416-1419, l.1431-1433, l.1937-1940.
+- **What was wrong:** `unsubscribe` from a handler ended any subscription of the route, and two handlers that ended
+  each other's waited for each other for ever.
+- **Decision:**
+  - A handler's `unsubscribe` of another subscription of its route is NOT_READY, since OK would promise that the
+    subscription's handlers have returned and no later one begins (l.1416-1419). It changes nothing.
+  - A `Subscription` dropped there ends on the service thread.
+  - In end callbacks the route's subscriptions are already deactivated (l.1431-1433), so the hand-off that answers
+    OK is right there.
+  - A handler's own subscription is known by the address of its state, so one that began before `subscribe` had
+    returned may end its own too.
+- **Tests:** `c5_handler_ends_no_other_subscription_of_its_route`,
+  `c5_handler_waits_for_the_handler_of_another_route`,
+  `c5_handler_that_begins_before_subscribe_returns_ends_its_own_subscription`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `bd57510`, `1dc9111`); accepted by planning the same day at `111c272`.
+
+### G792 — The C++ SDK's terminate handler writes a fixed text, and keeps its library loaded
+- **Kind:** IMPL (review item F5; Fable's ruling on the pin, planning agrees, 2026-12-02), on G612 · **Specs:**
+  INTERFACE l.375; RUNTIME l.370 (a direct binding's code is never unmapped while its process runs).
+- **What was wrong:** an exception that no `catch` can have reached the C++ runtime's own terminate handler, which
+  writes its `what()` to standard error.
+- **Decision:** `_MODULE_init` sets a handler that writes a fixed text on the threads the SDK guards, and leads to
+  the handler before it elsewhere. It pins the library, on Linux too, unconditionally: a handler that led into
+  unmapped code would be worse, and RUNTIME l.370 forbids the unmapping anyway. If the pin fails, init goes on and
+  the earlier handler stays.
+- **Tests:** `an_exception_that_meets_terminate_is_not_written`, `entry_init_sets_the_terminate_handler`,
+  `tests/probe/host.c` through `tests/run-leg.sh`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `4e4d3b2`, `8f38e93`); accepted by planning the same day at `111c272`.
+
+### G793 — The C++ SDK: a lane that cannot start every worker is not created
+- **Kind:** IMPL (review item F6) · **Specs:** none.
+- **What was wrong:** the creation failed, and the workers that had started were destroyed without being joined,
+  which ends the process.
+- **Decision:** such a lane is not created (`add_lane` gives null), and the workers that did start are joined first.
+- **Tests:** `c4_lane_whose_worker_cannot_start_is_refused`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `f873fcc`); accepted by planning the same day at `111c272`.
+
+### G794 — The C++ SDK: how long callback state lives, and subscription identifier 0
+- **Kind:** [SPEC INTERFACE l.1436-1437] for the lifetime; [IMPL] for the rest (review item F15; Fable's ruling on
+  identifier 0, planning agrees, 2026-12-02) · **Specs:** INTERFACE l.1395, l.1436-1437.
+- **What was wrong:** a `subscribe` that answered OK with the identifier 0 was an error to the SDK. It freed the
+  handler's state, while the binding held an active subscription.
+- **Decision:** callback state lives to the route's release when an unsubscription fails or a registration may
+  remain. Identifier 0 is valid: l.1395 does not exclude it. A flag says whether there is an identifier.
+- **Not here yet:** the addition on a `subscribe` that failed for memory, which the SDK is still being changed for.
+- **Tests:** `c5_callback_state_outlives_a_registration_that_may_remain`, `c5_subscription_identifier_may_be_zero`.
+- **Status:** built 2026-12-02 (logos-sdk-cpp `a082802`, `7323528`); accepted by planning the same day at `111c272`.
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14676,6 +15377,8 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G205 | the Capability Authority's error codes and order of outcomes | GAP, settled in part (6cac8335, re-pin P6a); **OPEN** (TL-04, extended) | 7 |
 | G206 | the audit record of a repeated revoke | GAP, settled by spec text (6cac8335, re-pin P6a), reversed | 7 |
 | G207 | scope combinations in one `evaluate` | GAP, **OPEN** (TL-04, extended) | 7 |
+| G215 | the code for a routed authority call that names another consumer or carries `execution_renewal` | GAP (TF-31), interim | 7 |
+| G216 | how an established route is re-authorized after a policy change or a grant's end | GAP, settled by spec text (6cac8335, re-pin P4c) | 7 |
 | G217 | the permission scopes of an execution decision | GAP, settled by spec text (6cac8335, re-pin P6a) | 7 |
 | G218 | the state an expired route enters | GAP, settled by spec text (6cac8335, re-pin P4c) | 7 |
 | G225 | a Runtime Control subscription ended without a signal | GAP, settled by spec text (6cac8335, re-pin P3a) | 6 |
@@ -14800,6 +15503,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G357 | a completed shutdown's last record at the next open | GAP (TF-58), interim with an [IMPL] store record | 6 |
 | G358 | the lifecycle table: the audit and four readings | Reading | 6 |
 | G359 | when a blocking failure of an `unloaded` instance clears (UF-42) | GAP, interim | 6 |
+| G360 | when the Module Loader has failed, and what its failure does to what it owns | GAP (TF-57, UF-47), interim | 6 |
 | G361 | the resolver limits' maxima | Choice | 9 |
 | G362 | units and text deferred past re-pin P7 | Choice | 9 |
 | G363 | Appendix A's copies of rules the sections state | Choice | 9 |
@@ -14892,6 +15596,29 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G479 | what a module contract keeps of its library's surface: the specified, even undelivered | FREE | 11 |
 | G480 | when storage_module's contract and configuration schema freeze | FREE | 11 |
 | G481 | the blockchain module's spends carry no fee reserve: an accepted risk | FREE | 11 |
+| G531 | delivery_module: a confined kit in a process of its own, one instance per process | IMPL | 11 |
+| G532 | delivery_module links delivery's own `rln_stubs.c`, and refuses what would reach a stub | IMPL (Q2 (c)) | 11 |
+| G533 | delivery_module's RLN bridge to rln_module | IMPL | 11 |
+| G534 | delivery_module's discovery bridge to libp2p_module | IMPL (owner, Q4 (a)) | 11 |
+| G535 | delivery_module's contract v1: the node's flow, and `correlation` | FREE | 11 |
+| G536 | D5 for delivery_module: typed configuration, no environment, no path | IMPL | 11 |
+| G537 | D6 for delivery_module: `_init` builds the node and does not wait for its start | Owner (Q5 (a)), IMPL | 11 |
+| G720 | delivery_module's contract and configuration schema freeze as v1 | FREE | 11 |
+| G754 | `lcn.metrics_source`: one interface for a node module's metrics | IMPL | 11 |
+| G755 | the blockchain module's contract v3 and configuration schema v3 (amends G469; O1) | Owner, IMPL | 11 |
+| G756 | `lcn.metrics_source`'s text is the second recorded exception (amends G470) | IMPL | 11 |
+| G757 | the blockchain module does not start the library's HTTP API (amends G474, G422; O5) | Owner | 11 |
+| G758 | `pow_start_mining` and `pow_stop_mining` are toggles of the running node (amends G474, G476; O4) | Owner, IMPL | 11 |
+| G759 | c-bindings is upstream's at tag 0.4.0 (amends G474, G419) | IMPL | 11 |
+| G760 | a job of the blockchain module that panics is answered | IMPL | 11 |
+| G761 | a stake locked by `blend_join_as_core_node` stays locked until the library is fixed (amends G479) | Owner | 11 |
+| G762 | the blockchain module keeps `report_failure`'s call until it has an outcome | IMPL | 11 |
+| G763 | a spend whose outcome the module cannot know is recorded `interrupted` (amends G472) | IMPL | 11 |
+| G780 | rln_module's `_destroy` fails the outbound calls that wait (amends G554's status) | IMPL | 11 |
+| G781 | lez_rln_module's timer reads its deadlines again after it wakes any | IMPL | 11 |
+| G782 | lez_rln_module's payer queue takes its bounds and two crate calls from its constructor | IMPL | 11 |
+| G783 | the whole-module tests of rln_module and lez_rln_module | IMPL | 11 |
+| G784 | both RLN crates keep `panic = "abort"` | IMPL | 11 |
 | G482 | an inspection holds its contracts as their encodings | IMPL | 9 |
 | G490 | the Package Manager's system mark | IMPL (Q1 (a)) | 9 |
 | G491 | `logosd` composes the Package Manager | IMPL (owner, Q2) | 9 |
@@ -14961,9 +15688,8 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G767 | `PKG-0453`, `PKG-0460`, `PKG-0466`, `PKG-0467` and `PKG-0518` bind without the provenance profile (corrects G702) | Reading | 12 |
 | G768 | the complete-system claim holds for a session with a `package_manager` section, on Linux and macOS (narrows G702) | SCOPE | 12 |
 | G769 | a nix build starts as many C compilers as its `cores`, not the machine's processors | IMPL | 12 |
-
 | G795 | core dumps off in every program of ours, with the switch `allow_core_dumps` | IMPL | 12 |
-
+| G796 | what a failed `_MODULE_init` said is in the host's log | IMPL | 12 |
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
 | G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |
@@ -14978,7 +15704,6 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G751 | the Windows leg runs every suite of its shard (amends G334) | IMPL | 12 |
 | G752 | a private key file on Windows (amends G149, I41) | IMPL | 12 |
 | G753 | the artifact directory, and a new work_dir or state_root, are private on Windows (amends I74, I100) | IMPL | 12 |
-
 | G725 | each `implements` entry against the primary contract (`PKG-0287`) | Reading | 12 |
 | G726 | signer facts are this run's: none before its first handoff, none after a refused one | Choice | 12 |
 | G727 | a missing signer fails an evaluation that depends on it, and no other | Reading | 12 |
@@ -14987,12 +15712,21 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G730 | a handoff is decoded and verified on a worker of its own | IMPL | 12 |
 | G731 | a `create_module` that waited for its handoff is authorized again | Reading | 12 |
 | G732 | completions and `request_cancel` in the Module Host need no dispatch worker | IMPL | 12 |
-
 | G710 | prepared calls, callback threads and the event bound of a `connect_remote` binding | IMPL | 12 |
 | G711 | what gives a remote binding's callback state back waits for the callback | IMPL | 12 |
 | G712 | subscription ends of a `connect_remote` binding | IMPL | 12 |
 | G713 | connections and route identifiers of the source side | IMPL | 12 |
 | G714 | order of the remote side's shutdown | IMPL | 12 |
+| G609 | the Rust and C++ SDKs: one destroy order for both modes | IMPL | 12 |
+| G611 | the Rust and C++ SDKs: a panic or an exception fails the call and the instance | Owner (Q4 (a)), IMPL | 12 |
+| G612 | the Rust and C++ SDKs: what a failure report carries, and what a failed instance still runs | IMPL | 12 |
+| G613 | the Rust and C++ SDKs: a broken precondition aborts the process | IMPL | 12 |
+| G724 | the C++ SDK's converters build in place, so a refused request is erased | SPEC, IMPL | 12 |
+| G790 | the C++ SDK: a failed instance begins none of the module's code | IMPL | 12 |
+| G791 | the C++ SDK: an event handler ends its own subscription only | SPEC, IMPL | 12 |
+| G792 | the C++ SDK's terminate handler writes a fixed text, and keeps its library loaded | IMPL | 12 |
+| G793 | the C++ SDK: a lane that cannot start every worker is not created | IMPL | 12 |
+| G794 | the C++ SDK: how long callback state lives, and subscription identifier 0 | SPEC, IMPL | 12 |
 
 ---
 
