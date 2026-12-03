@@ -15390,6 +15390,88 @@ their history.
 - **Status:** built 2026-12-02 and 2026-12-03 (logos-sdk-rust `08b414c`, `0cc4092`, `deb7a39`, `7165554`, `afdbc23`,
   `451c4ea`); accepted by planning 2026-12-03 at `ca21451`.
 
+### G789 — The Rust SDK: routes, sets and the uses of the Runtime's bindings
+- **Kind:** [SPEC INTERFACE l.1408, l.1478, l.1934-1940, l.1956-1962, l.2005, l.2010, l.2040-2043, l.2045] for what
+  is owed; [IMPL] for how, and where marked (review item F3 and what its rounds found; Fable's
+  `tier5-plans/fable-checks/` `unsubscribe-failure-and-second-close.md`, `rust-unsubscribe-and-close-built.md`,
+  `rust-instance-gate-built.md` and `rust-callback-state-built.md`, taken by planning).
+- **What was wrong:** the SDK took a route's operations to be thread-safe, and INTERFACE l.1935 asks the caller to
+  serialize them. A failed unsubscription closed the subscription. A close or a destroy could return while a
+  handler, a release or a detached lane's job was still using the Runtime.
+- **Decision:**
+  - **Routes:** operations are serialized. A handler may unsubscribe only its own subscription, known by address. A
+    nested handler hides no outer handler's route.
+  - **Unsubscription:** a successful one closes the subscription and discards the SDK's queue. After a failed one
+    nothing has changed, and the next one asks the Runtime again [IMPL]. One runs at a time for each subscription; a
+    second one meanwhile is refused with NOT_READY. An end reported inside `subscribe` is kept and delivered once. A
+    release waits for every subscription's handler.
+  - **Uses:** the instance counts the uses of its bindings, with one gate for both modes. A use is one call into the
+    Runtime: on the Runtime Control binding or a route, with its answer's release, of the publish callback or the
+    invocation access, or on an invocation. The wait for a prepared call's outcome is none; the sweep ends it with
+    CANCELLED. Two calls need no count: a confined instance's publisher thread, which destroy joins first, and the
+    context of a `_MODULE_dispatch`, whose uses end before the entry returns.
+  - **Destroy,** after the author's `destroy` and drop: joins the service thread, refuses new uses with NOT_READY,
+    waits for those on other threads, closes every set still open, waits for handlers that closed or dropped their
+    set, and releases the instance's own calls. The same after a failed `init`.
+  - **A route set at destroy:** one whose making began before destroy ended the uses is made, and destroy closes it.
+    One that begins after is refused with NOT_READY.
+  - **Closes:** a close waits for releases and preparations on other threads, never its own. A call prepared
+    meanwhile is released unsubmitted and refused with NOT_READY. A later close waits for the first, and from
+    outside also for a handler that closed the set. It returns at once on the closer's thread, under a route or
+    completion mark, inside an operation that re-entered the module, and on the set's service thread.
+  - **In a completion of one of the set's own calls** a first close is refused with one line and changes nothing. A
+    last reference dropped there leaves the set to destroy, with one line [IMPL].
+  - **A set that is closed and dropped only inside its own handlers** stays with the instance until destroy: its
+    core, and one ended thread for each set.
+  - **A callback's state:** the completion of a submitted call owns it, since every outcome after a submission comes
+    through exactly one completion (l.2010). Whoever releases a call that was not submitted (l.2040) frees it once
+    the release has returned (l.2045). One phase under the call's lock decides. The failure report goes through the
+    same preparation.
+  - **The drop of what a handler captured,** after such a release on another thread: no close waits for it. Destroy
+    does not either, because the drop uses no binding: every use is refused by then, and it is the module's own
+    code. Inside a preparation that was refused, or that a sweep overtook, the drop is part of the preparation,
+    which a close on another thread waits for.
+  - **Threads:** workers start before `subscribe`. Lanes start all their workers at creation, and `add_lane` returns
+    a result.
+- **Limits:**
+  - A route shared with a lane's blocking call is held for the whole call.
+  - Destroy waits for a detached job's blocking `call_raw` or `call_rc_raw`.
+  - What the module does with the raw `runtime_control()` pointer is not counted.
+  - A first close on the set's own service thread ends the process.
+  - A first close in an event handler may wait for ever while that route's release is under way elsewhere.
+- **API:** `Services` is `Clone` and no longer `Copy`, and `runtime_control()` is null once destroy has ended the
+  uses.
+- **Tests** (logos-sdk-rust `crates/logos-sdk`):
+  - Routes and subscriptions, in `consumer.rs`: `operations_on_one_route_are_serialized`,
+    `release_does_not_race_a_call`, `a_handler_unsubscribes_only_its_own_subscription`,
+    `a_nested_handler_hides_no_route`, `a_subscription_identifier_may_be_zero`,
+    `an_unsubscription_discards_the_queue`, `a_failed_unsubscription_changes_nothing`,
+    `a_second_unsubscription_meanwhile_is_refused`, `an_end_inside_subscribe_is_reported_once`,
+    `a_release_waits_for_a_handler_whose_identifier_was_reused`, `a_subscriptions_worker_starts_first`.
+  - Closes and calls, there too: `a_second_close_waits_for_the_first`,
+    `a_second_close_does_not_wait_where_the_first_waits_for_it`, `a_second_close_does_not_wait_inside_an_operation`,
+    `a_close_waits_for_a_release_on_another_thread`, `a_close_releases_a_call_prepared_meanwhile`,
+    `a_later_close_waits_for_the_handler_that_closed`, `a_close_in_an_own_completion_is_refused`,
+    `a_set_dropped_in_an_own_completion_is_left_for_destroy`, `the_instance_keeps_a_set_that_its_worker_dropped`,
+    `the_release_of_an_unsubmitted_call_frees_its_handler`, `the_completion_of_a_submitted_call_frees_its_handler`,
+    `a_submission_and_a_release_at_once_free_the_handler_once`, `a_freed_handler_may_close_the_set`. In `report.rs`:
+    `a_report_frees_its_completions_state`.
+  - Uses and destroy: `bindings.rs` `the_end_waits_for_the_uses_on_other_threads` and `a_use_is_not_send`;
+    `tests/confined.rs` `destroy_waits_for_a_detached_jobs_operation`, `no_operation_begins_while_destroy_waits`,
+    `destroy_waits_for_a_detached_jobs_invocation`, `destroy_closes_the_sets_that_are_open`,
+    `a_failed_init_closes_the_sets_that_are_open`, `destroy_ends_a_detached_jobs_wait_for_an_outcome`,
+    `destroy_closes_a_set_dropped_in_an_own_completion`, `destroy_waits_for_a_handler_that_dropped_its_set`;
+    `tests/shared.rs` `destroy_waits_for_a_detached_threads_use`, `a_failed_init_ends_the_uses`;
+    `a_set_made_at_destroy_is_refused_as_a_use_is` in both. Lanes: `a_lane_without_all_its_workers_is_refused`.
+- **Status:** built 2026-12-02 and 2026-12-03; accepted by planning 2026-12-03 at `ca21451`. Commits in
+  logos-sdk-rust:
+  - routes and subscriptions: `2b13ec9`, `947a575`, `d6eb3eb`, `ff61a54`, `9894a83`, `2f4de4e`, `198dceb`,
+    `0061acd`, `c20b2dc`, `53c3acf`; lanes: `e4fade2`;
+  - closes and calls: `9f61ba9`, `cc5b347`, `c00f573`, `5610583`, `026899b`, `cbd3cc1`;
+  - uses and destroy: `63122cc` and `ca21451`, on `ef0df5c` (the uses of an invocation's context) and `4c35348`,
+    whose `binding_open` it replaces;
+  - its MODULE-KIT: `e1d1ac2`, `931305f`, `e7d1c5f`; tests alone: `db2a615`, `76f3177`.
+
 ### G790 — The C++ SDK: a failed instance begins none of the module's code
 - **Kind:** IMPL (review items F1 and F15; Fable's rulings, planning agrees, 2026-12-02), on G611, G612 · **Specs:**
   INTERFACE l.2107-2111 (the cancel hook's duties).
@@ -15939,6 +16021,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G786 | the Rust SDK: installing the panic hook again, and modules built to abort | IMPL | 12 |
 | G787 | the Rust SDK: a confined typed call is decided once, and what was partly read is wiped | SPEC, IMPL | 12 |
 | G788 | the Rust SDK: a failed instance starts none of the author's handlers | IMPL | 12 |
+| G789 | the Rust SDK: routes, sets and the uses of the Runtime's bindings | SPEC, IMPL | 12 |
 | G790 | the C++ SDK: a failed instance begins none of the module's code | IMPL | 12 |
 | G791 | the C++ SDK: an event handler ends its own subscription only | SPEC, IMPL | 12 |
 | G792 | the C++ SDK's terminate handler writes a fixed text, and keeps its library loaded | IMPL | 12 |
