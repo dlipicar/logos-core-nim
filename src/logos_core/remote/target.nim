@@ -84,7 +84,7 @@ type
     provider: string
     expectedRoot: Digest
     channelBinding: seq[byte]
-      ## [SPEC TRANSPORT l.1265-1272; TRN-0231] RFC 9266 `tls-exporter` bound
+      ## [SPEC TRANSPORT l.1265-1273; TRN-0231] RFC 9266 `tls-exporter` bound
       ## to this local leg; wiped on session end
     helloResp: seq[byte]
     digest: Digest

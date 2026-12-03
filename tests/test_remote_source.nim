@@ -481,7 +481,7 @@ when defined(posix) or defined(windows):
         ecNotAuthorised
       check st.ticketOffers.load == 1
 
-    test "[RUN-1093] [SPEC RUNTIME l.589, l.3341] a remote route its consumer's stop closed is not revived for the consumer's next attempt":
+    test "[RUN-1093] [SPEC RUNTIME l.589, l.3342] a remote route its consumer's stop closed is not revived for the consumer's next attempt":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)
       defer:

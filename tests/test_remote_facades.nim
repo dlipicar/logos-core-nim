@@ -746,7 +746,7 @@ when defined(posix) or defined(windows):
       check renewRoute(p.c1Rc, route1, "end-ren-1").code == ecNotReady
       var dead: LogosRouteHandle
       check materializeOn(p.c1Rc, route1, root, p.meterSchema, dead).code != ecOk
-      # Starting the facade again does not bring the route back (l.3549).
+      # Starting the facade again does not bring the route back (l.3548).
       require startFacadeRc(p.c1Rc, MeterModule).code == ecOk
       check renewRoute(p.c1Rc, route1, "end-ren-2").code == ecNotReady
       check materializeOn(p.c1Rc, route1, root, p.meterSchema, dead).code != ecOk
@@ -783,7 +783,7 @@ when defined(posix) or defined(windows):
             Opt.some(LogosNSRuntimeControlRouteStateKind.Ready)
       )
 
-    test "[RUN-1049] [SPEC RUNTIME l.3341] a remote route the Runtime thread ended is not set back to ready by a materialization":
+    test "[RUN-1049] [SPEC RUNTIME l.3548] a remote route the Runtime thread ended is not set back to ready by a materialization":
       let (w, s) = nextCaseDir()
       let dstPort = freePort()
       let root = meterContractRoot()
@@ -1358,7 +1358,7 @@ when defined(posix) or defined(windows):
       require startFacadeRc(p.c1Rc, MeterModule).code == ecOk
       endsWith("cs-3", "failed remote-stopped", stopTarget)
 
-    test "[RUN-1049] [SPEC RUNTIME l.3341] [IMPL-DECISION G697] a materialization that reaches the Runtime thread after its facade's end is refused":
+    test "[RUN-1049] [SPEC RUNTIME l.3548] [IMPL-DECISION G697] a materialization that reaches the Runtime thread after its facade's end is refused":
       let (w, s) = nextCaseDir()
       let dstPort = freePort()
       let root = meterContractRoot()

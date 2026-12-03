@@ -2155,7 +2155,7 @@ proc endFacadeRoutes(st: State, provider: string, failure: RouteFailureCode) =
     return
   for x in st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, provider):
     if x notin st.srcRoutes:
-      # [SPEC RUNTIME l.3341 (RUN-1049)] Its first materialization may be past
+      # [SPEC RUNTIME l.3548 (RUN-1049)] Its first materialization may be past
       # the source actor and not here yet (`materializeRemote`).
       st.srcRoutes[x] =
         Route(id: x.route, consumer: x.consumer, mode: rmLocalTransport, state: rtReady)
@@ -11368,7 +11368,7 @@ proc materializeRemote(st: State, q: Request) =
     )
     st.srcRoutes[k] = r
   elif r.isTerminal:
-    # [SPEC RUNTIME l.3341, l.3549; RUN-1049] An ended route is never set back
+    # [SPEC RUNTIME l.3342, l.3548; RUN-1049] An ended route is never set back
     # to ready; its handles and links ended with it.
     q.reply.answerError(r.endCode, "the remote route is " & $r.state)
     return

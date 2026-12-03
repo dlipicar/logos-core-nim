@@ -1160,7 +1160,7 @@ proc closeAtTarget(r: RemoteSrc, st: var ActorState, sr: RemoteSourceRoute) =
 proc endAttemptRoutes(
     r: RemoteSrc, st: var ActorState, consumer, attempt: string, state: RouteState
 ) =
-  ## [SPEC RUNTIME l.589-591, l.3341; G573; IMPL until the spec says] The stop
+  ## [SPEC RUNTIME l.589-591, l.3342; G573; IMPL until the spec says] The stop
   ## of a route's consumer closes it, and an unexpected end fails it, here as
   ## in the engine: the record stays, ended, so that no later attempt sets the
   ## route back. Its Runtime is asked to close it, before l.594 invalidates the
@@ -1204,7 +1204,7 @@ proc retainRoute(
     wipe(v.ticket)
     return err(otherRuntimes())
   if existing != nil and existing.state != rtReady:
-    # [SPEC RUNTIME l.3094, l.3341, l.3549; RUN-1049] A route that ended here
+    # [SPEC RUNTIME l.3094, l.3342, l.3548; RUN-1049] A route that ended here
     # stays ended, whatever the Runtime that owns it still answers.
     wipe(v.ticket)
     return err(existing.endedFailure)
@@ -2117,7 +2117,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       )
       return true
     if sr.state != rtReady and op == "renew_route":
-      # [SPEC RUNTIME l.3094, l.3341; RUN-1049] Nothing is sent: the Runtime
+      # [SPEC RUNTIME l.3094, l.3342; RUN-1049] Nothing is sent: the Runtime
       # that owns the route may still hold it ready.
       let f = sr.endedFailure
       answer(m.reply, SrcReply(ok: false, code: f.code, failure: f))
