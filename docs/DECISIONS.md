@@ -9057,10 +9057,14 @@ their history.
   `docs/DAEMON.md` §5). `test_daemon_config`'s [IMPL-DECISION G377] test.
 - **Amended 2026-12-02 (G729, owner O3):** `update_permission_settings`, added to S3's methods with `logosctl permissions
   set`, is taken out of them again: an operator rule allows it.
-- **Note 2026-12-03 [IMPL]:** "The load report names each `runtime-control` scope of a deny rule whose `targets` do
-  not name modules alone." (`policy.denyTargetsReport`; logosd logs it at the start.) Such a rule refuses no
-  lifecycle or observation request, as above. The matching itself is unchanged. `test_authority`'s
-  [IMPL-DECISION G295] test; core `0867a5e3`.
+- **Note 2026-12-03 [IMPL]:** "The load refuses a `runtime-control` scope of a deny rule whose `targets` do not name
+  modules alone: it would refuse no lifecycle or observation request, which names its target's module beside the
+  instance." Built in `policy.compileRule` (core `643f7706`, branch `review-deny`, in place of the load report of
+  `0867a5e3`), so it holds at a start and at a live replacement. An `allow` with such `targets` loads, and allows
+  none of those requests. Fable's check is `tier5-plans/fable-checks/rc-deny-targets-matching.md`. The matching
+  itself is unchanged; changing it, with a rule for signers (G727), is a follow-up. Test: `test_authority`,
+  [IMPL-DECISION G295] "a runtime-control deny whose targets do not name modules alone is refused at load, and at a
+  replacement; a modules-only one refuses a lifecycle request".
 
 ### G296 — The logosctl instance and its socket
 - **Kind:** Choice (G-ctl; K20, as approved: U4; D13(a) with its four conditions; decision 9; the G83
