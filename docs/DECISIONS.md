@@ -3979,6 +3979,14 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   routes fail as for any realization failure; intent is kept and nothing restarts the host. During
   `realize` the attempt fails with `host-terminated`; after `realize` and before `ready` is written
   it fails and is abandoned.
+- **Addition 2026-12-03 [IMPL]:** a reset of the carrier (`ECONNRESET`) is its end, on POSIX as on
+  Windows. Linux's AF_UNIX sockets answer it, after what the other side wrote, when that side ended
+  with frames unread. So a host killed there ends with the reason "the Module Host ended
+  unexpectedly" on every platform; before, Linux could say "the carrier to the Module Host failed:
+  the carrier failed (104)". A host that exits in order after `released`, and a stopping host whose
+  Runtime closed the carrier, are orderly ends with unread frames too, without G567's line. The
+  diagnostic of a carrier that failed names the exit status or signal as well; after a malformed frame
+  that is the Runtime's own kill. `test_carrier`, `test_hosted` (S-7 "unread", S-8).
 - **Status:** interim the owner decided (batch C, 2026-11-14), built 2026-11-14 (I91, part 4b-3.1b);
   in the comments document as TF-29; not sent to the spec owner. `test_hosted` (S-7, S-8).
 

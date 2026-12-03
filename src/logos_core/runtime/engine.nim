@@ -13529,7 +13529,7 @@ proc hostEnded(st: State, h: Host, e: HostEndNote) =
     reason: (if e.lost.len > 0: e.lost else: "the Module Host ended unexpectedly"),
   )
   if e.lost.len > 0:
-    st.diagnose("the Module Host of " & x.id & " ended: " & e.lost)
+    st.diagnose("the Module Host of " & x.id & " ended: " & e.lost & " (" & e.how & ")")
   elif unexpected:
     st.diagnose("the Module Host of " & x.id & " ended unexpectedly (" & e.how & ")")
   let a = x.attempt

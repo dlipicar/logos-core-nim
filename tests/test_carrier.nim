@@ -3,7 +3,7 @@
 ## round-trips byte for byte with every optional field present and absent; a
 ## body that is not one message, an unknown kind or field, and a frame over
 ## the carrier's limit are refused; frames split at any byte boundary are
-## reassembled. Portable: no socket is involved.
+## reassembled. Portable: a socket is involved in the last suite alone, on POSIX.
 ##
 ## Part 4b-3.2 (G273): a hosted provider's loop events and the Runtime's
 ## orders for it cross lane 2 and come back as the same event or command, in
@@ -19,6 +19,10 @@ import logos_sdk_common/hash/hashinput
 import logos_sdk_common/iface/outcome
 import ../src/logos_core/runtime/[carrier, hostio]
 import ../src/logos_core/transport/io/api except decodeMessage
+
+when defined(posix):
+  import std/posix
+  import ../src/logos_core/transport/io/sock
 
 func failure(): LcnCarrierFailure =
   LcnCarrierFailure(
@@ -692,3 +696,22 @@ suite "run.carrier: a hosted provider's loop over lane 2 (G273) [IMPL]":
       check transportWords(back.get) == transportWords(c)
     check transportOf(transportWords(c)[0 ..^ 2]).isErr
     check transportOf(newSeq[uint64]()).isErr
+
+when defined(posix):
+  suite "hosted.carrier: the other side's end":
+    test "[IMPL-DECISION G268] an end with frames it had not read is an end, after what it wrote":
+      for unread in [false, true]:
+        var fds: array[2, cint]
+        check socketPair(addr fds) == 0
+        var here = newCarrierReader()
+        var frames: seq[seq[byte]]
+        # A frame with the body 01, and one to the other side that it never reads.
+        var last = @[0'u8, 0, 0, 1, 1]
+        check posix.write(fds[1], addr last[0], last.len) == last.len
+        if unread:
+          check posix.write(fds[0], addr last[0], last.len) == last.len
+        check posix.close(fds[1]) == 0
+        check readFrames(fds[0], here, frames) == (roFrames, "")
+        check frames == @[@[1'u8]]
+        check readFrames(fds[0], here, frames) == (roClosed, "the carrier was closed")
+        check posix.close(fds[0]) == 0

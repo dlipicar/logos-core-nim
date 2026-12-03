@@ -880,11 +880,14 @@ when defined(posix) or defined(windows):
         e.finish()
 
     test "[RUN-0812] [RUN-0813] [TXT-0283] [IMPL-DECISION G268] S-7 a host whose module exits, or that is killed from outside: `error` with `host-terminated`, its routes failed, its record released, intent kept, nothing restarted":
-      for how in ["quit", "kill"]:
+      # "unread": killed with a delivery in its socket that it had not read, which
+      # ends the carrier with a reset on Linux.
+      for how in ["quit", "kill", "unread"]:
         let cfg = hostedConfig()
         var commands = @["rc establish_route " & hex(establishReq("k"))]
-        if how == "quit":
+        if how != "kill":
           commands.add("subscribe " & ModuleStateEv)
+        if how == "quit":
           commands.add("quit-handler")
         let dir = cfg.prepare(commands)
         let e = fixtureEngine(cfg)
@@ -898,6 +901,14 @@ when defined(posix) or defined(windows):
           # The probe's first handler call exits the host.
           discard e.started(slow(), "s")
         else:
+          when defined(posix):
+            if how == "unread":
+              discard settled(dir, "events", 1)
+              let h = e.liveHostOf("p")
+              check signalPid(pidOf(h), SIGSTOP) == 0
+              dropHost(h)
+              discard e.started(slow(), "s")
+              sleep(200 * Slow)
           check e.killHost("p")
         check e.errorWith("p", "host-terminated")
         let realizes = e.realizations
@@ -937,9 +948,12 @@ when defined(posix) or defined(windows):
       let v = e.view("p").tryGet
       check v.failure.get.reason ==
         "the carrier to the Module Host failed: a malformed frame"
-      check e.diagnostics().anyIt(
-        "the Module Host of p ended: the carrier to the Module Host failed" in it
-      )
+      let ends = e.diagnostics().filterIt(
+          "the Module Host of p ended: the carrier to the Module Host failed" in it
+        )
+      # [G268 (d)] The exit status or signal is named here too.
+      let how = (if hostEnds()[^1].exited: "(exit status " else: "(signal ")
+      check ends.len == 1 and ends[0].endsWith(how & $hostEnds()[^1].status & ")")
       check hostEnds()[^1].carrierLost.len > 0
       check e.absentAgain(rc, "p")
       e.finish()

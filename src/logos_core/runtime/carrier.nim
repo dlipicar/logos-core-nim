@@ -277,9 +277,11 @@ proc readFrames*(
         wouldBlock(n)
     if retry:
       return (roFrames, "")
-    when defined(windows):
-      if cint(-n) == ECONNRESET:
-        return (roClosed, "the carrier was closed")
+    # An end with frames that the other side had not read is a reset, on Linux's
+    # AF_UNIX sockets too: what it wrote has been read by then (G268).
+    let reset = when defined(posix): posix.ECONNRESET else: ECONNRESET
+    if cint(-n) == reset:
+      return (roClosed, "the carrier was closed")
     return (roFailed, "the carrier failed (" & $(-n) & ")")
   let got = r.feed(buf.toOpenArray(0, int(n) - 1))
   if got.isErr:
