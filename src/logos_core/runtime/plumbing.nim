@@ -19,7 +19,7 @@ import std/monotimes
 import ../authority/facts
 import ./[authz, bell, callaudit, configcheck, loaderbinding, records, realizer, routes]
 import ./routing
-from ../transport/io/api import TransportConfig, IoEvent
+from ../transport/io/api import CallOutcome, TransportConfig, IoEvent
 from ./tport import TransportPorts
 from ./sidetable import SideTable
 from ../loader/contract import LoaderInstanceId, LoaderModuleName, LoaderBindingId
@@ -1462,6 +1462,7 @@ type
       ## that follows from it (`host`, `hostEnd`)
     mkSubEndDone ## [G225] a subscription-end report job ended (`job`)
     mkSysCallDone ## [G492] the binding's own worker finished with a call
+    mkHandoffVerified ## [G730] a Package Manager handoff was verified (`job`)
     mkFacadeProcEnded ## [5-7b] a facade's target process ended unexpectedly
 
   HostEndNote* = object
@@ -1471,6 +1472,43 @@ type
     lost*: string ## why its carrier failed; empty: it did not
     how*: string ## its exit status or signal, for diagnostics
     clean*: bool ## [IMPL-DECISION G567] it exited, with status 0
+
+  HandoffFailureKind* = enum
+    hfNotReady ## PM binding unavailable, transport loss, timeout, or cancelled
+    hfRefused ## PM returned a typed package_error refusal
+    hfInvalid ## Malformed/inconsistent handoff or failed independent validation
+
+  HandoffFailure* = object
+    kind*: HandoffFailureKind
+    reason*: string
+    pmCode*: Opt[string]
+
+  VerifiedHandoff* = object
+    ## [SPEC PM §12; RUNTIME §8; 5-8] Independently verified handoff ready to
+    ## build or re-verify a package-backed module instance.
+    record*: ModuleRecord
+    selection*: RetainedPackageSelection
+    configuration*: Opt[AcceptedConfiguration]
+
+  HandoffVerdict* = Result[VerifiedHandoff, HandoffFailure]
+
+  HandoffNote* = object
+    ## [G730] A `HandoffVerdict` in a message. Not a `Result`: both its branches
+    ## nest case objects, which a move of the message must not reset (`MsgKind`).
+    ## The handoff is on the heap, so the channel's slot keeps no digest of it
+    ## (G276).
+    handoff*: seq[VerifiedHandoff] ## the one verified, else none and `failure`
+    failure*: HandoffFailure
+
+  HandoffJob* = object
+    ## [G730] What `handoffcheck.verifyHandoff` takes; `quit` ends the worker.
+    quit*: bool
+    id*: int
+    outcome*: CallOutcome
+    pin*: PackagePin
+    module*: string
+    stateAssignment*: Opt[string]
+    provisioned*: Opt[seq[byte]]
 
   Msg* = object
     job*: int
@@ -1499,6 +1537,8 @@ type
       evaluated*: EvalResult
     of mkLoaderReply:
       loaderReply*: LoaderReply
+    of mkHandoffVerified:
+      verified*: HandoffNote
     of mkIo:
       io*: IoEvent
     of mkHostEnded:
@@ -1551,6 +1591,11 @@ type
       ## its sessions' calls, outside the shared call workers
     sysWorker*: Thread[ptr Shared]
     sysSpawned*: bool ## written by the Runtime thread only
+    handoffs*: Channel[HandoffJob]
+      ## [G730] Package Manager handoffs to decode and verify, off the Runtime
+      ## thread and one at a time
+    handoffWorker*: Thread[ptr Shared]
+    handoffSpawned*: bool ## written by the Runtime thread only
     rcJobs*: Channel[RcJob] ## [G178] drains for the event workers
     rcWorkers*: array[MaxEventWorkers, Thread[ptr Shared]]
     rcSpawned*: int ## written by the Runtime thread only
@@ -1616,6 +1661,25 @@ when defined(lcnTestHooks):
     while rcAnswerHold.load == ord(m) + 1:
       sleep(1)
     rcAnswersHeld -= 1
+
+  var
+    handoffHold: Atomic[bool]
+    handoffsHeld: Atomic[int] ## handoffs waiting at the hold, unverified
+
+  proc holdHandoffsForTests*(held: bool) =
+    ## [G730] Every verification of a handoff waits before it begins.
+    handoffHold.store(held)
+
+  proc handoffsHeldForTests*(): int =
+    handoffsHeld.load
+
+  proc waitAtHandoffHold*() =
+    if not handoffHold.load:
+      return
+    handoffsHeld += 1
+    while handoffHold.load:
+      sleep(1)
+    handoffsHeld -= 1
 
   var
     queueBoundHold: Atomic[bool]

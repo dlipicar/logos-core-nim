@@ -1154,7 +1154,7 @@ whitespace, comments, declaration placement permitted by §2.1, include layout a
     `implements`) that has an entry extends it; it fails `invalid-package` when every one of them has an entry and none
     extends it, or when the one of its namespace has an entry and does not extend it (another role included, CMT l.970);
     otherwise the Package Manager cannot construct the pair and the Runtime validates the provider. It needs no uniqueness of
-    namespaces among `implements`, which PKG-0287's deferral leaves open.
+    namespaces among `implements`. (PKG-0287, deferred when this was written, is built: G725.)
   - **"Declared" is every module declaration of the manifest** (PM l.357, l.360), not only those the selected variant
     implements, which `openLgx` keeps in `modules`.
   - **PM l.359 per document (UF-16).** A document is Logos-defined exactly when its own contract name is reserved: a `_module`
@@ -8074,7 +8074,8 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   tests). Not reachable through Runtime Control or any route; 5-8 is its first caller.
 - **Decision (the reply):** `logosd`'s I/O thread checks it against the method's schema and commitment as the
   receiver of every Response; the Runtime thread decodes nothing and resumes the request with the bytes. 5-8's
-  decode is not on the Runtime thread, and its place is 5-8's (ruling 4).
+  decode is not on the Runtime thread, and its place is 5-8's (ruling 4). **Built 2026-12-02 (G730):** 5-8 had it on the
+  Runtime thread; it is on the handoff worker.
 - **Decision (the binding's own worker):** the provider-side `runHosted` of a call on a system session runs on one
   thread of its own (`sysCalls`, started with the first such call), outside the shared call-worker pool, so the
   handoff is admitted with the pool full. `runtime/plumbing.nim`'s `MaxCallWorkers` and `MaxNestedCallWorkers`
@@ -9046,6 +9047,8 @@ their history.
 - **Note 2026-11-19 (re-pin P6a; G377, A-fmt):** a deny rule now states its code. S2 and S3's denials are
   `consumer-denied`; S4 and S5's, whose patterns name the reserved targets, are `target-denied` (`compose.denyRule`;
   `docs/DAEMON.md` §5). `test_daemon_config`'s [IMPL-DECISION G377] test.
+- **Amended 2026-12-02 (G729, owner O3):** `update_permission_settings`, added to S3's methods with `logosctl permissions
+  set`, is taken out of them again: an operator rule allows it.
 
 ### G296 — The logosctl instance and its socket
 - **Kind:** Choice (G-ctl; K20, as approved: U4; D13(a) with its four conditions; decision 9; the G83
@@ -13733,7 +13736,10 @@ their history.
   - `putFacts` populates `InstanceFacts.selection.package` (`package`, `version`) for package-backed instances from creation (immutable for instance life), so Capability Authority policy rules naming `packages: [...]` match.
   - **Lifted post-Tier-5 (I179):** in Tier 5 step 5-8 `InstanceFacts.selection.signer` was deferred (`none`) under Batch D8 and carried by inspection items `PKG-0423` and `RUN-0996`. Post-Tier-5 Item 3 (`I179`) lifts D8: `authority/facts.nim` adds `updateInstanceSelection` (allowing `none -> some(signer)` on first handoff resolution and `some(old) -> some(new)` on equal-commitment signer rotation while rejecting any mutation to `module`, `implementation`, `package`, `version`, or clearing `signer`, bumping `SharedFacts.version` on change); `runtime/engine.nim` tracks `Inst.activeSigner` (initialized from `packageSelection` in `createInst`/`restore`, updated in `handoffResolved` before `decideExec` while leaving `packageSelection` untouched for `get_execution_summary` per G692) and evicts cached decisions for the instance as consumer, target, or backing provider (`dcache.dropInstance(x.id, x.providerId)` + `inc st.invalidations`). `PKG-0423` and `RUN-0996` move from inspection to positive test evidence in `tests/test_package_selection.nim`.
   - In-process host hooks added to `runtime/host.nim` (no C exports, matching G304): `runtimeSetPackagePin`, `runtimeClearPackagePin`, `runtimeInstanceHandoff`, `runtimeSetOnRetire` (fires on the Runtime thread after `retireCommitted`; callers must not call back into Runtime or CA synchronously and must queue revocations onto a background thread), `runtimeIssueProtectedGrant`, and `runtimeRevokeProtectedGrant` (backed by safe reference-counted `inFlight` tracking on `authority/provider.nim`'s `WiringEntry`).
-- **Status:** built in Step 5-8 Phase A (I173); D8 signer-policy limit lifted post-Tier-5 (I179).
+- **Status:** built in Step 5-8 Phase A (I173); D8 signer-policy limit lifted post-Tier-5 (I179). **Amended 2026-12-02 by
+  G726 and G727:** `activeSigner` is not initialized from the retained selection at `restore`, a failed handoff clears it,
+  and a missing signer fails the evaluations that depend on it. **By G728:** `logosd` sets no `runtimeSetOnRetire` and
+  revokes nothing at retirement; the hook stays for other hosts.
 
 ### G697 — Remote-module facade supervision, provider facts, and consumer-attributed refresh
 - **Kind:** FREE / Choice (owner Batch B1, B4, B6, row 37) · **Specs:** RUNTIME §8 l.1450 (`RUN-0286`), §9.3.10, §9.3.14 (`RUN-0600`–`RUN-0611`, `RUN-1174`–`RUN-1176`), §9.3.17–§9.3.19 (`RUN-0628`, `RUN-0992`, `RUN-1043`–`RUN-1050`, `RUN-1054`, `RUN-1058`, `RUN-1059`, `RUN-1061`, `RUN-1062`, `RUN-1190`).
@@ -13767,6 +13773,7 @@ their history.
   3. **Dedicated host-side system workers (`host/endpoint.nim`):** `Served.sysPool` (`MaxSystemWorkers = 4`) handles all `d.system` admissions (`jkAdmit`), cancel hooks (`jkCancelHook`), and completions (`jkComplete`) outside the 64 ordinary `sv.pool` dispatch workers so stalled ordinary `d.commit` waits can never starve system-service `get_runtime_handoff`.
 - **Tests:** `tests/test_system_isolation.nim` (`[PKG-0559]`: 8 stalled ordinary connections saturating both output pools, ordinary reader handoffs queued behind them, and a Runtime system-service `get_runtime_handoff` completing well below `writeStallTimeout`) and `tests/test_transport_io.nim` (`systemOutputReserve` unit check).
 - **Status:** built in Wave 5 pre-close (I175), resolving G504 and claiming `PKG-0559`.
+- **Amended 2026-12-02 (G732):** completions and cancel hooks run on pools of their own, beside the two of item 3.
 
 ### G701 — Runtime Control method-vs-event deny containment (G161) and `no-test-hooks` C library scan
 - **Kind:** IMPL · **Specs:** CA l.126-129, l.294, l.1231 (`G161`); RUNTIME §13 (`liblogos_runtime`); TIER5-PLAN.md §8.
@@ -13775,6 +13782,10 @@ their history.
   2. **`no-test-hooks` C library scan (`nix/core.nix`):** exports `packages.liblogos-runtime` (`liblogosRuntime`), building `src/liblogos_runtime.nim` with `--mm:orc --app:lib --nimMainPrefix:liblogos_runtime -d:noSignalHandler -d:release` (plus `-install_name,@rpath/liblogos_runtime.dylib` on Darwin) so `checks.no-test-hooks` scans `liblogos_runtime.{so,dylib}` automatically through `deployedOf packages apps`.
 - **Tests:** `tests/test_authority.nim` (`[IMPL-DECISION G161]`), `nix/core.nix` (`packages.liblogos-runtime` and `checks.no-test-hooks`).
 - **Status:** built in Wave 5 pre-close (I176), resolving G161 and widening `no-test-hooks` to the C library.
+- **Migration (noted 2026-12-02, review C9).** An operator's `deny` rule written before this with `methods` and no
+  `events` also refused Runtime Control event subscriptions; it no longer does. To keep them refused, add a second
+  `runtime-control` scope to the rule with `methods: []` and either the `events` to refuse or no `events` key for all of
+  them. `logosd`'s own rules (S3, S7, S9) already have it. `docs/AUTHORITY-POLICY.md`, "Scope patterns".
 
 ### G702 — Tier 5 close: complete-system claim (E1), dropped optional profiles relabelled out-of-scope (E2), and TF-43 interim confirmed (E3)
 - **Kind:** SCOPE / Choice · **Specs:** SYSTEM BCP §5.1–§5.5 (`BCP-0032`, `BCP-0034`); PACKAGE MANAGER §2, §4.5, §7.3, §8, §14 (`PKG-0017`, `PKG-0224`..`PKG-0252`, `PKG-0273`, `PKG-0118`..`PKG-0165`, `PKG-0168`, `PKG-0170`, `PKG-0450`..`PKG-0467`, `PKG-0515`..`PKG-0518`); TRANSPORT §8.4.2 (`TRN-0236`..`TRN-0239`, `TRN-0401`, `TRN-0402`, `TRN-0403`); SECURITY (`SEC.toml`); `TF-43` (G310).
@@ -14213,6 +14224,157 @@ their history.
 - **Tests:** `test_engine`, `test_hosted` (direct and hosted). No test has a Module Host that sends other words.
 - **Status:** built 2026-12-02 (review fixes).
 
+### G725 — Each `implements` entry against the primary contract (PKG-0287)
+- **Kind:** Reading · **Specs:** PACKAGE MANAGER §9 l.1139-1140, l.1143; INTERFACE §1.2 l.162-172; COMMITMENT §3.1 step 7.
+- **Found by** the review of 2026-12-02 (C1): the unit was claimed at step 5-8 and the check was not built.
+- **Decision (`package/lgx.nim` `checkImplements`, and the oracle of `tests/support/lgxoracle.nim`):** the interfaces a
+  concrete contract commits are the roots its `_implements` selects. For every module declaration of the manifest whose
+  `primary_contract` has a `contract_documents` entry, each `implements` commitment must be one of them, the whole
+  commitment compared; another is `invalid-package`. "Can compute or obtain" is that entry: the Package Manager has no
+  other source of a contract's documents. Without one the Runtime validates the provider (l.1143, PKG-0288). A declaration
+  without `primary_contract` is not checked. An entry that `_implements` selects and the declaration leaves out is not
+  refused here: the text speaks of `implements` entries only, and the Runtime compares the realized provider's whole set
+  with the handoff (PM l.1441, PKG-0351).
+- **Tests:** `tests/test_lgx.nim` `[PKG-0287]`.
+- **Status:** built 2026-12-02.
+
+### G726 — Signer facts are this run's: none before its first handoff, none after a refused one
+- **Kind:** Choice / correction of I179 · **Specs:** PACKAGE MANAGER §4.1 l.408-411 (`PKG-0423`, `PKG-0424`); RUNTIME
+  §9.3.17 l.3384-3390 (`RUN-0996`); CA l.107-109.
+- **Found by** the review of 2026-12-02 (C2): after a restart the attribute source had the signer of the retained
+  selection, so a signer rule decided on the evidence of an earlier run before any handoff of this one, and a refused
+  handoff left it there. PM l.411: "Retained verification provenance MUST NOT substitute for current trust."
+- **Decision (`runtime/engine.nim`, `authority/facts.nim`):** `Inst.activeSigner` is the signer the last handoff of this
+  run verified, and `putFacts` gives the attribute source nothing else. `restore` leaves it empty; `createInst` takes it
+  from the handoff that admitted the create; `handoffResolved` sets it on success. Every handoff that fails for the
+  instance (Package Manager not ready or lost, package removed, signer revoked or expired, D2 mismatch) clears it and
+  drops the instance's cached decisions, as source loss does. `updateInstanceSelection` therefore also takes
+  `some -> none`. `packageSelection`, and the signer `get_execution_summary` reports (RUNTIME l.3384, G692), are
+  unchanged: they are provenance.
+- **Not changed:** a trust change alone does not end a running module or its signer fact before the next handoff. The
+  deployment states that continued execution does not depend on current trust (PKG-0422; G137).
+- **Tests:** `tests/test_package_selection.nim` `[PKG-0354] [PKG-0423] [PKG-0424] [PKG-0627] [RUN-0995]` (restart, first
+  handoff, package removed, rotation, revoked signer); `tests/test_authority.nim` `updateInstanceSelection`.
+- **Status:** built 2026-12-02.
+
+### G727 — A missing signer fails an evaluation that depends on it, and no other
+- **Kind:** Reading, with a choice of scope · **Specs:** CA l.109 (`CAP-0278`): "Missing, unverifiable, or stale required
+  facts MUST produce an evaluation failure rather than an allow or an invented deny decision"; G47.
+- **Found by** the review of 2026-12-02 (C3): a `signers` rule did not match an instance whose signer was not known, so a
+  `deny` that names a signer did not apply to it, and a broad `allow` decided.
+- **Decision (`authority/policy.nim`, `authority/core.nim`):** a package-backed instance without a signer fact
+  (`signerUnresolved`) has a missing fact. It is different from an instance with no package, which has no signer and is a
+  known absence (AUTHORITY-POLICY.md). The fact is *required* when the decision depends on it:
+  1. A `deny` rule that would contain the request if the missing signers were the ones it names: `authority-unavailable`,
+     after the deny rules that match on known facts.
+  2. No rule or grant allows it, and an `allow` rule would under the same supposition: `authority-unavailable`, not a
+     denial.
+  3. `issue_grant` with an `issue` rule: as 2.
+  Every other evaluation is decided as before, so a policy that names no signers never sees the difference.
+- **What an operator notices.** After a restart, until the first start, what depends on the signer of an instance that is
+  not running fails instead of being decided: a route to its provider under a `providers: {signers: [...]}` rule, or
+  `issue_grant` to it under an `issue` rule that names signers. Its start is not affected: the `module-execution` rule is
+  decided after the handoff, and a `runtime-control` rule for `start_module` never covers by signer, known or not,
+  because the request names its target's module beside the instance (G295). Grants and audit records made while the
+  signer is missing have no signer in their snapshot, so an `inspect` or `revoke` rule that names signers does not match
+  them.
+- **Tests:** `tests/test_authority.nim` `[CAP-0278] [PKG-0423] [PKG-0424] [RUN-0996] [IMPL-DECISION G727]`.
+- **Status:** built 2026-12-02.
+
+### G728 — Automatic grants stay after retirement; `logosctl grant revoke` ends one (owner O2)
+- **Kind:** Owner decision O2 (2026-12-02), with choices · **Specs:** RUNTIME l.3453-3454 (retirement MUST NOT revoke
+  grants automatically); CA l.79, l.690, l.744-747.
+- **Found by** the review of 2026-12-02 (C4, C5): `logosd` revoked an instance's automatic grants when it was retired,
+  from a retire hook and a worker, and dropped the index entry before the revocation had succeeded.
+- **Decision (`logosd`):**
+  1. The retire hook, its worker and the revocation are gone. What an instance was granted stays until its expiry or an
+     explicit revocation. A grant names the provider it was issued for, and provider ids are never used again, so a
+     retired instance's grants authorize nothing on another.
+  2. `logosctl grant revoke GRANT_ID` calls the authority's `revoke_grant` as `lcn_call`. System rule S15 allows only
+     the call; the authority answers by the operator's own `revoke` rules, and without one that covers the grant it is
+     refused. S3 has no part in it.
+  3. The automatic `discover` scope keeps no provider. The Runtime's discover request names the contract only, and the
+     authority answers an `allow` only for a scope that contains the whole request (it never narrows one, I148), so a
+     `discover` scope with `providers` would allow nothing. What the scope gives is that a provider of the contract can
+     be seen; `establish_route` and `call` stay tied to the instance's provider.
+  4. The index `state/package-auto-grants.cbor` stays, for two uses: a repeated `--request-key` issues nothing twice, and
+     it has the ids `grant revoke` takes. Grants are issued first and recorded second. A crash between the two leaves
+     grants the index lacks; the repeat then issues the same scopes once more, which widens nothing. So there is no sweep
+     at start. Nothing removes an entry, so the file only grows, and:
+     - a write that would pass the 4 MiB a read accepts is refused and logged, the file as it was: `logosd` does not start
+       with one it cannot read. The log alone then has the ids of later creates' grants, and a repeat issues them again;
+     - a create that finds the index unreadable issues nothing, logs it and leaves the file alone. Nothing tells a first
+       create from a repeat then, and a new file with one entry would let repeats issue revoked grants again. The repeat
+       issues them once the file can be read.
+- **Not used by `logosd` now:** the core's `runtimeSetOnRetire` (G696) stays for other hosts, with its test.
+- **Cost:** retired instances' grants count toward the authority's 16,384 grants until revoked or expired.
+- **Tests:** daemon `tests/test_daemon_config.nim` (S15, the index), `tests/test_logosd_pkg_selection.nim`
+  `[IMPL-DECISION G728]`.
+- **Status:** built 2026-12-02.
+
+### G729 — `logosctl permissions set` needs an operator rule (owner O3)
+- **Kind:** Owner decision O3 (2026-12-02) · **Specs:** RUNTIME §9.3 l.2507-2510 (`update_permission_settings`); batch D4
+  point 3; G295 (S3).
+- **Found by** the review of 2026-12-02 (C7): system rule S3 allowed every method `logosctl` uses, so the command worked
+  with no rule of the operator's.
+- **Decision (`logosd`):** `update_permission_settings` is not one of S3's methods. An operator `allow` rule for
+  `logosctl`'s module with that method admits it, and it can name the target modules. `permissions show` needs no rule, as
+  before. G114's "`logosctl` never sets it (owner decision 9)" was lifted by the owner on 2026-12-01.
+- **Tests:** daemon `tests/test_daemon_config.nim` and `tests/test_logosd.nim` `[IMPL-DECISION G729]`: refused with no
+  rule, applied with one.
+- **Status:** built 2026-12-02.
+
+### G730 — A handoff is decoded and verified on a worker of its own
+- **Kind:** IMPL, correction of 5-8 · **Specs:** PACKAGE MANAGER §12; RUNTIME §9.3.17; G492 (ruling 4).
+- **Found by** the review of 2026-12-02 (C6): `handoffResolved` and `createHandoffResolved` called `verifyHandoff` on the
+  Runtime thread, so every other request waited for it. A legal handoff is under 14 MiB, and its receiver's check is
+  seconds at worst (G492's estimate).
+- **Decision (`runtime/engine.nim` `verifyDetached`, `runtime/plumbing.nim` `HandoffJob`):** one thread per engine, started
+  with the first handoff that carries a response, takes them one at a time in the order they came and posts the verdict
+  (`mkHandoffVerified`). An outcome with no response (Package Manager not ready, a timeout, a withdrawn request) has
+  nothing to decode and is answered at once, as before. Meanwhile:
+  1. a start, restart or recovery stays a pending execution: a stop, shutdown or a replacement ends it, and the verdict is
+     then not used;
+  2. a `create_module` stays in `pendingCreates`, so a request with the same key joins it (RUNTIME l.3498, l.3500), and takes
+     its state assignment only when the instance is made;
+  3. if the thread cannot be started, the handoff has failed (`prerequisite-unavailable`, or `declaration-unavailable`).
+
+  The verdict crosses as a plain object with the handoff on the heap (`HandoffNote`), not as a `Result`: a move of the
+  message must not reset case objects nested in a branch (`MsgKind`), and no digest stays in the channel's slot (G276).
+- **Tests:** `tests/test_package_selection.nim` `[IMPL-DECISION G730]`; `tests/test_wipe.nim` `[IMPL-DECISION G276]` (the
+  message types).
+- **Status:** built 2026-12-02.
+
+### G731 — A `create_module` that waited for its handoff is authorized again
+- **Kind:** Reading, correction of 5-8 · **Specs:** CA l.931-933 (`CAP-0188`); RUNTIME l.3487-3488; PACKAGE MANAGER §12.
+- **Found by** the review of 2026-12-02 (C11): a package-backed `create_module` was decided before the request to the
+  Package Manager, which may take as long as its deadline, and the instance was then made whatever the policy had become.
+- **Decision (`runtime/engine.nim` `createVerified`):** making the record is the admission of the protected operation, so
+  the creation is decided again when the verified handoff is there: from the cache while the decision still holds, else by
+  the authority. One that is no longer allowed is `NOT_AUTHORISED` for every request that joined the key, and nothing is
+  made or retained. The handoff's own failures also wait for that decision, because `declaration-unavailable` is for an
+  authorized caller only. A start was already decided again (its facts are the handoff's). Shutdown accepted while the
+  second decision is being made is `NOT_READY` for all of them, a request whose handoff failed at once (no Package
+  Manager binding) included.
+- **Tests:** `tests/test_package_selection.nim` `[CAP-0188] [IMPL-DECISION G731]` and `[IMPL-DECISION G731]`.
+- **Status:** built 2026-12-02.
+
+### G732 — Completions and `request_cancel` in the Module Host need no dispatch worker
+- **Kind:** IMPL, correction of G700 and of the host's cancel hook · **Specs:** INTERFACE §2.9.2 l.2110 (`IFC-0765`); G504, G700, I146.
+- **Found by** the review of 2026-12-02 (C11): a deferred call's completion (since G700) and its `request_cancel` (since
+  the host served deferred calls) were queued for the 64 dispatch workers. With all of them inside blocking provider
+  calls, a call whose backend was done got no Response and a cancelled one's hook did not run. The spec has Runtime
+  invoke the hook "without requiring an ordinary provider-execution slot".
+- **Decision (`host/endpoint.nim` `PoolKind`):** four pools instead of two. Admitted calls keep theirs (64 workers, and 4
+  for system-service calls); completions and hooks have their own, with the same caps and the same growth by need (I146),
+  again apart for system-service calls so that ordinary output waits never hold them (`PKG-0559`). In the Runtime's own
+  process the hook already ran on lifecycle workers.
+- **Test support:** the hosted library built from `tests/kit/deferred_adapter.nim` exported no
+  `logos_meter_module_MODULE_async_api`, so the Module Host took it as a synchronous provider and P-8 of
+  `test_hosted_routes` covered no deferred call. It exports it now.
+- **Tests:** `tests/test_hosted_routes.nim` `[IFC-0765]` P-8b.
+- **Status:** built 2026-12-02.
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14635,6 +14797,15 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G751 | the Windows leg runs every suite of its shard (amends G334) | IMPL | 12 |
 | G752 | a private key file on Windows (amends G149, I41) | IMPL | 12 |
 | G753 | the artifact directory, and a new work_dir or state_root, are private on Windows (amends I74, I100) | IMPL | 12 |
+
+| G725 | each `implements` entry against the primary contract (`PKG-0287`) | Reading | 12 |
+| G726 | signer facts are this run's: none before its first handoff, none after a refused one | Choice | 12 |
+| G727 | a missing signer fails an evaluation that depends on it, and no other | Reading | 12 |
+| G728 | automatic grants stay after retirement; `logosctl grant revoke` ends one (O2) | Owner | 12 |
+| G729 | `logosctl permissions set` needs an operator rule (O3) | Owner | 12 |
+| G730 | a handoff is decoded and verified on a worker of its own | IMPL | 12 |
+| G731 | a `create_module` that waited for its handoff is authorized again | Reading | 12 |
+| G732 | completions and `request_cancel` in the Module Host need no dispatch worker | IMPL | 12 |
 
 ---
 

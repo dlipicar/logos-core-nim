@@ -16,12 +16,14 @@
 ## Freshness (G47, CAP-0279 to CAP-0282, PKG-0423, RUN-0996): an instance's
 ## module name and package identity (`package`, `version`) are fixed for its
 ## life, and a provider id is bound to one instance for that instance's life
-## (`putProvider` refuses a rebinding). For package-backed instances,
-## `updateInstanceSelection` allows resolving `selection.signer` at first
-## handoff (`none -> some`) and refreshing it on equal-commitment signer
-## rotation (`some -> some`), bumping `version` so every reader refreshes on
-## its next lookup. Other transitions are retirement and `close`, after which
-## every lookup is unavailable (CAP-0278, CAP-0283).
+## (`putProvider` refuses a rebinding). A package-backed instance's
+## `selection.signer` is the one the last handoff of this run verified:
+## `updateInstanceSelection` resolves it, changes it on an equal-commitment
+## signer rotation and clears it when a handoff is refused, bumping `version`
+## so every reader refreshes on its next lookup. Without it the fact is
+## missing, not absent (`signerUnresolved`; G726, G727). Other transitions are
+## retirement and `close`, after which every lookup is unavailable (CAP-0278,
+## CAP-0283).
 
 {.push raises: [].}
 
@@ -231,10 +233,10 @@ proc updateInstanceSelection*(
   ## [PKG-0423; RUN-0996] Inserts `facts` for an unknown instance (returning
   ## `ok(true)`), returns `ok(false)` when `facts` are unchanged, or updates an
   ## existing package-backed instance's `selection.signer` when `module`,
-  ## `implementation`, `package` and `version` are unchanged and `facts` carries
-  ## a signer (first handoff resolution `none -> some` or equal-commitment
-  ## signer rotation `some -> some`), bumping `version` and returning
-  ## `ok(true)`. Any other mutation is refused.
+  ## `implementation`, `package` and `version` are unchanged, bumping `version`
+  ## and returning `ok(true)`: a handoff resolved it, rotated it under an equal
+  ## commitment, or was refused and cleared it (G726). Any other mutation is
+  ## refused.
   withLock f.lock:
     if f.closed:
       return err("the attribute source is closed")
@@ -258,7 +260,6 @@ proc updateInstanceSelection*(
       prev.selection.get.package.isSome and facts.selection.get.package.isSome and
       prev.selection.get.package.get.package == facts.selection.get.package.get.package and
       prev.selection.get.package.get.version == facts.selection.get.package.get.version and
-      facts.selection.get.signer.isSome and
       ?sameSelectionExceptSigner(prev.selection.get, facts.selection.get)
     if not allowed:
       return err("the facts of instance " & id & " are fixed for its life")
@@ -393,3 +394,9 @@ func version*(f: InstanceFacts): Opt[string] =
     Opt.some(f.selection.get.package.get.version)
   else:
     Opt.none(string)
+
+func signerUnresolved*(f: InstanceFacts): bool =
+  ## [SPEC CA l.109; G727] A package-backed instance whose signer no handoff of
+  ## this run has verified: the fact is missing. Any other instance has no
+  ## signer, a known absence (AUTHORITY-POLICY.md, "Non-package instances").
+  f.package.isSome and f.signer.isNone

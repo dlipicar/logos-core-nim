@@ -334,11 +334,11 @@ type
     packageSelection: Opt[RetainedPackageSelection]
       ## [5-8 D2] retained handoff facts once resolved; none before first handoff
     activeSigner: Opt[LogosNSRuntimeControlExecutionSelectionSignerMap]
-      ## [PKG-0423; RUN-0996] accepted signer supplied to SharedFacts;
-      ## initialized from `packageSelection` and updated on first handoff
-      ## resolution or equal-commitment signer rotation (owner row 38) while
-      ## `packageSelection` retains the original accepted signer for
-      ## `get_execution_summary` (G692)
+      ## [PKG-0423; PKG-0424; RUN-0996; G726] the signer the attribute source
+      ## has: what the last handoff of this run verified, none before it and
+      ## after a refused one. `packageSelection` keeps the original accepted
+      ## signer for `get_execution_summary`, provenance only (RUNTIME l.3387;
+      ## owner row 38, G692)
     pendingProvisioned: Opt[seq[byte]]
       ## [5-8 D1(a)] configured `provisioned_configuration` for a pending
       ## package-backed instance, validated when first handoff resolves
@@ -501,9 +501,13 @@ type
     handoffId: uint64
       ## [5-8 D2] active `requestHandoff` handle while waiting for fresh handoff; 0: none
 
+  HandoffVerified = proc(verdict: HandoffVerdict) {.closure, gcsafe, raises: [].}
+
   PendingCreate = ref object
-    ## [5-8 D1(a2)/(b)] A `create_module` request waiting for a fresh PM handoff.
-    handoffId: uint64
+    ## [5-8 D1(a2)/(b)] A `create_module` request waiting for a fresh PM handoff,
+    ## then for its verification (G730).
+    id: uint64 ## its key in `pendingCreates`: the handoff request's handle
+    handoffId: uint64 ## the same while that request is active, else 0
     q: Request
     joined: seq[ReplyChannel] ## duplicate-key requests waiting on the same handoff
     consumerId: string
@@ -699,6 +703,8 @@ type
     runtimePins: Table[string, tuple[pin: PackagePin, persistentState: bool]]
       ## [5-8 D1(b)] protected runtime pins set by in-process host (`rqSetPackagePin`);
       ## affects only subsequent `create_module` calls (RUNTIME l.3490)
+    verifying: Table[int, HandoffVerified]
+      ## [G730] by job: handoffs the handoff worker is verifying
     pendingCreates: Table[uint64, PendingCreate]
       ## [5-8 D1(a2)/(b)] `create_module` calls parked on a PM handoff
     when defined(lcnTestHooks):
@@ -4517,23 +4523,16 @@ func signerOf(
 proc putFacts(st: State, x: Inst, refresh = false) =
   ## [G47; C11; PKG-0423; RUN-0996; R l.3384-3390] The attribute source learns
   ## an instance before it is exposed. For package-backed instances,
-  ## `selection.package` is populated from creation and `selection.signer` is
-  ## populated from the accepted Package Manager handoff (`x.activeSigner`,
-  ## falling back to `x.packageSelection`) before admission and refreshed on
-  ## equal-commitment signer rotation, invalidating cached decisions for `x`.
+  ## `selection.package` is populated from creation, and `selection.signer` is
+  ## `x.activeSigner`: never the retained selection's, which is provenance and
+  ## not current trust (PM l.411, PKG-0424; G726). A change of it with
+  ## `refresh` invalidates the cached decisions for `x`.
   let f = st.cfg.facts
   if f == nil:
     return
   var instFacts = InstanceFacts(module: x.record.module)
   if x.packagePin.isSome:
     let pin = x.packagePin.get
-    let signer =
-      if x.activeSigner.isSome:
-        x.activeSigner
-      elif x.packageSelection.isSome:
-        Opt.some(signerOf(x.packageSelection.get))
-      else:
-        Opt.none(LogosNSRuntimeControlExecutionSelectionSignerMap)
     instFacts.selection = Opt.some(
       ExecutionSelection(
         implementation: LogosNSRuntimeControlExecutionSelectionImplementationChoice(
@@ -4551,7 +4550,7 @@ proc putFacts(st: State, x: Inst, refresh = false) =
             package: pin.package, version: pin.version
           )
         ),
-        signer: signer,
+        signer: x.activeSigner,
       )
     )
     let changed = updateInstanceSelection(f, x.id, instFacts).valueOr:
@@ -4806,13 +4805,86 @@ proc executeDecided(st: State, x: Inst, pe: PendingExec, a: AuthzAnswer) =
       Opt.none(seq[PermissionSetting])
   st.beginAttempt(at)
 
+proc handoffWorkerLoop(s: ptr Shared) =
+  ## [G730] One handoff at a time, in the order they came.
+  while true:
+    var job: HandoffJob
+    try:
+      job = s.handoffs.recv()
+    except Exception:
+      return
+    if job.quit:
+      return
+    var m = Msg(job: job.id, kind: mkHandoffVerified)
+    let verdict = verifyHandoff(
+      job.outcome, job.pin, job.module, job.stateAssignment, job.provisioned,
+      s.payloadDepth,
+    )
+    if verdict.isOk:
+      m.verified.handoff.add(verdict.get)
+    else:
+      m.verified.failure = verdict.error
+    s.post(move m)
+
+proc handoffWorkerMain(s: ptr Shared) {.thread.} =
+  markRuntimeThread()
+  handoffWorkerLoop(s)
+  releasePerThread()
+
+proc verifyDetached(st: State, job: sink HandoffJob, then: HandoffVerified) =
+  ## [IMPL-DECISION G730] Decodes and verifies one handoff response on the
+  ## handoff worker, started with the first one, and gives `then` the verdict on
+  ## this thread, once. An outcome that carries no response has nothing to
+  ## decode and is answered at once.
+  let s = st.shared
+  if not job.outcome.ok:
+    then(
+      verifyHandoff(
+        job.outcome, job.pin, job.module, job.stateAssignment, job.provisioned,
+        s.payloadDepth,
+      )
+    )
+    return
+  if not s.handoffSpawned:
+    try:
+      createThread(s.handoffWorker, handoffWorkerMain, s)
+      s.handoffSpawned = true
+    except ResourceExhaustedError:
+      then(
+        HandoffVerdict.err(
+          HandoffFailure(kind: hfNotReady, reason: "no thread to verify the handoff")
+        )
+      )
+      return
+  job.id = st.nextJobId()
+  st.verifying[job.id] = then
+  try:
+    s.handoffs.send(job)
+  except Exception:
+    st.verifying.del(job.id)
+    then(
+      HandoffVerdict.err(
+        HandoffFailure(kind: hfNotReady, reason: "the handoff cannot be verified")
+      )
+    )
+
+proc handoffVerified(st: State, job: int, note: HandoffNote) =
+  var then: HandoffVerified
+  if st.verifying.pop(job, then):
+    then(
+      if note.handoff.len == 1:
+        HandoffVerdict.ok(note.handoff[0])
+      else:
+        HandoffVerdict.err(note.failure)
+    )
+
 proc handoffResolved(
-    st: State, x: Inst, pe: PendingExec, outcome: CallOutcome
+    st: State, x: Inst, pe: PendingExec, verdict: HandoffVerdict
 ) {.gcsafe.} =
   ## [5-8 D2 / TF-44, D7; owner row 38] Handles the fresh Package Manager
-  ## handoff response before every start, restart, and recovery of a
-  ## package-backed instance.
-  pe.handoffId = 0
+  ## handoff response, verified off this thread (G730), before every start,
+  ## restart, and recovery of a package-backed instance. What ended the wait
+  ## meanwhile (a stop, shutdown) cleared `pendingExec`.
   if pe.cancelled or x.pendingExec != pe:
     return
   if x.state notin {msUnloaded, msError} or x.attempt != nil or x.teardown != 0 or
@@ -4821,24 +4893,21 @@ proc handoffResolved(
     pe.answerExec(ecNotReady, "the module instance can no longer start")
     return
   proc failHandoff(reason: string) =
+    # [PKG-0423; PKG-0424; G726] No handoff stands: an earlier one's signer is
+    # not current trust.
+    if x.activeSigner.isSome:
+      x.activeSigner = Opt.none(LogosNSRuntimeControlExecutionSelectionSignerMap)
+      st.putFacts(x, refresh = true)
     x.pendingExec = nil
     st.diagnose("instance " & x.id & ": " & reason)
     st.blockedBy(x, fkPrerequisiteUnavailable, reason)
     pe.answerExec(ecNotReady, reason)
 
-  let firstResolution = x.packageSelection.isNone
-  let prov =
-    if firstResolution:
-      x.pendingProvisioned
-    else:
-      Opt.none(seq[byte])
-  let vh = verifyHandoff(
-    outcome, x.packagePin.get, x.record.module, x.record.stateAssignment, prov,
-    st.shared.payloadDepth,
-  ).valueOr:
+  let vh = verdict.valueOr:
     failHandoff(error.reason)
     return
 
+  let firstResolution = x.packageSelection.isNone
   if firstResolution:
     # First handoff for a configured form (a) package-backed instance: resolve
     # record, providerId, configuration side record, and selection atomically.
@@ -4936,7 +5005,24 @@ proc startWithHandoff(st: State, x: Inst, pe: PendingExec) {.gcsafe.} =
     getMonoTime() + st.cfg.startupDeadline,
     proc(outcome: CallOutcome) {.closure, gcsafe, raises: [].} =
       resumedSync = true
-      st.handoffResolved(x, pe, outcome),
+      pe.handoffId = 0
+      if pe.cancelled or x.pendingExec != pe:
+        return
+      st.verifyDetached(
+        HandoffJob(
+          outcome: outcome,
+          pin: pin,
+          module: x.record.module,
+          stateAssignment: x.record.stateAssignment,
+          provisioned:
+            if x.packageSelection.isNone:
+              x.pendingProvisioned
+            else:
+              Opt.none(seq[byte]),
+        ),
+        proc(verdict: HandoffVerdict) =
+          st.handoffResolved(x, pe, verdict),
+      ),
   )
   if not resumedSync and not pe.cancelled and x.pendingExec == pe:
     pe.handoffId = hid
@@ -6601,17 +6687,22 @@ proc retire(st: State, q: Request, x: Inst) =
     )
   )
 
+func createRequest(consumer, module: string): AuthzRequest =
+  ## The decision a `create_module` of `module` by `consumer` needs.
+  AuthzRequest(
+    action: aaLifecycle, operation: $rmCreateModule, consumer: consumer, module: module
+  )
+
 proc createHandoffResolved(
-    st: State, pc: PendingCreate, outcome: CallOutcome
+    st: State, pc: PendingCreate, authorised: bool, verdict: HandoffVerdict
 ) {.gcsafe.} =
   ## [5-8 D1(a2)/(b), D7] Completes a package-backed `create_module` once the
-  ## Package Manager handoff returns. Any PM unavailability, refusal, or
-  ## validation failure answers `declaration-unavailable` without creating or
-  ## retaining anything (RUNTIME l.1822, l.3485).
-  let hid = pc.handoffId
-  pc.handoffId = 0
-  if hid != 0:
-    st.pendingCreates.del(hid)
+  ## Package Manager handoff has returned, is verified (G730), and the creation
+  ## is decided again (G731). Any PM unavailability, refusal, or validation
+  ## failure answers `declaration-unavailable` without creating or retaining
+  ## anything (RUNTIME l.1822, l.3487), to an authorized caller; every other
+  ## one gets NOT_AUTHORISED (l.3488).
+  st.pendingCreates.del(pc.id)
   if pc.cancelled:
     return
   proc answerAllError(code: ErrorCode, msg: string) =
@@ -6635,25 +6726,26 @@ proc createHandoffResolved(
   if st.shuttingDown:
     answerAllError(ecNotReady, "the Runtime is shutting down")
     return
+  if not authorised:
+    answerAllError(ecNotAuthorised, "not authorised")
+    return
   if st.instances.len >= MaxInstances:
     answerAllError(ecModule, "the Runtime holds as many instances as it can")
     return
-  var assignment = Opt.none(string)
-  if pc.persistentState:
-    if st.cfg.stateRoot.isNone:
-      answerAllError(ecModule, "persistent_state needs state_root")
-      return
-    assignment = Opt.some("s-" & st.prefix & "-" & $(st.assignments + 1))
-  let vh = verifyHandoff(
-    outcome, pc.pin, pc.module, assignment, Opt.none(seq[byte]), st.shared.payloadDepth
-  ).valueOr:
+  if pc.persistentState and st.cfg.stateRoot.isNone:
+    answerAllError(ecModule, "persistent_state needs state_root")
+    return
+  let vh = verdict.valueOr:
     st.diagnose("create_module " & pc.module & ": " & error.reason)
     answerAllTyped(recDeclarationUnavailable)
     return
+  var record = vh.record
   if pc.persistentState:
+    # Taken here, not for the verification: several creates may be in one.
     inc st.assignments
+    record.stateAssignment = Opt.some("s-" & st.prefix & "-" & $st.assignments)
   let y = st.createInst(
-    vh.record,
+    record,
     "",
     pc.q.origin,
     created = true,
@@ -6676,6 +6768,22 @@ proc createHandoffResolved(
     )
   )
 
+proc createVerified(st: State, pc: PendingCreate, verdict: HandoffVerdict) =
+  ## [SPEC CA l.931-933; IMPL-DECISION G731] The creation was decided before the
+  ## wait for the handoff, and a policy, grant or validity may have ended since.
+  ## It is decided again before the record is made: from the cache while the
+  ## decision still holds. Shutdown meanwhile is NOT_READY, also for a creation
+  ## that is not in `pendingCreates` because its handoff failed at once.
+  if pc.cancelled:
+    return
+  st.decideDetached(
+    @[createRequest(pc.consumerId, pc.module)],
+    proc(got: seq[AuthzAnswer]) =
+      st.createHandoffResolved(pc, got[0].allows, verdict),
+    proc() =
+      st.createHandoffResolved(pc, authorised = false, verdict),
+  )
+
 proc createModule(st: State, q: Request, x: Inst) =
   ## [SPEC RUNTIME §9.3 create_module, l.3480-3503] A fresh instance from the
   ## one accepted declaration for `module` (G55) or a protected runtime package
@@ -6685,15 +6793,7 @@ proc createModule(st: State, q: Request, x: Inst) =
   ## `declaration-unavailable` after the table (l.1822; reading R2), the
   ## resource bound and the creation.
   let req = q.rc.createModule
-  st.require(
-    q,
-    AuthzRequest(
-      action: aaLifecycle,
-      operation: $rmCreateModule,
-      consumer: x.id,
-      module: req.module,
-    ),
-  )
+  st.require(q, createRequest(x.id, req.module))
   # [SPEC RUNTIME l.3496-3500] The key's scope is this method, this consumer
   # and this Runtime; the Runtime thread serializes requests, so one key
   # creates one instance (RUN-0663).
@@ -6777,9 +6877,17 @@ proc createModule(st: State, q: Request, x: Inst) =
       getMonoTime() + st.cfg.startupDeadline,
       proc(outcome: CallOutcome) {.closure, gcsafe, raises: [].} =
         resumedSync = true
-        st.createHandoffResolved(pc, outcome),
+        pc.handoffId = 0
+        if pc.cancelled:
+          return
+        st.verifyDetached(
+          HandoffJob(outcome: outcome, pin: pc.pin, module: pc.module),
+          proc(verdict: HandoffVerdict) =
+            st.createVerified(pc, verdict),
+        ),
     )
     if not resumedSync and not pc.cancelled:
+      pc.id = hid
       pc.handoffId = hid
       st.pendingCreates[hid] = pc
     return
@@ -14805,7 +14913,8 @@ proc handle(st: State, m: sink Msg) =
     dec st.busy
     st.jobClock = getMonoTime()
   of mkCallDone, mkDiagnostic, mkAsync, mkCallJobDone, mkDeferredIdle, mkEvaluated,
-      mkRcHandled, mkIo, mkHostEnded, mkSubEndDone, mkSysCallDone, mkFacadeProcEnded:
+      mkRcHandled, mkIo, mkHostEnded, mkSubEndDone, mkSysCallDone, mkHandoffVerified,
+      mkFacadeProcEnded:
     discard
   case m.kind
   of mkBound:
@@ -14870,6 +14979,8 @@ proc handle(st: State, m: sink Msg) =
     dropHost(h) # the message's
   of mkFacadeProcEnded:
     st.facadeProcEnded(m.facadeProvider, m.facadeRun, m.facadeHow)
+  of mkHandoffVerified:
+    st.handoffVerified(m.job, m.verified)
   of mkRequest, mkJobDone:
     discard
   st.settle()
@@ -15126,11 +15237,6 @@ proc restore(st: State, snap: Snapshot) =
   ## now (`unloaded`, l.576), or for a hosted one whose lock is still held,
   ## when it is free (`retryLocks`), `stopping` with `cleanup-timeout` till then.
   for s in snap.instances:
-    let initSigner =
-      if s.packageSelection.isSome:
-        Opt.some(signerOf(s.packageSelection.get))
-      else:
-        Opt.none(LogosNSRuntimeControlExecutionSelectionSignerMap)
     let x = Inst(
       id: s.instance,
       record: s.record,
@@ -15142,7 +15248,7 @@ proc restore(st: State, snap: Snapshot) =
       intent: s.intent,
       packagePin: s.packagePin,
       packageSelection: s.packageSelection,
-      activeSigner: initSigner,
+        # [G726] `activeSigner` stays none until this run's first handoff
     )
     if s.intent == inRequested:
       x.intentRevision = s.intentRevision
@@ -15582,6 +15688,11 @@ proc runtimeLoop(s: ptr Shared) =
       s.sysCalls.send(CallJob(kind: cjQuit))
     except Exception:
       discard
+  if s.handoffSpawned:
+    try:
+      s.handoffs.send(HandoffJob(quit: true))
+    except Exception:
+      discard
   for i in 0 ..< s.rcSpawned:
     try:
       s.rcJobs.send(RcJob(kind: rjQuit))
@@ -15634,6 +15745,7 @@ proc freeEngine(e: Engine) =
   e.evals.close()
   e.renewals.close()
   e.sysCalls.close()
+  e.handoffs.close()
   e.rcJobs.close()
   e.closeSlots()
   deinitLock(e.slotLock)
@@ -15657,6 +15769,8 @@ proc joinAll(e: Engine) =
     joinThread(e.renewWorker)
   if e.sysSpawned:
     joinThread(e.sysWorker)
+  if e.handoffSpawned:
+    joinThread(e.handoffWorker)
   for i in 0 ..< e.callSpawned:
     joinThread(e.callWorkers[i])
   for i in 0 ..< e.rcSpawned:
@@ -15729,6 +15843,7 @@ proc openEngine*(cfg: EngineConfig): Result[Engine, EngineError] =
   e.evals.open()
   e.renewals.open()
   e.sysCalls.open()
+  e.handoffs.open()
   e.rcJobs.open()
   e.bell = newBell()
   e.side = newSideTable()

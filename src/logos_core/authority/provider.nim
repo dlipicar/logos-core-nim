@@ -130,11 +130,13 @@ proc unwireAuthority*(stateDir: string) =
     var p = addr wirings
     while p[] != nil:
       if $p[].stateDir == stateDir:
+        # Unlinked before the wait, which releases the lock: the list, `p`
+        # included, can change under it.
         gone = p[]
+        p[] = gone.next
         gone.authority = nil
         while gone.inFlight > 0:
           wait(gone.cond, wiringLock)
-        p[] = gone.next
         break
       p = addr p[].next
   if gone != nil:

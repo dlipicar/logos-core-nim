@@ -315,8 +315,9 @@ default = "claimed"
 # deployment meets with a true "no" (logosd-nim/docs/DEPLOYMENT.md §1; DECISIONS G137 as
 # amended 2026-11-16, I97): claimed through "§4.1". PKG-0423 (signer-based policy
 # facts supplied from accepted Package Manager handoff, refreshed on equal-commitment
-# signer rotation, and invalidated on policy revision or attribute-source loss; lifting
-# D8; DECISIONS G696, I179; tests/test_package_selection.nim) and PKG-0424 (fresh handoff
+# signer rotation, cleared at a restart and on a refused handoff, and invalidated on policy
+# revision or attribute-source loss; lifting D8; DECISIONS G696, I179, G726, G727;
+# tests/test_package_selection.nim, tests/test_authority.nim) and PKG-0424 (fresh handoff
 # checks current trust before every start, restart and recovery; tests/test_package_selection.nim;
 # DECISIONS G351, G692, I173) are claimed through "§4.1".
 # §4.5, deferred to 5-11 as a section: two units bind without a provenance
@@ -396,9 +397,10 @@ default = "claimed"
 "PKG-0498" = "claimed"
 "PKG-0499" = "claimed"
 "PKG-0500" = "claimed"
-# §9: checking `implements` against a contract's own commitments (PKG-0287) and what the
-# Package Manager may treat as proof of a call surface (PKG-0289) are claimed through "§9" by
-# step 5-8 (DECISIONS G692, G693, I173; tests/test_package_selection.nim). PKG-0288, the Runtime
+# §9: checking `implements` against the primary contract's own commitments (PKG-0287) is built in
+# `package/lgx.nim`'s `checkImplements` (DECISIONS G725; tests/test_lgx.nim). What the Package
+# Manager may treat as proof of a call surface (PKG-0289) is claimed through "§9" by step 5-8
+# (DECISIONS G692, G693, I173; tests/test_package_selection.nim). PKG-0288, the Runtime
 # validating a selected provider before a ready invocation path, is claimed with §9: tests [PKG-0288]
 # (DECISIONS I97).
 # §6: the catalog document, its acquisition and refresh and catalog policy (PKG-0472,

@@ -721,6 +721,44 @@ when defined(posix) or defined(windows):
       check o.outcome(cd, o.send(cd, 13)).codeOf == Opt.some(ecModule)
       e.finish()
 
+    const
+      # `kit/deferred_adapter`'s, in its library inside the Module Host
+      HostWorkers = 64
+      AfterFull = 40'u64
+      UntilHook = 41'u64
+      AfterHook = 42'u64
+
+    test "[IFC-0765] P-8b with every dispatch worker of the host inside a blocking call, a deferred call completes and a cancelled one's request_cancel runs (review C11)":
+      let cfg = hosted()
+      let dir = cfg.stateOf("d")
+      let e = fixtureEngine(cfg)
+      let d = e.started(hostedMeter("d", deferredLib, deferredDigest, "deferred"), "hd")
+      let (_, rc) = e.startClient("c")
+      let o = newOwner(roomy())
+      defer:
+        o.stop()
+      let conn = o.session(
+        rc.establish("kd", provider = Opt.some(providerAddress(d.providerId))).recordOf.invocationOf.get
+      )
+      let completing = o.send(conn, AfterFull)
+      let cancelled = o.send(conn, UntilHook)
+      let hooked = o.send(conn, AfterHook)
+      var blocked: seq[uint64]
+      for i in 0 ..< HostWorkers:
+        blocked.add(o.send(conn, 22))
+      check dir.heldAt(HostWorkers)
+      check o.outcome(conn, completing).reading.reading.value == AfterFull * 10
+      o.cancel(conn, cancelled)
+      check o.outcome(conn, cancelled).codeOf == Opt.some(ecCancelled)
+      check o.outcome(conn, hooked).reading.reading.value == AfterHook * 10
+      check heldCalls(dir) == HostWorkers
+      for tag in blocked:
+        check o.responses(conn, tag) == 0
+      dir.open()
+      for tag in blocked:
+        check o.outcome(conn, tag).codeOf == Opt.some(ecOk)
+      e.finish()
+
     test "[IFC-0979] [IFC-0980] [TXT-0034] [RUN-0815] [IMPL-DECISION G274] P-9 a hosted provider's failure passes through; an invalid status, a status outside the provider set or a response outside the schema is MODULE_ERROR, as direct, checked in the Module Host":
       let cfg = hosted()
       discard cfg.stateOf()

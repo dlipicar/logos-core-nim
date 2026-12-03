@@ -691,6 +691,35 @@ proc buildContracts(
     built.add(set)
   ok(built)
 
+proc checkImplements(m: Manifest, built: seq[ContractSet]): Result[void, PackageError] =
+  ## [SPEC PM §9 l.1139-1140] Every `implements` entry of a module declaration whose
+  ## `primary_contract` has an entry is one that contract's `_implements` selects, the only
+  ## interfaces a concrete contract commits (INTERFACE §1.2). [IMPL-DECISION G725] The contract is
+  ## the one its own documents construct. Without an entry the Package Manager has nothing to
+  ## compute it from, and the Runtime validates the provider (l.1143).
+  var committed = initTable[seq[byte], HashSet[seq[byte]]]()
+  for i, c in m.contractDocuments:
+    var roots = initHashSet[seq[byte]]()
+    for r in built[i].primary.model.implemented:
+      roots.incl(encodeCbor(schemaCommitment(r)))
+    committed[encodeCbor(c.commitment)] = roots
+  for d in m.modules:
+    if d.primaryContract.isNone:
+      continue
+    let primary = encodeCbor(d.primaryContract.get)
+    if primary notin committed:
+      continue
+    let roots = committed.getOrDefault(primary)
+    for i, c in d.implements:
+      if encodeCbor(c) notin roots:
+        return err(
+          invalid(
+            "module " & d.module &
+              ": its primary contract does not commit implements entry " & $(i + 1)
+          )
+        )
+  ok()
+
 proc checkExtensions(m: Manifest, built: seq[ContractSet]): Result[void, PackageError] =
   ## [SPEC PM §4 l.360, §9 l.1141, l.1143] Each `extends` commitment with an
   ## entry, for every module declaration of the manifest, against the
@@ -1547,6 +1576,7 @@ proc judge(
     if full in c.documentPaths:
       pkg.documents[art.id] = c.slots[c.want.getOrDefault(full)].document
   pkg.contracts = ?buildContracts(m, pkg.documents)
+  ?checkImplements(m, pkg.contracts)
   ?checkExtensions(m, pkg.contracts)
   var present = initHashSet[string]()
   for art in v.artifacts:

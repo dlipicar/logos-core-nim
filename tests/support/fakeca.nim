@@ -122,6 +122,7 @@ var
     ## the policy revision a decision is made under: the latest one this fake
     ## published in a `policy_changed`
   hangGate: Atomic[bool]
+  hangPasses: Atomic[int] ## `vHang` evaluations the closed gate still lets through
   hanging*: Atomic[int] ## evaluations waiting at the gate
   sawCancel*: Atomic[int] ## hung evaluations that saw their invocation cancelled
   inits*: Atomic[int]
@@ -319,8 +320,9 @@ proc useClock*(c: Clock) =
   ## engine starts.
   fakeClock = c
 
-proc hold*() =
-  ## `vHang` evaluations wait until `release`.
+proc hold*(passes = 0) =
+  ## `vHang` evaluations after the next `passes` wait until `release`.
+  hangPasses.store(passes)
   hangGate.store(true)
 
 proc release*() =
@@ -697,6 +699,8 @@ proc fakeDispatch(
         if part.len > 0:
           rules.add(decodeRule(part))
     var r = matching(rules, what, consumer)
+    if r.verdict == vHang and hangGate.load and hangPasses.fetchSub(1) > 0:
+      r.verdict = vAllow
     if r.verdict == vHang:
       hanging += 1
       var seen = false

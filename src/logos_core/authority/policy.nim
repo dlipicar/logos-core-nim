@@ -132,6 +132,9 @@ type
     module*: string
     signer*: Opt[seq[byte]]
     package*: Opt[string]
+    signerUnresolved*: bool
+      ## [G727] `facts.signerUnresolved`, for the decision being made; not kept
+      ## with a grant or a record, whose snapshot then has no signer
 
 # The rule enums mirror the scope enums name for name.
 template sameEnum(A, B: typedesc) =
@@ -149,25 +152,32 @@ sameEnum(LcnApModuleExecutionPlacementsLIChoiceKind, PlacementKind)
 
 func snapshot*(instance: string, f: InstanceFacts): FactsSnapshot =
   FactsSnapshot(
-    instance: instance, module: f.module, signer: f.signer, package: f.package
+    instance: instance,
+    module: f.module,
+    signer: f.signer,
+    package: f.package,
+    signerUnresolved: f.signerUnresolved,
   )
 
 func forwarded*(instance, runtime: string): FactsSnapshot =
   ## [G415] A forwarded consumer's facts: its instance id and its Runtime.
   FactsSnapshot(instance: instance, runtime: runtime)
 
-func factsMatch(s: Subject, f: FactsSnapshot): bool =
+func factsMatch(s: Subject, f: FactsSnapshot, possible = false): bool =
+  ## [SPEC CA l.109; G727] `possible`: whether it could match once a missing
+  ## signer is known.
   if s.instances.isSome and f.instance notin s.instances.get:
     return false
   if s.modules.isSome and f.module notin s.modules.get:
     return false
-  if s.signers.isSome and (f.signer.isNone or f.signer.get notin s.signers.get):
+  if s.signers.isSome and not (possible and f.signerUnresolved) and
+      (f.signer.isNone or f.signer.get notin s.signers.get):
     return false
   if s.packages.isSome and (f.package.isNone or f.package.get notin s.packages.get):
     return false
   true
 
-func matches*(s: Subject, f: FactsSnapshot): bool =
+func matches*(s: Subject, f: FactsSnapshot, possible = false): bool =
   ## [G47; G415, O1 (a)] A subject that names no Runtime matches local
   ## instances only; one that names Runtimes matches only forwarded consumers
   ## of those Runtimes.
@@ -176,7 +186,7 @@ func matches*(s: Subject, f: FactsSnapshot): bool =
       return false
   elif f.runtime.len > 0:
     return false
-  s.factsMatch(f)
+  s.factsMatch(f, possible)
 
 func covers*(s: Subject, f: FactsSnapshot): bool =
   ## [G415, O1 (x)] An `inspect` rule's `grants` or `audit` subject against
@@ -572,9 +582,11 @@ func listCovers[T](pattern, requested: Opt[seq[T]]): bool =
         return false
     true
 
-func providerEntryMatches(s: Subject, p: ProviderAddress, view: FactsView): bool =
+func providerEntryMatches(
+    s: Subject, p: ProviderAddress, view: FactsView, possible: bool
+): bool =
   let b = view.backing(p.provider)
-  b.kind == flFound and s.matches(snapshot(b.instance, b.facts))
+  b.kind == flFound and s.matches(snapshot(b.instance, b.facts), possible)
 
 proc patternContains*(
     p: Pattern,
@@ -583,6 +595,7 @@ proc patternContains*(
     profile = NoProfile,
     localRuntime = "",
     deny = false,
+    possible = false,
 ): bool =
   ## Whether the rule pattern `p` contains the requested scope `r` (§2.7).
   ## Every address in `r` is local and resolved before this runs. A
@@ -591,6 +604,8 @@ proc patternContains*(
   ## in them (CA l.132; I93). When `deny` is true, a `runtime-control`
   ## method-only deny (`methods` non-empty, `events` omitted) does not match
   ## a Runtime Control event request (`methods: []`, non-empty `events`; G161).
+  ## When `possible` is true, whether it could contain it once the missing
+  ## signers are known (`factsMatch`; G727).
   case p.kind
   of pkProvider:
     if r.kind != skProvider:
@@ -605,7 +620,7 @@ proc patternContains*(
       if x.providers.isNone:
         return false
       for e in x.providers.get:
-        if not p.providers.get.providerEntryMatches(e, view):
+        if not p.providers.get.providerEntryMatches(e, view, possible):
           return false
     if p.access.isSome:
       if x.access.isNone:
@@ -656,11 +671,11 @@ proc patternContains*(
       if x.instances.isSome:
         for i in x.instances.get:
           let f = view.lookup(i)
-          if f.kind != flFound or not t.matches(snapshot(i, f.facts)):
+          if f.kind != flFound or not t.matches(snapshot(i, f.facts), possible):
             return false
       if x.providers.isSome:
         for e in x.providers.get:
-          if not t.providerEntryMatches(e, view):
+          if not t.providerEntryMatches(e, view, possible):
             return false
       if x.modules.isSome:
         if not t.modulesOnly:
@@ -691,7 +706,7 @@ proc patternContains*(
     if x.instance.isSome:
       let f = view.lookup(x.instance.get)
       f.kind == flFound and f.facts.module == x.module and
-        p.execTargets.matches(snapshot(x.instance.get, f.facts))
+        p.execTargets.matches(snapshot(x.instance.get, f.facts), possible)
     else:
       p.execTargets.modulesOnly and x.module in p.execTargets.modules.get
   of pkPermission:
@@ -746,9 +761,10 @@ proc containsAny*(
     profile = NoProfile,
     localRuntime = "",
     deny = false,
+    possible = false,
 ): bool =
   for p in ps:
-    if p.patternContains(r, view, profile, localRuntime, deny):
+    if p.patternContains(r, view, profile, localRuntime, deny, possible):
       return true
   false
 
@@ -773,6 +789,7 @@ func targetMatches*(
     targetFacts: FactsSnapshot,
     issuer: Opt[Address],
     inspecting = false,
+    possible = false,
 ): bool =
   ## A rule's `targets`, `grants` or `audit` against one grant or record.
   ## `"self"`: the target is the caller; `"issued"`: the caller issued it. An
@@ -787,7 +804,7 @@ func targetMatches*(
     if inspecting:
       t.subject.covers(targetFacts)
     else:
-      t.subject.matches(targetFacts)
+      t.subject.matches(targetFacts, possible)
 
 # Visibility (CA §10 l.1427-1435) ----------------------------------------------------
 

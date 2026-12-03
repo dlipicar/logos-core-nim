@@ -767,6 +767,7 @@ proc allowContains(
     view: FactsView,
     profile: PermissionProfile,
     localRuntime: string,
+    possible = false,
 ): bool =
   ## [G378; SPEC CA l.1419-1420; CAP-0248] Containment for an allow or an
   ## issue rule: a scope naming `evaluate` only by a pattern naming it too, so
@@ -774,7 +775,7 @@ proc allowContains(
   ## authority: `patternContains`, which the deny path shares, is unchanged,
   ## so a broad deny still matches a call of `evaluate`.
   for p in ps:
-    if p.patternContains(r, view, profile, localRuntime) and
+    if p.patternContains(r, view, profile, localRuntime, possible = possible) and
         (not r.namesEvaluate or p.patternNamesEvaluate):
       return true
   false
@@ -785,11 +786,12 @@ proc allowContainsEach(
     view: FactsView,
     profile: PermissionProfile,
     localRuntime: string,
+    possible = false,
 ): bool =
   ## `allowContains` for every scope of `rs`: one rule covering a whole
   ## request (G207 amended).
   for r in rs:
-    if not ps.allowContains(r, view, profile, localRuntime):
+    if not ps.allowContains(r, view, profile, localRuntime, possible):
       return false
   true
 
@@ -1041,6 +1043,16 @@ proc doEvaluate(
         explicit = Opt.some(r.code)
   if explicit.isSome:
     deny(explicit.get)
+  # [SPEC CA l.109; CAP-0278; G727] A deny rule that names signers could match
+  # once a missing signer is known: no decision without that fact.
+  for r in ca.policy.rules:
+    if r.kind != rkDeny or not r.subject.matches(consumerFacts, possible = true):
+      continue
+    for s in req.scopes:
+      if r.deny.containsAny(
+        s, ca.view, ca.profile, ca.runtimeId, deny = true, possible = true
+      ):
+        fail(CaCode.Authority_unavailable)
   # [G207, amended by I93] Allow when one rule, or one active grant, contains
   # every requested scope. Permission scopes name no target (CA l.212-216):
   # they are tied to the start only by standing beside its scope in one rule
@@ -1088,6 +1100,15 @@ proc doEvaluate(
     if g.expires_at.isSome:
       until = min(until, g.expires_at.get)
     allow(best, until, union(commitment, g.commitment))
+  # [SPEC CA l.109; CAP-0278; G727] Nor is the request denied while an allow
+  # rule could contain it once a missing signer is known.
+  for r in ca.policy.rules:
+    if not restricted and r.kind == rkAllow and
+        r.subject.matches(consumerFacts, possible = true) and
+        r.allow.allowContainsEach(
+          req.scopes, ca.view, ca.profile, ca.runtimeId, possible = true
+        ):
+      fail(CaCode.Authority_unavailable)
   # 2 and 3: a lapsed grant that alone contains the whole request (l.785-786
   # under G207: "together with" has no case while one holder must allow;
   # TL-04). A revoked one comes first.
@@ -1174,6 +1195,30 @@ proc commitIssue(
   ca.grants.put(e)
   ca.emit(AuthorityEvent(kind: aeGrantChanged, grant: g))
   ok(g)
+
+proc issuePermits(
+    ca: Ca,
+    r: Rule,
+    callerFacts: FactsSnapshot,
+    req: IssueGrantRequest,
+    targetFacts: FactsSnapshot,
+    now: uint64,
+    possible = false,
+): bool =
+  ## Whether the rule `r` lets the caller, `req.consumer`, issue what `req` asks; with
+  ## `possible`, whether it could once a missing signer is known (G727).
+  if r.kind != rkIssue or not r.subject.matches(callerFacts, possible):
+    return false
+  if not r.issueTargets.targetMatches(
+    req.consumer, req.target, targetFacts, Opt.none(Address), possible = possible
+  ):
+    return false
+  for s in req.scopes:
+    if s.namesRestricted or
+        not r.issue.allowContains(s, ca.view, ca.profile, ca.runtimeId, possible):
+      return false
+  r.maxValidityMs.isNone or
+    (req.expires_at.isSome and req.expires_at.get - now <= r.maxValidityMs.get)
 
 proc doIssue(
     ca: var Ca, caller: CallerInfo, req: IssueGrantRequest
@@ -1267,26 +1312,14 @@ proc doIssue(
   # only by a pattern naming it (G378).
   var granted = false
   for r in ca.policy.rules:
-    if r.kind != rkIssue or not r.subject.matches(callerFacts):
-      continue
-    if not r.issueTargets.targetMatches(
-      caller.address, req.target, targetFacts, Opt.none(Address)
-    ):
-      continue
-    var all = true
-    for s in req.scopes:
-      if s.namesRestricted or
-          not r.issue.allowContains(s, ca.view, ca.profile, ca.runtimeId):
-        all = false
-        break
-    if not all:
-      continue
-    if r.maxValidityMs.isSome and
-        (req.expires_at.isNone or req.expires_at.get - now > r.maxValidityMs.get):
-      continue
-    granted = true
-    break
+    if ca.issuePermits(r, callerFacts, req, targetFacts, now):
+      granted = true
+      break
   if not granted:
+    # [SPEC CA l.109; CAP-0278; G727] as `doEvaluate`
+    for r in ca.policy.rules:
+      if ca.issuePermits(r, callerFacts, req, targetFacts, now, possible = true):
+        fail(CaCode.Authority_unavailable)
     # [G377, under UF-53; SPEC CA l.788-789, l.792] An issue rule for the
     # caller covers a requested action, whatever its targets: scope-denied
     # (another target, a method, a constraint or `max_validity_ms` exceeds it).

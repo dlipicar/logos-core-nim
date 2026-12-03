@@ -248,15 +248,24 @@ retained selection (RUNTIME l.3388). The authority reads them over a protected i
 through Runtime Control (CA l.107) and not through `evaluate` (l.108).
 
 - **Freshness.** Module name and package identity (`package`, `version`) are fixed for an instance's life
-  (RUNTIME l.3411, l.3490). For package-backed instances, `selection.signer` is populated from the accepted
-  Package Manager handoff before admission (at creation for form `(a2)`/`(b)` instances, or at first handoff
-  resolution for configured form `(a)` instances) and refreshed on equal-commitment signer rotation before
-  subsequent admission (`PKG-0423`, `RUN-0996`; DECISIONS G696, I179); each signer update bumps the attribute
-  source's version (so `FactsView` refreshes on the next evaluation, grant, or audit operation) and evicts
+  (RUNTIME l.3411, l.3490). For package-backed instances, `selection.signer` is the signer the last Package
+  Manager handoff of this run verified: at creation for form `(a2)`/`(b)` instances created in this run, at the
+  first start's handoff for configured form `(a)` instances and for every instance after a restart of the
+  Runtime. It is refreshed on equal-commitment signer rotation before the next admission and cleared when a
+  handoff is refused or unavailable (`PKG-0423`, `PKG-0424`, `RUN-0996`; DECISIONS G696, I179, G726). What an
+  earlier run verified is provenance and never a policy fact. Each signer update bumps the attribute source's
+  version (so `FactsView` refreshes on the next evaluation, grant, or audit operation) and evicts
   cached decisions for the instance as consumer, target, or backing provider. At retirement the instance is
   removed, so every later evaluation sees it as unknown (`invalid-request`).
 - **Failure.** When the facts cannot be read, `evaluate` fails `authority-unavailable`; it is never
-  a deny (CA l.109).
+  a deny (CA l.109). A package-backed instance with no current signer is the same case for the decisions that
+  depend on it (DECISIONS G727): when a `deny` rule naming `signers` would apply if the signer were the one it
+  names, or when no rule or grant allows the request and an `allow` rule naming `signers` would, `evaluate` fails
+  `authority-unavailable` (`issue_grant` too, for an `issue` rule). A policy that names no signers is not affected.
+  A start can depend on the signer in its `module-execution` rule, which is decided after the handoff of that
+  start. It cannot in the `runtime-control` rule for `start_module`: such a request names its target's module
+  beside the instance, and only `targets` with `modules` alone cover it (G295), whether the signer is known or
+  not.
 - **Non-package instances.** Direct and non-package hosted implementations have no signer or package, so
   only `instances` and `modules` can match them. A rule with `signers` or `packages` matches no non-package
   instance; that is a known absence, not a missing fact.
@@ -284,7 +293,8 @@ through Runtime Control (CA l.107) and not through `evaluate` (l.108).
 - **History.** A grant's target and an audit record's subject are matched with the facts as they were
   when the grant or record was made, so a retired address can still be filtered (CA l.79-80). These
   snapshots never authenticate anything (l.81). A failure recorded before the consumer's facts could be
-  read carries its instance id alone, which matches no subject naming modules, signers or packages.
+  read carries its instance id alone, which matches no subject naming modules, signers or packages. A snapshot
+  taken while a package-backed instance had no current signer has no signer either (DECISIONS G727).
 
 ### Scope patterns
 
@@ -296,7 +306,13 @@ A pattern covers a requested scope when everything the scope asks for is inside 
   instance backing the requested provider. `access`, when present, must hold every requested method
   and event root; when absent, any.
 - **`runtime-control`.** Runtime Control methods and events, and the instances they target. An absent
-  list is any; an empty list is none. A pattern that names no `runtimes` covers this Runtime only
+  list is any; an empty list is none. **Two exceptions keep methods and events apart** (DECISIONS G701). A
+  pattern that lists `events` and has no `methods` covers no method call, in an allow or a deny rule. In a
+  `deny` rule, a pattern that lists `methods` and has no `events` covers no event subscription. In an allow
+  rule such a pattern does cover events. To deny events, write them: `methods: []` with the `events`, or with
+  no `events` for every one. *A policy from before G701:* a `deny` with `methods` and no `events` refused
+  event subscriptions too, and no longer does; add that scope to keep it so.
+  A pattern that names no `runtimes` covers this Runtime only
   (existing local admin rules never grant outbound `connect_remote`, DECISIONS G574). A pattern with
   `runtimes` (lowercase UUIDv4 ids, never this Runtime's own) covers outbound `connect_remote` to
   those actively enrolled Runtimes: the source asks its authority once at `connect_remote` (and
