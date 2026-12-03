@@ -11699,6 +11699,10 @@ their history.
   lez_rln_module is rebuilt against the shim, with no change of its own.
 - **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `lcn-rust-shim/src/transport.rs` and
   `lib.rs`, `src/module/lezroute.nim`, `test_impl_replies`, `test_impl_scaffold`.
+- **Amended 2026-12-03 (the port to the Rust SDK):** `73db257` (2026-11-30, after `a8b50fd`) made the crate itself
+  the module, over logos-sdk-rust, and removed `lcn-rust-shim`. `REPLY_NO_CLIENT` went with it. The Nim files that
+  the rows G542 to G557 and G652 to G656 name were the modules' until then. Each module's side is
+  `rust-lib/src/logos_module.rs` now, and the suites `test_impl_*` do not run any more (both READMEs, "Tests").
 
 ### G552 — rln_module checks its registries at `_init`
 - **Kind:** IMPL (Tier 5 step N-5d.4; plan §3.8).
@@ -11747,6 +11751,11 @@ their history.
     The fast lane answers while the general one is held.
   - **`test_impl_destroy_waiting`:** with the pass waiting for funding, the destroy takes 204–378 ms, with no lane
     worker left. The pass's thread is gone 4.9–5.03 s later, and nothing is called or posted after the destroy.
+- **Amended 2026-12-03 (G780; review of 2026-12-02, its item G13):** step 3's decision stands, and the module of the
+  Rust SDK keeps it: each outbound call registers its completion. `_destroy` fails those still waiting, right after
+  it takes the dispatch away and before `stop()`. Whatever ends a call first takes the completion (logos-rln-modules
+  `311e251`). The tests are G783's: `destroy_with_a_read_out` for the lanes, and `destroy_while_waiting_for_funds`
+  for the pass that waits. They stand in the place of `test_impl_scaffold` and `test_impl_destroy_waiting`.
 
 ### G555 — the keychain guard on rln_module's macOS suites
 - **Kind:** IMPL (Tier 5 step N-5d.4; plan §8, recheck §11.3).
@@ -11760,6 +11769,8 @@ their history.
   - The crate's own suite is outside the guard: it only reads the keychain, for an item that is not there.
 - **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `tests/support/keychainguard.nim`, and the
   README's Tests section.
+- **Amended 2026-12-03 (G783):** the crate's whole-module tests (`rust-lib/tests/*.rs`) keep this guard: on macOS
+  they run only as a Nix build user and else exit with 2 (`rust-lib/tests/support/mod.rs`, `require_build_user`).
 
 ### G556 — rln_module's provisioning outcomes
 - **Kind:** IMPL (Tier 5 step N-5d.4; F8.7, D6; planning's first item for N-5d.4).
@@ -11788,6 +11799,10 @@ their history.
   - **The test's lez is a script, a stub of the chain:** first `awaiting_funding` "… it holds 0"; after the raise,
     exactly one `register_member`, a membership, and the event.
   - The chain path is N-5d.7's.
+- **Amended 2026-12-03 (G783):** the pass against a script of lez_rln_module is
+  `rust-lib/src/ensure/scripted_tests.rs`, one test for each way it ends or waits (`2a9b083`), and the case of the
+  raise with exactly one `register_member` is `one_dispatch_per_call` (`ea11f6f`), in the place of
+  `test_impl_scaffold`.
 
 ### G557 — the signal that rln_module's validation works (L14)
 - **Kind:** IMPL (Tier 5 step N-5d.4; L14, addendum §10.5 item 4).
@@ -11955,6 +11970,11 @@ their history.
   condition and the 150 s bound reworded after Fable's check of the build
   (`tier5-plans/fable-checks/n5d7a-queue-built.md` §1), with the README's limit, at `b0d3778`. The suite gained
   a hold that ends by time with a waiter in line, which is then sent (`test_impl_payers`).
+- **Amended 2026-12-03 (G781, G782):** one timer thread wakes the polls, the end of the hold and the 150 s bound. It
+  looks at its deadlines again after waking any (logos-rln-modules `1832adc`); before, one set meanwhile could be
+  slept past. The queue takes its bounds and its two crate calls from its constructor, so that a test gives short
+  ones. The shipped values are unchanged: 150 s, 300 s, 2 s and 4 (`0aff845`). Its cases are in
+  `rust-lib/src/logos_module/payer_tests.rs`, in the place of `test_impl_payers`.
 
 ### G653 — what a `register_member` reply says was sent; the queue owns the send; a failed send is `failed`
 - **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 2 and addendum §7; G652).
@@ -12054,6 +12074,15 @@ their history.
 - **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`. The case of destroy over a parked
   waiter added after Fable's check of the build (`tier5-plans/fable-checks/n5d7a-queue-built.md` §2; planning's
   (a)), at `b0d3778`, and "every payer's task" reworded, since there is one.
+- **Amended 2026-12-02 (Fable's ruling, taken by planning;
+  `tier5-plans/fable-checks/g655-destroy-sent-registration.md`; G782's note):** the caller of a registration already
+  sent is answered CANCELLED when the Runtime cancels before destroy, and NOT_READY by the SDK when it does not
+  (G338). In both cases the registration may have left, and may land.
+  - **Inside the queue:** when it stops, it ends the waiter whose registration was already sent as cancelled, as the
+    Nim queue did, and keeps `stopping` for those not yet sent (logos-rln-modules `8250e39`; the test
+    `stop_answers_every_caller_and_leaves_no_task`).
+  - **For the caller:** after any invocation failure, read `get_membership` before sending again (README,
+    `1d515bf`).
 
 ### G656 — the call census: every hop counted at both ends, in each module's destroy line
 - **Kind:** IMPL (Tier 5 step N-5d.7b; the N-5d.7 plan draft 2 §2, after Fable's check of draft 1; I191).
@@ -12291,8 +12320,8 @@ their history.
   their 200 ms, so its worker was left in a handler.
 - **Decision:** each outbound call registers its completion. `_destroy` fails those still waiting, right after it
   takes the dispatch away and before `stop()`. Whatever ends a call first takes the completion, so it runs once.
-- **Where G554 is:** G542, G550 to G559 and G650 to G656 are the delivery set's rows on the branch `n5d-core-docs`,
-  not merged yet. This row's amendment goes into G554 when they come.
+- **Where G554 is:** it came with the delivery set's rows on 2026-12-03 (the merge of `n5d-core-docs`), and has this
+  amendment.
 - **Tests:** `destroy_with_a_read_out`, which failed before with four lane workers left; it also checks that the
   fast lane answers while the general one is held.
 - **Status:** built 2026-12-02 (logos-rln-modules `311e251`); accepted by planning the same day at `42c2dd3`.
@@ -12315,8 +12344,8 @@ their history.
 - **Note 2026-12-02 (G655; Fable's ruling, taken by planning;
   `tier5-plans/fable-checks/g655-destroy-sent-registration.md`):** when the queue stops, it ends the waiter whose
   registration was already sent as cancelled, as the Nim queue did, and keeps `stopping` for those not yet sent
-  (`8250e39`; the test `stop_answers_every_caller_and_leaves_no_task` asserts it). G655's sentence, for its row on
-  `n5d-core-docs`: "The caller of a registration already sent is answered CANCELLED when the Runtime cancels before
+  (`8250e39`; the test `stop_answers_every_caller_and_leaves_no_task` asserts it). G655's sentence, in its row since
+  2026-12-03: "The caller of a registration already sent is answered CANCELLED when the Runtime cancels before
   destroy, and NOT_READY by the SDK when it does not (G338). In both cases the registration may have left, and may
   land." The README says to read `get_membership` after any invocation failure before sending again, and what a
   retry can cost (`1d515bf`).
