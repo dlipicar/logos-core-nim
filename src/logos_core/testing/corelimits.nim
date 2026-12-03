@@ -64,10 +64,11 @@ when defined(linux):
     result.hard = s.hard
 
   proc restored*(got, inherited: CoreSettings): bool =
-    ## `got` is what it inherited. A sanitizer runtime sets the soft limit of its
-    ## process to 0 before `main`, so there 0 is what the program found.
+    ## `got` is what it inherited. A sanitizer runtime turns its process's soft
+    ## limit off before `main`, so there that is what the program found: 0, or 1
+    ## in newer runtimes (clang 21, gcc 15), for a pattern that pipes.
     got.hard == inherited.hard and got.filter == inherited.filter and
-      (got.soft == inherited.soft or (Sanitized and got.soft == "0"))
+      (got.soft == inherited.soft or (Sanitized and got.soft in ["0", "1"]))
 
   proc becomes*(pid: int, want: CoreSettings): CoreSettings =
     ## The settings of `pid` once they are `want`, or the last read after a wait.
