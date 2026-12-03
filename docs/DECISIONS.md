@@ -10122,8 +10122,11 @@ their history.
 - **Amended 2026-12-02 (RUNTIME l.589-594):** the stop of a consumer closes its remote routes, and an unexpected end fails them,
   in the source actor as in the engine; the actor keeps the ended record until the route's expiry. [IMPL] until the
   spec says: at the stop the Runtime that owns each route is asked to close it, best effort, over the connections this
-  consumer already has there, before l.594 invalidates them. A consumer that comes back needs a new `request_key`:
-  a replay of the old one answers a route that its own stop closed, which is never set back (l.3078-3082).
+  consumer already has there, before l.594 invalidates them. A Runtime that sees a connection end may refuse a request
+  it has just read there, so a connection with such a request unanswered outlives its invalidated binding, out of the
+  consumer's reach, until the answer or for 2 s at most; nothing else goes over it (l.1697). A consumer that comes back
+  needs a new `request_key`: a replay of the old one answers a route that its own stop closed, which is never set back
+  (l.3078-3082).
 - **Amended 2026-12-02 (review A10):** a remote route's one-time ticket, the local leg's ticket and the Hello that
   carries the first are erased in what `remotesrc` holds of them: the kept record, the reply to the session's opener,
   the decoded records, and the message to the target process. As for G414, the codec's temporaries and the frames

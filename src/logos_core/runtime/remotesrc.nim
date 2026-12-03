@@ -23,7 +23,8 @@
 
 import
   std/[
-    atomics, locks, monotimes, os, sets, strutils, sysrand, tables, times, typedthreads
+    atomics, locks, monotimes, os, sequtils, sets, strutils, sysrand, tables, times,
+    typedthreads,
   ]
 import results
 import logos_sdk_common/abi/types
@@ -44,6 +45,9 @@ const
   OpenTimeoutMs = 15_000 ## [IMPL] bound waiting for target open_rc / open_session
   StopPollMs = 5 ## [IMPL] poll interval while deadlines are active
   LaneStopMs = 2_000 ## [IMPL] for running callbacks when the Runtime closes
+  LastCallMs = 2_000
+    ## [IMPL; G573] for the answers of `closeAtTarget`'s calls on a connection
+    ## whose binding is gone: a target process without a use stays as long
 
 type
   BindingPhase = enum
@@ -284,6 +288,11 @@ type
     authUntil: Opt[uint64]
     verdict: AuthVerdict
 
+  LastCalls = object
+    ## The `closeAtTarget` calls that a connection stays for (`keepForLast`).
+    ids: seq[uint64]
+    until: MonoTime
+
   ActorState = object
     localRuntimeId: string
     enrolled: seq[string]
@@ -292,6 +301,7 @@ type
     nextAsyncId: uint64
     bindings: Table[uint64, RemoteBindingObj]
     byConn: Table[(uint64, uint64), RemoteBindingObj]
+    lastCalls: Table[(uint64, uint64), LastCalls] ## connections without a binding
     openWaiters: Table[(uint64, uint64), OpenWaiter]
     sessionRunByConn: Table[(uint64, uint64), string] ## (run, connId) -> targetRuntime
     routes: Table[(string, string), RemoteSourceRoute] ## (consumer, routeId)
@@ -646,10 +656,53 @@ proc dropConn(r: RemoteSrc, st: var ActorState, b: RemoteBindingObj) =
     r.sup.post(b.run, [toMessage(LcnRchCloseConn(id: b.connId))])
   st.byConn.del((b.run, b.connId))
 
+proc keepForLast(st: var ActorState, b: RemoteBindingObj) =
+  ## [G573; IMPL] A Runtime that sees a connection end may refuse a call it has
+  ## just read there. So the connection outlives its binding, out of the
+  ## consumer's reach, until `closeAtTarget`'s calls are answered or
+  ## `LastCallMs` is over.
+  if not b.connOpen:
+    return
+  var ids: seq[uint64]
+  for pc in b.calls.values:
+    if pc.closing and not pc.done:
+      ids.add(pc.id)
+  if ids.len > 0:
+    b.connOpen = false
+    st.lastCalls[(b.run, b.connId)] = LastCalls(
+      ids: ids, until: getMonoTime() + initDuration(milliseconds = LastCallMs)
+    )
+
+proc endLast(r: RemoteSrc, st: var ActorState, k: (uint64, uint64)) =
+  st.lastCalls.del(k)
+  r.sup.post(k[0], [toMessage(LcnRchCloseConn(id: k[1]))])
+
+proc onLastFrame(
+    r: RemoteSrc, st: var ActorState, k: (uint64, uint64), frame: openArray[byte]
+) =
+  ## A frame on a connection kept by `keepForLast`: only whether it answers one
+  ## of those calls matters, not what it says.
+  var answered = true # what does not decode ends it too
+  var m = decodeMessage(frame, defaultLimits().payloadDepth)
+  if m.isOk:
+    answered = false
+    if m.get.kind == mkResponse:
+      if m.get.response.ok:
+        wipe(m.get.response.resultMap)
+      else:
+        wipe(m.get.response.failure)
+      let id = m.get.response.id
+      st.lastCalls.withValue(k, l):
+        l.ids.keepItIf(it != id)
+        answered = l.ids.len == 0
+  if answered:
+    r.endLast(st, k)
+
 proc dropBinding(r: RemoteSrc, st: var ActorState, b: RemoteBindingObj) =
   ## Nothing of the binding is left: its connection, its use of the target
   ## process and its record go.
   b.phase = bpReleased
+  st.keepForLast(b)
   discard b.conn.close()
   r.dropConn(st, b)
   if b.targetHeld:
@@ -1246,7 +1299,7 @@ proc intercept(
   SrcReply(ok: true)
 
 proc hasActiveDeadlines(st: ActorState): bool =
-  if st.openWaiters.len > 0:
+  if st.openWaiters.len > 0 or st.lastCalls.len > 0:
     return true
   for b in st.bindings.values:
     if b.phase in {bpOpen, bpStopping} and b.stopDeadline.isSome:
@@ -1286,6 +1339,12 @@ proc tickDeadlines(r: RemoteSrc, st: var ActorState) =
       r.endWaiter(
         st, k, refusal(ecTransport, "timed out opening remote connection", cause)
       )
+  var unanswered: seq[(uint64, uint64)]
+  for k, l in st.lastCalls:
+    if now >= l.until:
+      unanswered.add(k)
+  for k in unanswered:
+    r.endLast(st, k)
   var late: seq[AsyncEntry]
   for a in st.asyncs.values:
     if a.deadline.isSome and now >= a.deadline.get:
@@ -1364,6 +1423,7 @@ proc endBindings(r: RemoteSrc, st: var ActorState, consumer, attempt, why: strin
     b.gate.shut()
     for ps in b.subs.values:
       ps.gate.shut()
+    st.keepForLast(b)
     r.failBinding(st, b, ecNotReady, why, flOwn)
     r.dropBinding(st, b)
 
@@ -1383,6 +1443,8 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
         ended.add((b.consumer, b.attempt))
     for (consumer, attempt) in ended:
       r.endBindings(st, consumer, attempt, "the Runtime is closing")
+    for k in toSeq(st.lastCalls.keys):
+      r.endLast(st, k)
     for sr in st.routes.values:
       wipe(sr.ticket)
     st.routes.clear()
@@ -1439,10 +1501,13 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       let b = st.byConn.getOrDefault((run, x.id))
       if b != nil:
         r.handleRcFrame(st, b, x.frame)
+      elif (run, x.id) in st.lastCalls:
+        r.onLastFrame(st, (run, x.id), x.frame)
     of K.lcn_Rch_conn_closed:
       let id = decoded.arm_lcn_Rch_conn_closed.id
       let k = (run, id)
       r.endWaiter(st, k, refusal(ecTransport, "the remote connection closed"))
+      st.lastCalls.del(k)
       let b = st.byConn.getOrDefault(k)
       if b != nil:
         b.connOpen = false
@@ -1469,6 +1534,12 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     for b in victims:
       b.connOpen = false
       r.failBinding(st, b, ecTransport, "the target process ended")
+    var lasts: seq[(uint64, uint64)]
+    for k in st.lastCalls.keys:
+      if k[0] == run:
+        lasts.add(k)
+    for k in lasts:
+      st.lastCalls.del(k)
     var skeys: seq[(uint64, uint64)]
     for k in st.sessionRunByConn.keys:
       if k[0] == run:

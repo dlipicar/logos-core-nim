@@ -110,6 +110,7 @@ when defined(posix) or defined(windows):
       holdList*: Atomic[bool] ## and `list_modules`
       holdSelf*: Atomic[bool] ## and `get_self`
       holdHello*: Atomic[bool] ## and the Runtime Control Hello
+      muteClose*: Atomic[bool] ## `close_route` gets no answer
       cancels*: Atomic[int] ## in smUnresponsiveRc
       subscribes*, unsubscribes*: Atomic[int]
       emit*: Atomic[int] ## how many Events each subscription has had in all
@@ -519,6 +520,8 @@ when defined(posix) or defined(windows):
         await sendOkResponse(s, rcB, req.id, "renew_route", resp)
       elif req.methodName == "close_route":
         discard t.closeRequests.fetchAdd(1)
+        if t.muteClose.load:
+          continue
         let cr = LogosNSRuntimeControlCloseRouteRequest.decode(encodeCbor(req.params)).valueOr:
           return
         let resp = encode(

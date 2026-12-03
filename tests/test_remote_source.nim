@@ -1271,6 +1271,37 @@ when defined(posix) or defined(windows):
       check until(st.activeConns.load == 1)
       r2.vtable.release(addr r2)
 
+    test "[SPEC RUNTIME l.589-594, l.1697] [IMPL-DECISION G573] the connection that asks for a stopped consumer's routes to be closed ends, whether that is answered or not":
+      let (w, s) = nextCaseDir()
+      let p =
+        newRemotePair(w, s, partyA, partyB, partyC, PairOpts(withSecondConsumer: true))
+      defer:
+        p.finish()
+      for (consumer, rc, mute) in [("c1", p.c1Rc, false), ("c2", p.c2Rc, true)]:
+        checkpoint consumer
+        let st = startScriptedTarget(
+          ScriptConfig(
+            server: partyB,
+            client: partyA,
+            mode: smGoodDescRejectSession,
+            providerName: "meter_module",
+            providerRoot: p.meterRoot,
+          )
+        )
+        defer:
+          stopScriptedTarget(st)
+        st.muteClose.store(mute)
+        var rb: LogosRuntimeControlBinding
+        require connectRem(rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+        check establishOn(addr rb, "k1", p.meterRoot, "p-scripted").code == ecOk
+        check p.src.stop(consumer).tryGet.state == msUnloaded
+        check until(st.closeRequests.load == 1)
+        # Its binding is invalid at once; nothing else goes over the connection.
+        check rcCall(addr rb, "get_self", @[0xA0'u8]).code == ecNotReady
+        rb.vtable.release(addr rb)
+        check until(st.activeConns.load == 0)
+        check st.rcRequests.load == 2
+
     test "[RUN-1167] [IMPL-DECISION G713] a route identifier held at one Runtime is refused from another, and stays where it was":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(
