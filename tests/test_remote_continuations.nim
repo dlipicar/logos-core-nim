@@ -3,7 +3,7 @@
 ## (Tier 5 step 5-7b; DECISIONS G356, B7; RUNTIME §9.3.13, §9.3.14).
 
 when defined(posix) or defined(windows):
-  import std/[atomics, monotimes, os, strutils, times]
+  import std/[atomics, monotimes, os, sequtils, strutils, times]
   import unittest2
   import results
   import logos_sdk_common/abi/types
@@ -352,13 +352,18 @@ when defined(posix) or defined(windows):
     caDirB, caDirC: string
     portB, portC: uint16
     meterPC: string
-    aRc, bAdminRc: ptr LogosRuntimeControlBinding
+    aRc, aRc2, bAdminRc: ptr LogosRuntimeControlBinding
     meterRoot, rcRoot: Digest
     meterSchema: seq[byte]
 
   proc buildMultiRuntimePolicy(
-      allowedRuntimes: seq[string], meterRoot: Digest
+      allowedRuntimes: seq[string],
+      meterRoot: Digest,
+      hideFrom = "",
+      hidden: seq[LcnApActionKind] = @[],
   ): seq[byte] =
+    ## `hidden`: the actions on the meter contract denied to the first allowed
+    ## Runtime's instance `hideFrom`.
     func bytesLess(a, b: seq[byte]): bool =
       for i in 0 ..< min(a.len, b.len):
         if a[i] != b[i]:
@@ -462,6 +467,34 @@ when defined(posix) or defined(windows):
           ),
         )
       )
+    if hideFrom.len > 0:
+      rules.add(
+        LcnApRule(
+          kind: LcnApRuleKind.lcn_Ap_deny,
+          arm_lcn_Ap_deny: LcnApDeny(
+            subject: LcnApSubject(
+              runtimes: Opt.some(@[allowedRuntimes[0]]),
+              instances: Opt.some(@[hideFrom]),
+            ),
+            scopes: @[
+              LcnApScope(
+                kind: LcnApScopeKind.lcn_Ap_provider_access,
+                arm_lcn_Ap_provider_access: LcnApProviderAccess(
+                  contract: LcnApProviderAccessContractChoice(
+                    kind: LcnApProviderAccessContractChoiceKind.logos_Schema_commitment,
+                    arm_logos_Schema_commitment:
+                      SchemaCommitment(schema_root: @meterRoot),
+                  ),
+                  actions: hidden.mapIt(LcnApAction(kind: it)),
+                ),
+              )
+            ],
+            code: Opt.some(
+              LcnApDenyCodeChoice(kind: LcnApDenyCodeChoiceKind.Consumer_denied)
+            ),
+          ),
+        )
+      )
     sortR(rules)
     encode(
       LcnAuthorityPolicy(
@@ -469,7 +502,13 @@ when defined(posix) or defined(windows):
       )
     ).tryGet
 
-  proc newChain3(w, s: string, withModuleHost = false): Chain3 =
+  proc newChain3(
+      w, s: string,
+      withModuleHost = false,
+      hideFrom = "",
+      hidden: seq[LcnApActionKind] = @[],
+  ): Chain3 =
+    ## `hideFrom`: a second consumer of A, denied `hidden` at B.
     chainClientCount = 0
     let rExe = remoteProgram()
     let (mRoot, mSchema) = meterContract()
@@ -588,7 +627,7 @@ when defined(posix) or defined(windows):
     wireAuthority(
       dirB / "state" / "ca",
       AuthorityWiring(
-        policy: buildMultiRuntimePolicy(@[partyA.id], mRoot),
+        policy: buildMultiRuntimePolicy(@[partyA.id], mRoot, hideFrom, hidden),
         runtimeId: partyB.id,
         facts: factsB,
         enrolled: @[partyA.id, partyC.id],
@@ -702,6 +741,17 @@ when defined(posix) or defined(windows):
       "c1",
     ).tryGet
     doAssert rtA.start("c1").tryGet.state == msReady
+    var aRc2: ptr LogosRuntimeControlBinding
+    if hideFrom.len > 0:
+      let slot = chainClientCount
+      discard rtA.create(
+        ModuleRecord(
+          module: ClientModule, strategy: stDirectStatic, binding: "chclient"
+        ),
+        hideFrom,
+      ).tryGet
+      doAssert rtA.start(hideFrom).tryGet.state == msReady
+      aRc2 = chainClients[slot].rc
 
     Chain3(
       rtA: rtA,
@@ -722,6 +772,7 @@ when defined(posix) or defined(windows):
       portC: portC,
       meterPC: meterPC,
       aRc: chainClients[aSlot].rc,
+      aRc2: aRc2,
       bAdminRc: bAdminRc,
       meterRoot: mRoot,
       rcRoot: rcRoot,
@@ -915,6 +966,59 @@ when defined(posix) or defined(windows):
         encode(LogosNSRuntimeControlCloseRouteRequest(route: rec.route)).tryGet,
       )
       check clsC.code == ecOk
+
+    test "[RUN-0560] a forwarded consumer gets a continuation only for an exported facade that the Authority discloses to it: an unexported facade answers as an unknown one, and a hidden one as NOT_AUTHORISED":
+      const
+        Discover = LcnApActionKind.Discover
+        Establish = LcnApActionKind.Establish_route
+      for hidden in [@[Discover, Establish], @[Establish], @[Discover]]:
+        checkpoint $hidden
+        let (w, s) = nextCaseDir()
+        let ch = newChain3(w, s, hideFrom = "c2", hidden = hidden)
+        defer:
+          ch.finish()
+        proc ask(b: ptr LogosRuntimeControlBinding, what: string): auto =
+          ## `what`: a provider, "" for none, "all" for every visible one.
+          establishReq(
+            b,
+            "k-" & what,
+            ch.meterRoot,
+            (if what in ["", "all"]: Opt.none(string)
+            else: Opt.some(what)),
+            allRuntime = what == "all",
+          )
+
+        var b1, b2: LogosRuntimeControlBinding
+        require connectRem(ch.aRc, partyB.id, ch.portB, ch.rcRoot, b1).code == ecOk
+        defer:
+          b1.vtable.release(addr b1)
+        require connectRem(ch.aRc2, partyB.id, ch.portB, ch.rcRoot, b2).code == ecOk
+        defer:
+          b2.vtable.release(addr b2)
+        for what in ["fac-to-c", "", "all"]:
+          checkpoint "disclosed, " & what
+          let r = ask(addr b1, what)
+          check r.code == ecOk
+          check r.resp.routes.len == 0
+          require r.resp.continuations.len == 1
+          check r.resp.continuations[0].provider.provider == "fac-to-c"
+        # Not exported, or stopped: no more than an unknown provider's answer.
+        let unknown = ask(addr b1, "fac-none")
+        check unknown.code == ecNotReady
+        for what in ["fac-unexp", "fac-stopped"]:
+          checkpoint "undisclosed, " & what
+          let r = ask(addr b1, what)
+          check r.code == unknown.code
+          check r.msg == unknown.msg
+        # Hidden from this consumer of the same Runtime. A single request needs
+        # no `discover` beside its route's decision [SPEC CA l.260].
+        for what in (if Establish in hidden: @["fac-to-c", "", "all"]
+        else: @["all"]):
+          checkpoint "hidden, " & what
+          let r = ask(addr b2, what)
+          check r.code == ecNotAuthorised
+          check r.resp.continuations.len == 0
+          check "fac-to-c" notin r.msg and partyC.id notin r.msg
 
   suite "run.remote_continuations: cycles, hop bounds, enrollment and route-ID collisions":
     test "[RUN-0562] continuation cycle and max_continuation_hops exhaustion fail resolution":
@@ -1339,6 +1443,57 @@ when defined(posix) or defined(windows):
         let seen = t1.seenEstablishes()
         require seen.len == 1
         check seen[0].provider == "fac-b-told"
+
+    test "[RUN-0868] a changed address served by another enrolled Runtime is refused at the handshake, and the established route is never taken there":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let (mRoot, _) = meterContract()
+      let other = startScriptedTarget(
+        ScriptConfig(
+          server: partyC,
+          client: partyA,
+          mode: smGoodDescRejectSession,
+          providerName: MeterModule,
+          providerRoot: mRoot,
+        )
+      )
+      defer:
+        stopScriptedTarget(other)
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          srcEnrolled: @[partyB, partyC],
+          srcFacades: @[mkFacadeCfg("fac-moved", partyB.id, dstPort, mRoot)],
+        ),
+      )
+      defer:
+        p.finish()
+      let est = establishReq(p.c1Rc, "k1", mRoot, Opt.some("fac-moved"))
+      require est.code == ecOk
+      var h: LogosRouteHandle
+      require materializeOn(p.c1Rc, est.resp.routes[0].route, mRoot, p.meterSchema, h).code ==
+        ecOk
+      defer:
+        h.vtable.release(addr h)
+      # The same target Runtime, at an address that another one serves.
+      p.src.reconfigureFacadeForTests("fac-moved", partyB.id, other.port)
+      let r = callRoute(addr h, "read", encode(MeterReadRequest(channel: 4)).tryGet)
+      require r.code == ecOk
+      check MeterReadResponse.decode(r.bytes).tryGet.reading.value == 40
+      let after = establishReq(p.c1Rc, "k2", mRoot, Opt.some("fac-moved"))
+      check after.code == ecNotAuthorised
+      check after.resp.routes.len == 0
+      # The facade's remote state could not be validated, so its route has failed
+      # [SPEC RUNTIME l.3194]; neither went to the other Runtime.
+      check callRoute(addr h, "read", encode(MeterReadRequest(channel: 4)).tryGet).code ==
+        ecNotReady
+      check other.hellos.load == 0
+      check other.ticketOffers.load == 0
 
     test "[RUN-0868] [RUN-0936] [RUN-0937] unenrolled continuation target is refused and routing updates never retarget established routes":
       let (w, s) = nextCaseDir()

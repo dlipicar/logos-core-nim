@@ -1628,8 +1628,9 @@ when defined(posix) or defined(windows):
       # [RUN-0608, TXT-0205] remote-not-ready -> msLoaded + "remote-not-ready"
       check establishFacade(p.c1Rc, "k-loaded", root, Opt.some("fac-loaded")).code ==
         ecNotReady
-      # [RUN-0600] Refresh carried the consumer's real non-empty Hello token!
-      check stLoaded.lastHelloTokenLen.load > 0
+      # [RUN-0600] The refresh's connection is the consumer's: its reference is
+      # the Hello's token.
+      check stLoaded.seenTokens() == @[referenceBytes(partyA.id, "c1")]
       let rLoaded = getReadinessByProvider(p.c1Rc, MeterModule, "fac-loaded")
       require rLoaded.code == ecOk
       check rLoaded.resp.state.kind == LogosNSRuntimeControlStateKind.Loaded
@@ -1739,6 +1740,43 @@ when defined(posix) or defined(windows):
       check establishFacade(
         p.c1Rc, "k-honest-after-crash", root, Opt.some("fac-honest")
       ).code == ecOk
+
+    test "[RUN-0600] each consumer's refresh of one facade goes over its own connection, whose Hello carries that consumer's reference":
+      let (w, s) = nextCaseDir()
+      let root = meterContractRoot()
+      let st = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smNotReadyState,
+          providerName: MeterModule,
+          providerRoot: root,
+          moduleState: LogosNSRuntimeControlStateKind.Loaded,
+          moduleReason: "warming up",
+        )
+      )
+      defer:
+        stopScriptedTarget(st)
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          withSecondConsumer: true,
+          srcFacades:
+            @[mkFacadeCfg("fac-two", partyB.id, st.port, root, started = true)],
+        ),
+      )
+      defer:
+        p.finish()
+      check st.accepts.load == 0
+      for n, (rc, consumer) in [(p.c1Rc, "c1"), (p.c2Rc, "c2")]:
+        checkpoint consumer
+        check establishFacade(rc, "k1", root, Opt.some("fac-two")).code == ecNotReady
+        check st.accepts.load == n + 1
+        check st.seenTokens() == @[referenceBytes(partyA.id, consumer)]
 
     test "[RUN-0608] [IMPL-DECISION G697] a remote authority denial is the denied consumer's own: its call is NOT_AUTHORISED and the facade's state is unchanged":
       let (w, s) = nextCaseDir()

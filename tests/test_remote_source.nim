@@ -8,7 +8,7 @@
 ## handshake failure folding, and G575 stop-deadline enforcement.
 
 when defined(posix) or defined(windows):
-  import std/[atomics, monotimes, os, sequtils, times, typedthreads]
+  import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
   import unittest2
   import results
   import logos_sdk_common/abi/types
@@ -20,6 +20,7 @@ when defined(posix) or defined(windows):
   import ../src/logos_core/runtime/[authz, engine, plumbing, remotesrc, remotesup]
   from ../src/logos_core/authority/scopes import GrantStatusKind
   import ../src/logos_core/testing/[shortdir, slowdown, tls_fixtures]
+  from ../src/logos_core/transport/tls/params import FailureCause, HandshakeFailure
   import ./support/[fakeca, remotepair, scriptedtarget]
 
   let
@@ -65,14 +66,12 @@ when defined(posix) or defined(windows):
       copyMem(addr result.bytes[0], outBuf, int(outLen))
       rc.vtable.releaseResponse(rc, outBuf, outLen)
 
-  proc connectRem(
+  proc connectBytes(
       rc: ptr LogosRuntimeControlBinding,
-      runtimeId: string,
-      port: uint16,
+      ep: seq[byte],
       rcRoot: Digest,
       outB: var LogosRuntimeControlBinding,
   ): tuple[code: ErrorCode, msg: string] =
-    let ep = endpointBytes(runtimeId, port)
     var root = ContractRoot(rcRoot)
     let r = rc.vtable.connectRemote(
       rc,
@@ -82,6 +81,37 @@ when defined(posix) or defined(windows):
       addr outB,
     )
     (ErrorCode(r.code), (if r.message == nil: "" else: $r.message))
+
+  proc connectRem(
+      rc: ptr LogosRuntimeControlBinding,
+      runtimeId: string,
+      port: uint16,
+      rcRoot: Digest,
+      outB: var LogosRuntimeControlBinding,
+  ): tuple[code: ErrorCode, msg: string] =
+    rc.connectBytes(endpointBytes(runtimeId, port), rcRoot, outB)
+
+  func noBinding(b: LogosRuntimeControlBinding): bool =
+    ## [SPEC INTERFACE l.3887] What a failed `connect_remote` leaves.
+    b.vtable == nil and b.state == nil
+
+  proc selfOn(
+      rb: ptr LogosRuntimeControlBinding
+  ): tuple[code: ErrorCode, runtime, consumer: string] =
+    ## `get_self`: the consumer the target serves the binding for.
+    let r = rcCall(rb, "get_self", @[0xA0'u8])
+    result.code = r.code
+    if r.code == ecOk:
+      let me = LogosNSRuntimeControlGetSelfResponse.decode(r.bytes).tryGet.consumer
+      result.runtime = me.runtime_instance_id
+      result.consumer = me.module_instance_id
+
+  proc targetLines(p: RemotePair): seq[string] =
+    ## [RUN-0587] The source's retained records of its failed handshakes.
+    for line in p.src.diagnostics():
+      let i = line.find("remote target: ")
+      if i >= 0:
+        result.add(line[i .. ^1])
 
   proc establishOn(
       rb: ptr LogosRuntimeControlBinding,
@@ -153,6 +183,12 @@ when defined(posix) or defined(windows):
       sleep(10)
     cond()
 
+  template until(cond: untyped): bool =
+    waitUntil(
+      proc(): bool =
+        cond
+    )
+
   var
     asyncDoneFlag: Atomic[bool]
     asyncDoneCode: Atomic[int]
@@ -187,7 +223,7 @@ when defined(posix) or defined(windows):
     a.done[].store(true)
 
   suite "run.remote_source: honest two-Runtime pair (G416, G572, G574)":
-    test "[RUN-0043] [RUN-0044] [RUN-0337] [RUN-0339] [RUN-0341] [IFC-0493] [IFC-0494] [IFC-0495] [IFC-0496] [IFC-0498] [IFC-0499] [IFC-0500] [IFC-0502] [TRN-0209] [TRN-0231] connect_remote, establish, materialize, call, async RC, subscribe, and release leaving sessions open":
+    test "[RUN-0043] [RUN-0044] [RUN-0337] [RUN-0341] [IFC-0493] [IFC-0494] [IFC-0498] [TRN-0231] connect_remote, establish, materialize, call, async RC, subscribe, and release leaving sessions open":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)
       defer:
@@ -253,7 +289,7 @@ when defined(posix) or defined(windows):
       require mat.code == ecOk
       require h.vtable != nil
 
-      # [RUN-0341] [IFC-0502] Releasing the remote binding closes the RC
+      # [RUN-0341] Releasing the remote binding closes the RC
       # connection while leaving established routes and open sessions usable.
       rb.vtable.release(addr rb)
 
@@ -532,7 +568,7 @@ when defined(posix) or defined(windows):
       check rcCall(addr rbNew, "list_routes", @[0xA0'u8]).code == ecOk
       rbNew.vtable.release(addr rbNew)
 
-    test "[RUN-0577] [RUN-0578] target denies meter while source allows -> refused with no route; target allow recorded":
+    test "[RUN-0577] [RUN-0578] [IFC-0499] target denies meter while source allows -> refused with no route; target allow recorded":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(
         w, s, partyA, partyB, partyC, PairOpts(dstDenyMeter: true, dstAllowVault: true)
@@ -629,12 +665,17 @@ when defined(posix) or defined(windows):
       rb.vtable.release(addr rb)
 
   suite "run.remote_source: scripted TLS target (RUN-0508, RUN-0532, RUN-0535, RUN-0538, RUN-0587, TRN-0222, IFC-0497, IFC-0941, G575)":
-    test "[RUN-0508] [IFC-0497] [IFC-0941] malformed Hello responses (wrong module, non-empty token, wrong root) fail connect_remote cleanly":
+    test "[RUN-0508] [IFC-0497] [IFC-0502] [IFC-0941] a Hello response with another module, a token or another root fails connect_remote with Transport's own code, no binding and no open connection":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)
       defer:
         p.finish()
-      for mode in [smBadHelloModule, smBadHelloToken, smBadHelloRoot]:
+      # [SPEC TRANSPORT l.505-517] each check's own code
+      for (mode, code) in [
+        (smBadHelloModule, ecInvalidParams),
+        (smBadHelloToken, ecNotAuthorised),
+        (smBadHelloRoot, ecVersionMismatch),
+      ]:
         checkpoint $mode
         let st =
           startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: mode))
@@ -642,11 +683,12 @@ when defined(posix) or defined(windows):
           stopScriptedTarget(st)
         var rb: LogosRuntimeControlBinding
         let cr = connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb)
-        check cr.code != ecOk
-        check rb.vtable == nil
-        check st.hellos.load >= 1
+        check cr.code == code
+        check rb.noBinding
+        check st.hellos.load == 1
+        check until(st.activeConns.load == 0) # the target waits for the source to end it
 
-    test "[RUN-0508] [TRN-0222] [RUN-0044] [RUN-0587] wrong enrolled peer fails handshake with dial-side diagnostic; unenrolled Runtime and source-denied connect make 0 accepts":
+    test "[RUN-0508] [TRN-0222] [RUN-0044] [RUN-0587] [IFC-0502] [IFC-0941] another enrolled peer fails the handshake as NOT_AUTHORISED, recorded as an authentication failure of the dial; a closed port, an unenrolled Runtime and a denied connect_remote keep their own codes and are none":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(
         w,
@@ -677,14 +719,21 @@ when defined(posix) or defined(windows):
       var rb: LogosRuntimeControlBinding
       let cr = connectRem(p.c1Rc, partyB.id, stWrong.port, p.rcRoot, rb)
       check cr.code == ecNotAuthorised
-      check rb.vtable == nil
+      check rb.noBinding
+      # [RUN-0587] The dial's record: the verifier's step 4, the key of another
+      # Runtime's enrollment; no peer is named.
+      let wrongPeer = failedTargetText(
+        HandshakeFailure(cause: fcAuthentication, step: Opt.some(4)), 1
+      )
+      check until(p.targetLines == @[wrongPeer])
+      check stWrong.hellos.load == 0
 
       # [IFC-0941] Transport failure (unbound port) keeps TRANSPORT_ERROR.
       let closedPort = freePort()
       var rbClosed: LogosRuntimeControlBinding
       check connectRem(p.c1Rc, partyB.id, closedPort, p.rcRoot, rbClosed).code ==
         ecTransport
-      check rbClosed.vtable == nil
+      check rbClosed.noBinding
 
       # Source authority denies connect_remote to partyC -> NOT_AUTHORISED with 0 accepts!
       let stDenied =
@@ -694,6 +743,7 @@ when defined(posix) or defined(windows):
       var rbD: LogosRuntimeControlBinding
       check connectRem(p.c1Rc, partyC.id, stDenied.port, p.rcRoot, rbD).code ==
         ecNotAuthorised
+      check rbD.noBinding
       check stDenied.accepts.load == 0
 
       # Unenrolled Runtime id -> NOT_AUTHORISED with 0 accepts!
@@ -701,7 +751,207 @@ when defined(posix) or defined(windows):
       var rbU: LogosRuntimeControlBinding
       check connectRem(p.c1Rc, UnenrolledId, stDenied.port, p.rcRoot, rbU).code ==
         ecNotAuthorised
+      check rbU.noBinding
       check stDenied.accepts.load == 0
+      # Only the closed port was dialed besides: it has its own cause, and the
+      # refusals here none.
+      check until(p.targetLines.len == 2)
+      check p.targetLines ==
+        @[wrongPeer, failedTargetText(HandshakeFailure(cause: fcTls), 1)]
+
+    test "[IFC-0495] [IFC-0496] [IFC-0502] an endpoint that is not one deterministic value naming another Runtime at a remote address is INVALID_PARAMS, with no binding and nothing dialed":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      let good = endpointBytes(partyB.id, st.port)
+      require good[0] == 0xA2'u8
+      let tls = LogosNSRuntimeControlRuntimeEndpoint.decode(good).tryGet.address
+      let local = LogosNSRuntimeControlRuntimeAddress(
+        kind:
+          LogosNSRuntimeControlRuntimeAddressKind.logos_NS_runtime_control_Unix_stream_runtime_address,
+        arm_logos_NS_runtime_control_Unix_stream_runtime_address:
+          LogosNSRuntimeControlUnixStreamRuntimeAddress(path: "/tmp/rc.sock"),
+      )
+      for (name, bytes) in {
+        "a byte after the value": good & @[0'u8],
+        "two values": good & good,
+        "a value cut short": good[0 ..< ^1],
+        "the map's length in two bytes": @[0xB8'u8, 2] & good[1 .. ^1],
+        "no Runtime": encode(LogosNSRuntimeControlRuntimeEndpoint(address: tls)).tryGet,
+        "a local address": encode(
+          LogosNSRuntimeControlRuntimeEndpoint(
+            runtime_instance_id: Opt.some(partyB.id), address: local
+          )
+        ).tryGet,
+        "the consumer's own Runtime": endpointBytes(partyA.id, st.port),
+      }:
+        checkpoint name
+        var rb: LogosRuntimeControlBinding
+        check connectBytes(p.c1Rc, bytes, p.rcRoot, rb).code == ecInvalidParams
+        check rb.noBinding
+      check st.accepts.load == 0
+      var rb: LogosRuntimeControlBinding
+      check connectBytes(p.c1Rc, good, p.rcRoot, rb).code == ecOk
+      check st.accepts.load == 1
+      rb.vtable.release(addr rb)
+
+    test "[RUN-0339] [IFC-0498] the first Hello of each consumer's connection carries that consumer's reference as its token, byte for byte":
+      let (w, s) = nextCaseDir()
+      let p =
+        newRemotePair(w, s, partyA, partyB, partyC, PairOpts(withSecondConsumer: true))
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      var r1, r2: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, r1).code == ecOk
+      check st.seenTokens() == @[referenceBytes(partyA.id, "c1")]
+      check connectRem(p.c2Rc, partyB.id, st.port, p.rcRoot, r2).code == ecOk
+      check st.seenTokens() == @[referenceBytes(partyA.id, "c2")]
+      r1.vtable.release(addr r1)
+      r2.vtable.release(addr r2)
+
+    test "[IFC-0499] a target that does not enroll the source ends the connection; one whose policy allows its consumers nothing refuses what the acquired binding asks":
+      block:
+        # [DECISIONS G415] The enrollment is also the permission to forward.
+        checkpoint "not enrolled"
+        let (w, s) = nextCaseDir()
+        let p =
+          newRemotePair(w, s, partyA, partyB, partyC, PairOpts(dstNotEnrolled: true))
+        defer:
+          p.finish()
+        var rb: LogosRuntimeControlBinding
+        # In TLS 1.3 the target refuses after the source's handshake is done.
+        check connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecTransport
+        check rb.noBinding
+        let refused = failedText(
+          "127.0.0.1:" & $p.dstPort,
+          HandshakeFailure(cause: fcEnrollment, step: Opt.some(3)),
+          1,
+        )
+        check until(p.dst.diagnostics().anyIt(it.endsWith(refused)))
+      block:
+        checkpoint "allowed nothing"
+        let (w, s) = nextCaseDir()
+        let p = newRemotePair(
+          w,
+          s,
+          partyA,
+          partyB,
+          partyC,
+          PairOpts(dstAllowVault: true, dstOtherPolicy: true),
+        )
+        defer:
+          p.finish()
+        var rb: LogosRuntimeControlBinding
+        require connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecOk
+        # [SPEC RUNTIME l.2483; DECISIONS G413] `get_self` needs no authority.
+        check selfOn(addr rb) == (ecOk, partyA.id, "c1")
+        for (m, params) in {
+          "list_modules": @[0xA0'u8],
+          "list_routes": @[0xA0'u8],
+          "get_readiness":
+            encode(LogosNSRuntimeControlGetReadinessRequest(module: MeterModule)).tryGet,
+          "stop_module":
+            encode(LogosNSRuntimeControlStopModuleRequest(module: MeterModule)).tryGet,
+        }:
+          checkpoint m
+          check rcCall(addr rb, m, params).code == ecNotAuthorised
+        let est = establishOn(addr rb, "k1", p.meterRoot, p.meterP)
+        check est.code == ecNotAuthorised
+        check est.routes.len == 0
+        rb.vtable.release(addr rb)
+
+    test "[IFC-0500] a binding keeps its target and its consumer: beside another target's, another consumer's and a new one's, and after the loss of its connection":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(srcEnrolled: @[partyB, partyC], withSecondConsumer: true),
+      )
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyC, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      var b1, b2, c1, again: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, b1).code == ecOk
+      require connectRem(p.c1Rc, partyC.id, st.port, p.rcRoot, c1).code == ecOk
+      require connectRem(p.c2Rc, partyB.id, p.dstPort, p.rcRoot, b2).code == ecOk
+      for n in 1 .. 2:
+        check selfOn(addr b1) == (ecOk, partyA.id, "c1")
+        check selfOn(addr b2) == (ecOk, partyA.id, "c2")
+        check st.rcRequests.load == n - 1 # none of them went to the other target
+        check selfOn(addr c1).code == ecOk
+        check st.rcRequests.load == n
+      # The connections to B are lost: a new one changes nothing for the old.
+      p.srcSup.killTargetForTest(partyB.id)
+      check until(selfOn(addr b1).code == ecTransport)
+      require connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, again).code == ecOk
+      check selfOn(addr again) == (ecOk, partyA.id, "c1")
+      check selfOn(addr b1).code == ecTransport
+      check selfOn(addr b2).code == ecTransport
+      check selfOn(addr c1).code == ecOk
+      check st.rcRequests.load == 3
+      for b in [addr b1, addr b2, addr c1, addr again]:
+        b.vtable.release(b)
+
+    test "[TRN-0209] a route whose endpoint another enrolled Runtime serves is refused at the handshake: no Hello and no ticket reach it":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(
+        w, s, partyA, partyB, partyC, PairOpts(srcEnrolled: @[partyB, partyC])
+      )
+      defer:
+        p.finish()
+      let other = startScriptedTarget(
+        ScriptConfig(server: partyC, client: partyA, mode: smGoodDescRejectSession)
+      )
+      defer:
+        stopScriptedTarget(other)
+      let st = startScriptedTarget(
+        ScriptConfig(
+          server: partyB,
+          client: partyA,
+          mode: smGoodDescRejectSession,
+          providerName: MeterModule,
+          providerRoot: p.meterRoot,
+          routeId: "route-elsewhere",
+          descPort: other.port,
+        )
+      )
+      defer:
+        stopScriptedTarget(st)
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+      check establishOn(addr rb, "k1", p.meterRoot, "p-scripted").code == ecOk
+      check p.targetLines.len == 0
+      var h: LogosRouteHandle
+      check materializeOn(addr rb, "route-elsewhere", p.meterRoot, p.meterSchema, h).code ==
+        ecNotAuthorised
+      check h.vtable == nil and h.state == nil
+      check until(
+        p.targetLines ==
+          @[
+            failedTargetText(
+              HandshakeFailure(cause: fcAuthentication, step: Opt.some(4)), 1
+            )
+          ]
+      )
+      check other.hellos.load == 0
+      check other.ticketOffers.load == 0
+      check st.ticketOffers.load == 0
+      rb.vtable.release(addr rb)
 
     test "[RUN-0532] [RUN-0538] [RUN-0535] scripted bad descriptors (wrong runtime, unsupported quic profile), marked scope local refusal (0 offers), and single-use ticket offer counter":
       let (w, s) = nextCaseDir()
@@ -939,12 +1189,6 @@ when defined(posix) or defined(windows):
       a.code[].store(ord(connectRem(a.rb, IdB, a.port, a.root, rb).code))
     a.done[].store(true)
 
-  template until(cond: untyped): bool =
-    waitUntil(
-      proc(): bool =
-        cond
-    )
-
   proc waitsFor(args: OpArgs, w: var Watch) =
     ## The operation returns once the callback inside `w` has, and not before.
     var done: Atomic[bool]
@@ -961,7 +1205,7 @@ when defined(posix) or defined(windows):
     check w.returned.load == w.begun.load
 
   suite "run.remote_source: prepared calls and callbacks of a remote binding (G710)":
-    test "[SPEC INTERFACE l.2010-2042] [IMPL-DECISION G710] a prepared call over a remote binding times out and is cancelled here, whatever the target does":
+    test "[IFC-0733] [SPEC INTERFACE l.2010-2042] [IMPL-DECISION G710] a prepared call over a remote binding times out and is cancelled here, whatever the target does":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)
       defer:
@@ -1044,6 +1288,88 @@ when defined(posix) or defined(windows):
         check ErrorCode(d.code.load) == ecCancelled
       rb.vtable.release(addr rb)
       check until(st.activeConns.load == 0)
+
+    test "[IFC-0726] [IFC-0728] [IMPL-DECISION G710] the first terminal decision of a prepared call over a remote binding is its only completion, whatever comes while it runs or after it":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      type First = enum
+        fiCancel = "a cancellation"
+        fiTimeout = "a timeout"
+        fiResult = "a result"
+        fiLoss = "the loss of the connection"
+
+      for first in First:
+        checkpoint $first
+        var rb: LogosRuntimeControlBinding
+        require connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+        var d: Watch
+        var call: LogosAsyncCall
+        check prepareOn(addr rb, d, call, (if first == fiTimeout: 100 * Slow
+          else: -1)) == ecOk
+        d.hold.store(true)
+        let held = st.held.load
+        st.holdSelf.store(first != fiResult)
+        call.vtable.submit(addr call)
+        if first != fiResult:
+          check until(st.held.load == held + 1)
+        case first
+        of fiCancel:
+          call.vtable.cancel(addr call)
+        of fiLoss:
+          p.srcSup.killTargetForTest(partyB.id)
+        of fiTimeout, fiResult:
+          discard
+        check until(d.begun.load == 1)
+        # The callback runs. The other outcomes come now.
+        st.holdSelf.store(false)
+        sleep(50 * Slow)
+        call.vtable.cancel(addr call)
+        p.srcSup.killTargetForTest(partyB.id)
+        check until(rcCall(addr rb, "get_self", @[0xA0'u8]).code == ecTransport)
+        sleep(50 * Slow)
+        check d.begun.load == 1
+        check d.returned.load == 0
+        d.hold.store(false)
+        call.vtable.release(addr call)
+        check d.begun.load == 1
+        check d.returned.load == 1
+        check ErrorCode(d.code.load) == (
+          case first
+          of fiCancel: ecCancelled
+          of fiTimeout: ecTimeout
+          of fiResult: ecOk
+          of fiLoss: ecTransport
+        )
+        rb.vtable.release(addr rb)
+      checkpoint "a cancellation and a result that meet"
+      var rb: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+      let began = getMonoTime()
+      for _ in 1 .. 8:
+        check selfOn(addr rb).code == ecOk
+      let there = inNanoseconds(getMonoTime() - began) div 8
+      for i in 0 ..< 180:
+        # From at once to twice the time a call takes.
+        var d: Watch
+        var call: LogosAsyncCall
+        check prepareOn(addr rb, d, call) == ecOk
+        let cancelAt =
+          getMonoTime() + initDuration(nanoseconds = there * (i mod 9) div 4)
+        call.vtable.submit(addr call)
+        while getMonoTime() < cancelAt:
+          discard
+        call.vtable.cancel(addr call)
+        call.vtable.release(addr call)
+        check d.begun.load == 1
+        check d.returned.load == 1
+        check ErrorCode(d.code.load) in {ecOk, ecCancelled}
+      rb.vtable.release(addr rb)
 
     test "[SPEC INTERFACE l.2000-2005] [IMPL-DECISION G710] a prepared call outlives the release of its remote binding, and its connection ends with it":
       let (w, s) = nextCaseDir()
@@ -1211,6 +1537,51 @@ when defined(posix) or defined(windows):
         check ends.begun.load == 1
         if not lost:
           stopScriptedTarget(st)
+
+    test "[RUN-0045] [IMPL-DECISION G712] a connection lost with a call and a subscription in flight ends both, and nothing is replayed through the next binding":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      var old, next: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, old).code == ecOk
+      var e, ends, d: Watch
+      var sub: LogosSubscriptionId
+      check ErrorCode(
+        old.vtable.observeSubscriptionEnd(addr old, onWatchedEnd, addr ends).code
+      ) == ecOk
+      check ErrorCode(
+        old.vtable.subscribe(addr old, InventoryEvent, onWatchedEvent, addr e, addr sub).code
+      ) == ecOk
+      st.holdSelf.store(true)
+      var call: LogosAsyncCall
+      check prepareOn(addr old, d, call) == ecOk
+      call.vtable.submit(addr call)
+      check until(st.held.load == 1)
+      check st.rcRequests.load == 2 # the Subscribe and the Request
+      p.srcSup.killTargetForTest(partyB.id)
+      check until(d.returned.load == 1 and ends.returned.load == 1)
+      check ErrorCode(d.code.load) == ecTransport
+      check ErrorCode(ends.code.load) == ecModule
+      st.holdSelf.store(false)
+      check until(st.activeConns.load == 0)
+      require connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, next).code == ecOk
+      st.emit.store(3)
+      check selfOn(addr next).code == ecOk
+      sleep(50 * Slow)
+      check st.rcRequests.load == 3 # the new call alone
+      check st.subscribes.load == 1
+      check e.begun.load == 0
+      check selfOn(addr old).code == ecTransport
+      check d.begun.load == 1
+      check ends.begun.load == 1
+      call.vtable.release(addr call)
+      old.vtable.release(addr old)
+      next.vtable.release(addr next)
 
     test "[RUN-0341] [IMPL-DECISION G713] a binding whose target breaks the protocol closes its connection at once, not with its release":
       let (w, s) = nextCaseDir()

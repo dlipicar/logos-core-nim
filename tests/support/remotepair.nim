@@ -397,6 +397,10 @@ when defined(posix) or defined(windows):
       dstDenyMeter*: bool
       dstDenyMeterTo*: string ## one consumer instance of the source
       dstDenyDescribeTo*: string ## the same, for `describe_provider`
+      dstNotEnrolled*: bool
+        ## the target enrolls the extra party's Runtime, and not the source's
+      dstOtherPolicy*: bool
+        ## its policy allows the extra party's consumers, and none of the source's
       dstAllowVault*: bool
       dstExportVault*: bool
       dstExportMeter*: bool
@@ -439,6 +443,21 @@ when defined(posix) or defined(windows):
       )
     ).tryGet
 
+  func referenceBytes*(runtimeId, consumer: string): seq[byte] =
+    ## [SPEC RUNTIME l.1694] The deterministic CBOR of a module instance address,
+    ## written out: its two keys, the shorter one first.
+    proc text(s: string): seq[byte] =
+      result =
+        if s.len < 24:
+          @[0x60'u8 + byte(s.len)]
+        else:
+          @[0x78'u8, byte(s.len)]
+      for c in s:
+        result.add(byte(c))
+
+    @[0xA2'u8] & text("module_instance_id") & text(consumer) &
+      text("runtime_instance_id") & text(runtimeId)
+
   proc caRecord(): ModuleRecord =
     ModuleRecord(
       module: AuthorityModule,
@@ -480,7 +499,9 @@ when defined(posix) or defined(windows):
         freePort()
     let dstDir = workDir / "dst"
     createDir(dstDir / "state" / "ca")
-    let dstSnap = snapshotMessage(enrolled([srcParty])).encode.get
+    let dstSnap = snapshotMessage(
+      enrolled([if opts.dstNotEnrolled: extraParty else: srcParty])
+    ).encode.get
     let dstHooks = RemoteHooks(
       certificate: dstParty.cert,
       sign: pairSignHook,
@@ -493,7 +514,7 @@ when defined(posix) or defined(windows):
     doAssert dstSup != nil
     let dstFacts = newSharedFacts(dstParty.id)
     let dstPol = buildTargetPolicy(
-      srcParty.id,
+      (if opts.dstOtherPolicy: extraParty.id else: srcParty.id),
       meterRoot,
       vaultRoot,
       denyMeter = opts.dstDenyMeter,
@@ -507,7 +528,11 @@ when defined(posix) or defined(windows):
         policy: dstPol,
         runtimeId: dstParty.id,
         facts: dstFacts,
-        enrolled: @[srcParty.id],
+        enrolled:
+          if opts.dstOtherPolicy:
+            @[srcParty.id, extraParty.id]
+          else:
+            @[srcParty.id],
       ),
     ).tryGet
     var dstCfg = defaultConfig(dstDir)

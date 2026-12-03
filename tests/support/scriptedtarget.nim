@@ -54,6 +54,7 @@ when defined(posix) or defined(windows):
       providerRoot*: Digest ## expected_contract root in scripted descriptor
       providerAccess*: LogosNSRuntimeControlRouteAccess
       routeId*: string ## empty: another one for each `establish_route`
+      descPort*: uint16 ## the descriptor's port; 0: this target's
       moduleState*: LogosNSRuntimeControlStateKind ## for smNotReadyState
       moduleReason*: string ## for smNotReadyState
       contRuntimeId*: string ## for smContinuation
@@ -82,6 +83,7 @@ when defined(posix) or defined(windows):
       providerRoot: Digest
       providerAccess: LogosNSRuntimeControlRouteAccess
       routeId: string
+      descPort: uint16
       moduleState: LogosNSRuntimeControlStateKind
       moduleReason: string
       contRuntimeId: string
@@ -103,7 +105,6 @@ when defined(posix) or defined(windows):
       rcRequests*: Atomic[int]
       ticketOffers*: Atomic[int]
       activeConns*: Atomic[int]
-      lastHelloTokenLen*: Atomic[int]
       closeRequests*: Atomic[int]
       holdEstablish*: Atomic[bool] ## `establish_route` is answered once this is off
       holdDescribe*: Atomic[bool] ## and so is `describe_provider`
@@ -126,6 +127,7 @@ when defined(posix) or defined(windows):
         ## from now on the provider is `unloaded`, as for smNotReadyState
       establishCount: Atomic[int]
       establishes: Channel[EstablishSeen]
+      tokens: Channel[seq[byte]] ## the token of each Runtime Control Hello
       thread: Thread[ptr ScriptedTargetObj]
       started: bool
 
@@ -177,8 +179,9 @@ when defined(posix) or defined(windows):
         LogosNSRuntimeControlRemoteListenerAddress(
           kind:
             LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
-          arm_logos_NS_runtime_control_Tls_tcp_runtime_address:
-            LogosNSRuntimeControlTlsTcpRuntimeAddress(host: "127.0.0.1", port: t.port),
+          arm_logos_NS_runtime_control_Tls_tcp_runtime_address: LogosNSRuntimeControlTlsTcpRuntimeAddress(
+            host: "127.0.0.1", port: (if cfg.descPort > 0: cfg.descPort else: t.port)
+          ),
         )
     var tk = newSeq[byte](32)
     for i in 0 ..< tk.len:
@@ -239,6 +242,14 @@ when defined(posix) or defined(windows):
       discard t.held.fetchAdd(1)
       while on[].load and not t.stopping.load:
         await sleepAsync(milliseconds(5))
+
+  proc badHello(t: ScriptedTarget, s: TlsStream, frame: seq[byte]) {.async.} =
+    ## The connection then stays open until the source ends it.
+    if (await s.writeFrame(frame)).isOk:
+      while not t.stopping.load:
+        let f = await s.readFrame()
+        if f.isErr or f.get.isNone:
+          return
 
   type EndedSubs = ref seq[uint64] ## ids a connection's Unsubscribes ended
 
@@ -316,7 +327,6 @@ when defined(posix) or defined(windows):
     discard t.hellos.fetchAdd(1)
     let (h, _) = readHello(f.get.get.body).valueOr:
       return
-    t.lastHelloTokenLen.store(h.token.len)
     if h.module != "logos_runtime_control":
       # Provider session Hello: count every ticket offer even when refused!
       discard t.ticketOffers.fetchAdd(1)
@@ -333,24 +343,25 @@ when defined(posix) or defined(windows):
       discard await s.writeFrame(errFrame)
       return
     # RC Hello
+    t.tokens.send(h.token)
     await t.waitHeld(addr t.holdHello)
     case cfg.mode
     of smBadHelloModule:
       let bad = helloRequest("meter_module", @[], rcB.selected).valueOr:
         return
-      discard await s.writeFrame(bad)
+      await t.badHello(s, bad)
       return
     of smBadHelloToken:
       let bad = helloRequest("logos_runtime_control", @[0x01'u8], rcB.selected).valueOr:
         return
-      discard await s.writeFrame(bad)
+      await t.badHello(s, bad)
       return
     of smBadHelloRoot:
       var wrongRoot: Digest
       wrongRoot[0] = 0xAB'u8
       let bad = helloRequest("logos_runtime_control", @[], wrongRoot).valueOr:
         return
-      discard await s.writeFrame(bad)
+      await t.badHello(s, bad)
       return
     else:
       let okHello = helloRequest("logos_runtime_control", @[], rcB.selected).valueOr:
@@ -669,6 +680,7 @@ when defined(posix) or defined(windows):
       providerRoot: cfg.providerRoot,
       providerAccess: cfg.providerAccess,
       routeId: cfg.routeId,
+      descPort: cfg.descPort,
       moduleState: cfg.moduleState,
       moduleReason: cfg.moduleReason,
       contRuntimeId: cfg.contRuntimeId,
@@ -683,6 +695,7 @@ when defined(posix) or defined(windows):
     let t = createShared(ScriptedTargetObj)
     t.cfgChan.open()
     t.establishes.open()
+    t.tokens.open()
     t.cfgChan.send(wire)
     t.port = freePort()
     try:
@@ -705,6 +718,9 @@ when defined(posix) or defined(windows):
     while t.establishes.tryRecv()[0]:
       discard # a closed channel keeps what nobody read
     t.establishes.close()
+    while t.tokens.tryRecv()[0]:
+      discard
+    t.tokens.close()
     freeShared(t)
 
   proc seenEstablishes*(t: ScriptedTarget): seq[EstablishSeen] =
@@ -714,3 +730,11 @@ when defined(posix) or defined(windows):
       if not some:
         return
       result.add(e)
+
+  proc seenTokens*(t: ScriptedTarget): seq[seq[byte]] =
+    ## The tokens of the Runtime Control Hellos since the last call, in order.
+    while true:
+      let (some, k) = t.tokens.tryRecv()
+      if not some:
+        return
+      result.add(k)
