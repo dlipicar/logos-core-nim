@@ -111,8 +111,8 @@ lcn.ap_access = {
 ; only (never outbound connect_remote). `runtimes` holds lowercase UUIDv4
 ; Runtime ids, never this Runtime's own, and permits outbound connect_remote
 ; to those Runtimes when `methods`, `events` and `targets` are omitted
-; (a narrowed allow is refused by the source, and the load report names any
-; remote runtime-control rule that specifies them).
+; (a narrowed allow is refused by the source, and the load report names it;
+; a deny that specifies them is refused at load).
 lcn.ap_runtime_control = {
   kind: "runtime-control",
   ? methods: [* lcn.ap_decl],

@@ -515,14 +515,26 @@ proc compileRule(
           )
     # [G295] A lifecycle or observation request of the Runtime names its target's
     # module beside the instance, and only modules-only targets hold a module
-    # (`patternContains`). Such a deny would refuse none of them, so it is
-    # refused here: a deny must not fail open.
+    # (`patternContains`). Such a deny would refuse none that names an instance
+    # or a module, so it is refused here: a deny must not fail open.
+    # [G574] The source asks about a remote Runtime once, with no list, so a
+    # deny that lists anything there would never match. It is refused too.
     for i, p in r.deny:
-      if p.kind == pkControl and p.runtimes.isNone and p.targets.isSome and
-          not p.targets.get.modulesOnly:
+      if p.kind != pkControl:
+        continue
+      let where = what & ".scopes[" & $i & "]: "
+      if p.runtimes.isSome:
+        if p.methods.isSome or p.events.isSome or p.targets.isSome:
+          return err(
+            where & "a runtime-control deny with runtimes has no methods, events " &
+              "or targets: connect_remote is refused whole or not at all; a rule " &
+              "in the target Runtime's policy refuses a part"
+          )
+      elif p.targets.isSome and not p.targets.get.modulesOnly:
         return err(
-          what & ".scopes[" & $i & "]: the targets of a runtime-control deny name " &
-            "modules alone: any other refuses no lifecycle or observation request"
+          where & "the targets of a runtime-control deny name modules alone: any " &
+            "other refuses no lifecycle or observation request of an instance or a " &
+            "module; leave targets out to deny every target"
         )
     ok(r)
   of LcnApRuleKind.lcn_Ap_issue:
@@ -952,7 +964,8 @@ func narrowedRemoteControlReport*(p: Policy): seq[string] =
   ## [G574] One line per remote `runtime-control` scope that lists `methods`,
   ## `events`, or `targets`: the source asks its authority once at
   ## `connect_remote` with unconstrained lists and refuses any narrowed allow,
-  ## so such a rule never grants `connect_remote`.
+  ## so such a rule never grants `connect_remote`. A deny of that form does not
+  ## load (`compileRule`).
   template checkScopes(where: string, ps: seq[Pattern]) =
     for j, pat in ps:
       if pat.kind == pkControl and pat.runtimes.isSome and
@@ -968,8 +981,6 @@ func narrowedRemoteControlReport*(p: Policy): seq[string] =
     case r.kind
     of rkAllow:
       checkScopes(what, r.allow)
-    of rkDeny:
-      checkScopes(what, r.deny)
     of rkIssue:
       checkScopes(what, r.issue)
     else:

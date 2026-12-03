@@ -133,8 +133,8 @@ lcn.ap_access = {
 ; only (never outbound connect_remote). `runtimes` holds lowercase UUIDv4
 ; Runtime ids, never this Runtime's own, and permits outbound connect_remote
 ; to those Runtimes when `methods`, `events` and `targets` are omitted
-; (a narrowed allow is refused by the source, and the load report names any
-; remote runtime-control rule that specifies them).
+; (a narrowed allow is refused by the source, and the load report names it;
+; a deny that specifies them is refused at load).
 lcn.ap_runtime_control = {
   kind: "runtime-control",
   ? methods: [* lcn.ap_decl],
@@ -318,7 +318,9 @@ A pattern covers a requested scope when everything the scope asks for is inside 
   those actively enrolled Runtimes: the source asks its authority once at `connect_remote` (and
   again for a post-release once-only forwarded `renew_route`/`close_route`, G572) with unconstrained
   `methods`, `events`, and `targets`, and treats any narrowed allow as a refusal; the load report
-  warns on any remote `runtime-control` rule that specifies `methods`, `events`, or `targets`. A
+  warns on an `allow` or `issue` rule whose remote `runtime-control` scope has `methods`, `events`, or
+  `targets`. A `deny` rule with such a scope is refused at load, since it would refuse nothing: deny
+  the Runtime whole, with `runtimes` alone, or write the rule in the target Runtime's policy. A
   pattern with `targets` covers only a request that names its
   subjects (instances, modules or providers) and no route. So it never covers a request that names no
   subject: a list method (`list_modules`, `list_routes`, `list_remote_listeners`), a Runtime Control
@@ -329,7 +331,8 @@ A pattern covers a requested scope when everything the scope asks for is inside 
   it no list method.
   A lifecycle or observation request names its target's module beside the instance, and only
   `targets` with `modules` alone cover it (G295). So the `targets` of a `deny` scope name modules
-  alone; any other is refused at load, since it would refuse none of those requests. An `allow` with
+  alone; any other is refused at load, since it would refuse no such request of an instance or a
+  module. To deny every target, leave `targets` out: `targets: {}` is refused as well. An `allow` with
   other `targets` loads, and allows none of them.
 - **`module-execution`.** Starting or stopping instances matching `targets`. `modes` and `placements`
   restrict how; `placements` needs `modes` to be exactly `["local-transport"]`.

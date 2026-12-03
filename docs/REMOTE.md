@@ -387,9 +387,10 @@ process in the `target` role (`runtime/remotesup.nim`; `remote/target.nim`):
 - **Source-side authority and its cost (G574):** Before dialing, the source Runtime checks that the
   target Runtime is enrolled and asks its own Capability Authority for one unconstrained
   `runtime-control` scope naming the target Runtime (`runtimes` in `AUTHORITY-POLICY.md`). Any
-  narrowed allow is refused, and a policy load reports a warning if a remote `runtime-control` rule
-  specifies `methods`, `events`, or `targets`. A `runtime-control` rule without `runtimes` still
-  applies only to this Runtime. **Cost:** the source operator can limit which remote Runtimes a local
+  narrowed allow is refused, and a policy load reports a warning if the remote `runtime-control` scope
+  of an allow or an issue rule has `methods`, `events`, or `targets`; a deny rule with such a scope is
+  refused at load. A `runtime-control` rule without `runtimes` still applies only to this Runtime.
+  **Cost:** the source operator can limit which remote Runtimes a local
   module may connect to, not which providers on those Runtimes it may reach; provider-level
   enforcement belongs to the target Runtime's Capability Authority (RUN-0577, RUN-0578). A policy or
   grant change is applied to open bindings too: each is evaluated again before its next operation, and

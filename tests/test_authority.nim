@@ -1193,6 +1193,46 @@ suite "cap.evaluate: decisions":
       )
     ).isOk
 
+  test "[IMPL-DECISION G574] a runtime-control deny with runtimes that lists methods, events or targets is refused at load, and at a replacement; one with runtimes alone refuses connect_remote, and an allow that lists them loads and is reported":
+    const Far = "3f0c2f4e-2f51-4d55-8a0e-6c0c1c9b7a11"
+
+    proc far(p: LcnApScope): LcnApScope =
+      result = p
+      result.arm_lcn_Ap_runtime_control.runtimes = Opt.some(@[Far])
+
+    proc policyWith(deny: LcnApScope): seq[byte] =
+      policyBytes(
+        @[allowRule(anyone(), @[far(rcPattern())]), denyRule(anyone(), @[deny])]
+      )
+
+    # What the source asks before it connects: no list (`authscopes.controlScope`).
+    let request = toScope(RuntimeControlScope(runtime: Far, contract: rcContract()))
+    var e =
+      open(policyBytes(@[allowRule(anyone(), @[far(rcPattern())])]), enrolled = @[Far])
+    check e.evaluate("m-a", @[request]).decisionOf.allowed
+    check e.a.replacePolicy(policyWith(far(rcPattern()))).isOk
+    check not e.evaluate("m-a", @[request]).decisionOf.allowed
+    let listed = [
+      far(rcPattern(methods = decls(@[declName("retire_module")]))),
+      far(rcPattern(methods = Opt.some(newSeq[LcnApDecl]()))),
+      far(rcPattern(events = decls(@[declName("module_state_changed")]))),
+      far(rcPattern(targets = Opt.some(subject(modules = @["beta"])))),
+    ]
+    for deny in listed:
+      let refused = loadPolicy(policyWith(deny))
+      check refused.isErr
+      if refused.isErr:
+        check refused.error.contains("has no methods, events or targets")
+      check e.a.replacePolicy(policyWith(deny)).isErr
+    # The policy in force is still the deny of the whole Runtime.
+    check not e.evaluate("m-a", @[request]).decisionOf.allowed
+    e.close()
+    for allow in listed:
+      let loaded = loadPolicy(policyBytes(@[allowRule(anyone(), @[allow])]))
+      check loaded.isOk
+      if loaded.isOk:
+        check loaded.get.narrowedRemoteControlReport.len == 1
+
   test "[CAP-0093] [CAP-0094] the commitment is the union of request, rule and grant":
     let retain = LcnApCommitment(response: Opt.some("retain-root"))
     var e = open(
