@@ -120,6 +120,7 @@ when defined(posix) or defined(windows):
       cancels*: Atomic[int] ## in smUnresponsiveRc
       subscribes*, unsubscribes*: Atomic[int]
       emit*: Atomic[int] ## how many Events each subscription has had in all
+      pumps: int ## on the server's thread: the `pumpSpawned` that have not ended
       endSubs*: Atomic[bool] ## from now on subscriptions are ended
       breakConns*: Atomic[bool] ## from now on a Request gets a malformed answer
       overLimit*: Atomic[bool]
@@ -322,10 +323,12 @@ when defined(posix) or defined(windows):
   proc pumpSpawned(
       t: ScriptedTarget, s: TlsStream, rcB: Boundary, sub: Subscribe, ended: EndedSubs
   ) {.async: (raises: []).} =
+    inc t.pumps
     try:
       await t.pump(s, rcB, sub, ended)
     except CatchableError:
       discard
+    dec t.pumps
 
   proc handleConn(
       t: ScriptedTarget, cfg: WireConfig, s: TlsStream, rcB: Boundary
@@ -672,6 +675,8 @@ when defined(posix) or defined(windows):
         break
     await reg.closeAll()
     await srv.close()
+    while t.pumps > 0: # asleep since before `stopping`: a future left is a leak
+      await sleepAsync(milliseconds(1))
 
   proc serverThread(t: ScriptedTarget) {.thread.} =
     let cfg = t.cfgChan.recv()
