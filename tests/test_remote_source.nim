@@ -228,7 +228,7 @@ when defined(posix) or defined(windows):
     a.done[].store(true)
 
   suite "run.remote_source: honest two-Runtime pair (G416, G572, G574)":
-    test "[RUN-0043] [RUN-0044] [RUN-0337] [RUN-0341] [IFC-0493] [IFC-0494] [IFC-0498] [TRN-0231] connect_remote, establish, materialize, call, async RC, subscribe, and release leaving sessions open":
+    test "[RUN-0043] [RUN-0044] [RUN-0337] [RUN-0341] [IFC-0493] [IFC-0494] [IFC-0498] connect_remote, establish, materialize, call, async RC, subscribe, and release leaving sessions open":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)
       defer:

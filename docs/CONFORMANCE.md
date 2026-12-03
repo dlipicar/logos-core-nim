@@ -565,9 +565,10 @@ address token and verifying the peer's expected Runtime id and Hello (TRN-0222, 
 RUN-0341, RUN-0508, IFC-0493 to IFC-0500, IFC-0502, IFC-0941). Materialized remote routes open one
 single-use ticket session bound to `tls-exporter` over a local leg directly to the target process —
 including from hosted consumers without passing payloads through `logosd` (G573; IFC-0508, IFC-0010,
-TRN-0209, TRN-0231, RUN-0532, RUN-0535, RUN-0538) — and forwarded `renew_route`/`close_route` select
-only the caller's own remote routes without authorizing the forwarding method itself (RUN-1125,
-TXT-0163, TXT-0360), using a G572 once-only connection after the binding is released. Target crashes
+TRN-0209, RUN-0532, RUN-0535, RUN-0538; TRN-0231 by inspection) — and forwarded
+`renew_route`/`close_route` select only the caller's own remote routes without authorizing the
+forwarding method itself (RUN-1125, TXT-0163, TXT-0360), using a G572 once-only connection after the
+binding is released. Target crashes
 and unresponsive targets at stop deadlines fail in-flight calls with `TRANSPORT_ERROR` without replay
 (RUN-0045, G575), and dial-side TLS failures fold into diagnostics without peer identity (RUN-0587).
 RUN-0577 and RUN-0578 are claimed by the target authority deciding remote provider access.

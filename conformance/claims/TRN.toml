@@ -127,7 +127,8 @@ default = "claimed"
 # with the session (TRN-0207, TRN-0208, TRN-0210 to TRN-0214, TRN-0230, TRN-0232). The descriptor's
 # endpoint carries its profile (TRN-0397), and no route that permits a marked method is made, so no
 # session for one is (TRN-0398). TRN-0215, TRN-0229 and TRN-0368 are inspection items. Step 5-7a-4
-# (DECISIONS G416) claims the caller's side (TRN-0209, TRN-0231) in tests/test_remote_source.nim.
+# (DECISIONS G416) claims the caller's side: TRN-0209 in tests/test_remote_source.nim, and TRN-0231
+# by inspection, since its value has no effect a test can see.
 "TRN-0207" = "claimed"
 "TRN-0208" = "claimed"
 "TRN-0209" = "claimed"
