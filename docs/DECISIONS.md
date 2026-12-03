@@ -12054,6 +12054,9 @@ their history.
   from the publisher and the entry thread, plain and async; refusals; a full queue; the drain rule.
   `tests/test_kit_mixed.nim` MX-1, MX-2 (G342).
 - **Status:** built 2026-11-20 (N-1 sub-part 3; I101).
+- **The Rust SDK (2026-12-02, review item F7):** a synchronous entry that comes on the module thread itself runs
+  inline there, as in this kit (`f099f5d`; `tests/confined.rs` `an_entry_on_the_module_thread_runs_inline`,
+  `destroy_ends_an_entry_on_the_module_thread`).
 
 ### G338 — The deferred provider of a confined kit (`_MODULE_async_api`) and `invokeAsync`
 - **Kind:** IMPL · **Specs:** INTERFACE §2.9.1 (l.2043), §2.9.2 (l.2058-2117), §2.9.3 (l.2119-2137),
