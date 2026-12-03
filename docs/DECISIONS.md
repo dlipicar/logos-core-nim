@@ -13980,10 +13980,28 @@ their history.
   protected realization input (`protinput`, which may hold secrets; G743's state directory); the Package
   Manager's spool, probe and extracted files; the restart locks. `lcn-pkg sign --key` checks its key file on
   no platform (I41). Core reads no other private key from a file.
-- **Not files, and open:** `artifact.privateDir` (staged libraries; hash-checked, then loaded) and
-  `host.privateDir` (a new `work_dir`) set no DACL on Windows. Their parents' entries decide.
+- **Not files:** the directories of `artifact.privateDir` and `host.privateDir`: G753.
 - **Tests:** `test_evidence` (the writer on every platform; the check on Windows), `test_host` (a key others may
   read, at `create`), `test_lcn_pkg`.
+- **Status:** built (branch `review-windows`).
+
+### G753 — The artifact directory, and a new work_dir or state_root, are private on Windows (amends I74, I100)
+- **Kind:** IMPL · **Specs:** LOADER §3 (no path-replacement gap between the check and the mapping).
+- **What was wrong (review 2026-12-02, round 2):** `artifact.privateDir` (`mkdtemp`'s 0700 on POSIX) and
+  `host.privateDir` (0700) made plain directories on Windows, and `setFilePermissions` changes no DACL. Below a
+  directory others may change, as `D:\` is on a GitHub runner, another user had the right to replace a staged
+  library between its hash and its mapping.
+- **Decision:** `winMkdirProtected` makes both, with the user as owner and a protected DACL for that user alone.
+  The artifact directory is still a new one per call (I100): a name that is there is passed over. The staged copy
+  inherits the DACL.
+- **A `work_dir` or `state_root` that exists is taken as it is, on both systems:** its mode or DACL is the
+  deployment's and is not checked (`store_dir`'s is, G742). Whoever may delete the entries of an existing
+  `work_dir` (on Windows `FILE_DELETE_CHILD`, which Modify does not include; on POSIX write without the sticky
+  bit) may still move the artifact directory away and put another in its place. A file in the place of either
+  fails the start on Windows and, on POSIX, the first realization that needs the directory: both as before.
+- **Who reads them:** the Runtime and its Module Hosts, processes of the same user, which load the staged copies.
+  The Runtime removes neither directory, as before; the user can.
+- **Tests:** `test_realizer`, `test_host` (Windows only: below a directory that gives Users modify).
 - **Status:** built (branch `review-windows`).
 
 ## 13. Implementation defaults chosen without a separate question
@@ -14399,6 +14417,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G750 | a Windows child is created in its Job Object (amends G331) | IMPL | 12 |
 | G751 | the Windows leg runs every suite of its shard (amends G334) | IMPL | 12 |
 | G752 | a private key file on Windows (amends G149, I41) | IMPL | 12 |
+| G753 | the artifact directory, and a new work_dir or state_root, are private on Windows (amends I74, I100) | IMPL | 12 |
 
 ---
 

@@ -26,7 +26,7 @@ from std/posix import Mode, chmod
 when defined(windows):
   import std/osproc
   from ../src/logos_core/transport/io/sock import
-    WinFileInfo, winFileInfo, winProtectPath, unixStreamSupported
+    WinFileInfo, winCheckPrivateDir, winFileInfo, winProtectPath, unixStreamSupported
 else:
   from ../src/logos_core/transport/io/sock import unixStreamSupported
 from ../src/logos_core/transport/framing import MinFrameLimit
@@ -2141,6 +2141,44 @@ suite "run.host-api: startup (RUNTIME §13.2, l.1553, l.3838-3940) [G191]":
       check getFilePermissions(c.runtime.work_dir) ==
         {fpUserRead, fpUserWrite, fpUserExec}
     rt.finish()
+
+  when defined(windows):
+    test "[IMPL-DECISION G753] below a directory others may change, a work directory and a state root made at start give nobody else a right; one that exists is taken as it is, and a file in its place fails the start":
+      let open = work / "open"
+      createDir(open)
+      # What `D:\` gives everything made below it.
+      check execCmdEx(
+        "icacls " & quoteShell(open) & " /grant *S-1-5-32-545:(OI)(CI)(M)"
+      )[1] == 0
+      var errBuf: array[256, char]
+      proc isPrivate(dir: string): bool =
+        winCheckPrivateDir(cstring(dir), addr errBuf[0], cint(errBuf.len)) == 0
+
+      var c = deployment()
+      c.runtime.work_dir = open / "w"
+      c.runtime.state_root = Opt.some(open / "s")
+      var rt = registered(c)
+      check runtimeStart(rt).ec == ecOk
+      check isPrivate(open / "w") and isPrivate(open / "s")
+      rt.finish()
+      resetOrchestrator()
+      c = deployment()
+      c.runtime.work_dir = open / "old"
+      c.runtime.state_root = Opt.some(open / "olds")
+      for dir in ["old", "olds"]:
+        createDir(open / dir)
+      rt = registered(c)
+      check runtimeStart(rt).ec == ecOk
+      check not isPrivate(open / "old") and not isPrivate(open / "olds")
+      rt.finish()
+      resetOrchestrator()
+      c = deployment()
+      c.runtime.work_dir = open / "file"
+      writeFile(open / "file", "")
+      rt = registered(c)
+      let r = runtimeStart(rt)
+      check r.ec == ecModule and "cannot create work_dir" in r.text
+      rt.finish()
 
   test "[I90] [IMPL] with a local-transport rule, the endpoint directory is made private at start; an unsafe one fails start":
     if unixStreamSupported():

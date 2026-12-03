@@ -2,9 +2,10 @@
 ## without a path-replacement gap.
 ##
 ## [IMPL] The Loader copies the accepted library into a private directory it
-## created (mode 0700, `mkdtemp`), makes the copy read-only, hashes the copy's
-## bytes as they are on disk, and maps that copy. Only the Runtime's own user
-## can write there, so the bytes mapped are the bytes verified (LOADER §3
+## created (mode 0700, `mkdtemp`; on Windows a protected DACL for this user
+## alone, which the copy inherits [G753]), makes the copy read-only, hashes the
+## copy's bytes as they are on disk, and maps that copy. Only the Runtime's own
+## user can write there, so the bytes mapped are the bytes verified (LOADER §3
 ## l.205-207 names "a protected immutable artifact location"). The source path
 ## is read once and never mapped. Error messages name no host path (§10).
 ##
@@ -23,6 +24,8 @@ when defined(posix):
     proc cMkdtemp(tmpl: cstring): cstring {.importc: "mkdtemp", header: "<unistd.h>".}
   else:
     proc cMkdtemp(tmpl: cstring): cstring {.importc: "mkdtemp", header: "<stdlib.h>".}
+else:
+  from ../transport/io/sock import EEXIST, winMkdirProtected
 import results
 import logos_sdk_common/crypto/blake3
 import logos_sdk_common/pins
@@ -57,7 +60,8 @@ const LibraryExtension* =
     ".so"
 
 proc privateDir*(base: string): Result[string, string] =
-  ## A new directory under `base` that only this user can enter (0700).
+  ## A new directory under `base` that only this user can enter (0700; Windows:
+  ## a protected DACL [G753]).
   try:
     createDir(base)
   except OSError, IOError:
@@ -70,16 +74,18 @@ proc privateDir*(base: string): Result[string, string] =
   else:
     # [IMPL] A new directory per call, as mkdtemp gives: a second Realizer in the
     # process must not reuse the first one's, whose mapped copies Windows cannot
-    # replace or remove (I100).
-    try:
-      for n in 1 .. 1000:
-        let dir = base / ("lcn-artifacts-" & $getCurrentProcessId() & "-" & $n)
-        if not existsOrCreateDir(dir):
-          setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
-          return ok(dir)
-      err("cannot create a new artifact directory")
-    except OSError, IOError:
-      err("cannot create the artifact directory")
+    # replace or remove (I100). [G753] The call that makes it gives it its DACL,
+    # and fails for a name that is there.
+    var errBuf: array[256, char]
+    for n in 1 .. 1000:
+      let dir = base / ("lcn-artifacts-" & $getCurrentProcessId() & "-" & $n)
+      let r = winMkdirProtected(cstring(dir), addr errBuf[0], cint(errBuf.len))
+      if r == 0:
+        return ok(dir)
+      if r != -EEXIST:
+        return
+          err("cannot create the artifact directory: " & $cast[cstring](addr errBuf[0]))
+    err("cannot create a new artifact directory")
 
 func hexOf(b: openArray[byte]): string =
   const digits = "0123456789abcdef"

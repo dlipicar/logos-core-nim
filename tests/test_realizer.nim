@@ -16,7 +16,7 @@ when defined(posix):
 elif defined(windows):
   import std/osproc
   from ../src/logos_core/transport/io/sock import
-    winCheckPrivateDir, winDisableBackupPrivileges
+    winCheckPrivateDir, winCheckPrivateFile, winDisableBackupPrivileges
 import unittest2
 import ../src/logos_core/runtime/realizer
 import logos_sdk_common/crypto/blake3
@@ -503,6 +503,57 @@ suite "run.realizer: verified dynamic libraries (RUNTIME §2.1, §3.6; LOADER §
     check y.binding == x.binding and y.context != x.context
     check toSeq(walkFiles(dirs[0] / "*")).len == 1
     check r.release(x.id, "d1").isOk and r.release(y.id, "d2").isOk
+
+  when defined(windows):
+    test "[IMPL-DECISION G753] below a directory others may change, the artifact directory and the staged copy give nobody else a right; the copy is mapped, and one that is not mapped is removed with its directory":
+      let open = work / "open"
+      createDir(open)
+      # What `D:\` gives everything made below it.
+      check execCmdEx(
+        "icacls " & quoteShell(open) & " /grant *S-1-5-32-545:(OI)(CI)(M)"
+      )[1] == 0
+      var errBuf: array[256, char]
+      proc privateErr(path: string, isDir: bool): string =
+        let r =
+          if isDir:
+            winCheckPrivateDir(cstring(path), addr errBuf[0], cint(errBuf.len))
+          else:
+            winCheckPrivateFile(cstring(path), addr errBuf[0], cint(errBuf.len))
+        if r < 0:
+          $cast[cstring](addr errBuf[0])
+        else:
+          ""
+
+      check "accessible to group or other" in privateErr(open, true)
+      let r = newRealizer(open, Opt.some(open / "state"))
+      let x = r.realize(
+        dynamicRequest("o1", "meter_module", meterLib, digestOfFile(meterLib))
+      ).tryGet
+      check meterCall(x, 5).response ==
+        diag("{\"label\": \"ch5\", \"reading\": {\"value\": 50}}")
+      let dirs = toSeq(walkDirs(open / "lcn-artifacts-*"))
+      check dirs.len == 1
+      let copies = toSeq(walkFiles(dirs[0] / "*"))
+      check copies.len == 1
+      check privateErr(dirs[0], true) == ""
+      check privateErr(copies[0], false) == ""
+      check r.release(x.id, "o1").isOk
+      # [I100] A new directory per call.
+      let other = privateDir(open).tryGet
+      check other != dirs[0] and privateErr(other, true) == ""
+      let copy = stage(
+        ArtifactRecord(
+          id: "marker_module",
+          localPath: markerLib,
+          hash: digestOfFile(markerLib),
+          hashSuite: HashSuiteId,
+        ),
+        other,
+        "a1",
+      ).tryGet
+      check privateErr(copy, false) == ""
+      removeDir(other)
+      check not dirExists(other)
 
   test "[LDR-0025] [LDR-0141] [RUN-0064] [RUN-0065] [RUN-0127] [RUN-0129] [RUN-0131] [PKG-0514] bytes that do not match the digest are never mapped":
     let marker = work / "marker"

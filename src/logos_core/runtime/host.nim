@@ -29,6 +29,8 @@
 import std/[locks, os, sequtils, sets]
 when defined(posix):
   import std/posix
+else:
+  from ../transport/io/sock import EEXIST, winMkdirProtected
 import results
 import logos_sdk_common/abi/[host, types]
 import logos_sdk_common/iface/outcome
@@ -479,8 +481,9 @@ proc runtimeRegisterBinding*(
 # Startup ----------------------------------------------------------------------------
 
 proc privateDir(path: string): Result[void, string] =
-  ## [IMPL] Creates `path` with mode 0700 when it is missing; its parents get
-  ## the usual mode.
+  ## [IMPL; G753] Creates `path` with mode 0700 (Windows: a protected DACL for
+  ## this user alone) when it is missing; its parents get the usual mode. One
+  ## that exists is taken as it is.
   try:
     if dirExists(path):
       return ok()
@@ -489,7 +492,11 @@ proc privateDir(path: string): Result[void, string] =
       if mkdir(cstring(path), 0o700) != 0 and errno != EEXIST:
         return err($strerror(errno))
     else:
-      createDir(path)
+      var errBuf: array[256, char]
+      let r = winMkdirProtected(cstring(path), addr errBuf[0], cint(errBuf.len))
+      # One made since the look above is taken too; a file there is not.
+      if r < 0 and not (r == -EEXIST and dirExists(path)):
+        return err($cast[cstring](addr errBuf[0]))
     ok()
   except CatchableError as e:
     err(e.msg)
