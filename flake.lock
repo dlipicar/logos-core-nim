@@ -66,11 +66,11 @@
         "nixpkgs-nph": "nixpkgs-nph_2"
       },
       "locked": {
-        "lastModified": 1796319287,
-        "narHash": "sha256-PTJezLlL+3/bC/DZykeUXq/0t8Drb/g9PL0B9o1Nhjs=",
+        "lastModified": 1796336777,
+        "narHash": "sha256-Qwqiu3UGZEEhMld4mQJtoceRGJOqlOFHrhigYZN7Ed8=",
         "owner": "logos-co",
         "repo": "logos-sdk-nim",
-        "rev": "0d6624e24c33fb544ccb09168618b52b79f0ecb0",
+        "rev": "439dbfd279532759f0fa0d058e89ae58b6e3dfa6",
         "type": "github"
       },
       "original": {
