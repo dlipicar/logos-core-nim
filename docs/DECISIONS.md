@@ -12979,9 +12979,9 @@ their history.
     time, a second is NOT_READY. Releases, SDK-made ends and an unsubscription the SDK makes later (C++: inside an
     end callback or an operation of its own route, where `unsubscribe()` answers OK before the binding is asked)
     stay whatever the binding answers.
-  - **A route keeps the state of every subscription ever made on it until its release,** in the C++ and the Rust
-    SDK, so a route that lives long and subscribes often grows. A follow-up. The Nim kit frees a subscription's
-    state earlier ("Lifetimes", above), except one that the binding refused to end.
+  - **The C++ SDK keeps the state of every subscription ever made on a route until the route's release, the Rust SDK
+    until the route set closes,** so a route or set that lives long and subscribes often grows. A follow-up. The Nim
+    kit frees a subscription's state earlier ("Lifetimes", above), except one that the binding refused to end.
   - **C++, a second `unsubscribe()` in an exempt place (G794):** in shared mode it does not wait for an end that
     another thread began once that one has taken the subscription's worker to join it. Until then, and in confined
     mode, it waits as the first one does.
