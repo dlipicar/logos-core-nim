@@ -1792,7 +1792,7 @@ when defined(posix) or defined(windows):
       check until(st.activeConns.load == 1)
       r2.vtable.release(addr r2)
 
-    test "[SPEC RUNTIME l.589-594, l.1697] [IMPL-DECISION G573] the connection that asks for a stopped consumer's routes to be closed ends, whether that is answered or not":
+    test "[SPEC RUNTIME l.589-594, l.1698-1699] [IMPL-DECISION G573] the connection that asks for a stopped consumer's routes to be closed ends, whether that is answered or not":
       let (w, s) = nextCaseDir()
       let p =
         newRemotePair(w, s, partyA, partyB, partyC, PairOpts(withSecondConsumer: true))

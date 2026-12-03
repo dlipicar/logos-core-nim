@@ -1020,6 +1020,12 @@ when defined(posix) or defined(windows):
           check r.code == ecNotAuthorised
           check r.resp.continuations.len == 0
           check "fac-to-c" notin r.msg and partyC.id notin r.msg
+        if Discover in hidden:
+          # [SPEC RUNTIME l.3053, l.3060] Without a `discover` allow there is no
+          # answer that tells an unexported facade from an unknown one.
+          for what in ["fac-none", "fac-unexp"]:
+            checkpoint "no discover, " & what
+            check ask(addr b2, what).code == ecNotAuthorised
 
   suite "run.remote_continuations: cycles, hop bounds, enrollment and route-ID collisions":
     test "[RUN-0562] continuation cycle and max_continuation_hops exhaustion fail resolution":
