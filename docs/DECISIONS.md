@@ -12334,7 +12334,23 @@ their history.
     subscription that `close` of a binding's subscriptions could not end.
   - **Built** in logos-sdk-nim `0c7c045`. **Tests:** `tests/test_consumert.nim`, the nine cases of a binding that
     refuses; five fail on the old source.
-- **Not here yet:** the same additions for the Rust and C++ SDKs, which are still being changed.
+- **Addition 2026-12-03, the Rust SDK [IMPL] (Fable's `cpp-rust-undecodable-event.md` and
+  `unsubscribe-failure-and-second-close.md`, as above): an event that does not decode.** There is no `onInvalid`. A
+  typed event that does not decode ends its subscription with MODULE_ERROR (INTERFACE l.1472, l.1479).
+  - No later handler begins, the queued events are dropped, and one line on standard error names the event and never
+    its payload. The Runtime is asked to unsubscribe it, and `on_end` runs once. Nothing of this happens after the
+    author's own unsubscription or the route's release, or on a failed instance, where nothing is decoded (G788). A
+    raw subscription gets the bytes as they are.
+  - **It waits for an author's unsubscription in progress.** A success means no end. A failure ends the subscription
+    with MODULE_ERROR, since it is still the author's and has lost an event.
+  - **A subscription that the SDK ended stays ended** even if its own unsubscription failed, and the author's later
+    one asks the Runtime again. A failed unsubscription of the author's own is in G789.
+  - **The bound** is 1024 events for each subscription, where the Nim kit's is per context (above).
+    `subscribe_raw_bounded` takes another. Both bound events and not bytes: INTERFACE l.1473 asks only that the
+    bound be documented.
+  - **Built** in logos-sdk-rust `642e22f` and `c20b2dc`; accepted by planning 2026-12-03 at `ca21451`. **Tests:**
+    `an_event_that_does_not_decode_ends_its_subscription`, `an_ended_subscription_is_unsubscribed_later`.
+- **Not here yet:** the C++ SDK's part, which follows. That SDK is still being changed.
 
 ### G340 — A library leaves its host's signal dispositions alone
 - **Kind:** Choice [IMPL] · **Specs:** none; RUNTIME §13 (a host embeds `liblogos_runtime`) and
