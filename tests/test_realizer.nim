@@ -18,7 +18,7 @@ elif defined(windows):
   from ../src/logos_core/transport/io/sock import
     winCheckPrivateDir, winCheckPrivateFile, winDisableBackupPrivileges, winProtectPath
 import unittest2
-import logos_sdk_common/testing/repopaths
+import logos_sdk_common/testing/[hosttools, repopaths]
 import ../src/logos_core/runtime/realizer
 import logos_sdk_common/crypto/blake3
 import logos_sdk_common/abi/types
@@ -462,10 +462,21 @@ suite "run.realizer: the publisher's contracts (INTERFACE l.3351; DECISIONS I106
 # Realize --------------------------------------------------------------------------
 
 # Dynamic libraries ----------------------------------------------------------------
+#
+# Built by the host's nim when the suite starts, and realized only by a build without
+# `lcnDirectStaticOnly` (DECISIONS G900): a phone skips each case of `direct_dynamic`.
 
 let
-  meterLib = buildKitLibrary("meter_impl.nim", "rzmeter")
-  markerLib = buildKitLibrary("load_marker.nim", "rzmarker")
+  meterLib = when deviceTarget: "" else: buildKitLibrary("meter_impl.nim", "rzmeter")
+  markerLib = when deviceTarget: "" else: buildKitLibrary("load_marker.nim", "rzmarker")
+
+template dynamicTest(name: string, body: untyped) =
+  ## A case that realizes `direct_dynamic`.
+  test name:
+    when deviceTarget:
+      skipWithout "direct_dynamic, which a direct-static build refuses (G900), and module libraries the host's nim builds"
+    else:
+      body
 
 proc digestOfFile(path: string): array[32, byte] =
   var h: Blake3Hasher
@@ -489,7 +500,7 @@ proc dynamicRequest(
   )
 
 suite "run.realizer: verified dynamic libraries (RUNTIME §2.1, §3.6; LOADER §3, §12) [IMPL]":
-  test "[LDR-0025] [LDR-0026] [LDR-0141] [RUN-0133] [RUN-0068] [RUN-0197] [RUN-0263] a verified copy in a private directory is mapped and bound":
+  dynamicTest "[LDR-0025] [LDR-0026] [LDR-0141] [RUN-0133] [RUN-0068] [RUN-0197] [RUN-0263] a verified copy in a private directory is mapped and bound":
     let r = fresh()
     let x = r.realize(
       dynamicRequest("d1", "meter_module", meterLib, digestOfFile(meterLib))
@@ -514,7 +525,7 @@ suite "run.realizer: verified dynamic libraries (RUNTIME §2.1, §3.6; LOADER §
     check r.release(x.id, "d1").isOk and r.release(y.id, "d2").isOk
 
   when defined(windows):
-    test "[IMPL-DECISION G753] below a directory others may change, the artifact directory and the staged copy give nobody else a right; the copy is mapped, and one that is not mapped is removed with its directory":
+    dynamicTest "[IMPL-DECISION G753] below a directory others may change, the artifact directory and the staged copy give nobody else a right; the copy is mapped, and one that is not mapped is removed with its directory":
       let open = work / "open"
       createDir(open)
       # What `D:\` gives everything made below it.
@@ -564,7 +575,7 @@ suite "run.realizer: verified dynamic libraries (RUNTIME §2.1, §3.6; LOADER §
       removeDir(other)
       check not dirExists(other)
 
-  test "[LDR-0025] [LDR-0141] [RUN-0064] [RUN-0065] [RUN-0127] [RUN-0129] [RUN-0131] [PKG-0514] bytes that do not match the digest are never mapped":
+  dynamicTest "[LDR-0025] [LDR-0141] [RUN-0064] [RUN-0065] [RUN-0127] [RUN-0129] [RUN-0131] [PKG-0514] bytes that do not match the digest are never mapped":
     let marker = work / "marker"
     removeFile(marker)
     putEnv("LCN_LOAD_MARKER", marker)
@@ -584,7 +595,7 @@ suite "run.realizer: verified dynamic libraries (RUNTIME §2.1, §3.6; LOADER §
     check fileExists(marker)
     delEnv("LCN_LOAD_MARKER")
 
-  test "[RUN-0137] [RUN-0131] a changed digest pin is a fresh acceptance: the binding cached under the old pin is not used for it":
+  dynamicTest "[RUN-0137] [RUN-0131] a changed digest pin is a fresh acceptance: the binding cached under the old pin is not used for it":
     let r = fresh()
     let pin = digestOfFile(meterLib)
     let x = r.realize(dynamicRequest("p1", "meter_module", meterLib, pin)).tryGet
@@ -598,7 +609,7 @@ suite "run.realizer: verified dynamic libraries (RUNTIME §2.1, §3.6; LOADER §
     check y.binding == x.binding
     check r.release(x.id, "p1").isOk and r.release(y.id, "p2").isOk
 
-  test "[LDR-0132] a missing artifact is artifact-unavailable and the message names no path":
+  dynamicTest "[LDR-0132] a missing artifact is artifact-unavailable and the message names no path":
     let r = fresh()
     let path = work / "missing" / "libnothing.so"
     let x =
@@ -606,7 +617,7 @@ suite "run.realizer: verified dynamic libraries (RUNTIME §2.1, §3.6; LOADER §
     check x.error.code == lecArtifactUnavailable
     check path notin x.error.message and work notin x.error.message
 
-  test "[LDR-0144] [PKG-0220] [BCP-0049] [BCP-0050] [BCP-0081] a staging control it cannot establish is realization-failed; an unreadable source stays artifact-unavailable":
+  dynamicTest "[LDR-0144] [PKG-0220] [BCP-0049] [BCP-0050] [BCP-0081] a staging control it cannot establish is realization-failed; an unreadable source stays artifact-unavailable":
     # [SPEC LOADER l.625, l.619; C-08, I88] The private copy is the control that
     # maps the verified bytes without a path-replacement gap (l.214). Code runs
     # only from that verified copy, never from the source path (PKG-0220).

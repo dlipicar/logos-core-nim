@@ -1,0 +1,97 @@
+# Which suites run on a phone; tools/mobile.py of logos-sdk-common documents the form and checks it.
+# A direct-static build (DECISIONS G900) maps no library and starts no program: a suite that needs
+# either, or a program of the host's, is skipped here, and a case is skipped by name in its suite.
+android,ios test_abi_config run
+android,ios test_async run
+android,ios test_async_lt run
+android,ios test_audit run
+android,ios test_authority run
+android,ios test_authority_module run
+android,ios test_boundary_invariance skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_bypath_flags run
+android,ios test_ca_schema run
+android,ios test_carrier run
+android,ios test_config run
+android,ios test_consumert run
+android,ios test_coredumps skip builds lcn-pkg, logos-module-host and logos_remote with the host's nim and starts them, to read their core-dump limits
+android,ios test_direct_static run
+android,ios test_engine run
+android,ios test_events run
+android,ios test_events_ca run
+android,ios test_events_ca_lt run
+android,ios test_events_lt run
+android,ios test_evidence run
+android,ios test_gen_current run
+android,ios test_host run
+android,ios test_host_authority run
+android,ios test_host_dylib skip builds liblogos_runtime and module libraries with the host's nim, maps them, and compiles C programs against them
+android,ios test_hosted skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_hosted_permissions skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_hosted_routes skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_iterprobe run
+android,ios test_kit_mixed skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_lcn_pkg run
+android,ios test_ldr_schema run
+android,ios test_lgx run
+android,ios test_lgx_equiv run
+android,ios test_lgx_peak run
+android,ios test_listing run
+android,ios test_loader run
+android,ios test_loader_engine run
+android,ios test_logos_names_core run
+android,ios test_module_host skip tests logos-module-host itself, a program the host's nim builds and the suite starts
+android,ios test_observe run
+android,ios test_observe_ca run
+android,ios test_orch_policy run
+android,ios test_orchestration run
+android,ios test_orchestration_host run
+android,ios test_package run
+android,ios test_package_selection skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_permissions run
+android,ios test_permissions_ca run
+android,ios test_persist run
+android,ios test_pm_catalog run
+android,ios test_pm_driver run
+android,ios test_pm_fetch run
+android,ios test_pm_hosted skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_pm_input run
+android,ios test_pm_install run
+android,ios test_pm_module skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_pm_queries skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_pm_records run
+android,ios test_pm_store run
+android,ios test_pm_vcache run
+android,ios test_protected_input skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_rcevents run
+android,ios test_rcevents_ca run
+android,ios test_realizer run
+android,ios test_recovery run
+android,ios test_remote_continuations skip starts logos_remote and logos-module-host, which the host's nim builds; a direct-static build refuses remote_program (G900)
+android,ios test_remote_facades skip starts logos_remote and logos-module-host, which the host's nim builds; a direct-static build refuses remote_program (G900)
+android,ios test_remote_routes skip starts logos_remote and logos-module-host, which the host's nim builds; a direct-static build refuses remote_program (G900)
+android,ios test_remote_source run
+android,ios test_remote_tls run
+android,ios test_resolver run
+android,ios test_rmap_system run
+android,ios test_routes run
+android,ios test_routes_ca run
+android,ios test_routes_ca_lt run
+android,ios test_routes_lt run
+android,ios test_runtime_authority run
+android,ios test_slhdsa run
+android,ios test_smoke run
+android,ios test_standin_runtime skip maps module libraries the host's nim builds when it starts, and runs the stand-in in child processes
+android,ios test_stateadmin run
+android,ios test_storage_fetch skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_store run
+android,ios test_system_binding skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_system_facts run
+android,ios test_system_isolation skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)
+android,ios test_transfer run
+android,ios test_transport run
+android,ios test_transport_io run
+android,ios test_transported run
+android,ios test_trustdoc run
+android,ios test_windows_profile skip Windows alone: elsewhere it compiles to no case
+android,ios test_wipe run
+android,ios test_wipe_routes skip starts logos-module-host, which the host's nim builds, for hosted_dynamic instances a direct-static build refuses (G900)

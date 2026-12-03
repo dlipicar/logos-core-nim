@@ -71,9 +71,27 @@
             inherit (t) nim;
             inherit deps;
           };
+          # [DECISIONS G904] The phone runners run what tests/mobile.list says, under orc alone.
+          mobileList = ./tests/mobile.list;
+          variants = [
+            {
+              suffix = "orc";
+              flags = "--mm:orc";
+            }
+          ];
           android = t.android {
-            inherit nimDerivation nimSources;
+            inherit
+              nimDerivation
+              nimSources
+              mobileList
+              variants
+              ;
             inherit (core) testFiles;
+            # [DECISIONS G901] The packages' own files on the emulator, beside core's.
+            packageRoots = {
+              LCN_COMMON_ROOT = common.tree.nimSources;
+              LCN_SDK_NIM_ROOT = sdk.tree.nimSources;
+            };
           };
         in
         {
@@ -93,7 +111,12 @@
           };
           ios = t.ios {
             inherit (t) nim;
-            inherit deps nimSources;
+            inherit
+              deps
+              nimSources
+              mobileList
+              variants
+              ;
             inherit (core) testFiles;
           };
         };
@@ -165,6 +188,7 @@
           inherit system;
           package = "core";
           inherit (core) tree;
+          mobileList = ./tests/mobile.list;
           baseNimbles = [
             (common.tree.root + "/${common.tree.nimble}")
             (sdk.tree.root + "/${sdk.tree.nimble}")

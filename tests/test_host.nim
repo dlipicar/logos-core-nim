@@ -7,7 +7,7 @@
 import
   std/[atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads, unicode]
 import unittest2
-import logos_sdk_common/testing/repopaths
+import logos_sdk_common/testing/[hosttools, repopaths]
 import ./support/requirelog
 import logos_sdk_common/cbor
 import logos_sdk_common/abi/[host, types]
@@ -1553,7 +1553,11 @@ proc resetOrchestrator() =
 
 # Host calls ---------------------------------------------------------------------------
 
-let sensorLib = buildKitLibrary("sensor_impl.nim", "hostsensor")
+let sensorLib =
+  when deviceTarget:
+    "" # the one case of direct_dynamic is skipped on a phone
+  else:
+    buildKitLibrary("sensor_impl.nim", "hostsensor")
 
 proc digestOfFile(path: string): seq[byte] =
   var h: Blake3Hasher
@@ -2002,20 +2006,23 @@ suite "run.host-api: startup (RUNTIME §13.2, l.1553, l.3838-3940) [G191]":
     rt.finish()
 
   test "[RUN-0725] [RUN-0025] with no further host call, the orchestrator starts the deployment by conditional start":
-    orchMode.store(ord(omAutostart))
-    let rt = registered(deployment(@[sensor()]))
-    check runtimeStart(rt).ec == ecOk
-    check waitUntil(
-      proc(): bool =
-        orchThreadDone.load
-    )
-    check orchResults[0].load == AlreadyRequested # itself: not restarted
-    check orchResults[1].load == ord(ecOk)
-    check orchResults[2].load == ord(ecOk)
-    check orchResults[3].load == StaleAnswer # a stale revision
-    check rt.state("meter-1") == msReady
-    check rt.state("sensor-1") == msReady # direct_dynamic, verified by its digest
-    rt.finish()
+    when deviceTarget:
+      skipWithout "direct_dynamic, which a direct-static build refuses (G900), and module libraries the host's nim builds"
+    else:
+      orchMode.store(ord(omAutostart))
+      let rt = registered(deployment(@[sensor()]))
+      check runtimeStart(rt).ec == ecOk
+      check waitUntil(
+        proc(): bool =
+          orchThreadDone.load
+      )
+      check orchResults[0].load == AlreadyRequested # itself: not restarted
+      check orchResults[1].load == ord(ecOk)
+      check orchResults[2].load == ord(ecOk)
+      check orchResults[3].load == StaleAnswer # a stale revision
+      check rt.state("meter-1") == msReady
+      check rt.state("sensor-1") == msReady # direct_dynamic, verified by its digest
+      rt.finish()
 
   test "[RUN-0757] start is attempted once, and never after a shutdown request":
     var rt = registered(deployment())
