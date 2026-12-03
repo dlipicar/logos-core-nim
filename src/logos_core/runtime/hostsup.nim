@@ -226,6 +226,8 @@ type
     call: LogosAsyncCall
     hostCall: uint64
     remote: bool ## through a remote RC binding
+    inside: bool
+      ## under `host.lock`: the supervision thread is in its `submit` or `cancel`
     next: ptr ProxyAsyncObj
 
   ProxyRemoteObj = object ## [G573; IFC-0508] One remote RC binding held by a host.
@@ -541,33 +543,51 @@ when defined(posix) or defined(windows):
       ## How many hosts this process has freed.
       hostsFreed.load
 
+  proc takeAsync(h: Host, call: uint64, remotes = false): ptr ProxyAsyncObj =
+    ## Takes a prepared call out of `h.asyncs` for its release: the host's call
+    ## `call`, or with `remotes` the next one through a remote binding; nil when
+    ## there is none. [SPEC INTERFACE l.2039, l.2044] The host's frames are
+    ## untrusted input: none reaches the call from here on, and a `submit` or
+    ## `cancel` that was inside the binding has returned. Only the supervision
+    ## thread runs those; they post and wait for no thread. It comes here itself
+    ## only between them.
+    withLock h.lock:
+      var q = addr h.asyncs
+      while q[] != nil:
+        let p = q[]
+        if (if remotes: p.remote else: p.hostCall == call):
+          q[] = p.next
+          while p.inside:
+            wait(h.cond, h.lock)
+          return p
+        q = addr p.next
+    nil
+
+  proc releaseAsync(p: ptr ProxyAsyncObj) =
+    ## [SPEC INTERFACE l.2040-2045] Releases a call `takeAsync` took. Its
+    ## completion callback, which uses the record, has returned then.
+    p.call.vtable.release(addr p.call)
+    freeShared(p)
+
   proc releaseRemoteAsyncs(h: Host) =
     ## [G573; G711] Gives back the calls an ended host had prepared through its
     ## remote bindings: their completions use its records. Nothing of the host
     ## runs any more.
     while true:
-      var call: LogosAsyncCall
-      withLock h.lock:
-        var a = h.asyncs
-        while a != nil:
-          if a.remote and a.call.vtable != nil:
-            call = a.call
-            a.call.vtable = nil
-            break
-          a = a.next
-      if call.vtable == nil:
+      let p = h.takeAsync(0, remotes = true)
+      if p == nil:
         return
-      call.vtable.release(addr call)
+      p.releaseAsync()
 
   proc abandonAsyncs(h: Host) =
     ## Gives up the local calls an ended host prepared and never released: each
     ## holds one of `MaxAsyncCalls`, and its completion uses the host's records.
-    var a = h.asyncs
-    while a != nil:
-      if a.call.vtable != nil and h.abandon != nil:
-        h.abandon(addr a.call)
-        a.call.vtable = nil
-      a = a.next
+    while h.asyncs != nil:
+      let p = h.asyncs
+      h.asyncs = p.next
+      if h.abandon != nil:
+        h.abandon(addr p.call)
+      freeShared(p)
 
   proc freeHost(h: Host) =
     # [G711] First what may still call back with `subs` and `asyncs`.
@@ -617,11 +637,6 @@ when defined(posix) or defined(windows):
       p.nested.drainClose()
       freeShared(p)
       p = n
-    var a = h.asyncs
-    while a != nil:
-      let n = a.next
-      freeShared(a)
-      a = n
     h.lane0.drainClose()
     h.writer.deinitWriter()
     deinitCond(h.cond)
@@ -1559,15 +1574,6 @@ when defined(posix) or defined(windows):
         p = p.next
     nil
 
-  proc findAsync(h: Host, call: uint64): ptr ProxyAsyncObj =
-    withLock h.lock:
-      var p = h.asyncs
-      while p != nil:
-        if p.hostCall == call:
-          return p
-        p = p.next
-    nil
-
   proc hostedRequest(h: Host, kind: RequestKind): plumbing.Request =
     ## [plan §2.8] A request about a hosted consumer's handle, made through the
     ## attempt's own binding: the consumer and attempt are never the frame's
@@ -1971,10 +1977,9 @@ when defined(posix) or defined(windows):
       h.reply(LcnCarrierRcReply(id: c.id, failure: f))
     of K.lcn_Carrier_rc_async_release:
       let c = m.arm_lcn_Carrier_rc_async_release
-      let p = h.findAsync(c.call)
-      if p != nil and p.call.vtable != nil:
-        p.call.vtable.release(addr p.call)
-        p.call.vtable = nil
+      let p = h.takeAsync(c.call)
+      if p != nil:
+        p.releaseAsync()
       h.reply(LcnCarrierRcReply(id: c.id))
     of K.lcn_Carrier_rc_materialize:
       # [plan §2.8; part 4b-3.3] The Runtime's §4.1 checks against its current
@@ -2169,7 +2174,8 @@ when defined(posix) or defined(windows):
 
   proc asyncOp(h: Host, m: LcnCarrierMessage) =
     ## Supervision thread: submit and cancel never block, and keep the order the
-    ## host sent them in.
+    ## host sent them in. A call the host has not prepared, or whose release has
+    ## begun, gets nothing (`takeAsync`).
     type K = LcnCarrierMessageKind
     if not h.enterOp():
       return
@@ -2178,13 +2184,43 @@ when defined(posix) or defined(windows):
         m.arm_lcn_Carrier_rc_async_submit.call
       else:
         m.arm_lcn_Carrier_rc_async_cancel.call
-    let p = h.findAsync(call)
-    if p != nil and p.call.vtable != nil:
+    var p: ptr ProxyAsyncObj
+    withLock h.lock:
+      p = h.asyncs
+      while p != nil and p.hostCall != call:
+        p = p.next
+      if p != nil:
+        p.inside = true
+    if p != nil:
       if m.kind == K.lcn_Carrier_rc_async_submit:
         p.call.vtable.submit(addr p.call)
       else:
         p.call.vtable.cancel(addr p.call)
+      withLock h.lock:
+        p.inside = false
+        broadcast(h.cond)
     h.leaveOp()
+
+  when defined(lcnTestHooks):
+    proc proxyForTests*(h: Host, m: LcnCarrierMessage) =
+      ## Runs `m` of `h` on this thread: a submit or cancel as the supervision
+      ## thread does, any other lane-1 request as a proxy worker does.
+      if m.kind in {
+        LcnCarrierMessageKind.lcn_Carrier_rc_async_submit,
+        LcnCarrierMessageKind.lcn_Carrier_rc_async_cancel,
+      }:
+        h.asyncOp(m)
+      elif h.enterOp():
+        h.runJob(m)
+        h.leaveOp()
+
+    proc preparedForTests*(h: Host): int =
+      ## How many prepared calls `h` has a record of.
+      withLock h.lock:
+        var p = h.asyncs
+        while p != nil:
+          inc result
+          p = p.next
 
   # The supervision thread ------------------------------------------------------------------
 
