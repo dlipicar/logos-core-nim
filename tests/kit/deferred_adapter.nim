@@ -37,6 +37,7 @@ var
   publishFn, publishData: Atomic[pointer] ## the latest initialization's
   publishes*: Atomic[int] ## initializations given a non-null publish callback
 
+let Filling = cast[pointer](1) ## a slot being filled or taken: no invocation yet
 let kit = meterModuleStaticSymbols()
 
 proc symbol(suffix: string): pointer =
@@ -124,8 +125,9 @@ proc submit(
     return
   for i in 0 ..< MaxHeld:
     var expected: pointer = nil
-    if held[i].compareExchange(expected, inv):
+    if held[i].compareExchange(expected, Filling):
       modules[i].store(module)
+      held[i].store(inv) # published last: the test takes it at once
       return
   doAssert false, "too many held invocations"
 
@@ -142,8 +144,8 @@ proc requestCancel(
   if settleOnCancel.load:
     for i in 0 ..< MaxHeld:
       if held[i].load == inv:
-        held[i].store(nil)
         modules[i].store(nil)
+        held[i].store(nil) # last: the slot is free again
     inv.complete(
       inv,
       LogosResult(code: CErrorCode(ord(ecCancelled)), message: "cancelled"),
@@ -162,20 +164,23 @@ proc takeHeld*(
   while waited < seconds * 1000:
     for i in 0 ..< MaxHeld:
       let p = held[i].load
-      if p != nil:
+      if p != nil and p != Filling:
         var expected = p
-        if held[i].compareExchange(expected, nil):
-          return (
+        if held[i].compareExchange(expected, Filling):
+          result = (
             cast[ptr LogosModuleContext](modules[i].load),
             cast[ptr LogosProviderInvocation](p),
           )
+          held[i].store(nil)
+          return
     sleep(1)
     inc waited
   (nil, nil)
 
 proc heldCount*(): int =
   for i in 0 ..< MaxHeld:
-    if held[i].load != nil:
+    let p = held[i].load
+    if p != nil and p != Filling:
       inc result
 
 var api = LogosAsyncProviderApi(
