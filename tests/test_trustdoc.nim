@@ -155,7 +155,7 @@ suite "pkg.trustdoc: the package trust file's schema [IMPL-DECISION G396]":
         LcnPackageTrust(revision: revision, development: development)
     check decodeTrust(LcnTrustFile(revision: 1).encode.get).get == floorTrust()
 
-  test "[PKG-0418] one revision orders the whole file: the profile selection, every anchor's key and exact names and both selections are under the top-level revision, which no part repeats and the file cannot omit":
+  test "[PKG-0418] [PKG-0466] one revision orders the whole file: the profile selection, every anchor's key and exact names and both selections are under the top-level revision, which no part repeats and the file cannot omit":
     # Core's half (stepW2-X-plan §4.2, X0.4): the format the revision covers. Keeping the
     # high-water state across starts is logosd's (logos_daemon/trustfile.nim; PKG-0419 to PKG-0421).
     proc revisions(v: CborValue, path: string, found: var seq[string]) =
@@ -189,7 +189,10 @@ suite "pkg.trustdoc: the package trust file's schema [IMPL-DECISION G396]":
     renamed.signing.anchors[1].packages = @["logos.storage"]
     var rekeyed = full()
     rekeyed.signing.anchors[0].public_key[0] = 9
-    for changed in [renamed, rekeyed]:
+    # [PKG-0466] The provenance selection made or withdrawn is one of them (PM l.735-737).
+    var selecting = full()
+    selecting.provenance.selected = Opt.some("logos.package-provenance.slsa-v1.2")
+    for changed in [renamed, rekeyed, selecting]:
       check changed.revision == full().revision
       check changed.encode.get != full().encode.get
     let missing = full().toCbor
@@ -292,6 +295,33 @@ suite "pkg.trustdoc: catalog and provenance selections [IMPL-DECISION G398]":
       let v = both.toCbor
       v.entries.keepItIf(it.key.getText != Opt.some(section))
       check "does not match lcn.package_trust" in decoded(v).error
+
+  test "[C3] [PKG-0453] [PKG-0460] a provenance-signing profile, or a limit for one, has no place in the file: named in the selection it is refused, as a member of its own the file does not decode":
+    # The file has no object for a provenance-signing profile or its limits
+    # (PM l.655, l.668-669), so whatever states one is refused whole.
+    let signing = "logos.provenance-signing.dsse-slh-dsa-sha2-192s"
+    var named = full()
+    named.provenance.selected = Opt.some(signing)
+    let n = decodeTrust(named.encode.get).get
+    check refusal(n) ==
+      "this implementation supports no provenance profile; the file selects " &
+      signing.escape
+    check acceptedSigning(n).error == refusal(n)
+    # The members' names are this test's own: the specification names none.
+    for (member, value) in [
+      ("provenance_signing", cborArray(cbor(signing))),
+      ("max_envelope_bytes", cbor(65_536)),
+    ]:
+      for target in ["top", "provenance"]:
+        checkpoint member & " in " & target
+        let v = full().toCbor
+        let m =
+          if target == "top":
+            v
+          else:
+            v[target]
+        m.entries.add((cbor(member), value))
+        check "does not match lcn.package_trust" in decoded(v).error
 
   test "[PKG-0166] only the trust file selects a provenance profile":
     # A source's provenance locator is location data: it selects nothing

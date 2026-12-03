@@ -280,19 +280,19 @@ suite "PM protected input: the resolver limits (G399, planning 2026-11-22)":
     check again.isOk
     check again.get.resolverLimits == x
 
-  test "[G399] an input without resolver_limits is refused, naming the field (PM l.1251)":
+  test "[PKG-0518] [G399] an input without resolver_limits is refused, naming the field (PM l.1251)":
     let v = toCbor(pmValue(defaultTrust(), document())).withoutKey("resolver_limits")
     let why = encodeCbor(v).refusal
     check "resolver_limits" in why
 
-  test "[G399] a set that omits a limit is refused, naming the limit":
+  test "[PKG-0518] [G399] a set that omits a limit is refused, naming the limit":
     for k in ResolverLimitKeys:
       let full = toCbor(limitsValue(MaxResolverLimits))
       let why = limitsBytes(full.withoutKey(k)).refusal
       check "resolver_limits" in why
       check k in why
 
-  test "[G399] a zero or above-maximum limit is refused by decodeResolverLimits":
+  test "[PKG-0518] [G399] a zero or above-maximum limit is refused by decodeResolverLimits":
     var zero = limitsValue(MaxResolverLimits)
     zero.dependency_depth = 0
     let a = pmValue(defaultTrust(), document(), resolverLimits = zero).refusal
@@ -302,7 +302,7 @@ suite "PM protected input: the resolver limits (G399, planning 2026-11-22)":
     let b = pmValue(defaultTrust(), document(), resolverLimits = high).refusal
     check b.startsWith("resolver_limits: resolver limit assignment_attempts is above")
 
-  test "[G399] an unknown key in resolver_limits is refused (the set is closed)":
+  test "[PKG-0518] [G399] an unknown key in resolver_limits is refused (the set is closed)":
     let full = toCbor(limitsValue(MaxResolverLimits))
     var e: seq[CborEntry]
     for (k, x) in full.entries:

@@ -657,4 +657,4 @@ stopped instance starts again on the same state. Step 8b does this from the host
 daemon-config with its own system rules (S1-S5), which let the orchestrator and the `logosctl`
 instance do their work and keep `logosctl` from stopping or reconfiguring the Module Loader, the
 authority and itself; a deny wins, so an operator rule cannot undo them. It also provisions the
-system instances' permission settings. [DAEMON.md](../daemon/docs/DAEMON.md) §5 lists the rules.
+system instances' permission settings. [DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §5 lists the rules.

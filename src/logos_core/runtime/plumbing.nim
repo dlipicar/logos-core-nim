@@ -1721,8 +1721,9 @@ func isRuntimeForm*(name: string): bool =
   ## [IMPL] A name of the form this Runtime gives what it creates:
   ## `m-` (instance), `s-` (state assignment) or `p-` (provider), 32 lowercase
   ## hex digits, `-` and a decimal number. The host configuration may not use
-  ## one, so a retired Runtime-assigned name needs no tombstone: the random
-  ## prefix keeps every later one apart from it (I82).
+  ## one, and the random prefix keeps every later one apart from it (I82). So a
+  ## retired Runtime-assigned instance id is kept as a tombstone only when it
+  ## holds a state assignment (engine.nim, `retireMutation`).
   if name.len < 36 or name[0] notin {'m', 's', 'p'} or name[1] != '-' or name[34] != '-':
     return false
   for i in 2 .. 33:

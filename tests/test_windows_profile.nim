@@ -212,6 +212,7 @@ when defined(windows):
     test "[TRN-0352] [LDR-0033] unsupported hosted placements and forced unqualified Windows build fail closed with zero files or sockets":
       # On a G333-qualified Windows build, HostSupervisor is available and Loader
       # advertises hosted_dynamic["process"] (never sandbox/container) when hosted=true.
+      # [G442] sanitizer-env: a supervisor made and closed, no host starts
       let sup = newSupervisor(getAppFilename(), [])
       check not sup.isNil
       sup.closeSupervisor()
@@ -283,10 +284,12 @@ when defined(windows):
       defer:
         setForceUnsupportedBuildForTests(false)
       check not unixStreamSupported()
+      # [G442] sanitizer-env: refused, no host starts
       check newSupervisor(getAppFilename(), []).isNil
       var hUnsup = openHarness(
           @[],
           work / "harness-unsup",
+          # [G442] sanitizer-env: refused, no host starts
           hosted = not newSupervisor(getAppFilename(), []).isNil,
         )
         .expect("the unqualified Loader")

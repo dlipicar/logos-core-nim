@@ -7,10 +7,10 @@ of its units. `tools/spectrace/spectrace.py` does the bookkeeping. In the dev sh
 
 ## Requirement ledger
 
-Each spec's ledger sits under the conformance tree of the package that owns it: `sdk/conformance/` for the
-SDK (CDE, CMT, HSH and IFC) and `conformance/` for core (the rest); the daemon owns none. `<tree>/requirements/<PFX>.jsonl` holds one line per unit. The first line records the spec file,
-the spec revision and the next free ID. The SDK also carries an extract of core's lines for the units it
-claims or cites (G671; "One gate per package" below).
+Each spec's ledger sits under `conformance/` of the repository that owns it: logos-sdk-common (CDE, CMT, HSH
+and IFC) or core (the rest). `conformance/requirements/<PFX>.jsonl` holds one line per unit. The first line
+records the spec file, the spec revision and the next free ID. logos-sdk-common and the SDK also carry an
+extract of core's lines for the units they claim or cite (G671; "One gate per package" below).
 
 | Prefix | Spec | Prefix | Spec |
 |---|---|---|---|
@@ -484,11 +484,11 @@ claim as it stands.
   PKG-0422 (a true "no", G137 as amended 2026-11-16). The handoff (§17), trust continuity beyond
   PKG-0422's statement (G299) and installation are Tier 5.
 - **SYSTEM BCP**: `logosd` follows §5.1's bootstrap (BCP-0021 to BCP-0024 are claimed as met, I97's
-  rule; G310) and publishes the §5.4 deployment document, [DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md). Every gated
+  rule; G310) and publishes the §5.4 deployment document, [DEPLOYMENT.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DEPLOYMENT.md). Every gated
   unit of §5.2 to §5.5 that it meets or answers is claimed; `spectrace deploydoc` (flake check
   `spec-deploydoc`) keeps the document's items, the units' evidence and its duty table in step, and
-  `daemon/tests/test_deployment.nim` checks its facts against the code. **No complete Logos module system is
-  claimed** (below). Tier 5: the QUIC and Package Manager realization profiles.
+  `daemon/tests/test_deployment.nim` checks its facts against the code. **No complete Logos module system was
+  claimed at that tier** (Tier 5 claims one, below). Tier 5: the QUIC and Package Manager realization profiles.
 - **SECURITY CONSIDERATIONS**: as at the end of Tier 4, plus SEC-0057 (marked-payload erasure, orc
   builds). At 6cac8335 `conformance/claims/SEC.toml` claims no unit: SEC-0021 and SEC-0057 were
   retired, their rules descriptive and carried by BCP-0049, BCP-0050, BCP-0081 and IFC-0575 to
@@ -712,7 +712,7 @@ than the loading one must not store GC'd values, now holds for kits without `--c
 
 The CLI module `lcn_call` (DECISIONS I102; G343 to G350). No unit changes status. The CLI socket is a
 second activation surface beside the logosctl instance's, documented with BCP l.389's five items in
-[DAEMON.md](../daemon/docs/DAEMON.md) §7a: BCP-0085's inspection reason names both, BCP-0090's wire format now covers
+[DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §7a: BCP-0085's inspection reason names both, BCP-0090's wire format now covers
 `logos-core-nim.cli.v1` too, and `daemon/tests/test_lcn_call.nim` adds evidence for BCP-0086 to BCP-0089 (activation
 through the logosctl instance, a request that cannot select an instance or artifact, the route `lcn_call`
 holds, the launcher's uid check). IFC-0942 gains `describe`, which materializes from the surface projected to
@@ -1013,7 +1013,11 @@ Tier 5 is closed (step 5-13, DECISIONS G702, I178, 2026-12-01): `spectrace gate 
 0 deferred units, and `spec/repin-pending.toml` is empty (`0 units and 0 text entries deferred; 0 findings`).
 
 - **Complete Logos module system (BCP §5.1; Batch E1 & E3; `TF-43` interim confirmed; DECISIONS G310, G702, I178):**
-  claimed for `logosd` on Linux and macOS, with member set:
+  claimed for a `logosd` session on Linux and macOS whose daemon-config has a `package_manager` section, with the
+  member set below. The section is optional and `logosctl init` without `--config` writes none. A session
+  without it deploys no Package Manager and makes no complete-system claim: it claims the individual
+  specifications only (BCP l.283-284; [DEPLOYMENT.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DEPLOYMENT.md) §0). A session on
+  Windows makes none either, on a qualified build (G333) or not: the owner, 2026-12-02 (G768).
   - **Runtime**: `logos-core-nim` engine with the reference orchestration module `lcn_orchestrator` (BCP l.286; I94);
   - **Module Loader**: `logos_module_loader` (`direct_static`, `direct_dynamic`, `hosted_dynamic` with placement `process`);
   - **Capability Authority**: `logos_capability_authority` (local authority, `logos-core-nim.permission-profile.v1`, persistent call-evidence store and export);
@@ -1026,12 +1030,12 @@ Tier 5 is closed (step 5-13, DECISIONS G702, I178, 2026-12-01): `spectrace gate 
 - **CONFIGURATION** (126/126: sdk 7, core 119): claimed in full for direct and hosted modules, live reconfiguration, and package-backed configuration declarations.
 - **CAPABILITY AUTHORITY** (451/451, core): claimed in full, with permission profile `logos-core-nim.permission-profile.v1` (`logos-core-nim.host-ambient` enforced by Runtime admission) and both `selection.package` and `selection.signer` policy facts (D8 lifted post-Tier-5, DECISIONS I179).
 - **TRANSPORT** (324/324: core 323, daemon 1): claimed for sans-I/O protocol, `logos.local.unix-stream` on POSIX (§8.2) and Windows (§8.2.1, core library scope; step 5-9, I177), §8.1.2 system-service sessions, and `logos.remote.tls-tcp` (§8.4, §8.4.1). Dropped optional profile relabelled `out-of-scope` under Batch E2: `logos.remote.quic` (§8.4.2, 7 units: `TRN-0236`..`TRN-0239`, `TRN-0401`..`TRN-0403`, G702; `TRN-0206` enable refusal remains claimed).
-- **PACKAGE MANAGER** (482/482: core 473, daemon 9): claimed for manifests, SLH-DSA-SHA2-192s signing, trust continuity, §4.2/§4.4 baseline, §4.5 baseline/refusal (`PKG-0166`, `PKG-0167`, `PKG-0169`), `lgx` realization (`PKG-0189`, `PKG-0190` nix refusal), catalog/fetch over `lcn.storage_fetch`, resolver, durable installation, `logos_package_manager` service (`PKG-0559` system-service isolation included), and Runtime handoff (§12). Dropped optional profiles relabelled `out-of-scope` under Batch E2: Nix realization (`§7.3`, `PKG-0017`, `PKG-0273` — 31 units, G702) and SLSA provenance (`§4.5` 68 units and `PKG-0515`..`PKG-0518` in `§14` — 72 units, G702).
+- **PACKAGE MANAGER** (487/487: core 478, daemon 9): claimed for manifests, SLH-DSA-SHA2-192s signing, trust continuity, §4.2/§4.4 baseline, §4.5 baseline/refusal (`PKG-0166`, `PKG-0167`, `PKG-0169`), the continuity of its selection (`PKG-0466`, `PKG-0467`) and the refusal of a provenance-signing profile or limit it has no field for (`PKG-0453`, `PKG-0460`; G767), `lgx` realization (`PKG-0189`, `PKG-0190` nix refusal), catalog/fetch over `lcn.storage_fetch`, resolver, durable installation, `logos_package_manager` service (`PKG-0559` system-service isolation included), and Runtime handoff (§12). Dropped optional profiles relabelled `out-of-scope` under Batch E2: Nix realization (`§7.3`, `PKG-0017`, `PKG-0273` — 31 units, G702) and SLSA provenance (`§4.5` 64 units and `PKG-0515`..`PKG-0517` in `§14` — 67 units, G702 as corrected by G767: `PKG-0453`, `PKG-0460`, `PKG-0466`, `PKG-0467` and `PKG-0518` bind without the profile).
 - **SYSTEM BCP** (53/53: common 1, core 20, daemon 32): claimed for §5.1 bootstrap & complete-system composition (E1), §5.2/§5.3/§5.5 profile rules (re-tested for Tier 5), and §5.4 deployment document (`daemon/docs/DEPLOYMENT.md`). Dropped optional profile rows relabelled `out-of-scope` under Batch E2: `BCP-0032` (`quic`) and `BCP-0034` (`nix`), keeping `BCP-0033` (`lgx`) and `BCP-0035` claimed.
 - **SECURITY CONSIDERATIONS** (0/0): 0 live gated units at `6cac8335` (`SEC.toml` `default = "informative"`); all rules are carried by their owning specs.
 
 The core gate at the close (`--closed-tier 1 --closed-tier 2 --closed-tier 3 --closed-tier 4 --closed-tier 4b --closed-tier 5`):
-**TRN 323/323** (17 out-of-scope), **IFC 155/155** (705 out-of-scope), **RUN 890/890** (3 informative, 159 out-of-scope), **CFG 119/119** (7 out-of-scope), **LDR 159/159** (2 out-of-scope), **PKG 473/473** (118 out-of-scope), **CAP 451/451**, **SEC 0/0**, **BCP 20/20** (46 out-of-scope) — **2,590/2,590** core claimed units tested (and **4,014/4,014** across `logos-sdk-common`, `logos-sdk-nim`, `logos-core-nim`, and `logosd-nim`), **0 deferred**, **0 findings**.
+**TRN 323/323** (17 out-of-scope), **IFC 155/155** (705 out-of-scope), **RUN 890/890** (3 informative, 159 out-of-scope), **CFG 119/119** (7 out-of-scope), **LDR 159/159** (2 out-of-scope), **PKG 478/478** (113 out-of-scope), **CAP 451/451**, **SEC 0/0**, **BCP 20/20** (46 out-of-scope) — **2,595/2,595** core claimed units with evidence (and **4,019/4,019** across `logos-sdk-common`, `logos-sdk-nim`, `logos-core-nim`, and `logosd-nim`), **0 deferred**, **0 findings**. Evidence is a tagged test or an inspection item: 294 of the 4,019 units (223 of core's) rest on an inspection item alone, with no test (the gate prints the count per specification, G766).
 
 ## Properties not claimed
 
@@ -1212,7 +1216,7 @@ PACKAGE MANAGER §11 (PKG-0597, PKG-0598) as built in `src/logos_core/package/re
 `decodeResolverLimits` refuse a missing, non-positive or larger value before any root operation, and
 no package, manifest, catalog, source or caller can change one. The maxima are the greatest values
 supported (`MaxResolverLimits`); logosd's preset is what a deployment gets when its `package_manager`
-section names no `resolver_limits` (DECISIONS G443; [DAEMON.md](../daemon/docs/DAEMON.md) §3):
+section names no `resolver_limits` (DECISIONS G443; [DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §3):
 
 | Limit | Maximum | logosd's preset | Counts |
 |---|---|---|---|
@@ -1289,7 +1293,7 @@ What the figures say:
 - **At the maxima** the cost grows past any target. By extrapolation from the rows above, not
   measured: one step of the wide shape at 1,048,576 attempts takes about 14.5 h; the dense shape at
   4,096 names about 50 min for its longest step and about 48 days in total; a chain at depth 4,095
-  about 4.5 s for its longest step and about 1.6 h in total. [DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md) §12 says
+  about 4.5 s for its longest step and about 1.6 h in total. [DEPLOYMENT.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DEPLOYMENT.md) §12 says
   what raising a limit costs.
 - **Why:** each bind and each unbind recomputes every depth over the dependency entries of every
   bound package, each attempt scans every required name, and the driver reruns the resolver from the
@@ -2102,71 +2106,81 @@ monorepo it is the implementation gate over all three packages; each package als
 
 ## One gate per package
 
-Each package gates its own claims from its own root, so that each repository can after the lift (G670).
-`--package` names the package and `--root` its root; `--sdk-root` and `--core-root` name its upstreams'
-roots, which it reads and never writes. A command that reads the upstreams requires them, and an option
-naming a root that is not the package's upstream is refused. `--src-dir`, `--sdk-src-dir` and
-`--core-src-dir` name each package's source directory, relative to its root, as its tree declares it
-(G676): `src` by default, `.` for the SDK and the daemon after the lift, never guessed from the files. Without
-`--package` every command sees the monorepo's three packages, at `sdk`, `.` and `daemon`, as before.
+Each package gates its own claims from its own repository (G670). `--package` names the package and `--root`
+its root; `--common-root`, `--sdk-root` and `--core-root` name its upstreams' roots, which it reads and never
+writes. A command that reads the upstreams requires them, and an option naming a root that is not the
+package's upstream is refused. `--src-dir`, `--common-src-dir`, `--sdk-src-dir` and `--core-src-dir` name each
+package's source directory, relative to its root, as its tree declares it (G676): `src` by default, `.` for
+logos-sdk-common, the SDK and the daemon, never guessed from the files. Without `--package` spectrace reads the
+monorepo this repository was before the lift, its three packages at `sdk`, `.` and `daemon`; the self-tests
+still do.
 
-| Package | Root in the monorepo | Upstream roots | Ledgers it holds |
+| Package | Repository | Upstreams | Ledgers it holds |
 |---|---|---|---|
-| `sdk` | `sdk` | none | CDE, CMT, HSH, IFC, and its extract of BCP, CFG and RUN |
-| `core` | `.` | `--sdk-root sdk` | BCP, CAP, CFG, LDR, PKG, RUN, SEC, TRN |
-| `daemon` | `daemon` | `--sdk-root sdk --core-root .` | none |
+| `common` | logos-sdk-common | none | CDE, CMT, HSH, IFC, and its extract of BCP and RUN |
+| `sdk` | logos-sdk-nim | `common` | its extract of BCP, CFG and RUN |
+| `core` | logos-core-nim | `common`, `sdk` | BCP, CAP, CFG, LDR, PKG, RUN, SEC, TRN |
+| `daemon` | logosd-nim | `common`, `sdk`, `core` | none |
 
-Inside the monorepo the spec data stays at its root, so a package's run passes `--spec-dir spec`; the
-lift map plans no move now, so it needs no `--lift-map`. For example:
+With the four repositories side by side, from this one and from the daemon's:
 
 ```bash
-spectrace --package core --root . --sdk-root sdk --spec-dir spec gate
-spectrace --package daemon --root daemon --sdk-root sdk --core-root . --spec-dir spec implementation
+spectrace --package core --root . --src-dir src \
+  --common-root ../logos-sdk-common --common-src-dir . \
+  --sdk-root ../logos-sdk-nim --sdk-src-dir . gate
+spectrace --package daemon --root . --src-dir . \
+  --common-root ../logos-sdk-common --common-src-dir . \
+  --sdk-root ../logos-sdk-nim --sdk-src-dir . \
+  --core-root ../logos-core-nim --core-src-dir src implementation
 ```
 
-- `sync` and `check` act on the package's own ledgers. The SDK's `check` also holds each line of its
-  extract against its own fingerprint and the pinned spec text.
-- `mirror` and `pins` act on the entries tagged with the package and on its own generated modules
-  (`src/logos_<package>/…`, or for the SDK after the lift `logos_sdk/…` at its root). Core's run holds its
-  sets against the SDK's (G459): once the two are apart, the SDK's spec data given as `--base-spec`, then
-  the whole base set, or else its own `spec/` under `--sdk-root` (G676); the SDK's tags in the shared
-  `spec/` before. A core run that sees the SDK's set nowhere fails.
+- `sync` and `check` act on the package's own ledgers. In logos-sdk-common and the SDK, `check` also holds
+  each line of the extract against its own fingerprint and the pinned spec text.
+- `mirror` and `pins` act on the package's own spec data and generated modules: logos-sdk-common's and core's
+  (the SDK and the daemon hold none). Core's run holds its sets against logos-sdk-common's, given as
+  `--base-spec` (G459). A core run that sees that set nowhere fails.
 - `owners` holds X0.4's and X0.5's rules, as G674 narrows them, over the packages it sees. Each file is
-  checked where it is seen, against the owner's file for its ledger. A double claim across the SDK and
-  the daemon fails in the run that sees both: core's run when core's file names the daemon and the SDK
-  claims, the daemon's run when core's file names the SDK and the daemon claims too. The pending list is
-  core's; the daemon suite each entry names is checked where the daemon's tree is seen, and the core suite
-  to come must be a file (G677).
+  checked where it is seen, against the owner's file for its ledger. A double claim across two packages
+  fails in the first run that sees both. The pending list is core's; the daemon suite each entry names is
+  checked where the daemon's tree is seen, and the core suite to come must be a file (G677).
 - `gate` checks the package's own claims, with evidence from its own tree only. Its tests and inspection
-  items may name units only of the specs it can see: its own ledgers, its upstreams' and, for the SDK, its
-  extract. Its ledgers, its extract and its upstreams' ledgers name one spec revision. Its own tree has a
-  runnable case (a test in a suite, not skipped, not under `when false`) of each unit listed in
-  `sdk/conformance/every-package.toml`, today BCP-0104: the SDK claims it, and each package checks its
-  own names (G672). Core's gate also checks the SDK's extract.
-- `implementation` is the daemon's (G672): every package's gate over all three trees, each read from its
-  own root; the owners and pending rules in full; the SDK's extract; and the every-package units in all
-  three trees.
+  items may name units only of the specs it can see: its own ledgers, its upstreams' and its extract. Its
+  ledgers, its extract and its upstreams' ledgers name one spec revision. Its own tree has a runnable case (a
+  test in a suite, not skipped, not under `when false`) of each unit listed in logos-sdk-common's
+  `conformance/every-package.toml`, today BCP-0104: logos-sdk-common claims it, and each package checks its
+  own names (G672). Core's gate also checks the two extracts.
+- `implementation` is the daemon's (G672): every package's gate over the four trees, each read from its
+  own root; the owners and pending rules in full; the extracts; and the every-package units in all four
+  trees.
 - `deploydoc` is the daemon's (G673): `docs/DEPLOYMENT.md` under its root, with the ledgers, claims and
-  evidence of all three packages.
-- `extract` runs from core with `--sdk-root`, or in the monorepo: it checks the SDK's extract against
-  core's ledgers, and `--write` rewrites it.
+  evidence of the four packages.
+- `extract` runs from core: it checks the extracts against core's ledgers, and `--write` rewrites them.
 - `pending`, the re-pin's list, is core's record (G675): its files stay in core's `spec/` and name suites
   and code sites in their monorepo form, resolved through the roots (a path under a package's `src/` under
   its declared source directory, G676). Every site names a file, guard or not (G677). Core's run checks
-  the files and what core and the SDK hold, and counts the entries that rest on the daemon's tree; the
-  daemon's run judges every entry. The SDK's run is refused.
+  the files and what core and the SDKs hold, and counts the entries that rest on the daemon's tree; the
+  daemon's run judges every entry. The runs of logos-sdk-common and the SDK are refused.
 
-**In the flake** (G670). Each package's body runs its own checks, over its own spec tree:
-- the SDK's `sdk-spec-mirrors`, `sdk-spec-pins`, `sdk-spec-ledger`, `sdk-spec-owners` and `sdk-spec-gate`,
-  with the SDK's tree alone;
-- core's `spec-mirrors`, `spec-pins`, `spec-ledger`, `spec-owners`, `spec-gate` and `spec-pending`, with the
-  SDK's spec tree as `--sdk-root` and its spec data as `--base-spec`;
-- the daemon's `daemon-spec-owners`, `daemon-spec-gate`, `daemon-spec-pending`, `spec-deploydoc` and
-  `spec-implementation`, with both.
+**In the flake** (G670). Each repository's flake runs its own checks, over its own spec tree:
+- logos-sdk-common's `spec-mirrors`, `spec-pins`, `spec-ledger`, `spec-owners` and `spec-gate`, with its
+  tree alone;
+- logos-sdk-nim's `spec-ledger`, `spec-owners` and `spec-gate`, with logos-sdk-common's;
+- core's `spec-mirrors`, `spec-pins`, `spec-ledger`, `spec-owners`, `spec-gate` and `spec-pending`, with
+  both SDKs' spec trees, and logos-sdk-common's spec data as `--base-spec`;
+- the daemon's `spec-owners`, `spec-gate`, `spec-pending`, `spec-deploydoc` and `spec-implementation`, with
+  all three.
 
-The gates pass the closed tiers. spectrace's self-tests run once, in the SDK's mirrors, pins, owners and
-gate and in core's pending. The monorepo's root keeps only `oracle-selftest`. Where a package and core
-give a check the same name, the package's takes its prefix (G462).
+The gates pass the closed tiers. spectrace's self-tests run once, in logos-sdk-common's mirrors, pins,
+owners and gate and in core's pending. `oracle-selftest` is logos-sdk-common's and core's, each over its
+own oracles, vectors and generators ("Mirrors and pins", below; G765).
+
+**What an item and a document name** (G766). An inspection item is evidence only as long as the code it
+cites is there. So `gate` fails when an item of the package names a file that is not in its tree, nor in the
+tree of the repository the path is prefixed with (`logos-sdk-common/…`, `logos-sdk-nim/…`,
+`logos-core-nim/…`, `logosd-nim/…`), where that run sees it; `implementation` checks every item over the
+four trees. `gate` also follows the links of the package's documents, and `deploydoc` those of all the
+daemon's: a relative link names a file of the repository, a link to another repository a file of that
+repository's tree where the run sees it, and a fragment a heading.
 
 **What a package's own gate cannot see.** A package may mark a unit as another's: the SDK gives 143 IFC
 units to core, and core gives 54 units to the daemon. Whether the package below takes such a unit up is
@@ -2204,4 +2218,10 @@ It is the one place where the bottom package waits for the middle one.
 `spec/mirrors.toml`); `--write` refreshes them. `spectrace pins` checks that every value in
 `spec/pins.toml` still appears in the section it is pinned from. With `--package`, each acts on the
 entries tagged with that package (see "One gate per package"). The tests recompute those values from
-the mirrors. `oracle/selftest.py` cross-checks the vectors with an independent implementation.
+the mirrors. The flake check `oracle-selftest` cross-checks the vectors with independent implementations:
+- in logos-sdk-common, `oracle/selftest.py` (the normative vectors and the CBOR ones), and `--check` of
+  `oracle/gen_cbor_vectors.py`, `gen_cddl_vectors.py`, `gen_hash_vectors.py` and `gen_nfc_tables.py`, which
+  fail when a vector file or the NFC tables are not what the generator writes;
+- in core, `oracle/selftest.py` (the SLH-DSA oracle, `oracle/slhdsa.py`, against the NIST ACVP cases in
+  `tests/vectors/slhdsa/`), and `oracle/gen_cose_vectors.py --check` (the COSE_Sign1 vectors,
+  `tests/vectors/package/cose.json`).

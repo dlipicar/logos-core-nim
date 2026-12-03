@@ -124,7 +124,7 @@ default = "claimed"
 # RUN-1079 is a requirement on deployments: logosd claims it (G568), so this file names the claimant.
 "RUN-1079" = "out-of-scope:daemon"
 
-# R9 (row 35): these units are implemented by the SDK (`sdk/src/logos_sdk/`), which claims them in
+# R9 (row 35): these units are implemented by the SDK (`logos_sdk/` there), which claims them in
 # sdk/conformance/claims/RUN.toml; tools/restructure/claim_split.tsv records where each one's
 # evidence was. Units above marked `out-of-scope:sdk` moved the same way.
 "RUN-0074" = "out-of-scope:sdk"

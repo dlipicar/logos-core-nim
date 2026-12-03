@@ -869,6 +869,89 @@ when defined(posix) or defined(windows):
       rc.close()
       f.finish()
 
+    test "[RUN-0033] the Runtime decides what is remotely exportable: an enabled export of a provider whose realization it refused, or that it stopped, gives no route and admits no ticket; once the Runtime accepts a realization again, the same export serves it":
+      let f = newFx()
+      var rc = f.rcOpen()
+      # The meter's code under a record that declares another contract: the
+      # realization's handoff is refused, so the export reaches no provider.
+      var bad = meterRecord(hosted = false)
+      bad.primaryContract = Opt.some(vaultRoot)
+      let refused = f.e.create(bad, "refused").tryGet
+      check refused.providerId.len > 0
+      check f.e.start("refused").tryGet.state == msError
+      check rc.setExport(f.port, refused.providerId, true) == ecOk
+      for root in [vaultRoot, meterRoot]:
+        let (code, routes) =
+          rc.establish("refused-" & $root[0], root, refused.providerId)
+        check code != ecOk
+        check routes.len == 0
+      check f.e.routes().len == 0
+      # A provider that was accepted, then stopped before its ticket is used.
+      let (before, routes) = rc.establish("k1")
+      check before == ecOk
+      let t = routes[0].ticketOf
+      check f.e.stop(MeterId).tryGet.state == msUnloaded
+      let (late, s) = f.session(t)
+      check late != ecOk
+      var k = s
+      k.close()
+      let (stopped, none) = rc.establish("k2")
+      check stopped != ecOk
+      check none.len == 0
+      # The export is as it was: only the Runtime's acceptance changed.
+      check f.e.start(MeterId).tryGet.state == msReady
+      let (again, routes3) = rc.establish("k3")
+      check again == ecOk
+      let (opened3, s3) = f.session(routes3[0].ticketOf)
+      check opened3 == ecOk
+      var k3 = s3
+      check k3.read(4).ok
+      k3.close()
+      rc.close()
+      f.finish()
+
+    test "[RUN-1154] the identity TLS authenticated is an input to enrollment and route policy and grants nothing itself: another enrolled Runtime can neither speak for the route's consumer nor use its ticket, and the consumer decided for is the authenticated Runtime's":
+      let f = newFx()
+      # Enrollment policy: a token naming a consumer of `a`, over a connection
+      # that authenticated `c`.
+      let token =
+        LogosNSRuntimeModuleInstanceAddress(
+          runtime_instance_id: a.id, module_instance_id: Consumer
+        ).encode.get
+      let other = f.dial(c)
+      check other.refusal(helloRequest(RcModule, token, rcRoot).tryGet)[0] ==
+        ecNotAuthorised
+      check other.endOf().ended
+      # Runtime and capability policy: the decision is asked for the consumer
+      # of the Runtime its connection authenticated.
+      var rc = f.rcOpen()
+      let (code, routes) = rc.establish("k1")
+      check code == ecOk
+      let asked = f.e.answers().filterIt(it.request.action == AuthzAction.aaRoute)
+      check asked.len > 0
+      check asked.allIt(
+        it.request.consumer.isForwarded and
+          it.request.consumer.forwardedParts.runtime == a.id and
+          it.request.consumer.forwardedParts.instance == Consumer
+      )
+      # Route policy: the ticket is good only from the Runtime it was made for,
+      # whose session is bound to its own connection's exporter value.
+      let t = routes[0].ticketOf
+      let (byC, sc) = f.session(t, c)
+      check byC == ecNotAuthorised
+      var kc = sc
+      kc.close()
+      let (byA, sa) = f.session(t)
+      check byA == ecOk
+      var ka = sa
+      let mine = ka.s.takeChannelBinding()
+      check mine.isOk
+      if mine.isOk:
+        check f.e.remoteSessionsForTests(routes[0].route) == @[mine.get]
+      ka.close()
+      rc.close()
+      f.finish()
+
   suite "run.remote-routes: the route's end (RUNTIME l.2966, l.3313-3315, l.3337-3340)":
     teardown:
       leftover()

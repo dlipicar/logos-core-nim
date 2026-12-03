@@ -7,13 +7,14 @@
 #   informative           no requirements to test
 #   out-of-scope:<why>    normative, but not this repository's to implement
 
-# logosd follows §5.1's bootstrap and publishes the §5.4 deployment document (daemon/docs/DEPLOYMENT.md;
+# logosd follows §5.1's bootstrap and publishes the §5.4 deployment document (logosd-nim/docs/DEPLOYMENT.md;
 # DECISIONS I97, G310). Every gated §5.4 unit is claimed under G309: by inspection where the
 # document answers its item truthfully, none included, with tests where the answer is checked
-# against the code (daemon/tests/test_deployment.nim); `spectrace deploydoc` keeps the two in step.
+# against the code (logosd-nim/tests/test_deployment.nim); `spectrace deploydoc` keeps the two in step.
 # At the close of Tier 5 (DECISIONS G702, I178; Batch E1 & E3, TF-43 interim), a complete Logos
-# module system is claimed for `logosd` on Linux and macOS (member set: Runtime + `lcn_orchestrator`,
-# Module Loader, Capability Authority, and Package Manager; no Credential Store).
+# module system is claimed for a `logosd` session with a `package_manager` section on Linux and macOS
+# (G768; member set: Runtime + `lcn_orchestrator`, Module Loader, Capability Authority, and Package
+# Manager; no Credential Store).
 default = "claimed"
 
 [sections]
@@ -39,8 +40,8 @@ default = "claimed"
 "BCP-0096" = "out-of-scope:daemon"
 # Tier 4b step 4b-8a (I97) & Tier 5 close (G702, I178): the §5.1 composition units logosd meets
 # are claimed by core and daemon tests (BCP-0021 to BCP-0024), now under the E1 complete-system
-# claim for `logosd` on Linux and macOS (Runtime + `lcn_orchestrator`, Module Loader, Capability
-# Authority, Package Manager; no Credential Store; TF-43 interim confirmed under E3). The §5.2,
+# claim for a `logosd` session with a `package_manager` section (G768: Runtime + `lcn_orchestrator`,
+# Module Loader, Capability Authority, Package Manager; no Credential Store; TF-43 interim confirmed under E3). The §5.2,
 # §5.3 and §5.5 rules on fixed and selected profiles, and the fail-closed rules of §5.4, are
 # claimed by tags and inspection items.
 "BCP-0021" = "claimed"

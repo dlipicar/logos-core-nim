@@ -679,7 +679,7 @@ The mark is the only way a hosted module gets the reserved `logos_` prefix: the 
 instance's Module Host (the carrier's `init` has `system: true`), the host accepts its name and the
 `logos.` rules of its contracts, and the Runtime completes its probe as a system binding, which
 accepts the reserved call surface. Without the mark a hosted module with a reserved name is refused
-by its host, as before. logosd writes the mark for the instance it composes ([DAEMON.md](../daemon/docs/DAEMON.md)
+by its host, as before. logosd writes the mark for the instance it composes ([DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md)
 §3, "The derived host configuration").
 
 ### `artifact_adoption`
@@ -702,7 +702,7 @@ Every other fact still has to be equal: a changed artifact id, `hash_suite`, str
 contract, `requires`, permission or configuration declaration is refused as for an unlisted instance
 ("Persistent Runtime state", below), with "the configured artifact id is …, the retained one …" or
 "… this session cannot be upgraded in place (G505)". logosd lists the instances it composes itself,
-`lcn_call` and `package_manager`, and never an operator's ([DAEMON.md](../daemon/docs/DAEMON.md) §3).
+`lcn_call` and `package_manager`, and never an operator's ([DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §3).
 
 ### `stop_deadlines`
 
@@ -731,7 +731,7 @@ during it.
 
 Protected construction input for one instance (DECISIONS G400; RUNTIME l.1600-1601): bytes only the
 embedding host sets, which the instance reads at its initialization. logosd uses it to hand the
-Package Manager its `lcn.pm_input` ([DAEMON.md](../daemon/docs/DAEMON.md) §3). Optional; when present, not empty.
+Package Manager its `lcn.pm_input` ([DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §3). Optional; when present, not empty.
 
 | Field | Meaning |
 |---|---|
@@ -1524,7 +1524,9 @@ Runtime's life: a host that cycles many distinct artifacts through one Runtime s
   `expires_at` is never extended (DECISIONS G170).
 - **Time assurance** (RUN-0940). The host's wall clock is trusted for `valid_until`. Each validity is
   also held on a monotonic clock fixed when the decision is received, so a backward step of the wall
-  clock never extends authority and a forward step ends it early. There is no skew tolerance.
+  clock never extends authority and a forward step ends it early. There is no skew tolerance. A remote
+  peer's certificate is judged by the same host clock, read apart at each handshake, with a floor
+  ([REMOTE.md](REMOTE.md), "The model").
 - **Events.** A subscription is decided when it is activated and again at each delivery, and a
   publication at each delivery (DECISIONS G175). Under an authority that issues only single-use
   decisions, every delivery costs two evaluations on the publishing thread. A subscription whose
@@ -1548,7 +1550,7 @@ Runtime's life: a host that cycles many distinct artifacts through one Runtime s
   evicting cached decisions for the instance as consumer, target, or backing provider), so policy rules naming
   `packages: [...]` and `signers: [...]` match package-backed instances (`docs/AUTHORITY-POLICY.md`). Non-package
   instances carry neither `selection.package` nor `selection.signer`. A host does not supply the facts. logosd's
-  deployment document states it ([DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md) §11).
+  deployment document states it ([DEPLOYMENT.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DEPLOYMENT.md) §11).
 - **What the Runtime retains about decisions** (RUNTIME l.1661-1663, RUN-0330). The last 4096
   authorization answers, in memory: for each, the consumer, operation, target, decision id, source,
   outcome and the grants it used. They are lost at exit; the authority's own audit is what persists.
@@ -1686,7 +1688,7 @@ identity, and every configured instance is new.
 - **Retention.** Retiring an instance keeps its state directory and reserves its state assignment:
   retirement is not deletion (BCP l.400). The library deletes no state directory. A host removes a
   retired instance's directory offline, with the Runtime stopped (logosd's `logosctl state purge`,
-  [DAEMON.md](../daemon/docs/DAEMON.md) §11; DECISIONS G143), and never one a state transfer still owes (its
+  [DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §11; DECISIONS G143), and never one a state transfer still owes (its
   replacement's directory missing: start the Runtime once first). The tombstone keeps the
   assignment reserved, so it is never reused. A name in `state_root` starting with `+` is the
   Runtime's (an unfinished copy or purge) and is removed at the next start. A replacement

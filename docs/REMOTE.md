@@ -8,7 +8,7 @@ consumers; remote routes to this Runtime's providers with their provider session
 a source connecting to another Runtime's Runtime Control and providers.
 
 The decisions are DECISIONS G407 to G417 and G570 to G575. The files and commands are in
-[DAEMON.md](../daemon/docs/DAEMON.md) §3 (the `remote` section), §6a (the remote trust input), §6b (the TLS
+[DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §3 (the `remote` section), §6a (the remote trust input), §6b (the TLS
 credential), §6c (durable disables) and §10 (remote surfaces).
 
 ## The model
@@ -21,6 +21,14 @@ credential), §6c (durable disables) and §10 (remote surfaces).
   credential new`. Each peer holds the certificate as a *direct anchor*: the exact DER certificate this
   Runtime presents (owner decision B2; DECISIONS G324). No certificate authority is involved, and no
   certificate that is not itself an anchor is accepted.
+- **Time assurance** (RUN-0940; DECISIONS G325). A peer's certificate must be valid at the time of its
+  handshake, by the host's wall clock (`transport/tls/verify.nim`, steps 1 and 6). A clock that cannot be
+  read, or reads before a floor fixed in the source (2026-11-17T00:00:00Z), fails every handshake. The
+  floor catches a clock reset to the epoch, not one a few days off. There is no skew tolerance, and an
+  open connection is not judged again when its certificate ends. Certificate validity, decision expiry and
+  route deadlines rest on that one clock, each read on its own: the last two are also held on a monotonic
+  clock ([HOST-CONFIG.md](HOST-CONFIG.md), "Under `capability-authority`"), and the floor is the
+  handshake's alone.
 - **One trust input.** `<session>/remote/trust.cbor` holds the anchors of the peers this Runtime trusts
   and their enrollment records, under one revision with its own continuity mark. It is apart from the
   package trust file, and its records are RUNTIME's published `logos.runtime_enrollment` schema
@@ -179,7 +187,7 @@ listener, and only for a consumer the policy allows.
   Control during an incident does not get it back, enabled, at the next start. The disables are kept in
   `state/remote-exposure.cbor`; `logosctl remote exposure list` shows them, `logosctl remote exposure
   reset` removes them at the next start, and changing the listener's or export's configuration entry
-  drops its disable ([DAEMON.md](../daemon/docs/DAEMON.md) §6c). A disable whose record cannot be written stays in
+  drops its disable ([DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §6c). A disable whose record cannot be written stays in
   force for the run and its call fails, saying so.
 
 ## Runtime Control for another Runtime's consumers

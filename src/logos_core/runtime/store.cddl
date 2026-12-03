@@ -60,8 +60,9 @@ lcn.rs_origin =
   { kind: "host" } /
   { kind: "instance", instance: tstr .size (1..128), ? runtime: tstr .size (1..128) }
 
-; A retired host-assigned instance id, and the host-assigned state
-; assignment it keeps reserved. Runtime-assigned names need no tombstone.
+; A retired instance id kept as a tombstone, and the state assignment it keeps
+; reserved: every host-assigned id, and a Runtime-assigned one that holds a
+; state assignment (engine.nim, retireMutation).
 lcn.rs_retired = {
   instance: tstr .size (1..128),
   ? state_assignment: tstr .size (1..128),

@@ -555,26 +555,51 @@ when defined(posix) or defined(windows):
       releaseAll()
       e.finish()
 
-    test "[PKG-0093] [IMPL-DECISION G400] a trust input that selects a profile fails initialization":
-      var t = trustOf([anchorOf("org", ["app", "lib"], orgPub)])
-      t.catalog = LcnTrustSelection(selected: Opt.some("logos.catalog-signing.x"))
-      let cfg = hosted(pmInputBytes(t.trustBytes))
-      cfg.stock()
-      let e = fixtureEngine(cfg)
-      discard e.started(fakeRecord(), "hf")
-      let v = e.create(pmRecord(), "pm").tryGet
-      let s = e.start(v.instance)
-      check s.isErr or s.get.state != msReady
-      let after = e.view("pm").tryGet
-      check after.state != msReady
-      check after.failure.isSome
-      if after.failure.isSome:
-        # The Runtime records `_MODULE_init`'s code only; the field is named in the
-        # operator's log (the next test).
-        check after.failure.get.reason == "_MODULE_init() failed with MODULE_ERROR"
-      check not fileExists(cfg.stateRoot.get / "p" / ".lcn-protected-input")
-      releaseAll()
-      e.finish()
+    test "[PKG-0093] [PKG-0453] [PKG-0460] [PKG-0518] [IMPL-DECISION G400] a trust input that selects a profile, or states a limit it has no field for, fails initialization: a configuration failure, before any package is processed and before any method could answer a package error":
+      proc trustSelecting(part, id: string): seq[byte] =
+        var t = trustOf([anchorOf("org", ["app", "lib"], orgPub)])
+        let selected = LcnTrustSelection(selected: Opt.some(id))
+        if part == "catalog":
+          t.catalog = selected
+        else:
+          t.provenance = selected
+        t.trustBytes
+
+      proc trustWithLimit(): seq[byte] =
+        # The member's name is this test's own (PM l.668-669 names none).
+        let v = trustOf([anchorOf("org", ["app", "lib"], orgPub)]).toCbor
+        v.lookup("provenance").get.entries.add((cbor("max_envelope_bytes"), cbor(1)))
+        encodeCbor(v)
+
+      for (what, trust) in [
+        ("catalog", trustSelecting("catalog", "logos.catalog.x")),
+        ("provenance", trustSelecting("provenance", "logos.provenance.x")),
+        (
+          "provenance-signing",
+          trustSelecting(
+            "provenance", "logos.provenance-signing.dsse-slh-dsa-sha2-192s"
+          ),
+        ),
+        ("limit", trustWithLimit()),
+      ]:
+        checkpoint what
+        let cfg = hosted(pmInputBytes(trust))
+        cfg.stock()
+        let e = fixtureEngine(cfg)
+        discard e.started(fakeRecord(), "hf")
+        let v = e.create(pmRecord(), "pm").tryGet
+        let s = e.start(v.instance)
+        check s.isErr or s.get.state != msReady
+        let after = e.view("pm").tryGet
+        check after.state != msReady
+        check after.failure.isSome
+        if after.failure.isSome:
+          # The Runtime records `_MODULE_init`'s code only; the field is named in the
+          # operator's log (the next test).
+          check after.failure.get.reason == "_MODULE_init() failed with MODULE_ERROR"
+        check not fileExists(cfg.stateRoot.get / "p" / ".lcn-protected-input")
+        releaseAll()
+        e.finish()
 
     test "[PKG-0093] [IMPL] a refused input is in the operator's log, naming the field":
       var t = trustOf([anchorOf("org", ["app", "lib"], orgPub)])

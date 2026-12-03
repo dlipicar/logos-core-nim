@@ -14,7 +14,7 @@ bound (§8, §12, §13); 5-5-2 the store's root and extraction (§8, §9); 5-5-3
 logosd composes as the reserved instance `package_manager` (§14); 5-6a-2 binds it as the Runtime's
 system service, which `get_runtime_handoff` serves; 5-6b-1 serves the readers and the two lists,
 5-6b-2 the watch and progress (§15), and 5-6b-3 gives them to `logosctl package` and `catalog` through
-`lcn_call` ([DAEMON.md](../daemon/docs/DAEMON.md) §7a).
+`lcn_call` ([DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §7a).
 
 ## 1. Placement and the data path
 
@@ -84,7 +84,7 @@ initialization fails. A refused input fails `_MODULE_init` with `MODULE_ERROR`; 
 only that code, and the Package Manager's log line names the field ("package-manager: initialization
 failed: lcn.pm_input is refused: …").
 
-**In logosd** the value comes from daemon-config's `package_manager` section ([DAEMON.md](../daemon/docs/DAEMON.md)
+**In logosd** the value comes from daemon-config's `package_manager` section ([DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md)
 §3; G399): the bindings, the catalog and the bounds as the operator wrote them, the resolver limits
 it names or logosd's preset, the trust file's bytes as that start accepted them, the readers
 (`package_manager.readers`, else `lcn_call` when logosd composes it) and its Runtime's id. logosd runs the
@@ -250,7 +250,7 @@ driver holds for the operation's life, on the module thread:
   the operator's log names the key and its value.
 
 The locator encodings of each provider are STORAGE-FETCH §5's table. In logosd the bindings are
-`package_manager.storage` ([DAEMON.md](../daemon/docs/DAEMON.md) §3), each naming a `hosted_dynamic` instance that
+`package_manager.storage` ([DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §3), each naming a `hosted_dynamic` instance that
 provides `lcn.storage_fetch`; the system rules S9 to S11 grant the routes to those instances, the
 three calls and the event, and `list_modules`, which is not narrowed to them (DAEMON.md §5).
 
@@ -435,7 +435,7 @@ Part 5-5-3 (DECISIONS G446's spool half, G447; `pm/worker.nim`, `pm/jobs.nim`, `
 - **Its share:** the archives spooled at once are at most 4 × `archive_bytes` in all, 4 GiB at the
   default. A retrieval whose archive would pass it waits, first in, first out, until a file is deleted;
   the first always fits. A mutation keeps its selected archives for extraction under a budget of its
-  own (§11), so the host's spool is at most 8 × `archive_bytes` ([DEPLOYMENT.md](../daemon/docs/DEPLOYMENT.md) §12).
+  own (§11), so the host's spool is at most 8 × `archive_bytes` ([DEPLOYMENT.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DEPLOYMENT.md) §12).
 - **A full disk:** a spool write that fails makes the archive unavailable, as a failed read does (PM
   l.1094), so its operation fails `package-unavailable`; the operator's log names the state directory's
   file system and the cause. It is not resource exhaustion.
@@ -581,7 +581,7 @@ Step 5-6a-1 (DECISIONS G490, G491, G494, G495, G500; the owner's Q2, Q7 (b), Q11
   once by `pm/responses.nim` (§12) and handed to the kit as they are (G494), and the kit's boundary
   still checks them against the contract before they leave.
 - **Who runs it** (G491). logosd composes it from its configuration's `package_manager` section
-  ([DAEMON.md](../daemon/docs/DAEMON.md) §3): the reserved instance `package_manager`, `hosted_dynamic` in its own
+  ([DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §3): the reserved instance `package_manager`, `hosted_dynamic` in its own
   Module Host, with PM App A as its primary contract (`pm/contractset.nim`, from the pinned documents;
   so the Runtime gives it a provider record) and the state assignment `package_manager.state`, and starts
   it after the operator's start list. The library is the one installed with logosd (`lib/logos-core/`), checked against the
@@ -621,13 +621,13 @@ Step 5-6b-1 (DECISIONS G498, G499, G500, I143; C4; the owner's Q7 (b)) and step 
 G504, I144; the owner's Q11 and Q12 (a)).
 
 - **Readers** (G498; PM l.1636-1648). The protected input names them (§2): in logosd,
-  `package_manager.readers` ([DAEMON.md](../daemon/docs/DAEMON.md) §3), else `lcn_call` when logosd composes it, else
+  `package_manager.readers` ([DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §3), else `lcn_call` when logosd composes it, else
   none; an empty list is none. A caller is a reader when it is an ordinary module caller of the named
   Runtime whose module instance is listed; a SYSTEM_SERVICE caller never is. The facade checks it on
   every call, before any filter, snapshot or cursor (PKG-0529), and on every page (PKG-0385). A reader
   sees every record and a non-reader none (PKG-0530). The list is fixed for the realization: a change
   applies at the next start. Which methods a reader may call at all stays the Runtime's authority:
-  logosd grants `lcn_call`'s (S14, [DAEMON.md](../daemon/docs/DAEMON.md) §5; G503), and another reader needs the
+  logosd grants `lcn_call`'s (S14, [DAEMON.md](https://github.com/logos-co/logosd-nim/blob/master/docs/DAEMON.md) §5; G503), and another reader needs the
   operator's grants.
 - **`limit`.** Absent, 100; 1 to 1000; 0 or more than 1000 is `invalid-request` (l.1640).
 - **`list_packages`** (l.1656-1657): the catalog's `lgx` entries (§14) in its canonical order, each
