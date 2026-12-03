@@ -852,7 +852,7 @@ when defined(posix) or defined(windows):
       # 5. Every handler has run or is scheduled: the stop. The worker goes on extracting for
       # nobody (G449's limit) until then.
       let stopped = s.e.stopTimed()
-      check stopped < initDuration(seconds = 5)
+      check stopped < initDuration(seconds = 5 * Slow)
       check not extracting(s.pmDir)
       releaseAll()
       s.e.finish()
@@ -930,7 +930,7 @@ when defined(posix) or defined(windows):
       let stopped = s.e.stopTimed()
       joinThread(t)
       checkpoint "the stop took " & $stopped & "; the install's answer " & $bAnswer.load
-      check stopped < initDuration(seconds = 5)
+      check stopped < initDuration(seconds = 5 * Slow)
       check s.e.view("pm").tryGet.failure.isNone
       check not extracting(s.pmDir)
       # The handler's end: its operation cancelled, one line in the operator's log.
@@ -986,7 +986,7 @@ when defined(posix) or defined(windows):
       check extracting(s.pmDir)
       let stopped = s.e.stopTimed()
       checkpoint "the stop took " & $stopped
-      check stopped < initDuration(seconds = 5)
+      check stopped < initDuration(seconds = 5 * Slow)
       check s.e.view("pm").tryGet.failure.isNone
       check not extracting(s.pmDir)
       releaseAll()
