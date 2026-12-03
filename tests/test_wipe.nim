@@ -689,6 +689,7 @@ suite "wipe: channel messages (W-12)":
     check inlineArrays(plumbing.EvalJob).len == 0
     check inlineArrays(plumbing.CallJob).len == 0
     check inlineArrays(plumbing.RcJob).len == 0
+    check inlineArrays(plumbing.HandoffJob).len == 0
     # `IoCommand.verdict.earlier`'s root (re-pin P8b, G394) is the selected
     # earlier contract's root; its input travels on the heap.
     check inlineArrays(ioapi.IoCommand) ==

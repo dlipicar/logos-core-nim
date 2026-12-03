@@ -4795,10 +4795,14 @@ proc handoffWorkerLoop(s: ptr Shared) =
     if job.quit:
       return
     var m = Msg(job: job.id, kind: mkHandoffVerified)
-    m.verdict = verifyHandoff(
+    let verdict = verifyHandoff(
       job.outcome, job.pin, job.module, job.stateAssignment, job.provisioned,
       s.payloadDepth,
     )
+    if verdict.isOk:
+      m.verified.handoff.add(verdict.get)
+    else:
+      m.verified.failure = verdict.error
     s.post(move m)
 
 proc handoffWorkerMain(s: ptr Shared) {.thread.} =
@@ -4843,10 +4847,15 @@ proc verifyDetached(st: State, job: sink HandoffJob, then: HandoffVerified) =
       )
     )
 
-proc handoffVerified(st: State, job: int, verdict: sink HandoffVerdict) =
+proc handoffVerified(st: State, job: int, note: HandoffNote) =
   var then: HandoffVerified
   if st.verifying.pop(job, then):
-    then(verdict)
+    then(
+      if note.handoff.len == 1:
+        HandoffVerdict.ok(note.handoff[0])
+      else:
+        HandoffVerdict.err(note.failure)
+    )
 
 proc handoffResolved(
     st: State, x: Inst, pe: PendingExec, verdict: HandoffVerdict
@@ -14949,7 +14958,7 @@ proc handle(st: State, m: sink Msg) =
   of mkFacadeProcEnded:
     st.facadeProcEnded(m.facadeProvider, m.facadeRun, m.facadeHow)
   of mkHandoffVerified:
-    st.handoffVerified(m.job, move m.verdict)
+    st.handoffVerified(m.job, m.verified)
   of mkRequest, mkJobDone:
     discard
   st.settle()

@@ -13877,7 +13877,11 @@ their history.
   2. a `create_module` stays in `pendingCreates`, so a request with the same key joins it (RUNTIME l.3498, l.3500), and takes
      its state assignment only when the instance is made;
   3. if the thread cannot be started, the handoff has failed (`prerequisite-unavailable`, or `declaration-unavailable`).
-- **Tests:** `tests/test_package_selection.nim` `[IMPL-DECISION G730]`.
+
+  The verdict crosses as a plain object with the handoff on the heap (`HandoffNote`), not as a `Result`: a move of the
+  message must not reset case objects nested in a branch (`MsgKind`), and no digest stays in the channel's slot (G276).
+- **Tests:** `tests/test_package_selection.nim` `[IMPL-DECISION G730]`; `tests/test_wipe.nim` `[IMPL-DECISION G276]` (the
+  message types).
 - **Status:** built 2026-12-02.
 
 ### G731 — A `create_module` that waited for its handoff is authorized again

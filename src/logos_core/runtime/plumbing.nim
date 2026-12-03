@@ -1490,6 +1490,14 @@ type
 
   HandoffVerdict* = Result[VerifiedHandoff, HandoffFailure]
 
+  HandoffNote* = object
+    ## [G730] A `HandoffVerdict` in a message. Not a `Result`: both its branches
+    ## nest case objects, which a move of the message must not reset (`MsgKind`).
+    ## The handoff is on the heap, so the channel's slot keeps no digest of it
+    ## (G276).
+    handoff*: seq[VerifiedHandoff] ## the one verified, else none and `failure`
+    failure*: HandoffFailure
+
   HandoffJob* = object
     ## [G730] What `handoffcheck.verifyHandoff` takes; `quit` ends the worker.
     quit*: bool
@@ -1528,7 +1536,7 @@ type
     of mkLoaderReply:
       loaderReply*: LoaderReply
     of mkHandoffVerified:
-      verdict*: HandoffVerdict
+      verified*: HandoffNote
     of mkIo:
       io*: IoEvent
     of mkHostEnded:
