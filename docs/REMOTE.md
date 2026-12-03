@@ -409,12 +409,16 @@ process in the `target` role (`runtime/remotesup.nim`; `remote/target.nim`):
   enforcement). Dial-side TLS handshake failures are folded and recorded by cause and verifier step,
   naming no peer (RUN-0587).
 - **A `connect_remote` this Runtime refuses itself** is NOT_AUTHORISED for the module and leaves one of
-  three diagnostics (RUN-0587), each with the consumer and the Runtime it asked for:
-  `connect_remote to the Runtime <id>: not enrolled for consumer <c>`,
-  `…: denied by decision <decision> for consumer <c>`, and
-  `…: no authority decision could be obtained or validated (<decision>) for consumer <c>`. They are
-  folded like the failed handshakes above, per consumer and kind (and per Runtime, for an enrolled one):
-  a line that stands for several names the last of them and ends in `(<n> since the last such line)`.
+  three diagnostics, each with the consumer and the Runtime it asked for:
+  `connect_remote to the Runtime <id>: not enrolled for consumer <c>` (RUN-0587),
+  `…: refused under decision <decision> for consumer <c>`, a deny or an allow narrower than the scope,
+  and apart from it `…: no authority decision could be obtained or validated (<id>) for consumer <c>`
+  (RUN-0589). They are folded like the failed handshakes above, per consumer and kind: a line that
+  stands for several names the last of them and ends in `(<n> since the last such line)`. The last two
+  are counted per Runtime, the first for all together: `(<n> since the last such line, of any Runtime)`.
+  Each line names its decision; the decisions a line only counts are in the Capability Authority's audit
+  records (`query_audit`), as far back as `audit.records` keeps them. A failed evaluation made no
+  decision: the id in its line is this Runtime's own.
 
 ## Remote-module facades and continuations (G355, G356, G697, G698)
 

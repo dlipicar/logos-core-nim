@@ -43,6 +43,7 @@ from ./routing import RuntimeControlModule
 type RcOutcome = outcome.Outcome
 
 const
+  NotEnrolled = "enrollment" ## in a `RefusalKey`: no Runtime is in that key
   OpenTimeoutMs = 15_000 ## [IMPL] bound waiting for target open_rc / open_session
   StopPollMs = 5 ## [IMPL] poll interval while deadlines are active
   LaneStopMs = 2_000 ## [IMPL] for running callbacks when the Runtime closes
@@ -314,10 +315,11 @@ type
     stopping: Table[(string, string), MonoTime]
       ## [G575] attempts whose consumer stops, and until when: they open only
       ## what a forwarded `close_route` or `renew_route` needs, and no longer
-    refused: Fold[RefusalKey] ## [RUN-0587] refusals of `connect_remote` held
+    refused: Fold[RefusalKey] ## [RUN-0587, RUN-0589] `connect_remote` refusals held
     refusedLast: Table[RefusalKey, string] ## the last one held, per key
 
-  RefusalKey = (string, string) ## (consumer, what refused it)
+  RefusalKey = (string, string)
+    ## (consumer, what refused it: `NotEnrolled`, or a kind and the Runtime)
 
   SrcReplySlot = object
     ch: Channel[SrcReply]
@@ -486,19 +488,20 @@ func shown(runtime: string): string =
   ## the id be any text.
   if isRuntimeId(runtime): runtime else: "(no Runtime id)"
 
-proc noteRefused(
-    r: RemoteSrc, consumer, targetRuntime, what: string, how: string, ofRuntime = true
-) =
-  ## [SPEC RUNTIME l.3140-3155 (RUN-0587)] A `connect_remote` this Runtime
-  ## refuses itself, kept for its observation. The Runtime is the one the
-  ## consumer asked for. Refusals of the same consumer and kind are folded
-  ## (`failfold.nim`), since a module may ask in a loop; `ofRuntime`: per
-  ## Runtime, of which there are no more than are enrolled.
+proc noteRefused(r: RemoteSrc, consumer, targetRuntime, what, how: string) =
+  ## [SPEC RUNTIME l.3140-3155] A `connect_remote` this Runtime refuses itself,
+  ## kept for its observation: an enrollment failure (RUN-0587, l.3144), and a
+  ## refusal under a decision apart from no decision (RUN-0589, l.3146). The
+  ## Runtime is the one the consumer asked for. Refusals of the same consumer
+  ## and kind are folded (`failfold.nim`), since a module may ask in a loop: all
+  ## that are not enrolled together, the others per Runtime, of which there are
+  ## no more than are enrolled.
   r.tell(
     SrcMsg(
       kind: smRefused,
       textA: consumer,
-      textB: (if ofRuntime: what & " " & targetRuntime else: what),
+      textB: (if what == NotEnrolled: what
+      else: what & " " & targetRuntime),
       textC:
         "connect_remote to the Runtime " & shown(targetRuntime) & ": " & how &
         " for consumer " & consumer,
@@ -1350,7 +1353,10 @@ proc reportRefused(
   for (k, count) in held:
     var last = ""
     discard st.refusedLast.pop(k, last)
-    r.engine.diagnose(last & " (" & $count & " since the last such line)")
+    r.engine.diagnose(
+      last & " (" & $count & " since the last such line" &
+        (if k[1] == NotEnrolled: ", of any Runtime)" else: ")")
+    )
 
 proc hasActiveDeadlines(st: ActorState): bool =
   if st.openWaiters.len > 0 or st.lastCalls.len > 0 or st.refused.due.isSome:
@@ -2401,9 +2407,7 @@ proc openRcConn(
   let enr = r.ask(SrcMsg(kind: smCheckEnroll, textA: targetRuntime))
   if not enr.ok:
     if enr.cause != flOwn and not skipLocalAuth:
-      r.noteRefused(
-        consumer, targetRuntime, "enrollment", "not enrolled", ofRuntime = false
-      )
+      r.noteRefused(consumer, targetRuntime, NotEnrolled, "not enrolled")
     return err(callError(ecNotAuthorised, "not authorised", enr.cause))
   let localRuntimeId = enr.textA
   var authUntil: Opt[uint64]
@@ -2413,7 +2417,10 @@ proc openRcConn(
       if auth.by.isSome:
         if auth.verdict == avRefuse:
           r.noteRefused(
-            consumer, targetRuntime, "denial", "denied by decision " & auth.by.get
+            consumer,
+            targetRuntime,
+            "decision",
+            "refused under decision " & auth.by.get, # a deny, or a narrower allow
           )
         else:
           r.noteRefused(
