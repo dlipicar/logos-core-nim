@@ -10,6 +10,7 @@
 
 import std/[sequtils, strutils, sysrand]
 import unittest2
+import ./support/requirelog
 import results
 import logos_sdk_common/base/[wipe, wipeaudit]
 import ../src/logos_core/transport/tls/boring

@@ -16,6 +16,7 @@
 when defined(posix):
   import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
   import unittest2
+  import ./support/requirelog
   import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/engine
   import logos_sdk_common/abi/types

@@ -12,6 +12,7 @@
 
 import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
 import unittest2
+import ./support/requirelog
 import ../src/logos_core/runtime/engine
 import ../src/logos_core/runtime/[bindings, callside, events, native, realizer]
 from ../src/logos_core/runtime/rcevents import setReportDelayForTests

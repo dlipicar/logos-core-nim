@@ -5,6 +5,7 @@
 when defined(posix) or defined(windows):
   import std/[atomics, locks, monotimes, os, strutils, times]
   import unittest2
+  import ./support/requirelog
   import results
   import logos_sdk_common/abi/[host, types]
   import logos_sdk_common/cbor

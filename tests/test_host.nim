@@ -7,6 +7,7 @@
 import
   std/[atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads, unicode]
 import unittest2
+import ./support/requirelog
 import logos_sdk_common/cbor
 import logos_sdk_common/abi/[host, types]
 import logos_sdk_common/crypto/blake3

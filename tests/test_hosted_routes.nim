@@ -31,6 +31,7 @@ when defined(posix) or defined(windows):
   when defined(windows):
     from ../src/logos_core/transport/io/sock import WinFileInfo, winFileInfo
   import unittest2
+  import ./support/requirelog
   import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/[engine, hostsup]
   import logos_sdk_common/abi/types

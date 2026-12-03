@@ -10,6 +10,7 @@
 when defined(posix) or defined(windows):
   import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
   import unittest2
+  import ./support/requirelog
   import results
   import logos_sdk_common/abi/types
   import logos_sdk_common/cbor

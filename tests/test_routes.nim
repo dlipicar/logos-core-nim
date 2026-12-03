@@ -13,6 +13,7 @@ import
   std/
     [algorithm, atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads]
 import unittest2
+import ./support/requirelog
 import ../src/logos_core/runtime/engine
 import logos_sdk_common/abi/[checks, types]
 import ../src/logos_core/runtime/[invoke, remotemarked, routes]
