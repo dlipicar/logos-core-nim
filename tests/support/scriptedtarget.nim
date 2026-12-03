@@ -239,8 +239,13 @@ when defined(posix) or defined(windows):
       while on[].load and not t.stopping.load:
         await sleepAsync(milliseconds(5))
 
-  proc pump(t: ScriptedTarget, s: TlsStream, rcB: Boundary, sub: Subscribe) {.async.} =
-    ## The Events of one subscription, and its end.
+  type EndedSubs = ref seq[uint64] ## ids a connection's Unsubscribes ended
+
+  proc pump(
+      t: ScriptedTarget, s: TlsStream, rcB: Boundary, sub: Subscribe, ended: EndedSubs
+  ) {.async.} =
+    ## The Events of one subscription, and its end. None follows the answer to
+    ## its Unsubscribe [SPEC TRANSPORT l.567].
     let data = encode(
         LogosNSRuntimeControlInventoryChangedEvent(
           collection: LogosNSRuntimeControlInventoryCollection(
@@ -255,7 +260,7 @@ when defined(posix) or defined(windows):
       doAssert false, "scriptedtarget commitEvent failed: " & error.msg
       return
     var sent = 0
-    while not t.stopping.load:
+    while not t.stopping.load and sub.id notin ended[]:
       if sent < t.emit.load:
         inc sent
         let w = await s.writeFrame(
@@ -290,10 +295,10 @@ when defined(posix) or defined(windows):
         await sleepAsync(milliseconds(5))
 
   proc pumpSpawned(
-      t: ScriptedTarget, s: TlsStream, rcB: Boundary, sub: Subscribe
+      t: ScriptedTarget, s: TlsStream, rcB: Boundary, sub: Subscribe, ended: EndedSubs
   ) {.async: (raises: []).} =
     try:
-      await t.pump(s, rcB, sub)
+      await t.pump(s, rcB, sub, ended)
     except CatchableError:
       discard
 
@@ -365,6 +370,7 @@ when defined(posix) or defined(windows):
         # Intentionally never answer; keep connection open until client closes!
       return
 
+    let ended = new EndedSubs
     while not t.stopping.load:
       let rf = await s.readFrame()
       if rf.isErr or rf.get.isNone:
@@ -374,6 +380,8 @@ when defined(posix) or defined(windows):
         return
       if dm.kind in {mkSubscribe, mkUnsubscribe}:
         let id = if dm.kind == mkSubscribe: dm.subscribe.id else: dm.unsubscribe.id
+        if dm.kind == mkUnsubscribe:
+          ended[].add(id)
         discard await s.writeFrame(
           encodeCbor(
             toCbor(
@@ -386,7 +394,7 @@ when defined(posix) or defined(windows):
         )
         if dm.kind == mkSubscribe:
           discard t.subscribes.fetchAdd(1)
-          asyncSpawn t.pumpSpawned(s, rcB, dm.subscribe)
+          asyncSpawn t.pumpSpawned(s, rcB, dm.subscribe, ended)
         else:
           discard t.unsubscribes.fetchAdd(1)
         continue
@@ -691,6 +699,8 @@ when defined(posix) or defined(windows):
       joinThread(t.thread)
       t.started = false
     t.cfgChan.close()
+    while t.establishes.tryRecv()[0]:
+      discard # a closed channel keeps what nobody read
     t.establishes.close()
     freeShared(t)
 

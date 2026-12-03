@@ -1117,8 +1117,15 @@ when defined(posix) or defined(windows):
 
     test "[SPEC INTERFACE l.1471-1484] [IMPL-DECISION G710] [IMPL-DECISION G712] a handler that blocks delays neither another consumer nor its own completions; at its bound the subscription ends, once reported":
       let (w, s) = nextCaseDir()
-      let p =
-        newRemotePair(w, s, partyA, partyB, partyC, PairOpts(withSecondConsumer: true))
+      const Bound = 8
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(withSecondConsumer: true, srcEventBound: Bound),
+      )
       defer:
         p.finish()
       let st =
@@ -1156,9 +1163,12 @@ when defined(posix) or defined(windows):
       check until(d1.returned.load == 1 and d2.returned.load == 1)
       c1.vtable.release(addr c1)
       c2.vtable.release(addr c2)
-      # One event runs and `rcQueue`'s 256 wait: the next one ends it.
-      st.emit.store(300)
-      check until(e2.returned.load == 300 and st.unsubscribes.load == 1)
+      # One event runs and `Bound` wait: the next one ends it. The other
+      # consumer's are sent one by one, so that its own bound plays no part.
+      for n in 2 .. Bound + 4:
+        st.emit.store(n)
+        check until(e2.returned.load == n)
+      check until(st.unsubscribes.load == 1)
       check end1.begun.load == 0
       e1.hold.store(false)
       check until(end1.returned.load == 1)
@@ -1318,17 +1328,20 @@ when defined(posix) or defined(windows):
       defer:
         stopScriptedTarget(st)
       const Connect = "rc:?"
+      proc asked(): int =
+        received().countIt(it.what == Connect and it.consumer == "c1")
+
       var revision = 0'u64
       proc changed() =
-        ## A policy change that affects no execution.
+        ## A policy change that affects no execution, processed: its evaluation
+        ## was asked for.
+        let before = asked()
         inc revision
         check publish(
           PolicyChangedName,
           policyChanged(revision - 1, revision, Opt.some(newSeq[(string, string)]())),
         )
-
-      proc asked(): int =
-        received().countIt(it.what == Connect and it.consumer == "c1")
+        check until(asked() > before)
 
       template call(rb: LogosRuntimeControlBinding): ErrorCode =
         rcCall(addr rb, "get_self", @[0xA0'u8]).code
@@ -1364,7 +1377,6 @@ when defined(posix) or defined(windows):
         check asked() == before
         changed()
         check call(rb) == ecOk
-        check asked() > before
         st.emit.store(1)
         check until(e.returned.load == 1)
         # No decision: nothing goes through, and nothing is lost.
@@ -1380,10 +1392,11 @@ when defined(posix) or defined(windows):
         check until(e.returned.load == 3)
         # A refusal ends it, with the call in flight and the subscription.
         st.holdSelf.store(true)
+        let held = st.held.load
         var c: LogosAsyncCall
         check prepareOn(addr rb, d, c) == ecOk
         c.vtable.submit(addr c)
-        check until(st.held.load == 1)
+        check until(st.held.load == held + 1)
         if refusal == "narrower":
           setScript(
             Rule(

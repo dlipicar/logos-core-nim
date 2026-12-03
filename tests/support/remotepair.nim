@@ -386,6 +386,7 @@ when defined(posix) or defined(windows):
       srcPolicy*: AuthzPolicy
       srcCaPolicy*: Opt[seq[byte]]
       srcFakeCa*: bool ## `support/fakeca` as the source's Capability Authority
+      srcEventBound*: int ## [G710] 0: `newRemoteSrc`'s own
       srcEnrolled*: seq[Party] ## default: @[dst]
       srcStopDeadlineMs*: int
       srcFacades*: seq[RemoteFacadeConfig]
@@ -673,7 +674,13 @@ when defined(posix) or defined(windows):
         )
       )
     let src = newEngine(srcCfg)
-    let srcRsrc = newRemoteSrc(src, srcSup, srcParty.id, srcEnrolledIds)
+    let srcRsrc =
+      if opts.srcEventBound == 0:
+        newRemoteSrc(src, srcSup, srcParty.id, srcEnrolledIds)
+      else:
+        newRemoteSrc(
+          src, srcSup, srcParty.id, srcEnrolledIds, eventBound = opts.srcEventBound
+        )
     src.remoteSrc = srcRsrc
     src.remoteSrcHooks = makeRemoteSrcHooks()
     for fc in opts.srcFacades:
