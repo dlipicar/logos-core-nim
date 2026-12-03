@@ -112,6 +112,8 @@ when defined(posix) or defined(windows):
       holdSelf*: Atomic[bool] ## and `get_self`
       holdHello*: Atomic[bool] ## and the Runtime Control Hello
       muteClose*: Atomic[bool] ## `close_route` gets no answer
+      refusedWith*: Atomic[int]
+        ## the code of the ProtocolError that answered the Hello response; -1: none
       cancels*: Atomic[int] ## in smUnresponsiveRc
       subscribes*, unsubscribes*: Atomic[int]
       emit*: Atomic[int] ## how many Events each subscription has had in all
@@ -250,6 +252,9 @@ when defined(posix) or defined(windows):
         let f = await s.readFrame()
         if f.isErr or f.get.isNone:
           return
+        let m = decodeMessage(f.get.get.body)
+        if m.isOk and m.get.kind == mkProtocolError:
+          t.refusedWith.store(ord(m.get.protocolError.code))
 
   type EndedSubs = ref seq[uint64] ## ids a connection's Unsubscribes ended
 
@@ -340,7 +345,7 @@ when defined(posix) or defined(windows):
           )
         )
       )
-      discard await s.writeFrame(errFrame)
+      await t.badHello(s, errFrame)
       return
     # RC Hello
     t.tokens.send(h.token)
@@ -693,6 +698,7 @@ when defined(posix) or defined(windows):
       replayed: cfg.replayed,
     )
     let t = createShared(ScriptedTargetObj)
+    t.refusedWith.store(-1)
     t.cfgChan.open()
     t.establishes.open()
     t.tokens.open()

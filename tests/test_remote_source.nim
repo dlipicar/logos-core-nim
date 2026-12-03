@@ -697,7 +697,7 @@ when defined(posix) or defined(windows):
       rb.vtable.release(addr rb)
 
   suite "run.remote_source: scripted TLS target (RUN-0508, RUN-0532, RUN-0535, RUN-0538, RUN-0587, TRN-0222, IFC-0497, IFC-0941, G575)":
-    test "[RUN-0508] [IFC-0497] [IFC-0502] [IFC-0941] a Hello response with another module, a token or another root fails connect_remote with Transport's own code, no binding and no open connection":
+    test "[RUN-0508] [IFC-0497] [IFC-0502] [IFC-0941] [TRN-0277] a Hello response with another module, a token or another root fails connect_remote with Transport's own code, which goes back as a ProtocolError, with no binding and no open connection":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)
       defer:
@@ -719,6 +719,8 @@ when defined(posix) or defined(windows):
         check rb.noBinding
         check st.hellos.load == 1
         check until(st.activeConns.load == 0) # the target waits for the source to end it
+        # [SPEC TRANSPORT l.513-517] The failure's code, then the close.
+        check st.refusedWith.load == ord(code)
 
     test "[RUN-0508] [TRN-0222] [RUN-0044] [RUN-0587] [IFC-0502] [IFC-0941] another enrolled peer fails the handshake as NOT_AUTHORISED, recorded as an authentication failure of the dial; a closed port, an unenrolled Runtime and a denied connect_remote keep their own codes and are none":
       let (w, s) = nextCaseDir()
@@ -1076,6 +1078,9 @@ when defined(posix) or defined(windows):
         check materializeOn(addr rb, "route-once-1", p.meterRoot, p.meterSchema, h1).code ==
           ecNotAuthorised
         check st.ticketOffers.load == 1
+        # The peer's own ProtocolError gets none back: the session only closes.
+        check until(st.activeConns.load == 1)
+        check st.refusedWith.load == -1
         check materializeOn(addr rb, "route-once-1", p.meterRoot, p.meterSchema, h2).code ==
           ecNotAuthorised
         check st.ticketOffers.load == 1

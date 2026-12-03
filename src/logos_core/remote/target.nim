@@ -70,6 +70,7 @@ const
   ExitLost = 70
   RuntimeControlModule = "logos_runtime_control"
   PendingLegTtlMs = 60_000 ## [IMPL] pending local leg ticket redemption window
+  RefusalMs = 500 ## [IMPL] for the ProtocolError that answers a bad Hello response
 
 type
   Phase = enum
@@ -245,6 +246,8 @@ func clipErr(s: string): string =
 
 func dialErrorCode(f: Opt[HandshakeFailure]): ErrorCode =
   ## [IFC-0941, RUN-0508, TRN-0222] Preserve authentication/enrollment vs transport.
+  ## [IMPL] NOT_AUTHORISED for our own failed check of the target: the spec
+  ## prescribes no code for it (the remark is in the comments document).
   if f.isSome and f.get.cause in {fcAuthentication, fcEnrollment}:
     ecNotAuthorised
   else:
@@ -342,6 +345,16 @@ proc dialAndHello(
   if check.isErr:
     var tmpCb = cb
     wipe(tmpCb)
+    if not check.error.peer:
+      # [SPEC TRANSPORT l.503-517 (TRN-0277)] The failing check's code
+      # goes back while the connection is writable. A peer that reads nothing
+      # holds the dial no longer than `RefusalMs`.
+      try:
+        discard await s.writeFrame(protocolError(check.error.code)).wait(
+          milliseconds(RefusalMs)
+        )
+      except AsyncTimeoutError:
+        discard
     await s.close()
     return err((check.error.code, check.error.msg))
   ok((s, cb, body))
