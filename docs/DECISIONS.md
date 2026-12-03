@@ -3977,6 +3977,10 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
 - **Status:** decided; Runtime Control built 2026-11-14 (I91, part 4b-3.1a); the host's input
   checks and own waits 2026-11-14; hosted consumers 2026-11-14 (part 4b-3.3). `test_hosted` (S-3),
   `test_hosted_routes` (C-1 to C-8, S-18).
+- **Amended 2026-12-03:** the record of a hosted subscription is looked up and used under one hold of the host's
+  lock, so an acknowledgement or an `in_handler` request for a failing subscription reaches no freed record. Core
+  `af16d3b7` (`runtime/hostsup.nim` `findSub`). Accepted by planning the same day at `ff43f756` (G416). No test: no
+  hook reaches the window.
 
 ### G268 — The end of a Module Host
 - **Kind:** GAP (K6, S4b3-1; TF-29) · **Specs:** RUNTIME l.562 (`ready` is left by an unexpected
@@ -4062,6 +4066,15 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   **Replaced 2026-11-19 (re-pin P3a; G225):** the Runtime sends `rc_subscription_ended`, and the
   host reports the end through its binding's `observe_subscription_end` registration.
 - **Status:** decided and built 2026-11-14 (I91, part 4b-3.1a). `test_hosted` (S-5).
+- **Amended 2026-12-03:** the handler of a hosted subscription on the Runtime's side holds a reference to its Module
+  Host while it runs. For a local subscription the delivery already held one before the handler began. Before, a
+  failed attempt or an ended host let go of the host's records without waiting for that handler, which still used
+  them; on a remote binding's lane, a host that ended inside the handler's own nested `unsubscribe` could be freed
+  before the handler went on.
+  - Core `b2140009` (`runtime/engine.nim` `handOver`, `runtime/rcevents.nim`) and `ff43f756` (`runtime/hostsup.nim`
+    `forwardEvent`). Accepted by planning the same day at `ff43f756` (G416).
+  - Test: `tests/test_hosted.nim` ([IMPL-DECISION G271] S-14b "the Loader fails under a Runtime Control event on its
+    way to a host …"). `ff43f756` is checked by reading only: no hook reaches its window.
 
 ### G272 — A hosted instance's execution scope and route mode
 - **Kind:** FREE · **Specs:** CA l.324-325, l.349-353 (an execution decision covers the selected
@@ -9792,6 +9805,18 @@ their history.
 - **Alternative not taken:** passing a socket pair to both sides, which needs SCM_RIGHTS on the host
   carrier, which it lacks; the served endpoint already gives a protected, Runtime-judged connection.
 - **Status:** decided 2026-11-21 with the 5-7a plan; built in 5-7a-3. `test_remote_routes`.
+- **Amended 2026-12-03 (TRANSPORT l.366-368; `TRN-0054`, `TRN-0055`; I99):** over tls-tcp and on a local leg, a
+  length prefix over the limit is answered with ProtocolError INVALID_PARAMS and the connection is closed. Nothing
+  of the body is read, frames before it are delivered, and nothing follows the ProtocolError. [IMPL] It is sent
+  within `closeWaitMs` (2 s) on tls-tcp and within 500 ms on a leg. Before, both closed without it; the local stream
+  sent it already.
+  - **Limit:** a peer that keeps sending the body may get a TCP reset before it reads the ProtocolError.
+  - **Two exceptions,** follow-ups in G416: on a leg, relayed frames can follow the ProtocolError for up to 500 ms;
+    a stream at its write bound seals none.
+  - Core `c63fb2d7` (`transport/tls/stream.nim` `readFrame`, `remote/leg.nim` `readLeg`). Tests:
+    `tests/test_remote_tls.nim`, `tests/test_remote_routes.nim` (the listener's first frame, a Runtime Control
+    connection and a provider session; a leg), `tests/test_remote_source.nim` (a target that sends one), all tagged
+    [TRN-0055]. Accepted by planning the same day at `ff43f756` (G416).
 
 ### G415 — Who may forward, and the subject of a forwarded consumer
 - **Kind:** FREE, under owner decision B5 and item O1 (a), (x), (i) · **Specs:** CA l.76-78, l.207-224,
@@ -10126,6 +10151,20 @@ their history.
 - **Status:** read and built 2026-11-26 (planning's go, after Fable's check
   `tier5-plans/fable-checks/step5-7a-3-run0587.md`), in 5-7a-3's core part. RUN-0587 claimed for a
   listener. `DAEMON.md` §10's line comes with the daemon commit after X0.5.
+- **Amended 2026-12-03, the source's side (RUNTIME l.3140-3154, l.3144 `RUN-0587`, l.3146 `RUN-0589`; G574):** a
+  `connect_remote` this Runtime refuses leaves one of three records: "not enrolled" (RUN-0587), "refused under
+  decision *id*" (a deny, or an allow narrower than the scope), "no authority decision could be obtained or
+  validated (*id*)". RUN-0589 tells the last two apart.
+  - **Repeats fold** in windows of 1 s doubling to 60 s [IMPL], one line with their count. The key is the consumer
+    and the kind, plus the Runtime for the last two. The not-enrolled line counts all Runtimes and says so. One
+    retained line may stand for several outcomes of one consumer and kind, with their count [IMPL], until the spec
+    says it (the remark is logos-lips `b730c79a`).
+  - **The decisions counted** are in the authority's audit records, for as long as `audit.records` keeps them. A
+    failed evaluation made no decision, and its id is the Runtime's own.
+  - **Built** in core `da8c7a1c` and `0d84937d` (`runtime/remotesrc.nim` `noteRefused`; `remote/failfold.nim`, now
+    generic over its key; `docs/REMOTE.md`). **Tests:** `tests/test_remote_source.nim`, the three cases with
+    [RUN-0589].
+  - A caller's failed check of the Hello response is in G416's amendment of this day.
 
 ### G416 — Source side of remote routes: `logos_remote target`, outbound Runtime Control, and C Host API boundary
 - **Kind:** FREE / IMPL · **Specs:** RUNTIME §4.4, §9.3; INTERFACE §5.2; TRANSPORT §8.1.1, §8.4.1.
@@ -10150,6 +10189,40 @@ their history.
   - Dial-side TLS handshake failures are folded by `(cause, step)` and recorded via `diagnose` naming
     no peer (RUN-0587; G571).
 - **Status:** built 2026-11-30 in step 5-7a-4 (`logos-core-nim` v0.2.1).
+- **Amended 2026-12-03 (TRANSPORT l.503-518, `TRN-0277`; G571):** after a failed check of the Hello response the
+  target process sends a ProtocolError with the check's code, within 500 ms [IMPL], and none after the peer's own
+  ProtocolError. NOT_AUTHORISED for this Runtime's own failed check of the target is [IMPL]: the spec prescribes no
+  code for it, and the remark is in the spec comments (logos-lips `5d83ce7e`). Core `d0a27252` (`remote/target.nim`
+  `dialAndHello`, `dialErrorCode`). Test: `tests/test_remote_source.nim` ([TRN-0277] "a Hello response with another
+  module, a token or another root …").
+- **Evidence 2026-12-03:** TRN-0231 is claimed by inspection (`conformance/inspection/TRN.toml`, core `85dde12a`):
+  the value that the caller's side keeps has no effect a test can see.
+- **Follow-ups, not now (2026-12-03, the last round of the review on the remote source):**
+  - The stop of a consumer (`smBeginStop`) does not end `acquireTarget`'s wait for a target process that does not
+    come up. It matters only when the stop deadline is shorter than that wait. A change of about 40 lines is
+    proposed.
+  - `smRecordSession` after a `conn_closed` of the same connection leaves a `sessionRunByConn` entry and a use of the
+    target process.
+  - A hosted materialization whose leg connection then fails holds its session until the 60 s ticket ends.
+  - The re-evaluation of an open binding (G574, O6) leaves no diagnostic when it refuses, and the facades' refusal
+    line (`noteRefusal`, G697) is not folded.
+  - `dialAndHello` does not close its stream when it is cancelled.
+  - A `close_route` can still race a facade's end as a first materialization could (G697's amendment of this day).
+    The session closes anyway.
+  - BoringSSL's alert text in a record needs a carrier field.
+  - INTERFACE l.3894: a binding's release must not be invoked from a callback that belongs to it. Where the host
+    ends inside a nested `unsubscribe` on a remote lane, the Runtime's own adapter releases the binding on that
+    lane. Our binding tolerates it.
+  - `closeSupervisor` collects the live hosts without a reference. `tryClose` refuses while one is listed.
+  - A stream at its write bound seals no ProtocolError (G414).
+  - On a leg, relayed frames can follow the ProtocolError for up to 500 ms (G414).
+- **Accepted 2026-12-03:** planning accepts core's last round of the review on the remote facades at `ff43f756`
+  (tree `df24bed6`): `bac062b6`, `b2140009`, `c63fb2d7`, `0c3641ce`, `b6136742`, `0c317c70`, `af16d3b7`, `873c3244`
+  and `ff43f756`, in G267, G271, G414, G573, G697, G711 and I99.
+  - Fable found nothing left to change in `bca323bc..ff43f756`
+    (`tier5-plans/fable-checks/core-freeze-delta-built.md`).
+  - Evidence, checked by planning: 21 suites under orc, refc and ASan on tree `14bf344c` (`0c317c70`), six of them
+    and the remote source again on `df24bed6`, 18 gates and lints, and orc on the Mac. Not run: Windows, TSan, MSan.
 
 ### G572 — Target process lifecycle: on-demand spawn, 2 s idle grace, no crash restart, once-only renew/close
 - **Kind:** IMPL · **Specs:** RUNTIME l.225-232, l.1836, §9.3; INTERFACE §5.2.
@@ -10190,13 +10263,22 @@ their history.
   spec says: at the stop the Runtime that owns each route is asked to close it, best effort, over the connections this
   consumer already has there, before l.594 invalidates them. A Runtime that sees a connection end may refuse a request
   it has just read there, so a connection with such a request unanswered outlives its invalidated binding, out of the
-  consumer's reach, until the answer or for 2 s at most; nothing else goes over it (l.1697). A consumer that comes back
-  needs a new `request_key`: a replay of the old one answers a route that its own stop closed, which is never set back
-  (l.3078-3082).
+  consumer's reach, until the answer or for 2 s at most; nothing else goes over it (l.1698-1699). A consumer that comes
+  back needs a new `request_key`: a replay of the old one answers a route that its own stop closed, which is never set
+  back (l.3078-3082).
 - **Amended 2026-12-02 (review A10):** a remote route's one-time ticket, the local leg's ticket and the Hello that
   carries the first are erased in what `remotesrc` holds of them: the kept record, the reply to the session's opener,
   the decoded records, and the message to the target process. As for G414, the codec's temporaries and the frames
   queued to the process are not, and a refc build's channels copy their messages.
+- **Amended 2026-12-03 [IMPL]:** a provider session is closed when its materialization fails after it was opened,
+  where it stayed until its local ticket's 60 s ended. Core `98b46c2c` (`runtime/bindings.nim`
+  `materializeRemoteHandle`, `hookMaterializeHosted`; `remotesrc.closeSession`). Test:
+  `tests/test_remote_source.nim` ([IMPL] "a provider session whose materialization then fails ends at once, …").
+- **Amended 2026-12-03 (INTERFACE l.3893):** the record of a host's remote binding has a reference of the proxy
+  worker that connects it until the answer is made; a release the host sends before that takes effect after it. Core
+  `873c3244` (`runtime/hostsup.nim`). Accepted by planning the same day at `ff43f756` (G416). Test:
+  `tests/test_module_host.nim`, "the host's release of a remote binding, sent before its connect_remote was
+  answered, waits …"; on the old code a heap-use-after-free in `runJob` under ASan.
 
 ### G574 — Source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal
 - **Kind:** IMPL · **Specs:** RUNTIME l.1824-1833, §9.3; CA §3.4 (TXT-0360); AUTHORITY-POLICY.md.
@@ -10241,6 +10323,11 @@ their history.
 - **Tests:** `tests/test_remote_source.nim` (`[SPEC CA l.929-943] [IMPL-DECISION G574]`); `tests/test_authority.nim`
   ([IMPL-DECISION G574] "a runtime-control deny with runtimes that lists methods, events or targets is refused at
   load, and at a replacement; …").
+- **Amended 2026-12-03 [IMPL]:** the closes of the engine's route records have a thread of their own, apart from the
+  evaluations, so a prepared `close_route` that was answered does not wait for an evaluation. Core `35b38479`
+  (`runtime/remotesrc.nim` `closeMain`). Test: `tests/test_remote_source.nim` ([IMPL-DECISION G574] "an answered
+  close_route completes while an evaluation of connect_remote still waits for its decision").
+- **The record of a refused `connect_remote`** is in G571's amendment of 2026-12-03 (`RUN-0587`, `RUN-0589`).
 
 ### G575 — Stop-deadline abort of in-flight calls on remote bindings
 - **Kind:** IMPL · **Amends:** G260 · **Specs:** RUNTIME §10.1, l.225-232 (RUN-0045).
@@ -11577,6 +11664,513 @@ their history.
   `test_impl_disco_bridge` (a real node with a hung lookup stops in under 15 s).
 - **Status:** built 2026-11-30 (logos-delivery `dc13e3453`).
 
+### G542 — rln_module's and lez_rln_module's configuration and wallet home
+- **Kind:** FREE (Tier 5 step N-5d; plan §3.6, the modules' D5) · **Specs:** CONFIG l.58 (module configuration
+  MUST NOT contain credentials); PACKAGE MANAGER l.1183 (resource locations come through typed configuration).
+- **Description:** both crates of logos-rln-modules take their wallet home, chain and payer from the environment
+  (`LEE_WALLET_HOME_DIR`, `LEZ_RLN_SEQUENCER`, `LEZ_RLN_NETWORK`, `LEZ_RLN_PAYER`, `LEZ_RLN_PAYER_KEY`; L11). LEZ's
+  wallet, given no `wallet_config.json`, writes one aimed at the public testnet, and writes its keys in plaintext
+  with the process's umask (L15). A module takes one typed configuration record per start.
+- **Decision** (plan §3.6; F8.7, F19, Q7 (a) the owner's):
+  - **lez_rln_module:** `sequencer_url` (http or https), `network` (a lowercase CAIP-2 reference; needs
+    `sequencer_url`) and `log`. Before the wallet's first use `_init` writes `<state_dir>/wallet-home/wallet_config.json`
+    (and `network.json` when `network` is set), so the wallet never writes its testnet default. The home is created
+    0700, the process's file mask is 077 before the wallet opens, and at each `_init` any of the home's files with
+    group or other bits is set to 0600 (L15). `_init` refuses a start while any of the crate's five variables is
+    set to a non-empty value.
+  - **rln_module:** `epoch_size_sec`, `max_epoch_gap`, `registries`, `rate_limit`, and `provision` as a required
+    field (F8.7: the crate's default registers, and spends, on every listed registry). No `auto_unlock` field
+    (Q7 (a)): the crate's default auto-unlock stays and the README says Q7's four things.
+  - **Key files** are created 0600 by the call that creates them, and the wallet home 0700 (F19).
+- **Amended 2026-11-27** (N-5d.3; planning, with Fable's `tier5-plans/fable-checks/n5d3-payer-and-gate.md`):
+  - **No payer key input in v1.** `payer_key_file` is dropped from the schema, from this row and from F19's mode
+    check. The payer is the crate's own derived account: kept in the home's `payer.json` (0600), published by
+    `wallet_status`, and funded by a transfer after the first start (start, read the payer, fund it, then
+    provision). The operator can neither choose the payer nor move it to another node. The README says so, and
+    that a backup of the state directory is a secret that can spend while the recovery phrase is dropped.
+  - **A key input, when one comes, is a credential, not a configuration value** (CONFIG l.58). Its place is the
+    Credential Store. A later way that needs no variable and no crate change, to be spiked first: `_init` opens
+    the home through `wallet_ffi`, imports the key, saves and writes `payer.json` before the crate's first use.
+  - **`wallet_config.json` is the crate's own provisioning shape** (`wallet.rs:1159-1177`) with `gas_limit`
+    10 000 000 [IMPL]. The source is the crate's `GAS_LIMIT` (`wallet.rs:103`): a registration costs about 9.1 M,
+    and the wallet's own default of 2 000 000 refuses one. `test_impl_crate_home` has the crate provision a home
+    itself and holds ours JSON-equal to it. LEZ v0.3.1's sequencer accepts it (the public-send test's step 4b).
+  - **A home is never re-pointed.** A start whose `sequencer_url` or `network` differs from the home's fails with
+    `MODULE_ERROR`, and the home is left as it was: the crate's own rule (`wallet.rs:420-423`), since re-pointing
+    would strand memberships.
+- **Status:** decided 2026-11-26 (plan §3.6), amended 2026-11-27. lez_rln_module's half built in N-5d.3
+  (logos-rln-modules `bc26cf8`, local `logos-core-module`): `test_impl_home`, `test_impl_crate_home`, the contract
+  suite's configuration, re-point and L15 cases, and `live/public-send/`. rln_module's half built in N-5d.4
+  (logos-rln-modules `6208312`): `test_contract_rln`'s configuration and environment cases (G553).
+
+### G550 — rln_module's results in the crate's two dialects
+- **Kind:** IMPL (Tier 5 step N-5d.4; plan §3.4, Q3 (a) the owner's).
+- **Description:** the rln crate answers its keystore and membership methods with compact JSON text, and carries a
+  failure in band as `{"error":{class,kind,message}}`. It answers its rate-limiting methods with a result envelope
+  `{"error":…,"success":…,"value":…}`. Both dialects are those of the crate's `.lidl` at logos-rln-modules
+  `d9f8b3d5`. Q3 (a) asks for typed results.
+- **Decision:** every method answers `{ value: tstr }` or `{ failure: { class, kind, ? message } }`.
+  - **A keystore or membership method:** its `value` is the crate's JSON text, unchanged. The crate's in-band error
+    is the failure arm.
+  - **A rate-limiting method** (`generate_proof`, `validate_proof`, `get_epoch_quota`, `get_registry_parameters`):
+    its `value` is the crate's whole success envelope. N-5d.5's bridge hands it to `logosdelivery_rln_response` as
+    it is. `success:false` is the failure arm.
+  - **`class`** is one of `not_ready`, `transient`, `budget_exhausted` and `permanent`.
+  - **`kind`** is one of the crate's 14 kinds, or `stopping`, `too_large` or `malformed_reply`. Both lists are
+    closed, and the dialect is pinned to `d9f8b3d5`, so a new crate kind is a contract change.
+  - **`message`** is at most 1024 bytes, cut at a UTF-8 boundary.
+  - **Bounds:** a value past its method's size bound is `too_large`. One that is not a single JSON object of its
+    method's dialect is `malformed_reply`.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in logos-rln-modules `6208312` (local
+  `logos-core-module`): `rln_module.cddl`, `src/module/replies.nim`, `test_impl_replies`, `test_contract_rln`.
+
+### G551 — lcn-rust-shim's no-client reply (`REPLY_NO_CLIENT`)
+- **Kind:** IMPL (Tier 5 step N-5d.4; F8.4, G539).
+- **Description:** the rln and lez crates read the SDK's no-client answer (`LogosError::Other`, "Failed to create
+  protocol client for …") as a cue to drop their client and build it again (F8.4). The shim's `lcn_shim_reply`
+  read `ok` as error or success only.
+- **Decision:** `lcn_shim_reply`'s `ok` takes three values, exported from the shim's root:
+  - `REPLY_ERROR` (0);
+  - `REPLY_OK` (1, and any value other than 0 and 2);
+  - `REPLY_NO_CLIENT` (2), mapped to `LogosError::Other(<text>)`.
+
+  rln_module answers `REPLY_NO_CLIENT` for:
+  - a call with no route;
+  - a route that failed to open;
+  - a call to any target but lez_rln_module, such as the gifter, which is not ported.
+
+  lez_rln_module is rebuilt against the shim, with no change of its own.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `lcn-rust-shim/src/transport.rs` and
+  `lib.rs`, `src/module/lezroute.nim`, `test_impl_replies`, `test_impl_scaffold`.
+- **Amended 2026-12-03 (the port to the Rust SDK):** `73db257` (2026-11-30, after `a8b50fd`) made the crate itself
+  the module, over logos-sdk-rust, and removed `lcn-rust-shim`. `REPLY_NO_CLIENT` went with it. The Nim files that
+  the rows G542 to G557 and G652 to G656 name were the modules' until then. Each module's side is
+  `rust-lib/src/logos_module.rs` now, and the suites `test_impl_*` do not run any more (both READMEs, "Tests").
+
+### G552 — rln_module checks its registries at `_init`
+- **Kind:** IMPL (Tier 5 step N-5d.4; plan §3.8).
+- **Description:** the crate's `start` skips, without a word, a registry id it cannot parse. A configured registry
+  could then go untracked with no sign.
+- **Decision:** `_init` fails with `INVALID_PARAMS` when the crate's start envelope doesn't list every configured
+  registry. The comparison uses the crate's canonical form: for a `logos:` id, the reference and the account are
+  lowercased, and a `0x` prefix is stripped.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `src/rln_module.nim` (`checkStarted`),
+  `src/module/settings.nim` (`registryCanonical`), `test_contract_rln` (an unreadable id), `test_impl_replies`.
+
+### G553 — rln_module refuses a start while the crate's variable is set
+- **Kind:** IMPL (Tier 5 step N-5d.4; L11, Q7 (a) the owner's).
+- **Description:** the crate reads one variable, `LOGOS_RLN_DISABLE_AUTO_UNLOCK`, by its presence alone. When it is
+  set, it turns off the auto-unlock that Q7 (a) keeps.
+- **Decision:** `_init` refuses to start while the variable is present, even when it is empty, and names it in the
+  failure. This matches lez_rln_module's refusal of its five variables (G542).
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `src/module/settings.nim`;
+  `test_contract_rln` covers the variable set to "1" and set to "".
+
+### G554 — rln_module's lanes and `_destroy`
+- **Kind:** IMPL (Tier 5 step N-5d.4; G539, F8.2, Fable's recheck §11.3 item 4).
+- **Description:**
+  - The crate's handlers block: proofs, Argon2id, and registry reads of up to 80 s. So the scaffold runs them on
+    lanes.
+  - The crate's `stop()` waits 200 ms for its workers and detaches the rest.
+  - Its provisioning pass sleeps in 5 s steps that `stop()` cannot wake (upstream draft 236).
+- **Decision:**
+  - **Lanes:** fast 2 (`validate_proof`, `get_epoch_quota`), general 4.
+  - **`_destroy`, in Fable's order:**
+    1. CLOSED;
+    2. take the lanes;
+    3. the shim fails every outbound call (`ChannelClosed`);
+    4. the crate's `stop()`;
+    5. `about_to_unload`;
+    6. close the lanes;
+    7. wait up to 200 ms for the lane workers, counted from the close.
+  - **A provisioning pass** waiting for the wallet or for funding is detached by `stop()`.
+    - It ends on its own within one 5 s step (worst case).
+    - No lez call or post follows the stop.
+    - It is safe because no library is ever unloaded (RUNTIME §3.6, TF-03) and the Module Host exits right after
+      `_MODULE_destroy`. If either rule changes, this needs revisiting.
+- **Status:** decided 2026-11-27 (N-5d.4; planning accepted the pass as a wrap-as-is limit). Built in `6208312`
+  (`rust/provider_gen.rs`); the README's Limits section states the limit.
+  - **`test_impl_scaffold`:** with a lez read outstanding, the destroy takes 4–34 ms and leaves no lane worker.
+    The fast lane answers while the general one is held.
+  - **`test_impl_destroy_waiting`:** with the pass waiting for funding, the destroy takes 204–378 ms, with no lane
+    worker left. The pass's thread is gone 4.9–5.03 s later, and nothing is called or posted after the destroy.
+- **Amended 2026-12-03 (G780; review of 2026-12-02, its item G13):** step 3's decision stands, and the module of the
+  Rust SDK keeps it: each outbound call registers its completion. `_destroy` fails those still waiting, right after
+  it takes the dispatch away and before `stop()`. Whatever ends a call first takes the completion (logos-rln-modules
+  `311e251`). The tests are G783's: `destroy_with_a_read_out` for the lanes, and `destroy_while_waiting_for_funds`
+  for the pass that waits. They stand in the place of `test_impl_scaffold` and `test_impl_destroy_waiting`.
+
+### G555 — the keychain guard on rln_module's macOS suites
+- **Kind:** IMPL (Tier 5 step N-5d.4; plan §8, recheck §11.3).
+- **Description:** on macOS the crate's keychain backend runs `/usr/bin/security`, and
+  `remember_keystore_password` writes through it. A suite run as the owner would write to the owner's keychain.
+- **Decision:**
+  - Every rln_module suite checks its effective user first, and refuses (exit 2, with the reason) unless that user
+    is a Nix build user (`_nixbld<N>`). On Linux the check does nothing. So the Mac leg of the merge gate is the
+    Nix run.
+  - The guard refuses on a single-user Nix install, and on one with build ids but no named build users.
+  - The crate's own suite is outside the guard: it only reads the keychain, for an item that is not there.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: `tests/support/keychainguard.nim`, and the
+  README's Tests section.
+- **Amended 2026-12-03 (G783):** the crate's whole-module tests (`rust-lib/tests/*.rs`) keep this guard: on macOS
+  they run only as a Nix build user and else exit with 2 (`rust-lib/tests/support/mod.rs`, `require_build_user`).
+
+### G556 — rln_module's provisioning outcomes
+- **Kind:** IMPL (Tier 5 step N-5d.4; F8.7, D6; planning's first item for N-5d.4).
+- **Description:** with `provision: true`, the crate's `start` returns at once and provisions each registry on a
+  worker (`ensure.rs`):
+  1. wait for lez's wallet;
+  2. check the registry;
+  3. read the price and the fee reserve;
+  4. wait for funding;
+  5. register.
+
+  D6 dropped a wire `start`, so a pass begins only from `_init`.
+- **Decision:**
+  - **An unfunded payer is not an `_init` failure.** The pass waits in `awaiting_funding`, which
+    `get_membership_state` shows on its success arm. Funding clears it without a restart.
+  - **The limits, the crate's as it is:**
+    - no event on a step change: `membership_state_changed` fires for records only;
+    - no deadline on the wallet wait or the funding wait;
+    - `refused` ends the pass;
+    - a locked keystore at the registration ends it too, as `awaiting_funding` with the detail
+      "keystore locked".
+  - **After either end,** only a restart of the instance runs a new pass. `register_membership` still registers by
+    hand.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). Built in `6208312`: the README's Configuration section, and
+  `test_impl_scaffold`.
+  - **The test's lez is a script, a stub of the chain:** first `awaiting_funding` "… it holds 0"; after the raise,
+    exactly one `register_member`, a membership, and the event.
+  - The chain path is N-5d.7's.
+- **Amended 2026-12-03 (G783):** the pass against a script of lez_rln_module is
+  `rust-lib/src/ensure/scripted_tests.rs`, one test for each way it ends or waits (`2a9b083`), and the case of the
+  raise with exactly one `register_member` is `one_dispatch_per_call` (`ea11f6f`), in the place of
+  `test_impl_scaffold`.
+
+### G557 — the signal that rln_module's validation works (L14)
+- **Kind:** IMPL (Tier 5 step N-5d.4; L14, addendum §10.5 item 4).
+- **Description:** a send made before rln_module's root window is warm fails for good (L14), so the e2e waits until
+  validation works. No method or state reports that:
+  - `validate_proof` does no registry I/O. It answers `not_ready` while a registry's root window is cold: never
+    filled, or not refreshed for 60 s. The window is refreshed every 10 s.
+  - A membership doesn't show it either.
+- **Decision:** a consumer (N-5d.7, N-6a's e2e) waits for one of two signs. Neither needs a crate change.
+  - Its own proof, from `generate_proof`, answers `valid` from `validate_proof`.
+  - Or, with no membership, `validate_proof` on a well-formed proof for the current epoch answers `invalid` rather
+    than `not_ready`.
+- **Status:** decided 2026-11-27 (N-5d.4; planning). In the README's Readiness section; used by N-5d.7.
+
+### G558 — several instances of libp2p_module in one child, for its three-node cases
+- **Kind:** IMPL (Tier 5 step N-5d.4b; planning's harness ruling, condition 5; Fable's conditions,
+  `tier5-plans/fable-checks/n5d4b-contract-suites.md` §1).
+- **Description:** by path, every case that starts the library runs in a child that leaves by `_exit`
+  (condition 5), as a Module Host holds one instance. Four of libp2p_module's discovery cases need three nodes:
+  advertise and look up, a record that names another peer, an advertisement replaced, and QUIC. Distinct init
+  calls on one binding may run at once, each with an independent context (INTERFACE l.1894-1896).
+- **Decision:** (a). Each of the four cases starts three instances of the library in one child, on loopback
+  (`test_contract_discovery_nodes`). This is an [IMPL] reading of condition 5 for these four cases only.
+  Instances in separate processes are N-5d.7's hosted run. Each case shows four things:
+  - **Distinct nodes:** from `node_info`, different peer ids and listen addresses; and different state
+    directories, each with its own key.
+  - **Each instance its own publish state:** its own user data and callback in its init input, so an event can be
+    told to its node.
+  - **Stops come last:** every instance is stopped at the end, one after another, with no call in flight. Nothing
+    calls the library between the first destroy and the last, since the harness's 72 invocation slots are the
+    process's. Then the child leaves by `_exit`.
+  - **A negative control,** in the first case: a fourth instance with no bootstrap node looks up, finds nothing
+    and has no peers.
+- **Two advertisers on one address:** in the first case, `b` advertises before `c` starts. A registrar that holds
+  an advertisement from an address answers another one from it with a ticket of up to 900 s, and on loopback
+  every node has one address. `b` registers only at the peers it knows when it advertises, and again at its
+  10 min maintenance, so `c`'s own registrar takes `c`'s advertisement. When `b` advertised after `c` had
+  started, the case failed 4 of 4 on the Mac. In the module's README, "One address, one advertiser at a time".
+- **What the instances share in one process:**
+  - **One mutable value: chronicles' log level.** Each `_init` sets it for the whole process from `log.level`
+    (`src/libp2p_module.nim:238`), so the last instance's level applies to all. Every node in a case logs at one
+    level (`warn`), as the suite's header says. Under a host there is one instance per process.
+  - **Values written once at load and only read after:**
+    - lsquic's global init (`quictransport.nim:56`);
+    - chronicles' topic registry;
+    - chronos' per-call-site source locations;
+    - the SIGPIPE disposition G340 records;
+    - BoringSSL's library-wide state.
+  - **The kit's post-gate table:** process-wide and locked, one slot per context
+    (`codegen/confinedrt.nim:1714-1720`).
+  - **Nothing else of the kit:** the delivery bound and the publisher queue are per context, as are the
+    module and publisher threads with their dispatchers. `callrt`'s `liveBlocks` is an atomic counter that tests
+    read, and libp2p_module makes no outbound calls.
+  - **Nothing else of nim-libp2p:** its `libp2p/` has no module-level `var`, mutable `let`, `{.global.}` or
+    `{.threadvar.}`. Peer stores, connection managers and Kademlia tables belong to each switch, and the codec
+    tables are `const`. nim-metrics is compiled out. secp256k1's context and nimcrypto's RNG are threadvars.
+  - **The process:** the library does not use the working directory, since every path is under the absolute
+    state directory. The key is created `O_CREAT | O_EXCL` with mode 0600, so a file mask can only narrow it,
+    and the key cases check the mode. Four instances use a few dozen descriptors.
+- **In the same step (planning's Decision 2):**
+  - **A stop cancels a lookup in flight** (`test_contract_discovery`). As the Runtime does at a provider's stop,
+    the harness cancels a lookup whose deadline is past the stop budget, and the lookup ends `CANCELLED` well
+    inside it. The destroy then ends within G548's 10 s while the lookup's dial still hangs.
+  - **A stop waits for a lookup that ends by its 3 s deadline**, a case of its own.
+  - **G338's guard** (the kit answers `NOT_READY` to a call still pending at destroy) stays in
+    `test_impl_destroy_pending`. That suite links the module's sources, so it is no contract evidence. No host
+    reaches the case, since the release waits for every admitted call first (R13; INTERFACE l.2114).
+- **Status:** decided 2026-11-27 (N-5d.4b; planning, with Fable's conditions). In nim-libp2p `n5d4b-libp2p`
+  `146b6fe`: `test_contract_discovery_nodes`'s header, and the module's README.
+
+### G559 — libp2p_module's strict library, a check-only derivation
+- **Kind:** IMPL (Tier 5 step N-5d.4b; G438; planning's Decision 3, with Fable's conditions).
+- **Description:** the contract suites drive the package's library by path. The package is a deployment build,
+  so it lacks the kit's strict destroy (G438): there, a destroy that leaves anything registered with the module
+  thread's dispatcher is not caught.
+- **Decision:** one derivation function with one boolean builds both libraries.
+  - **`strict = false`** is the package. **`strict = true`** adds `-d:lcnKitStrictDestroy` and nothing else, so
+    the two share sources and flags by construction.
+  - **The strict library is check-only** (`libp2p-module-strict-library`), never a `packages` output.
+  - **The contract suites also run against it,** under orc (`libp2p-module-strict-<suite>-orc`), every case,
+    the multi-instance ones included.
+  - **The merge gate** is the deployment library under orc, refc and orc-release.
+  - **Each suite prints which library it ran,** from the strict-destroy marker in the file, so a strict run
+    cannot be read as the gate.
+  - **Both marker checks can fail.** Neither library may hold `LCN_TEST_HOOKS_BUILD`. The deployment library
+    must not hold `LCN_KIT_STRICT_DESTROY_BUILD`, and the strict one must.
+- **Status:** decided 2026-11-27 (N-5d.4b; planning, with Fable's conditions). In nim-libp2p `n5d4b-libp2p`
+  `146b6fe`: `logos_module/nix/libp2p-module.nix` and the module's README.
+
+### G650 — libp2p_module's unset connection limits are nim-libp2p's own
+- **Kind:** IMPL (Tier 5 step N-5d.4c; planning's ruling (a); G538).
+- **Description:** libp2p_module's configuration lets `limits.max_connections`, `max_in` with `max_out`, and
+  `max_conns_per_peer` be left out. The module filled the missing values with constants labelled
+  "nim-libp2p's own", and passed them to the switch. The per-peer one was 1, while nim-libp2p 2.4.1's own is 2
+  (`DefaultMaxConnectionsPerPeer`, `libp2p/connmanager.nim:28`).
+  - With 1, two nodes that dial each other at once lose one connection, and a node can hold neither for a
+    moment.
+  - Kademlia's admission probes of the other node then fail, one per routing table, and each counts
+    (upstream draft #237). So the peer is backed off for 10 s, and a lookup finds none of its records until
+    then.
+  - On framework.lan this was the nodes suite's extra ~10 s: 1 to 5 runs in 8 at limit 1 (N-5d.4b's runs, then
+    N-5d.4c's control), 0 in 8 at 2.
+- **Decision:** a limit left out is not passed to the switch, so nim-libp2p's own applies. The module wraps the
+  library as it is.
+  - **The README names the pinned values**: 50 connections and 2 per peer (`connmanager.nim:27-28`). The
+    configuration schema's comment says the same, and the values are no longer the module's.
+  - **A configured limit is passed as given.** `max_conns_per_peer: 1` stays allowed; what it costs is limit L22
+    in the README.
+  - **The other defaults labelled the library's own were checked** against the pin, and they match:
+    `max_connections` 50, the lookup cap 30 (`Default_F_lookup`), service data 33 bytes (`MaxServiceDataSize`)
+    and refc.
+  - **A contract case pins it**, in `test_contract_discovery_nodes`. The first case's setup runs 8 times with the
+    limits unset. No connection is refused for the per-peer limit (the parent reads nim-libp2p's trace), `b`
+    finds `c` within 5 s, and each holds the other. The case catches a regression on Linux only: on the Mac the
+    two nodes never dial each other at once.
+  - **The version stays 0.1.0.** 0.1.0 is unreleased; its default changed before release (N-5d.4c). From the
+    first push on, a schema or default change bumps the version, as the README says.
+- **Status:** decided 2026-11-27 (N-5d.4c; planning). In nim-libp2p `n5d4c-limits` `0758850` (the change:
+  `logos_module/src/module/config.nim`, `src/libp2p_module.nim`, the schema's comment, the README and the
+  nodes suite) and `f3bdf53` (the Linux-only note in the nodes suite's header and the README).
+
+### G652 — lez_rln_module sends one registration at a time
+- **Kind:** IMPL (Tier 5 step N-5d.7a; planning's ruling (a) with Fable's changes, 2026-11-27,
+  `tier5-plans/fable-checks/n5d7a-nonce.md`; upstream draft 242).
+- **Description:** the crate reads a payer's nonce from confirmed state, and its send lock covers the submission
+  only (`wallet.rs:335-347` at `d9f8b3d5`). Two `register_member` calls for different identities from one payer,
+  inside one settlement window, both answer `pending`, and the sequencer drops one with "Nonce mismatch". Nothing
+  tells the caller. 7a.4 saw it on both hosts. rln_module reaches it in its own pass with two registries on one
+  chain: it provisions them in turn from lez's one payer, without waiting for inclusion.
+- **Decision:** the module queues `register_member`, one in flight at a time (`src/module/payers.nim`; the key,
+  G654).
+  - **The wait holds no thread.** A call waits for its turn as an await on the module thread, before any lane is
+    entered, so every other method is served meanwhile.
+  - **The hold.** The payer is held from before the dispatch until one of three things happens:
+    1. the registration is on the chain: `get_membership` answers `registered: true`, read every 2 s;
+    2. a reply shows nothing was sent (G653);
+    3. 300 s pass since the module's last send for the payer. That is the crate's own figure for its in-flight
+       entry and its watcher (`lib.rs:84`). Until then the watcher may itself send again: it re-sends a
+       registration whose transaction was included but registered nothing, and writes the in-flight entry again
+       with a new time (`lib.rs:705, 757-769`). The module does not see that send. So what this condition leaves
+       uncovered is a registration not settled 300 s after the module's last send, a re-send by the crate's
+       watcher included.
+  - **The bound answers the waiter and never frees the payer.** A call still waiting for its turn after 150 s is
+    answered `failed`, with the detail "an earlier registration from this payer is not confirmed after 150 s; this
+    one waited and nothing was sent". 150 s is inside rln_module's 190 s deadline (`provider.rs:46`). The bound is
+    on the wait for the turn only: once a call is dispatched, the module does not bound its wait for the send's
+    answer (`payers.nim:285-286, 305`).
+  - **At most four registrations wait.** The next one is answered `failed`, with the detail "4 registrations
+    already wait; nothing was sent".
+  - **One identity shares a turn.** A call for the identity whose send is out shares that send's answer. A call
+    for the identity holding the payer is sent at once, and the crate answers it with its own in-flight reply or
+    `already_registered`. A call for an identity already waiting joins that waiter.
+  - **A caller that has gone never sends.** A waiter with no caller left is dropped, and that is checked again
+    just before the dispatch.
+  - **The records.** The contract's comment says that registrations are serialized, since every one's fee is paid
+    by the module's own payer, and that a call may wait up to 150 s for an earlier one. It is a comment, so the
+    root is unchanged; the kit embeds the document's text, so generated/ changes, and rln_module's derivations
+    move because `lezroute.nim:30` reads lez's CDDL. The README's Limits section states:
+    - the queue;
+    - what it cannot cover: a registration not settled 300 s after the module's last send, a re-send by the
+      crate's watcher included (draft 242); the queue held in memory across a restart; and one payer per
+      instance;
+    - that the poll doubles the chain reads for a registration in flight.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built in logos-rln-modules `n5d7a`, at `84a5b41`. The third
+  condition and the 150 s bound reworded after Fable's check of the build
+  (`tier5-plans/fable-checks/n5d7a-queue-built.md` §1), with the README's limit, at `b0d3778`. The suite gained
+  a hold that ends by time with a waiter in line, which is then sent (`test_impl_payers`).
+- **Amended 2026-12-03 (G781, G782):** one timer thread wakes the polls, the end of the hold and the 150 s bound. It
+  looks at its deadlines again after waking any (logos-rln-modules `1832adc`); before, one set meanwhile could be
+  slept past. The queue takes its bounds and its two crate calls from its constructor, so that a test gives short
+  ones. The shipped values are unchanged: 150 s, 300 s, 2 s and 4 (`0aff845`). Its cases are in
+  `rust-lib/src/logos_module/payer_tests.rs`, in the place of `test_impl_payers`.
+
+### G653 — what a `register_member` reply says was sent; the queue owns the send; a failed send is `failed`
+- **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 2 and addendum §7; G652).
+- **Description:** the hold (G652) needs to know whether a reply means a transaction went out. A caller
+  cancelled just after the dispatch has very likely sent one, and today its reply is dropped.
+- **Decision:**
+  - **`sentOf`** (`src/module/replies.nim`) reads the reply (`lib.rs:940-1031` at `d9f8b3d5`):
+    - **sent:** `{"pending":true,…}`;
+    - **nothing sent:** a refusal object, `already_registered`, the crate's empty answer, the SDK's rejection, or
+      no such method. The crate's empty answer comes only from a submission refused before the wallet's send is
+      called: a payer, mention or program that is not hex, or no wallet (`lib.rs:443-448, 601-604, 1005-1009`;
+      `wallet.rs:1293-1336`). From the send itself (`wallet.rs:1341-1353`) every return is a result with text;
+    - **anything else** (an unreadable or over-long reply, `pending` absent or false) is held as sent;
+    - **a `wallet_ffi` error at the submission** is answered `pending:true` too, with `"success":false` in
+      `tx_result` (`wallet.rs:1355-1365`), and the crate keeps its in-flight entry. Whether the sequencer saw the
+      transaction is not known, so it is held as sent: the safe side.
+  - **A send the wallet failed is answered `failed`** (planning's ruling on Fable's addendum §7, 2026-11-27).
+    - **The reply:** the crate answers `pending:true` around a `tx_result` whose `"success"` is false
+      (`lib.rs:1005-1021`, and the watcher's re-send at `763-768`). Passed through as a value, that failure can be
+      found only by reading the text, and the contract's condition 2 says no caller does that.
+    - **The answer:** `answerOf` gives the existing `failed` code. Its detail holds the wallet's error, any
+      transaction hash, and that the registration may still land, so `get_membership` confirms it.
+    - **The hold:** `sentOf` still reads the reply as sent, so the fee payer stays held under the same 300 s
+      rule. With no hash the crate's watcher never re-sends, so only the possibly accepted original is at stake.
+    - **A repeat for that identity** gets the crate's stored reply, answered `failed` the same way, and sends
+      nothing.
+    - **The wallet's error numbers are not sorted** into sent and not sent. They are the pinned LEZ version's,
+      and a wrong entry would free the payer into the race.
+    - **rln_module** reads lez's `failed` as the sibling's empty answer, so a `provider_failure`, which is
+      retryable. Its record stays `pending`, with no `tx_result`, until its poller sees the membership land or
+      the 300 s confirmation window passes.
+    - The library fault behind it, a failed send answered `pending` with its identity held for 300 s, is upstream
+      draft 244. It is a draft only.
+  - **The payer's task owns the dispatch and its reply.** The caller awaits the task. A caller cancelled after the
+    dispatch gets CANCELLED, and the task still reads the reply and holds or frees the payer by it.
+  - **A repeat for the holder's identity** that the crate answers with the holder's own reply sent nothing, so it
+    does not extend the hold. The queue knows that reply by the crate's text (`SendOutcome.reply`), not by the
+    answer, since a failed send's answer is now an error. After the crate's watcher has re-sent, a repeat for the
+    holder gets the re-send's stored reply instead. Its text differs, so the queue reads it as a send and starts
+    the 300 s again (`payers.nim:247-254`). That works for G652's third condition.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`. The failed-send answer was ruled by
+  planning on Fable's addendum §7 (2026-11-27) and built at `ccaa8bd`. The empty answer's case and the repeat after
+  a re-send were worded after Fable's check of the build (`tier5-plans/fable-checks/n5d7a-queue-built.md` §1).
+
+### G654 — the queue's key: the fee payer, so one queue per instance
+- **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 5, changed by the review of the build; G652).
+- **Description:** Fable's condition 5 keyed the queue by the payer the request names, resolved as the crate
+  resolves it. The build's review found that the race is not on that account alone. Every registration's fee is
+  paid by `fee_payer_hex()` (`lib.rs:426-432`, `617` at `d9f8b3d5`): `LEZ_RLN_PAYER`, which the module refuses at
+  the start (L11), or else the wallet's own payer. 7a.4's dropped transaction failed in the fee step ("fee
+  classification: … Nonce mismatch"). So two registrations naming two payers, or one payer spelled two ways, still
+  share the fee payer's nonce. In v1 the wallet holds no other key, so the request's payer is that account anyway.
+- **Decision:**
+  - **One queue per instance,** keyed by the fee payer: every `register_member` goes through it, whatever payer it
+    names. That is the strongest form of condition 5: every spelling, and every payer, reaches the one queue.
+  - **The module's payer is never read for the key.** The review found two faults in reading it through
+    `wallet_status`, and both go away. A caller cancelled during that read was not seen as gone, since the read
+    swallowed the cancellation. And a key read while the wallet named no payer could race the wallet's bring-up.
+  - **An identity** is its registry's account and its commitment, read as the crate reads them. The account is
+    64 hex characters with or without `0x`, any case, or base58 under the crate's own rules: alphabet, leading
+    `1`s, at most 32 bytes (`resolve_account_id`, `lib.rs:193-199`; `base58::decode32`, `wallet.rs:1208`). The
+    commitment is hex, `0x` or not, any case (`hex_to_bytes32`). The suite pins the crate's own vector
+    (`base58.rs:91-92`).
+- **Status:** decided 2026-11-27 (N-5d.7a; the change to condition 5 reported to planning). Built at `84a5b41`.
+
+### G655 — lez_rln_module's `_destroy` stops the registration queue first
+- **Kind:** IMPL (Tier 5 step N-5d.7a; Fable's condition 3; G338, G438, G554).
+- **Description:** the queue's tasks (a send's wait for its reply, the poll, and their timers) are the module's
+  own work on the module thread. The kit cancels the outstanding handlers before `destroyModule` (G338), but not
+  the module's own tasks.
+- **Decision:**
+  - **`destroyModule` is asynchronous.** It sets the module stopping, then cancels and awaits the payer's task.
+    A call still waiting is answered `stopping`. Only after that do the lanes close (`lcn_provider_shutdown`, 200
+    ms, G554). The queue's calls hold the module, so `destroyModule` drops the queue after its stop, ending that
+    cycle there rather than at the cycle collector.
+  - **A send cancelled there** leaves the crate's handler running, as any cancelled call does. Its reply is
+    dropped.
+  - **Three checks, for three things.**
+    - **Descriptors:** `lez-rln-module-test_contract_lez_rln-strict` runs the contract suite once more, against
+      the stub-wallet library built with `-d:lcnKitStrictDestroy` (`strictStubPackage`). That library is a
+      check-only derivation: no package output. Its case has two registrations, one on its lane and one waiting,
+      both cancelled, then destroy. The strict build must hold G438's marker, and the deployment builds must not.
+    - **Destroy over a waiter still parked:** a second case cancels the first registration only, and calls
+      `_MODULE_destroy` itself on a fresh thread, as a Runtime that destroys with an invocation outstanding would.
+      It departs from bypath as it is for that case only: bypath's `stop` drains first, as a Module Host does. A
+      conforming Runtime ends its admitted invocations before destroy, by requesting their cancellation or by its
+      drain policy (INTERFACE l.2114), so a parked waiter leaves with its own answer, `CANCELLED` when it is
+      cancelled, which the first case covers. The waiter is answered `NOT_READY` "the module was destroyed" once,
+      within the kit's 2 s (`UnwindMs`), with no strict abort. The stub wallet counts nothing, so "nothing of it
+      dispatched" is read from the module's destroy line: one lane worker still in a handler, the first's.
+    - **Tasks and timers:** the strict kit sees only descriptors left registered with the module thread's
+      dispatcher. So `test_impl_payers` checks that the queue's task and every answer its callers await are
+      finished after `stop` (`tasksLeft`).
+    - **A chronos limit, harmless here:** a cleared timer stays in the dispatcher's heap until its time, and
+      `withTimeout`'s cancel path leaves its timer set when the watched future had just finished. Such a timer
+      only finds its future done.
+- **Status:** decided 2026-11-27 (N-5d.7a; planning). Built at `84a5b41`. The case of destroy over a parked
+  waiter added after Fable's check of the build (`tier5-plans/fable-checks/n5d7a-queue-built.md` §2; planning's
+  (a)), at `b0d3778`, and "every payer's task" reworded, since there is one.
+- **Amended 2026-12-02 (Fable's ruling, taken by planning;
+  `tier5-plans/fable-checks/g655-destroy-sent-registration.md`; G782's note):** the caller of a registration already
+  sent is answered CANCELLED when the Runtime cancels before destroy, and NOT_READY by the SDK when it does not
+  (G338). In both cases the registration may have left, and may land.
+  - **Inside the queue:** when it stops, it ends the waiter whose registration was already sent as cancelled, as the
+    Nim queue did, and keeps `stopping` for those not yet sent (logos-rln-modules `8250e39`; the test
+    `stop_answers_every_caller_and_leaves_no_task`).
+  - **For the caller:** after any invocation failure, read `get_membership` before sending again (README,
+    `1d515bf`).
+
+### G656 — the call census: every hop counted at both ends, in each module's destroy line
+- **Kind:** IMPL (Tier 5 step N-5d.7b; the N-5d.7 plan draft 2 §2, after Fable's check of draft 1; I191).
+- **Description:** 7a.6's smoke found rln_module dispatching each method call twice (I191) only through a side
+  effect, `generate_proof`'s message ids. A call made twice, lost or sent twice should show as a count that does not
+  add up, at the hop where it happened.
+- **Decision:**
+  - **The points.** rln_module counts each call's `arrived`, `dispatched`, `refused` (`destroying`, or the
+    scaffold's return code), `entered` and `dropped`; each outbound call's `posted_out` and `refused_out` (no
+    poster, closed, too long), then `sent`, `not_sent` (undecodable, no route, another target, unreadable) and
+    `send_failed`; its event's `event_posted` and `event_dropped`, then `event_published` and `event_unpublished`.
+    lez_rln_module counts `arrived`, `dispatched` and `refused` by origin (its handler, the queue's send, the queue's
+    landing read), `entered` and `dropped`, and its queue in three lists:
+    - `queue`: how each `register_member` was taken (`new`, `joined_sending`, `joined_waiting`, `full`,
+      `stopping`);
+    - `caller`: how each caller left (`answered`, `bounded`, `cancelled_waiting`, `cancelled_sending`);
+    - `waiter`: how each waiter ended (`send`, `gone`, `stopped`).
+  - **Where they live.** Counts made on the crate's side are in each scaffold (`rust/provider_gen.rs`), read once by
+    `lcn_provider_counts()` as JSON. The Nim counts are the module thread's. `destroyModule` writes them merged,
+    after `lcn_provider_shutdown`, at level info and in one write:
+    `<module> info: destroyed; lane workers still in a handler: N; census {json}`. A method name a scaffold does
+    not know is counted as `?`.
+  - **Three departures from the plan,** reported to planning:
+    - the plan's one queue list is three, since callers that join a waiter share it: a creator that leaves a waiter
+      others joined does not end it;
+    - `send_failed` counts rln's sends whose invocation failed, the calls that may or may not have reached lez
+      (INTERFACE l.2026), so the Runtime hop's check has a range;
+    - each log line is one write, so a destroy line cannot interleave with another host's lines on logosd's
+      standard error.
+  - **The readers.** Both contract suites check each case's census by path. The end-to-end run's checker
+    (`census7b.py`) checks five identities over every destroy line with the run's ledger: rln's inbound calls; rln's
+    outbound calls; the Runtime hop; inside lez, per life; the event. Two negative controls must fail: a double
+    `respond` in rln's suite, and a route that sends every call twice in the hosted run.
+- **Status:** decided 2026-11-27 (N-5d.7b; planning's go). Built at `82b2bcd` (logos-rln-modules, branch `n5d7b`).
+  **Results, 2026-11-27:**
+  - both modules' suites passed on framework.lan (rln 17 attributes, lez 22);
+  - on the Mac, lez's crate was rebuilt (64 tests) and lez's contract suite passed 18 of 18 under orc, orc-release, refc
+    and strict. rln's crate was rebuilt (190 tests) and its contract suite passed 13 of 13 under orc, orc-release and
+    refc;
+  - the hosted run passed 64 of 64 (e7b-3), with I1–I5 over every destroy line, both lez lives included;
+  - the double-`respond` control failed 6 of rln's 13 cases, each at its census;
+  - the double-send control failed I3 alone, on all ten lez methods rln calls (`get_valid_roots`: 9 arrivals for 5
+    expected), and its 44 other checks passed.
+  Step 2's and step 5's rln legs changed shape (I192).
+
 ### G720 — delivery_module's contract and configuration schema freeze as v1
 - **Kind:** FREE (the owner, 2026-12-02: "Freeze it now"; review of 2026-12-02, its items G1 and O1) · **Specs:**
   INTERFACE §1.4; COMMITMENT l.966-976; CONFIGURATION l.145, l.183-186, l.241, l.246, l.255.
@@ -11769,8 +12363,8 @@ their history.
   their 200 ms, so its worker was left in a handler.
 - **Decision:** each outbound call registers its completion. `_destroy` fails those still waiting, right after it
   takes the dispatch away and before `stop()`. Whatever ends a call first takes the completion, so it runs once.
-- **Where G554 is:** G542, G550 to G559 and G650 to G656 are the delivery set's rows on the branch `n5d-core-docs`,
-  not merged yet. This row's amendment goes into G554 when they come.
+- **Where G554 is:** it came with the delivery set's rows on 2026-12-03 (the merge of `n5d-core-docs`), and has this
+  amendment.
 - **Tests:** `destroy_with_a_read_out`, which failed before with four lane workers left; it also checks that the
   fast lane answers while the general one is held.
 - **Status:** built 2026-12-02 (logos-rln-modules `311e251`); accepted by planning the same day at `42c2dd3`.
@@ -11793,8 +12387,8 @@ their history.
 - **Note 2026-12-02 (G655; Fable's ruling, taken by planning;
   `tier5-plans/fable-checks/g655-destroy-sent-registration.md`):** when the queue stops, it ends the waiter whose
   registration was already sent as cancelled, as the Nim queue did, and keeps `stopping` for those not yet sent
-  (`8250e39`; the test `stop_answers_every_caller_and_leaves_no_task` asserts it). G655's sentence, for its row on
-  `n5d-core-docs`: "The caller of a registration already sent is answered CANCELLED when the Runtime cancels before
+  (`8250e39`; the test `stop_answers_every_caller_and_leaves_no_task` asserts it). G655's sentence, in its row since
+  2026-12-03: "The caller of a registration already sent is answered CANCELLED when the Runtime cancels before
   destroy, and NOT_READY by the SDK when it does not (G338). In both cases the registration may have left, and may
   land." The README says to read `get_membership` after any invocation failure before sending again, and what a
   retry can cost (`1d515bf`).
@@ -12054,6 +12648,9 @@ their history.
   from the publisher and the entry thread, plain and async; refusals; a full queue; the drain rule.
   `tests/test_kit_mixed.nim` MX-1, MX-2 (G342).
 - **Status:** built 2026-11-20 (N-1 sub-part 3; I101).
+- **The Rust SDK (2026-12-02, review item F7):** a synchronous entry that comes on the module thread itself runs
+  inline there, as in this kit (`f099f5d`; `tests/confined.rs` `an_entry_on_the_module_thread_runs_inline`,
+  `destroy_ends_an_entry_on_the_module_thread`).
 
 ### G338 — The deferred provider of a confined kit (`_MODULE_async_api`) and `invokeAsync`
 - **Kind:** IMPL · **Specs:** INTERFACE §2.9.1 (l.2043), §2.9.2 (l.2058-2117), §2.9.3 (l.2119-2137),
@@ -12334,7 +12931,69 @@ their history.
     subscription that `close` of a binding's subscriptions could not end.
   - **Built** in logos-sdk-nim `0c7c045`. **Tests:** `tests/test_consumert.nim`, the nine cases of a binding that
     refuses; five fail on the old source.
-- **Not here yet:** the same additions for the Rust and C++ SDKs, which are still being changed.
+- **Addition 2026-12-03, the Nim kit [IMPL] (Fable's `tier5-plans/fable-checks/nim-second-closers.md` and
+  `nim-second-closers-built.md`, taken by planning): who releases second.** One release for each handle and call; a
+  second is refused and does not wait, NOT_READY through the set while the first runs, INVALID_PARAMS directly.
+  - **A prepared call's `release`** waits for a `submit` or `cancel` on another thread (INTERFACE l.2039, l.2044),
+    and is refused NOT_READY from inside them, as from its completion (l.2043). Before, a `submit` or `cancel` could
+    reach the binding during or after another thread's release of that call, and the Runtime could read freed
+    memory.
+  - **`close(set)`** waits for a release of one of its items on another thread and releases what a handler or
+    completion added meanwhile. Operations that begin while it runs answer NOT_READY, `adopt` excepted. It does not
+    wait for the handlers and completions of what the set does not hold: the author releases those first.
+  - **Built** in logos-sdk-nim `5062085` and `34773ed` (Fable's three notes on the first). **Tests:**
+    `tests/test_calls.nim`, the last suite (five cases); four fail on `0c7c045`.
+- **Addition 2026-12-03, the Rust SDK [IMPL] (Fable's `cpp-rust-undecodable-event.md` and
+  `unsubscribe-failure-and-second-close.md`, as above): an event that does not decode.** There is no `onInvalid`. A
+  typed event that does not decode ends its subscription with MODULE_ERROR (INTERFACE l.1472, l.1479).
+  - No later handler begins, the queued events are dropped, and one line on standard error names the event and never
+    its payload. The Runtime is asked to unsubscribe it, and `on_end` runs once. Nothing of this happens after the
+    author's own unsubscription or the route's release, or on a failed instance, where nothing is decoded (G788). A
+    raw subscription gets the bytes as they are.
+  - **It waits for an author's unsubscription in progress.** A success means no end. A failure ends the subscription
+    with MODULE_ERROR, since it is still the author's and has lost an event.
+  - **A subscription that the SDK ended stays ended** even if its own unsubscription failed, and the author's later
+    one asks the Runtime again. A failed unsubscription of the author's own is in G789.
+  - **The bound** is 1024 events for each subscription, where the Nim kit's is per context (above).
+    `subscribe_raw_bounded` takes another. Both bound events and not bytes: INTERFACE l.1473 asks only that the
+    bound be documented.
+  - **Built** in logos-sdk-rust `642e22f` and `c20b2dc`; accepted by planning 2026-12-03 at `ca21451`. **Tests:**
+    `an_event_that_does_not_decode_ends_its_subscription`, `an_ended_subscription_is_unsubscribed_later`.
+- **Addition 2026-12-03, the C++ SDK [IMPL] (Fable's `cpp-rust-undecodable-event.md`, as above): an event that does
+  not decode.** There is no `on_invalid`. A typed event that does not decode, or that there is no memory to decode,
+  ends its subscription with MODULE_ERROR (INTERFACE l.1472, l.1479).
+  - No later handler begins. What waits behind it is erased and dropped, not drained. The binding is unsubscribed
+    once and `on_end` runs once: not after the author's own unsubscription, nor on a failed instance. One line on
+    standard error names the event, never its payload. Raw subscriptions get the bytes as they are.
+  - **An event without bytes** ends any C++ subscription as the bound does, after the events before it. The bound is
+    1024 events for each subscription.
+  - **Built** in logos-sdk-cpp `a26aad8` and `0f7467f`; accepted by planning 2026-12-03 at `bbdecda`. **Tests:**
+    `c5_typed_event_that_does_not_decode_ends_the_subscription`,
+    `c5_typed_event_that_does_not_decode_drops_what_waits`, `c5_event_that_does_not_decode_ends_nothing_else`,
+    `c5_typed_event_without_memory_to_decode_ends_the_subscription`, `c5_event_without_bytes_ends_the_subscription`.
+- **Addition 2026-12-03, one text for the three SDKs [IMPL] (Fable's
+  `tier5-plans/fable-checks/cpp-unsubscribe-and-release-built.md`, taken by planning): a failed `unsubscribe`.**
+  INTERFACE l.1422 and l.1428 bind the binding; the helper's part is the SDK's promise.
+  - A failed `unsubscribe` changes nothing for the author: the subscription and its queue stay, events go on, and
+    the next call asks the binding again, unless the bound was passed meanwhile, which ends it as always. One at a
+    time, a second is NOT_READY. Releases, SDK-made ends and an unsubscription the SDK makes later (C++: inside an
+    end callback or an operation of its own route, where `unsubscribe()` answers OK before the binding is asked)
+    stay whatever the binding answers.
+  - **A route keeps the state of every subscription ever made on it until its release,** in the C++ and the Rust
+    SDK, so a route that lives long and subscribes often grows. A follow-up. The Nim kit frees a subscription's
+    state earlier ("Lifetimes", above), except one that the binding refused to end.
+  - **C++, a second `unsubscribe()` in an exempt place (G794):** in shared mode it does not wait for an end that
+    another thread began once that one has taken the subscription's worker to join it. Until then, and in confined
+    mode, it waits as the first one does.
+  - **Where:** the Nim kit fits at `0c7c045` (above). Rust: G789. C++: logos-sdk-cpp `339cb89`, and `26a6352` for
+    the page; the evidence checked by planning at `c3db846`; `26a6352`'s runs: see the merge. Who comes second there
+    is in G794.
+  - **Tests** (C++): `c5_failed_unsubscription_changes_nothing`,
+    `c5_failed_unsubscription_in_the_own_handler_changes_nothing`,
+    `c5_end_after_a_failed_unsubscription_is_reported`, `c5_second_unsubscription_while_one_runs_is_refused`,
+    `c5_deferred_unsubscription_that_fails_is_left_to_the_release`,
+    `c5_release_ends_a_subscription_whose_unsubscription_fails`,
+    `c5_end_by_the_sdk_stays_when_its_unsubscription_fails`, `c5_undecodable_event_during_an_unsubscription`.
 
 ### G340 — A library leaves its host's signal dispositions alone
 - **Kind:** Choice [IMPL] · **Specs:** none; RUNTIME §13 (a host embeds `liblogos_runtime`) and
@@ -14408,6 +15067,16 @@ their history.
   older `ready` one returns no route when the later one found the target unusable.
 - **Amended 2026-12-02 (review B7 (c)):** a `stop_module` ends the facade's process only if the facade is still stopped
   once the stop has the remote lock: a start accepted after it may have committed on that process first.
+- **Amended 2026-12-03 (`RUN-1049`, RUNTIME l.3548):** a facade's end leaves a failed record for a route the engine
+  did not have yet, so a first materialization that arrives after the end is refused. A consumer's ended remote
+  route records go with its attempt (no tombstone, l.3086) [IMPL]. Ended routes of an attempt that never ends stay
+  until it ends. Core `64c1bf07` and `a94a9cba` (`runtime/engine.nim` `endFacadeRoutes`, `endServices`). Tests:
+  `tests/test_remote_facades.nim` ([RUN-1049] [IMPL-DECISION G697] "a materialization that reaches the Runtime
+  thread after its facade's end is refused"; [IMPL] "the engine's records of a consumer's ended remote routes stay
+  for its attempt and go with it").
+- **Amended 2026-12-03:** `stopFacadeIfDue` stands on the amendment of review B7 (c) alone; RUNTIME l.3549 is not
+  its source. The code's citation is corrected in core `b6136742`. Accepted by planning the same day at `ff43f756`
+  (G416).
 
 ### G698 — Transparent continuation resolution, final-provider independence, and route-ID collision refusal
 - **Kind:** Choice (owner Batch B7, rows 37 & 38) · **Specs:** RUNTIME §9.3.13 (`RUN-0554`, `RUN-0560`–`RUN-0562`, `RUN-0941`, `RUN-1167`, `TXT-0182`–`TXT-0188`), §9.3.14 (`RUN-0868`, `RUN-0935`–`RUN-0937`).
@@ -15168,6 +15837,19 @@ their history.
     calls and the bindings of an ended host, which waits, before it frees the records their callbacks use. Those
     callbacks end with the host.
 - **Tests:** `tests/test_remote_source.nim`, `tests/test_hosted_routes.nim` (`[IMPL-DECISION G711]`, under ASan too).
+- **Amended 2026-12-03 [IMPL]:** an ended host's local prepared calls are given up at its last reference
+  (`abandonCall`, never waiting for the Runtime thread). Before, each kept its place in `MaxAsyncCalls`, and a late
+  completion used the host's freed record. Core `0edec93f` (`runtime/asynccall.nim` `abandonCall`,
+  `runtime/hostsup.nim` `abandonAsyncs`). Tests: `tests/test_hosted_routes.nim` ([SPEC INTERFACE l.2038-2046] "a
+  killed host's prepared Runtime Control calls give their places back, submitted or not" and "a killed host is not
+  freed under the completion callback of its prepared Runtime Control call").
+- **Amended 2026-12-03 (INTERFACE l.2039, l.2044):** a host's prepared call is taken out of its record under the
+  host's lock before its release. A submit or cancel inside the binding ends first; a later one finds no call and is
+  ignored; the record is freed with the release. Before, a cancel that the host sent with or after a release could
+  reach a freed call of the Runtime's: a Module Host's frames are untrusted input. Core `bac062b6`
+  (`runtime/hostsup.nim` `takeAsync`, `releaseAsync`, `asyncOp`). Test: `tests/test_module_host.nim`
+  ([SPEC INTERFACE l.2039, l.2044] "a host's release waits for its cancel inside the binding …"). Accepted by
+  planning the same day at `ff43f756` (G416).
 
 ### G712 — Subscription ends of a `connect_remote` binding
 - **Kind:** IMPL · **Specs:** INTERFACE l.1400, l.1474-1484.
@@ -15209,8 +15891,8 @@ their history.
     whose handle is already released does nothing.
 - **Status:** built with the SDKs (v0.1.0, 2026-11-30); the Rust SDK's shared mode, whose teardown came before the
   author's `destroy`, was put in this order on 2026-12-02 (logos-sdk-rust `dbdfd57`). Its `destroy` takes the module
-  there, so steps 2 and 5 are one. In confined mode its MODULE-KIT §5 states a limit against this order, which goes
-  with G788 (not written yet).
+  there, so steps 2 and 5 are one. In confined mode its MODULE-KIT §5 states a limit against this order, which G788
+  records.
 - **Amended 2026-12-02 (Fable's ruling, planning agrees; review of 2026-12-02, section F):** where a confined module
   is destroyed. In Rust, on the module thread: the type may be `!Send`. In C++, on the thread that called
   `_MODULE_destroy`: `destroy()` is the last of the author's code on the module thread, and the destructor, the
@@ -15260,8 +15942,8 @@ their history.
   had let it go to the module's standard error, but a hosted module's standard error is the daemon's log, and
   INTERFACE l.375 binds it. A Rust library's hook prints the location and a fixed text inside code the SDK guards,
   and leads to the hook before it elsewhere (logos-sdk-rust `c8a2862`). C++'s is G792.
-- **More of it:** G790 says for C++ what a failed instance begins and answers. The Rust SDK's row, G788, is not
-  written yet.
+- **More of it:** what a failed instance begins and answers is G788 for Rust and G790 for C++. Rust's hook is G785
+  and G786.
 
 ### G613 — The Rust and C++ SDKs: a broken precondition aborts the process
 - **Kind:** IMPL (`tier5-plans/stepSDK-plan.md` §3.2, §12; row added 2026-12-03), on G338 · **Specs:** none: the
@@ -15285,9 +15967,209 @@ their history.
 - **Status:** built 2026-12-02 (logos-sdk-cpp `eb9699d`; `a5914af` for the other places where an allocation can
   fail); accepted by planning the same day at `111c272`.
 
-### G790 — The C++ SDK: a failed instance begins none of the module's code
+### G785 — The Rust SDK: a panic's message is not printed
+- **Kind:** IMPL (the choice that G612 left; review item F4) · **Specs:** INTERFACE §1.4.1, l.375 (marked payloads
+  must not enter logs or diagnostics).
+- **What was wrong:** Rust's default panic hook wrote a caught panic's message to standard error before the catch.
+  The message can hold a marked payload, and a hosted module's standard error is the daemon's log.
+- **Decision:**
+  - A panic in guarded code prints its location and a fixed text, with a backtrace under `RUST_BACKTRACE`, and never
+    the payload. Guarded code is what runs inside the SDK's `catch` and on its threads. Any other panic goes to the
+    hook that was there before.
+  - The first `catch`, which is `_MODULE_init`'s, installs the hook, one for the library.
+  - **The guard fails closed:** where it cannot be told whether the thread is guarded, as late in a thread's end,
+    the message is not printed.
+  - **Author threads opt in** with `guard_thread`. It catches nothing.
+- **Tests:** `crates/logos-sdk/tests/panic_hook.rs`: `a_guarded_panic_prints_no_message`,
+  `an_unguarded_panic_is_the_previous_hooks`.
+- **Status:** built 2026-12-02 (logos-sdk-rust `c8a2862`); accepted by planning 2026-12-03 at `ca21451`.
+
+### G786 — The Rust SDK: installing the panic hook again, and modules built to abort
+- **Kind:** IMPL, on G785 · **Specs:** RUNTIME l.3654, l.3657.
+- **What was wrong:** a hook that a module's library installs after the SDK's sees every panic with its payload. A
+  library may also start threads that nobody can mark, and in an abort profile the hook is the only code of the
+  SDK's that runs.
+- **Decision:** `reinstall_panic_hook(scope)` puts the SDK's hook in front again. Calling it again neither stacks
+  hooks nor recurses.
+  - **`HookScope::Guarded`** covers guarded code and keeps the other hook for the rest. During the exchange Rust's
+    default hook is the current one for a moment, since the standard library cannot wrap a hook at once.
+  - **`HookScope::WholeLibrary`** covers every panic of the library, on any thread, for the process's life. The
+    other hook is dropped, and there is no such moment.
+  - On a panicking thread the standard library allows no change of hook: the call only notes a whole library's
+    scope.
+- **Abort profiles:** a module built to unwind reports an unrecoverable failure itself (RUNTIME l.3654), and the
+  Runtime detects the loss of one built to abort (l.3657). Both conform. The three modules that are built so
+  (`rln_module`, `lez_rln_module`, `membership_allocation_client_module`) keep `panic = "abort"` in a process of
+  their own (G784 for the first two). A panic ends it, and the wipes owed on a failure path do not run.
+- **Tests:** `panic_hook.rs`: the four "whole library" probes of `a_guarded_panic_prints_no_message`, and
+  `a_panic_that_aborts_prints_no_message` (the example `panic_abort`, built with `panic = "abort"`; Unix).
+- **Status:** built 2026-12-02 (logos-sdk-rust `27846b4`); accepted by planning 2026-12-03 at `ca21451`. The
+  membership module's README says what an abort costs (its `09a0578`). `rln_module` calls
+  `reinstall_panic_hook(HookScope::WholeLibrary)` after its SDK is bumped, which is still to be done.
+
+### G787 — The Rust SDK: a confined typed call is decided once, and what was partly read is wiped
+- **Kind:** [SPEC INTERFACE l.1309-1310, l.361-362]; [IMPL] for how.
+- **What was wrong:**
+  - A handler returned OK on an instance that another thread had failed meanwhile. The generated code had already
+    written the response owner and the outputs when the answer was replaced with MODULE_ERROR. A nonzero result
+    requires both to stay as the caller initialized them (l.1309).
+  - The generated typed calls gathered a request's members and lists in plain vectors, so a conversion that failed
+    later on freed them unwiped, a marked payload included.
+- **Decision:**
+  - The generated code asks `Invocation::check_instance` after the handler returned and right before it writes. Its
+    OK is final: a failure after it is later than the answer. Shared mode has no such case, since its entry returns
+    the body's own result.
+  - What was read before a conversion fails is wiped, by containers that wipe on drop (`PartialMap`, `PartialArray`)
+    and whose `Debug` shows no value. A request is `Sensitive` before the call's future is made, since a failed
+    instance may drop that future unrun.
+- **Tests:** `tests/goldens/tests/typed_call.rs` `a_failed_instances_answer_writes_nothing`;
+  `crates/logos-sdk/tests/confined.rs` `a_written_answer_stands`; `tests/goldens/tests/wipe.rs`
+  `marked_payloads_are_wiped` (its failing conversions).
+- **Status:** built 2026-12-02 (logos-sdk-rust `9d48d87`, `be79710`, `39f785b`, on review item F2's `b87f5a1` and
+  `9d8e8b3`, which wipe the copies of a request that no handler takes); accepted by planning 2026-12-03 at
+  `ca21451`. Providers rendered before it are rendered again.
+
+### G788 — The Rust SDK: a failed instance starts none of the author's handlers
+- **Kind:** IMPL (review items F1 and F8), on G611, G612 · **Specs:** none beyond G611's and G612's.
+- **What was wrong:** a confined instance that had failed left the calls in flight waiting for ever. A failed
+  instance still ran its event, end and completion handlers. A panic in a callback that answers no call was
+  swallowed, or ended the process or the publisher thread when it was a waker's.
+- **Decision:**
+  - A failed instance starts no posted closure, event, end or completion handler and no cancel hook of the author's.
+    They are dropped unrun, and a completion's response is wiped. The SDK's part goes on: the subscription and the
+    route end, and a task that awaits a call wakes with MODULE_ERROR in place of the result.
+  - A confined instance's calls in flight are answered MODULE_ERROR, and their tasks are dropped.
+  - **A panic in a callback that answers no call fails the instance,** with the one report of G611, whose reason
+    names the kind of callback: a posted closure, an event, end or completion handler, a cancel hook, or the waker
+    of an executor of the author's. The other waiters are still woken, on a failed instance too.
+  - An answered invocation drops its unused cancel hook [IMPL], and so does a synchronous entry at its end. A hook
+    that is set on an invocation that is answered or cancelled already is dropped at once. A hook that answers the
+    invocation holds it, so the two kept each other for ever.
+- **Limit, against G609:** confined destroy drops the module before the SDK's releases and before the service thread
+  is joined, because what the module's `Drop` gives back is handed to that thread. So a completion handler of a
+  prepared call that the author still holds may run during the `Drop` and after it (its MODULE-KIT §5).
+- **Tests:** `confined.rs`: `a_panic_answers_every_call_in_flight`, `a_callback_panic_fails_the_instance`,
+  `a_waker_panic_fails_the_instance`, `an_answered_call_frees_its_cancel_hook`; `shared.rs`
+  `a_callback_panic_fails_the_instance`; unit tests `a_failed_instance_runs_no_callback`,
+  `a_failed_instance_starts_no_handler`, `a_handler_panic_fails_the_instance`,
+  `a_waker_panic_does_not_end_the_publisher`; the last part of `marked_payloads_are_wiped`.
+- **Status:** built 2026-12-02 and 2026-12-03 (logos-sdk-rust `08b414c`, `0cc4092`, `deb7a39`, `7165554`, `afdbc23`,
+  `451c4ea`); accepted by planning 2026-12-03 at `ca21451`.
+
+### G789 — The Rust SDK: routes, sets and the uses of the Runtime's bindings
+- **Kind:** [SPEC INTERFACE l.1408, l.1478, l.1934-1940, l.1956-1962, l.2005, l.2010, l.2040-2043, l.2045] for what
+  is owed; [IMPL] for how, and where marked (review item F3 and what its rounds found; Fable's
+  `tier5-plans/fable-checks/` `unsubscribe-failure-and-second-close.md`, `rust-unsubscribe-and-close-built.md`,
+  `rust-instance-gate-built.md`, `rust-callback-state-built.md` and `rust-last-delta-built.md`, taken by planning).
+- **What was wrong:** the SDK took a route's operations to be thread-safe, and INTERFACE l.1935 asks the caller to
+  serialize them. A failed unsubscription closed the subscription. A close or a destroy could return while a
+  handler, a release or a detached lane's job was still using the Runtime.
+- **Decision:**
+  - **Routes:** operations are serialized. A handler may unsubscribe only its own subscription, known by address. A
+    nested handler hides no outer handler's route.
+  - **Unsubscription:** a successful one closes the subscription and discards the SDK's queue. After a failed one
+    nothing has changed, and the next one asks the Runtime again [IMPL]. One runs at a time for each subscription; a
+    second one meanwhile is refused with NOT_READY. An end reported inside `subscribe` is kept and delivered once. A
+    release waits for every subscription's handler.
+  - **Uses:** the instance counts the uses of its bindings, with one gate for both modes. A use is one call into the
+    Runtime: on the Runtime Control binding or a route, with its answer's release, of the publish callback or the
+    invocation access, or on an invocation. The wait for a prepared call's outcome is none; the sweep ends it with
+    CANCELLED. Two calls need no count: a confined instance's publisher thread, which destroy joins first, and the
+    context of a `_MODULE_dispatch`, whose uses end before the entry returns.
+  - **Destroy,** after the author's `destroy` and drop: joins the service thread, refuses new uses with NOT_READY,
+    waits for those on other threads, closes every set still open, waits for handlers that closed or dropped their
+    set, and releases the instance's own calls. The same after a failed `init`.
+  - **A route set at destroy:** one whose making began before destroy ended the uses is made, and destroy closes it.
+    One that begins after is refused with NOT_READY.
+  - **Closes:** a close waits for releases and preparations on other threads, never its own. A call prepared
+    meanwhile is released unsubmitted and refused with NOT_READY. A later close waits for the first, and from
+    outside also for a handler that closed the set. It returns at once on the closer's thread, under a route or
+    completion mark, inside an operation that re-entered the module, and on the set's service thread.
+  - **In a completion of one of the set's own calls** a first close is refused with one line and changes nothing. A
+    last reference dropped there leaves the set to destroy, with one line [IMPL].
+  - **In Rust, a first close inside an operation on one of the set's own routes,** on that operation's thread, is
+    refused with one line and changes nothing. A last reference dropped there leaves the set to destroy, with one
+    line [IMPL]. An operation on the Runtime Control binding does not refuse it.
+  - **A set that is closed and dropped only inside its own handlers** stays with the instance until destroy: its
+    core, and one ended thread for each set.
+  - **A callback's state:** the completion of a submitted call owns it, since every outcome after a submission comes
+    through exactly one completion (l.2010). Whoever releases a call that was not submitted (l.2040) frees it once
+    the release has returned (l.2045). One phase under the call's lock decides. The failure report goes through the
+    same preparation.
+  - **The drop of what a handler captured,** after such a release on another thread: no close waits for it. Destroy
+    does not either, because the drop uses no binding: every use is refused by then, and it is the module's own
+    code. A preparation that fails drops what its handler captured after the operation, the use and the preparation
+    are over, on the preparing thread. So no close and no destroy waits for that drop either, and it may close the
+    set.
+  - **The task form of a call** that is released unsubmitted ends with NOT_READY [IMPL] (MODULE_ERROR on a failed
+    instance), and its waker runs once, outside the locks. A poll of the task form runs no code of the author's
+    under the waiter's lock.
+  - **A release, or a drop, of a prepared call** waits for the release of it that another thread began (INTERFACE
+    l.2041, l.2045), except inside a completion, a handler or an operation, and on a service thread, where that
+    release or a close may be waiting for it [IMPL].
+  - **Threads:** workers start before `subscribe`. Lanes start all their workers at creation, and `add_lane` returns
+    a result.
+- **Limits:**
+  - A route shared with a lane's blocking call is held for the whole call.
+  - Destroy waits for a detached job's blocking `call_raw` or `call_rc_raw`.
+  - What the module does with the raw `runtime_control()` pointer is not counted.
+  - A first close in an event handler may wait for ever while that route's release is under way elsewhere.
+  - A first release of a call inside its own `submit` or `cancel`, outside its completion, waits for itself. It
+    needs a Runtime that runs the module's code inside `submit`.
+  - A refused subscription drops its handlers inside the operation, so a close on another thread waits for that
+    drop.
+  - Two places where a second release does not wait are easy to miss: a release that drops a handler which held the
+    call (one that never ran, or a released route's), and a method that another module called while this module's
+    own synchronous call to it was waiting. The SDK's MODULE-KIT names both.
+  - A publication's future still clones a waker and drops the one it replaces under its waiter's lock
+    (`executor.rs`). It is a follow-up.
+  - A route released inside an operation on its handle still ends the process with one line. That is left for a
+    Runtime that runs a completion inside a preparation, against l.1995.
+- **API:** `Services` is `Clone` and no longer `Copy`, and `runtime_control()` is null once destroy has ended the
+  uses.
+- **Tests** (logos-sdk-rust `crates/logos-sdk`):
+  - Routes and subscriptions, in `consumer.rs`: `operations_on_one_route_are_serialized`,
+    `release_does_not_race_a_call`, `a_handler_unsubscribes_only_its_own_subscription`,
+    `a_nested_handler_hides_no_route`, `a_subscription_identifier_may_be_zero`,
+    `an_unsubscription_discards_the_queue`, `a_failed_unsubscription_changes_nothing`,
+    `a_second_unsubscription_meanwhile_is_refused`, `an_end_inside_subscribe_is_reported_once`,
+    `a_release_waits_for_a_handler_whose_identifier_was_reused`, `a_subscriptions_worker_starts_first`.
+  - Closes and calls, there too: `a_second_close_waits_for_the_first`,
+    `a_second_close_does_not_wait_where_the_first_waits_for_it`, `a_second_close_does_not_wait_inside_an_operation`,
+    `a_close_waits_for_a_release_on_another_thread`, `a_close_releases_a_call_prepared_meanwhile`,
+    `a_later_close_waits_for_the_handler_that_closed`, `a_close_in_an_own_completion_is_refused`,
+    `a_set_dropped_in_an_own_completion_is_left_for_destroy`, `a_close_in_an_own_operation_is_refused`,
+    `a_set_dropped_in_an_own_operation_is_left_for_destroy`, `the_instance_keeps_a_set_that_its_worker_dropped`,
+    `the_release_of_an_unsubmitted_call_frees_its_handler`, `the_completion_of_a_submitted_call_frees_its_handler`,
+    `a_submission_and_a_release_at_once_free_the_handler_once`, `a_freed_handler_may_close_the_set`,
+    `a_refused_preparations_handler_may_close_the_set`, `no_close_waits_for_what_a_refused_handler_captured`,
+    `a_task_ends_whose_call_is_swept_before_its_submission`, `a_task_that_submits_at_a_close_ends`,
+    `a_release_waits_for_the_one_on_another_thread`, `a_release_does_not_wait_for_a_sweep_that_waits_for_it`,
+    `a_release_does_not_wait_where_a_close_waits_for_it`, `a_poll_drops_the_old_waker_outside_the_lock`. In
+    `report.rs`: `a_report_frees_its_completions_state`.
+  - Uses and destroy: `bindings.rs` `the_end_waits_for_the_uses_on_other_threads` and `a_use_is_not_send`;
+    `tests/confined.rs` `destroy_waits_for_a_detached_jobs_operation`, `no_operation_begins_while_destroy_waits`,
+    `destroy_waits_for_a_detached_jobs_invocation`, `destroy_closes_the_sets_that_are_open`,
+    `a_failed_init_closes_the_sets_that_are_open`, `destroy_ends_a_detached_jobs_wait_for_an_outcome`,
+    `destroy_ends_a_detached_jobs_wait_before_the_submission`, `destroy_closes_a_set_dropped_in_an_own_completion`,
+    `destroy_waits_for_a_handler_that_dropped_its_set`; `tests/shared.rs`
+    `destroy_waits_for_a_detached_threads_use`, `destroy_ends_a_detached_threads_wait_for_an_outcome`,
+    `a_close_inside_a_runtime_control_call_goes_on`, `a_failed_init_ends_the_uses`;
+    `a_set_made_at_destroy_is_refused_as_a_use_is` in both. Lanes: `a_lane_without_all_its_workers_is_refused`.
+- **Status:** built 2026-12-02 and 2026-12-03; accepted by planning 2026-12-03 at `b24461d` (tree
+  `46ed16bb`). Commits in logos-sdk-rust:
+  - routes and subscriptions: `2b13ec9`, `947a575`, `d6eb3eb`, `ff61a54`, `9894a83`, `2f4de4e`, `198dceb`,
+    `0061acd`, `c20b2dc`, `53c3acf`; lanes: `e4fade2`;
+  - closes and calls: `9f61ba9`, `cc5b347`, `c00f573`, `5610583`, `026899b`, `cbd3cc1`, `3dd5051`, `8d1e0c5`,
+    `4ec2e55`, `a460338`, `b24461d`;
+  - uses and destroy: `63122cc` and `ca21451`, on `ef0df5c` (the uses of an invocation's context) and `4c35348`,
+    whose `binding_open` it replaces;
+  - its MODULE-KIT: `e1d1ac2`, `931305f`, `e7d1c5f`; citations: `de2f167`; tests alone: `db2a615`, `76f3177`,
+    `f8d05a0`.
+
+### G790 — The C++ SDK: a failed instance begins none of the module's code, and what a `co_await` answers
 - **Kind:** IMPL (review items F1 and F15; Fable's rulings, planning agrees, 2026-12-02), on G611, G612 · **Specs:**
-  INTERFACE l.2107-2111 (the cancel hook's duties).
+  INTERFACE l.2107-2111 (the cancel hook's duties), l.2024, l.2041 (the release of a submitted call).
 - **Decision:**
   - A failed instance begins none of the module's handlers, tasks or callbacks. The SDK's own part of each is made,
     and an awaited call answers MODULE_ERROR.
@@ -15299,15 +16181,32 @@ their history.
   - **The one exception:** when a confined instance fails, the closures of the waiting calls run once, on the thread
     that recorded the failure, or at once when registered later. What they throw changes nothing more, and the call
     reads as cancelled by the Runtime.
-- **Not here yet:** what a coroutine suspended at a `co_await` does on a failed instance. That part was accepted
-  later, and the SDK is still being changed.
+  - **A coroutine suspended at a `co_await` when the instance fails:** confined resumes nothing and answers the
+    waiting calls. Shared still resumes it on the service thread, so the author's code after a `co_await` runs on a
+    failed instance. The reason: the shared mode cannot keep the author's code from running on a failed instance,
+    and the confined mode can. No spec line is against it. Code after a `co_await` may never run, in either mode and
+    also without a failure. Destructors do run, so put no duty there that a destructor cannot do.
+  - **An awaited call** is answered on the completion's thread in both modes; only the resume is posted. A submitted
+    call whose state goes without a completion answers CANCELLED, "async call released without a completion"
+    (INTERFACE l.2041, l.2024). The refusal of `submit_now` stays NOT_READY.
+  - **A frame destroyed while it is suspended on an SDK awaitable,** `run_on_lane`, `publish_async` and
+    `cancelled()` included, is never resumed, if it is destroyed on the thread that would resume it or after that
+    thread has ended; else the race is the author's. A lane job that still runs keeps what it captured.
+- **Limit, a follow-up:** no memory in `CancelledAwaitable::await_suspend` ends the process.
 - **Tests:** `c5_failed_instance_begins_no_callback`, `c5_failed_instance_answers_an_awaited_call`,
   `entry_shared_failed_instance_starts_no_handler`,
   `entry_sync_handler_of_an_instance_that_fails_answers_module_error`,
   `entry_async_handler_of_an_instance_that_fails_answers_module_error`,
-  `entry_cancel_closure_that_throws_fails_its_call`, `entry_cancel_closures_run_on_a_failed_instance`.
+  `entry_cancel_closure_that_throws_fails_its_call`, `entry_cancel_closures_run_on_a_failed_instance`. Awaited calls
+  and frames: `c5_awaited_call_is_answered_when_its_call_is_released`,
+  `c5_awaited_call_released_before_its_submission_is_answered`,
+  `c5_released_call_answers_the_coroutine_that_is_there`, `entry_frame_destroyed_while_its_lane_job_runs`,
+  `entry_frame_destroyed_while_its_event_is_published`, `entry_frame_destroyed_while_it_waits_for_its_cancel`.
 - **Status:** built 2026-12-02 (logos-sdk-cpp `24d5c44`, `b83915b`, `dc9952c`); accepted by planning the same day at
-  `111c272`.
+  `111c272`. The coroutine on a failed instance: accepted 2026-12-03 at `bbdecda` (its MODULE-KIT `68bdce2`).
+  Awaited calls and frames: built 2026-12-03 (`9ca3c52`, `827a928`, `5f5911f`, `c2ca285`, `c9dc1c7`), after Fable's
+  `tier5-plans/fable-checks/cpp-last-delta-built.md` and planning's ruling on CANCELLED; the evidence checked by
+  planning at `c3db846`.
 
 ### G791 — The C++ SDK: an event handler ends its own subscription only
 - **Kind:** [SPEC INTERFACE l.1937-1940] for the rule; [IMPL] for the answers (review item F3) · **Specs:**
@@ -15348,16 +16247,68 @@ their history.
 - **Tests:** `c4_lane_whose_worker_cannot_start_is_refused`.
 - **Status:** built 2026-12-02 (logos-sdk-cpp `f873fcc`); accepted by planning the same day at `111c272`.
 
-### G794 — The C++ SDK: how long callback state lives, and subscription identifier 0
+### G794 — The C++ SDK: how long callback state lives, subscription identifier 0, and who releases second
 - **Kind:** [SPEC INTERFACE l.1436-1437] for the lifetime; [IMPL] for the rest (review item F15; Fable's ruling on
-  identifier 0, planning agrees, 2026-12-02) · **Specs:** INTERFACE l.1395, l.1436-1437.
+  identifier 0, planning agrees, 2026-12-02; on second releases, planning's ruling of 2026-12-03 after Fable's
+  `tier5-plans/fable-checks/cpp-last-delta-built.md`) · **Specs:** INTERFACE l.1395, l.1434, l.1436-1437,
+  l.1483-1484, l.1957, l.2041, l.2045.
 - **What was wrong:** a `subscribe` that answered OK with the identifier 0 was an error to the SDK. It freed the
-  handler's state, while the binding held an active subscription.
-- **Decision:** callback state lives to the route's release when an unsubscription fails or a registration may
-  remain. Identifier 0 is valid: l.1395 does not exclude it. A flag says whether there is an identifier.
-- **Not here yet:** the addition on a `subscribe` that failed for memory, which the SDK is still being changed for.
-- **Tests:** `c5_callback_state_outlives_a_registration_that_may_remain`, `c5_subscription_identifier_may_be_zero`.
+  handler's state, while the binding held an active subscription. And who came second to a release or a close
+  returned while the first one still waited for a callback, so that what the callback uses could be freed under it.
+- **Decision:**
+  - **Callback state** lives to the route's release when an unsubscription fails or a registration may remain.
+    Identifier 0 is valid: l.1395 does not exclude it. A flag says whether there is an identifier.
+  - **A `subscribe` that failed for memory:** the route keeps the state from before the binding's `subscribe`, so it
+    also outlives one that failed for memory (l.1436). The binding is unsubscribed and the worker joined.
+  - **Who comes second:** whoever releases or closes second returns after the first one, and after everything in
+    progress within what it ended. A route or Runtime Control call that a callback handed off stays the set's, so a
+    later closer waits for it. Before, a close from outside returned while that callback still ran.
+  - **Exempt, per thread** [IMPL]: any completion, event handler or end callback, an operation on a route, a call or
+    Runtime Control, any release up to the end of what it drops, a subscription's worker, a callback on the module
+    thread, and the service thread. There it returns at once, and what it ends of its own callback is handed off.
+  - **One rule for both SDKs:** the Rust SDK's (G789). The search for releases that wait for each other is gone: it
+    could not see a first release that waits in the Runtime for a completion which makes another one.
+  - **The sweep** takes entries one by one, then waits for the releases of other threads (l.1957).
+- **Limits,** follow-ups:
+  - `Route::set_on_end` destroys the replaced handler under `end_mu`.
+  - A first release of a call inside its own `submit` or `cancel` waits for itself (Rust too, G789).
+  - Where there is no memory to put a call or a route that was handed off back into the set, the service thread
+    still releases it, but a close on a thread that waits does not wait for its callback.
+  - A route that a callback's close handed off stays listed until the next close. It holds the route's state and
+    nothing else.
+- **Limits, out of memory only** (read at `bbdecda`):
+  - Allocations inside `noexcept` end the process: the `close()` functions' empty deques, `SerialExecutor`'s
+    constructor, `pending_sub_ends.emplace`, `ReleaseSet::sweep_all`, `OutstandingSet::snapshot`, the list in
+    `close_children_and_release_handle`, and `keep_worker_for_join`.
+  - `on_cancel` loses a closure it cannot allocate. `wipe_typed` leaves what it cannot reach. A confined event post
+    that cannot be allocated is not made up for.
+  - `materialize` would leak the handle of an OK result that carries a message or a detail which there is no memory
+    to copy.
+- **Tests:**
+  - State: `c5_callback_state_outlives_a_registration_that_may_remain`, `c5_subscription_identifier_may_be_zero`,
+    `c5_subscription_out_of_memory_is_ended`.
+  - Who comes second: `c4_release_set_waits_for_a_release_on_another_thread`,
+    `c5_second_closer_waits_for_the_handler`, `c5_second_release_waits_for_the_callback`,
+    `c5_scope_of_a_call_outlives_its_completion`, `c5_closer_waits_for_a_handler_that_ended_its_own_subscription`,
+    `c5_unsubscription_after_a_deferred_one_waits_for_the_handler`,
+    `c5_closer_waits_for_a_callback_that_closed_first`,
+    `c5_closer_waits_for_a_call_that_the_first_did_not_wait_for`,
+    `c5_closer_waits_for_a_callback_that_a_third_close_took`.
+  - The exempt places: the eleven cases `c5_…_waits_for_no_other_release`,
+    `c5_handler_does_not_wait_for_its_closer`, `c5_callback_does_not_wait_for_its_closer`,
+    `c5_nested_callback_does_not_wait_for_a_closer_of_the_outer_one`,
+    `c5_closer_in_what_a_callback_held_does_not_wait`,
+    `c5_completion_does_not_wait_for_a_release_that_drops_its_call`,
+    `c5_completion_does_not_wait_for_a_handler_that_drops_its_call`.
+  - The sweep: `c4_release_set_sweep_leaves_the_next_entry`, `c5_sweep_waits_for_a_release_on_another_thread`,
+    `c5_sweep_inside_a_release_does_not_wait_for_it`, `entry_destroy_waits_for_the_release_of_a_detached_job`.
 - **Status:** built 2026-12-02 (logos-sdk-cpp `a082802`, `7323528`); accepted by planning the same day at `111c272`.
+  The `subscribe` without memory: `99d10ed`, accepted 2026-12-03 at `bbdecda`. Who comes second and the sweep: built
+  2026-12-03 (`07ea9f5`, `f4c3e06`, `04b01b1`, `80b9be1`, and for the page `43cbe5c`, `5d1c418`); the evidence
+  checked by planning at `c3db846`; `26a6352`'s runs: see the merge.
+  - **After `c3db846`:** `RouteSet::close()` looks once, under the release set's lock, at what is in progress and at
+    what is left (`3aae4a3`; finding 1 of Fable's `tier5-plans/fable-checks/cpp-freeze-delta-built.md`). It looked
+    twice, and a third close could begin between the two. `26a6352` is the page.
 
 ## 13. Implementation defaults chosen without a separate question
 
@@ -15739,6 +16690,17 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G504 | PKG-0559 is recorded as not met (resolved by G700, I175) | IMPL (owner, 2026-11-23, Q11; resolved) | 9 |
 | G505 | logosd's own instances take a new library (artifact adoption) | IMPL (owner, 2026-11-23 (a)) | 9 |
 | G506 | the cross-package lint, the lift's path map, and the pending-list gate | IMPL | 12 |
+| G542 | rln and lez configuration and wallet home; no payer key input in v1 | FREE (amended 2026-11-27) | 11 |
+| G550 | rln_module's results in the crate's two dialects | IMPL | 11 |
+| G551 | lcn-rust-shim's no-client reply (`REPLY_NO_CLIENT`) | IMPL | 11 |
+| G552 | rln_module checks its registries at `_init` | IMPL | 11 |
+| G553 | rln_module refuses a start while the crate's variable is set | IMPL | 11 |
+| G554 | rln_module's lanes and `_destroy`; a waiting pass ends within one 5 s step | IMPL | 11 |
+| G555 | the keychain guard on rln_module's macOS suites | IMPL | 11 |
+| G556 | rln_module's provisioning outcomes | IMPL | 11 |
+| G557 | the signal that rln_module's validation works (L14) | IMPL | 11 |
+| G558 | several instances of libp2p_module in one child, for its three-node cases | IMPL | 11 |
+| G559 | libp2p_module's strict library, a check-only derivation | IMPL | 11 |
 | G560 | `logosctl daemon start` | IMPL (owner, 2026-11-26, G88's third follow-up) | 10 |
 | G561 | per-module stop deadlines: deployment input only, never inside a Runtime shutdown | IMPL | 6 |
 | G562 | the reference orchestrator as the preparation service | IMPL | 6 |
@@ -15755,7 +16717,13 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G573 | hosted consumers over remote routes: per-host RC proxy and direct local leg to target process | IMPL | 10 |
 | G574 | source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal | IMPL | 10 |
 | G575 | stop-deadline abort of in-flight calls on remote bindings (amends G260) | IMPL | 10 |
+| G650 | libp2p_module's unset connection limits are nim-libp2p's own | IMPL | 11 |
 | G651 | a dependency pinned by revision gets a directory name without `#` | IMPL | 12 |
+| G652 | lez_rln_module sends one registration at a time | IMPL | 11 |
+| G653 | what a `register_member` reply says was sent; the queue owns the send; a failed send is `failed` | IMPL | 11 |
+| G654 | the queue's key: the fee payer, so one queue per instance | IMPL | 11 |
+| G655 | lez_rln_module's `_destroy` stops the registration queue first | IMPL | 11 |
+| G656 | the call census: every hop counted at both ends, in each module's destroy line | IMPL | 11 |
 | G660 | the release gate looks for every build path and reads each install name | IMPL | 10 |
 | G661 | a signed release: companions signed before logosd is compiled; the archive's install test | IMPL | 10 |
 | G670 | spectrace per package: its root, its upstreams' roots, and what each command checks | IMPL | 12 |
@@ -15830,11 +16798,16 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G612 | the Rust and C++ SDKs: what a failure report carries, and what a failed instance still runs | IMPL | 12 |
 | G613 | the Rust and C++ SDKs: a broken precondition aborts the process | IMPL | 12 |
 | G724 | the C++ SDK's converters build in place, so a refused request is erased | SPEC, IMPL | 12 |
-| G790 | the C++ SDK: a failed instance begins none of the module's code | IMPL | 12 |
+| G785 | the Rust SDK: a panic's message is not printed | IMPL | 12 |
+| G786 | the Rust SDK: installing the panic hook again, and modules built to abort | IMPL | 12 |
+| G787 | the Rust SDK: a confined typed call is decided once, and what was partly read is wiped | SPEC, IMPL | 12 |
+| G788 | the Rust SDK: a failed instance starts none of the author's handlers | IMPL | 12 |
+| G789 | the Rust SDK: routes, sets and the uses of the Runtime's bindings | SPEC, IMPL | 12 |
+| G790 | the C++ SDK: a failed instance begins none of the module's code, and what a `co_await` answers | IMPL | 12 |
 | G791 | the C++ SDK: an event handler ends its own subscription only | SPEC, IMPL | 12 |
 | G792 | the C++ SDK's terminate handler writes a fixed text, and keeps its library loaded | IMPL | 12 |
 | G793 | the C++ SDK: a lane that cannot start every worker is not created | IMPL | 12 |
-| G794 | the C++ SDK: how long callback state lives, and subscription identifier 0 | SPEC, IMPL | 12 |
+| G794 | the C++ SDK: how long callback state lives, subscription identifier 0, and who releases second | SPEC, IMPL | 12 |
 
 ---
 
@@ -15948,7 +16921,7 @@ of work follows the tiers in `docs/SPEC-STATUS.md`: most settled areas first.
 | I97 | IMPL | Tier 4b step 4b-8: claims and the deployment document, closing Tier 4b (BCP §5.1 l.287-290, §5.2 l.310, §5.3 l.344, §5.4 l.355-405, §5.5 l.420; RUNTIME l.1394, §9.3 l.3519-3546, l.3613-3617; PM l.360, l.402, l.1140-1149, §17; G309-G312; owner decisions 1 (a), 10 (a) and 11 (a) as amended 2026-11-16, batch G item 22). Part 4b-8a: labels, tags and inspection outside the deployment document; part 4b-8b: the document and its checks; part 4b-8c: closing the tier | **Rules.** *Met units:* a unit that is met is claimed whether or not the whole it belongs to is (BCP-0021 to BCP-0024 are claimed while no complete system is, G310). *Inspection or out of scope:* a conditional unit whose condition does not hold in any deployment built here is claimed by inspection, with the reason saying why and what would make it hold; a unit that binds only an option this implementation does not take is out of scope. *An alternative not built:* a claimed unit whose text allows several arms names the arm not built in CONFORMANCE. **8a.** G309 (item 22's label rule, before `spectrace deploydoc` exists), G310 (S4b8-1, K18, K50; TF-43's reading), G311 (S4b8-2), G312 (K49). Area 7 to Tier 5 (owner decision 1 (a)): RUN-0995 to RUN-0997, RUN-1023 to RUN-1025, PKG-0060, PKG-0287, PKG-0289 and PKG's `§17` key. RUN-0844 claimed by inspection (`logosd-no-signed-declarations`: no signed package declarations are retained). PKG-0288 claimed by tags (`test_engine` [RUN-0104], `test_hosted_routes` P-2). BCP-0021 to BCP-0024, BCP-0027, BCP-0028, BCP-0036, BCP-0049, BCP-0050, BCP-0061 to BCP-0063 and BCP-0081 claimed: tags [BCP-0028] (`test_transported`: a local-transport rule honoured for a pair in one process; P-4; `test_logosd`'s failed profile), [BCP-0036] [BCP-0049] [BCP-0050] (P-4), [BCP-0049] [BCP-0050] [BCP-0081] (C-08 in `test_realizer`), [BCP-0049] [BCP-0081] (`test_permissions` [CAP-0084]), [BCP-0081] (`test_hosted_permissions`: a sandbox or container placement has no enforcement point), [BCP-0063] (`test_call_surface` [IFC-0245], `test_transport` [TRN-0254], `test_evidence` [CAP-0397]); inspection items `bcp-fixed-profiles` (BCP-0027), `bcp-no-override` (BCP-0028, G312) and `bcp-profile-names` (BCP-0061, BCP-0062). Records audit items 3 (PKG-0069's comment), 4 (RUN-0552's reason) and 5 (the handoff's tier in PKG.toml, RUN.toml, SPEC-STATUS, G55 and CONFORMANCE). The inspection-reason audit re-read and rewrote BCP-0004, BCP-0098 (4b-6d's drain is a log sink), IFC-0215 (a Module Host is ended by force, G269), RUN's R-a (local transport mode is taken) and R-b (a hosted provider's transferred endpoint is a validated handoff), the CAP renewal and evidence-key items, LDR-0042 (the carrier's state directory) and TRN.toml's comment; `grep -rnE 'IMPL-DECISION (S4b[0-9]+-[0-9]+|K[0-9]+|G-)' tests` prints nothing. Gate after 8a: RUN 829/829 (133 Tier 5), PKG 211/211 (309 Tier 5), BCP 26/26 (23 still `deferred:tier-4b`, the §5.4 documentation units). **8b.** `docs/DEPLOYMENT.md`, logosd's §5.4 document (G310): an item table (items 0 to 23 in 35 rows, split where one part is supported and another is not; Verdict and "Changes in" per G309), a table of the other specifications' documentation duties (18 rows from a recorded search of the pinned specs; the Package Manager's own duties, PM l.836, l.859, l.934, l.1191 and l.1705, named in prose and left to Tier 5), 24 sections (the data path as built, R17: `direct_dynamic` in logosd, E3, G257, E2, F1 for `copy`, and the host-program trust of G273 and G274; `process` is not a sandbox, G265; orc builds and refc refusing every marked contract, G277; five deadlines and the forced end of a host; the restart lock and `unknown`; the diagnostics drain; state transfer, `state list`, `state purge` and the operator's backup as `move`'s rollback; SECURITY §13's defaults) and a `json deployment-facts` block. `spectrace deploydoc` encodes G309 (every gated §5.4 unit in an item row; each row's units claimed with evidence; a None or Not supported row's units carry its tier in their inspection reason; every duty row's units claimed and its citation named by an inspection item of BCP-0038; every in-page link resolves; the facts block parses), flake check `spec-deploydoc` (in `orc-spec`); `specSources` and `nimSources` gain the document. `tests/test_deployment.nim` (suite `bcp.deployment`, POSIX; on the aarch64 MSan skip list, I77) compares the facts block with the code: the Loader's capabilities through the harness wired as logosd wires it, and sandbox and container refused `unsupported-strategy` [BCP-0043]; the profile constant, the two route modes and a hosted provider's socket under `run/ep` [BCP-0041]; the permission registry [BCP-0044]; a Module Host's uid and process group [BCP-0045]; owner-only modes (directories 0700, files and sockets 0600, the Loader's artifact copies 0500, which the document's first draft missed) and the state directory kept after `retire_module` of an instance logosctl created, since one the host configuration names is not retirable (RUNTIME l.3581-3582) [BCP-0046] [BCP-0091] [BCP-0092]; the five deadline defaults [BCP-0078]; the evidence store's and the diagnostics' bounds [BCP-0047]; a hosted instance's execution summary with no signer or package [PKG-0422]. Inspection items in `conformance/inspection/BCP.toml`: `bcp-deploy-doc` (BCP-0038, BCP-0039; it names every duty row), seven `bcp-deploy-duty-*` items under BCP-0038 (review item 30: R l.3037, l.3394, l.3775, l.4035; T l.815-816, l.1343-1345; CA l.1320), and one `bcp-deploy-*` item per §5.4 documentation unit (BCP-0040 to BCP-0048, BCP-0074 to BCP-0080, BCP-0082, BCP-0083, BCP-0085, BCP-0091, BCP-0092); `deploy-trust-dependence` (PKG-0422) in `conformance/inspection/PKG.toml`. BCP's default becomes `claimed`; PKG-0422 leaves PKG's overrides (claimed through `§4.1`). HOST-CONFIG's attribute-source statement covers hosted instances (`engine.putFacts` records no selection for any instance). G137 and G299 amended (owner, 2026-11-16: "Start 4b-8, claim 0422"). Gate after 8b: PKG 212/212 (308 Tier 5), BCP 49/49 (4 Tier 5); no unit resolves to `deferred:tier-4b`. **8c. Tier 4b closed.** Every claims file's `deferred:tier-4b` line says the tier is closed and no unit may carry the status; the flake's `spec-gate` adds `--closed-tier 4b`. RUN.toml's header claims the Runtime instance logosd runs (the engine with the reference orchestration module, I94). CONFORMANCE: "What is claimed at the end of Tier 4b" and two non-claims (no complete Logos module system, K18 and decision 10 (a); no OS isolation of hosted modules, SEC l.207-209); SPEC-STATUS: the Tier 4b row closed with the gate's counts, and what Tier 5 takes over; README: the 4b-8 bullet and "Not yet: Tier 5". HOST-CONFIG: the transport aggregates' row (10b is built, I90) and the classifications 4b added. Plan R15: G249 (TF-45), G251 (TF-37), G268 (TF-29), G269 (TF-28), G270 (TF-40), G275 (TF-39), G289 (TF-41), G290 (TF-25) and G291 (TF-41, TF-28) say they are in the comments document and not sent to the spec owner; I90's drain list (G260) was shown to the owner on 2026-11-15, nothing owed. Records audit item 14: I96 is merged (924ab5c and 8522a1f are ancestors of master) and its row stays true. Gate at the close: RUN 829/829, LDR 131/131, CFG 122/122, CAP 385/385, TRN 242/242, IFC 624/624, PKG 212/212, BCP 49/49, SEC 2/2; Tier 5: RUN 133, TRN 58, IFC 172, PKG 308, BCP 4, SEC 1. **The load check after the close (2026-11-17).** The closing check's load run on c1f42f4 (all 473 checks rebuilt at `--max-jobs 24`, 8328 s) failed eight checks, each a test's wait or a test's own failure path; no `src` defect. test_boundary_invariance-asan: a hosted Hello past 10 s times `Slow`, fixed by dd35abe (I92). test_ctl_module-asan: BCP-0086's start did not reach logosctl's init within 20 s times `Slow`, the case connected to a socket that was not there, and the teardown, which only ended a daemon that was up, left the init hold on; the next case's logosctl init was held and every recovery found the first attempt's socket. The teardown now always turns the hooks off, joins a start a case left running and ends a daemon that was only assembled; BCP-0086 waits 60 s times `Slow` and checks nothing more when the start never got there. test_hosted_routes-asan P-2: `stalledStart` gave up (10 s times `Slow`) before the realize reached its stall, and the case's release, which found no call held, was lost, so the realize was held for good. A `releaseStall` with no call held is now kept for the next one (the Loader fault box, test-hook code only, D27); `stalledStart` waits `Answer`, and when the stall never comes it lets the start through and joins it, and P-2, P-5 and P-5b check nothing more. test_hosted_routes-msan P-11 `block closing`: channel 23 had not seen its invocation cancelled when the case opened it, after call 4's answer and 50 ms times `Slow`; the cancel crosses the carrier, behind what the Runtime ordered first since 4f7439f (I91). Channel 23 writes the file `cancelled` once it sees the cancel, and the case waits `Answer` for it before `open`. test_hosted_routes-tsan C-8: channel 22's hold, 60,000 sleeps of 1 ms, ended before call 2's timeout (five times a round trip above 12 s) and the provider answered OK. Channels 22 and 23 now hold for ten minutes of wall time, and C-8's timeout is at most five. test_logosd-refc (four cases) and -asan (one): logosd's socket or the hosted chatter's init line came after `ReadyMs`, 20 s times `Slow`; it only bounds waits for what comes and is now 120 s times `Slow`. `Slow` stays 1 under refc, since it also scales sleeps and command delays in every suite. test_transported-msan: SIGSEGV in the async cancel and timeout case; its second call's 50 ms timeout could pass before the call reached the provider, `takeHeld` returned nil and `settle` read it. As in C-8, the timeout is five times the first call's way to the provider, at least 1 s times `Slow`, the case checks the provider holds the call before it passes, and a nil call is checked, never used. The first load passes on these fixes (the five suites and test_loader_engine in six variants beside 96 CPU burners at `--max-jobs 24`, load average up to 422) found two more. test_ctl_module (refc, ASan): `boot`'s wait for "logosctl: serving" failed, and its `doAssert` left the started daemon outside the case's `Live`; the handoff is process-wide, so that daemon's late logosctl took the next case's socket path. `assembled` and `boot` now give the daemon to the teardown as soon as it exists, and `Patience` is 60 s times `Slow`. test_loader_engine-asan: the startup-deadline case's 1 s times `Slow` passed before the Loader reached the binding check the case is about; an attempt counts only when the call was held, and each further one, up to four, doubles the deadline. Round 2's load passes on 3c6f3c3 (load up to 403): test_ctl_module-asan's RUN-0347 clients were closed by the socket's idle timeout, 2 s times `Slow`, before they wrote their command; the sessions' timeout is now 60 s times `Slow` (at most 600,000 ms), and only the partial-frame case, which sets 300 ms, is about it. The other failure was not a test's: once, `shutdown_runtime` through the socket was answered CANCELLED, where DAEMON.md §7 says the command is answered before the instance stops. The Runtime answers before it begins shutdown (RUNTIME l.3695-3700), but the answer had not reached the logosctl worker's call when the instance's destroy set `closing`, and `rcCall` cancels a call still waiting then. **Closed 2026-11-18.** `[IMPL]` The closing no longer cancels a `shutdown_runtime` call, so the socket gets the Runtime's outcome, and the wait is bounded by the command's deadline (at most 60 s); every other call waiting at `closing` is still cancelled. `test_ctl_module`'s two [I97] cases hold the answer on its call worker until the worker has seen `closing` (the hooks are in CONFORMANCE's list): the first failed with CANCELLED before the fix, the second pins CANCELLED for `list_routes`. CI on 8aac290 (2026-11-17, x86_64 msan): TRN-0381's connect failed with `ccHelloTimeout`, the cause I91 was waiting to see. Behind the eight stalled Hellos the caller had 1 s times `Slow` left of its own Hello deadline, and the loaded runner took longer to read, admit and answer it. The test now gives it four times that, and the stalled Hellos end 1 s times `Slow` after it connects, so the case still shows it waiting behind them; no code changed. The same run's `test_ctl_module` failure (`send: Broken pipe`) is the idle timeout fixed above. Its two Linux Nimble failures were a failed download of the Nim tarball. **Status:** complete 2026-11-16; the load fixes 2026-11-17. | 2026-11-16 |
 | I98 | IMPL | Tier 5 step 5-1: the C->CDDL reverse mapper (INTERFACE §3; D30, G139; G317–G322; plan `tier5-plans/step5-1-reverse-mapper.md`; the build record below) | **Built:** 5-1a, the C front end (`iface/clex.nim`, `cliteral.nim`, `cparse.nim`, `cinput.nim`, `creject.nim`); the CDDL emitter (`cddl/emit.nim`); 5-1b, the reconstruction (`iface/rmap.nim`); 5-1c, the command `lcn-gen cddl` (G321). No preprocessor runs: includes resolve by logical name within the supplied set, each document is printed as CDDL and re-accepted through `acceptContractSet`, and the canonical header `H'` is regenerated and compared with the input (G319). **Claims:** 154 units, 143 in INTERFACE §3 and 11 in the Abstract, §1.3, §2 and §2.1 (IFC gate 776/776, 152 more claimed, 20 still deferred: IFC-0010 and the 19 remote-binding units of §5.2); IFC-0887 and IFC-0904 are re-evidenced in both directions. **Evidence:** `tests/test_rmap.nim`: the §3.8 round trips both ways over the spec mirrors, the forward fixtures and 17 system and tool contracts, the §3.9 cases and the 13 §3.9.5 rejections by reason code. A one-off harvest, not kept as a test, round-tripped all 532 document sets that `test_codegen`, `test_iface`, `test_nimgen`, `test_rmap`, `test_calls` and `test_kit` accept: 531 gave identical roots, module and header, and the 532nd, a map of 32,767 fields, does so now that one header has no limit (T9.5). G321's measurements also found two defects, fixed in 5-1c: a provider function copied its whole group, so 27,823 methods took 244 s (now 2.2 s), and a document near 1 MiB could print past the limit (G320). **Limit:** the common names hold under G158's interim (TL-01, open). **A leak LeakSanitizer found in `test_rmap-asan`:** under ARC/ORC Nim stores `return <expr>` into `result` without destroying the value `result` already holds (upstream draft 180), so `cparse.$(CType)` leaked the base spelling of each pointer-to-array type it rendered. `$` now appends to `result` and returns bare. **Revised 2026-11-19 (6cac8335, re-pin P2):** the limit is gone. The common names are the §5.2 listing's (G158 settled, I26), and the reverse mapper recognizes the same typedef names as before. The subject is mapper input (INTERFACE §3.2 l.2244-2246, G318 amended): `reconstruct` and `lcn-gen cddl` need `--module` or `--subject`, and every reconstruction in `test_rmap` names its selection. | 2026-11-18 |
 | R5 | SCOPE (G277; INTERFACE §1.4.1) | The claim scope of marked-payload erasure (IFC-0575) | Owner, 2026-11-15: "Let's do the recommended option for now" (the Fable session's recommendation, 4b-3b plan R25 item 7). IFC-0575 is claimed for orc builds of the Runtime and the Module Host, and for generated code under both memory managers. A refc build of the Runtime or the host never carries a marked payload: `ChannelsMove` is false, G244's refusal stands for every marked contract, and a refc host fails a marked provider's `init` and a marked route's materialization (G277's build condition). "For now": erasure in refc builds, which needs channels that carry no payload copies, stays open and is not planned. CONFORMANCE keeps the non-claim wording the Fable session gave. | 2026-11-15 |
-| I99 | IMPL | Tier 5 step 5-2: the `logos.remote.tls-tcp` carrier's library (TRANSPORT §8.4 l.1200-1226, §8.4.1 l.1230-1298; RUNTIME l.1978-1984, l.2669-2706; INTERFACE l.381, l.388-393; CA l.1268; D28, G277; owner decision B1; G323–G328; plan `tier5-plans/step5-2-tls.md`, spike `tier5-plans/step5-2-spike.md`). Parts 5-2b (the connection, the signing seam, credentials), 5-2a (the trust snapshot and enrollment checks, after batch B's B2), 5-2c (pyOpenSSL peers, G128) | **5-2b** (built first: B2 does not gate it). A core-library API under `src/logos_core/transport/tls/`, face `transport/tls.nim`, not exported by `transport.nim`; the TLS processes that run it (facade and listener processes, logosd's signing service, the key holder) are 5-7a's and 5-7b's. `boring.nim` is the only module that imports nim-boringssl, so only the TLS suite and the TLS programs compile BoringSSL (spike §6: about 80 CPU-seconds per cold build); it links I44's `-lstdc++` on Linux and I46's static libc++ on Android, both live again. `params.nim`: the exporter label, `ecdsa_secp256r1_sha256`, the groups (G326), `TlsTcpAddress`, the SNI name check, and `TlsConfig` [IMPL]: handshake deadline 10 s (connect included), 64 handshakes at once per listener and 1024 connections held per listener (more closed at once, unread), 64 KiB of ciphertext taken but not consumed per connection, 16 MiB of ciphertext sealed but not sent per connection (a frame that would pass it while output waits is refused, nothing sealed), the frame limits of TRANSPORT §2.1, 2 s for teardown. `credential.nim`: a P-256 key from BoringSSL's CSPRNG, PKCS#8 in and out (nothing after the key; P-256 only), a self-signed X.509 v3 certificate (random 127-bit serial, one CN, validity and KU/EKU as asked, `ecdsa-with-SHA256`), the DER SPKI an enrollment holds, `signP256`. `signing.nim`: `Signer`, `SignResult`, `checkSignInput` (G323). `engine.nim`: one connection, sans-I/O, between two memory BIOs: `advance` (need input, need a signature, established, failed), the private-key method suspending the handshake until `answerSignature`, the peer's certificates checked inside the handshake by the `PeerCheck` the engine was given (a failure is a `bad_certificate` alert; 5-2a gives the enrollment checks), the RFC 9266 exporter, `close_notify` as a clean end and a transport end without it as a failure. `stream.nim`: the chronos driver (one reader per connection holding back at the bound; one flush routine a reader never waits for, writers waiting their turn; teardown closes the transport first; one acceptor per listening socket), `connect` (the host's addresses in resolver order while TCP connect fails; any TLS failure ends the attempt), `serve`, `TlsStream` (exists only once the handshake and the peer check passed; TRANSPORT §2.1 frames; the channel binding given once and wiped at close), `StreamRegistry.closePeer`. Test hooks (D27, with markers): `testsigner.keySigner` (the key in the process), `newTlsContextForTests` (TLS 1.2 allowed, no certificate), `abortForTests`. On Windows the test builds compile BoringSSL without assembly (`tests/config.nims`): the Windows leg has no nasm (planning, 2026-11-16, departing from I45 for the TLS suite; to revisit at M12 for real Windows deployments). Suite `test_remote_tls` (21 cases; the peer checks are a fixture that pins one SPKI per Runtime id). TRN-0219, TRN-0220, TRN-0228, TRN-0233 and TRN-0376 claimed; the suite also tags TRN-0221, TRN-0222 and TRN-0227 as evidence for 5-2a and 5-7a. **5-2a** (after B2 and B3, decided 2026-11-17). `trust.nim`: the trust snapshot, immutable once built from protected input (anchor identifiers to certificate DER at one anchor-set revision; each Runtime's current tls-tcp record, `active` with its anchor and one or two keys, `revoked`, or `conflicting` holding both records' keys), refusing malformed input, and `isRuntimeId` (lowercase UUIDv4). `x509.nim`: validity, Key Usage, Extended Key Usage, BoringSSL's unprocessed-critical flag and the SPKI of a DER certificate; extensions that do not parse are refused. `verify.nim`: `checkPeer`, G324's nine ordered checks, and the two `PeerCheck`s, `expectRuntime` (client) and `anyEnrolled` (server), with G325's `systemClock` and `TimeFloor`. B3 changes enrollments only at restart, so `closePeer` serves shutdown until something revokes live. A separate commit adds the macOS sanitizer fix to `boring.nim` (the Xcode SDK and libc++ for ASan and TSan; only builds that compile BoringSSL; planning, 2026-11-17). Suite `test_remote_tls`: 35 cases (14 new: the snapshot, the verifier's matrix and order, and enrollment handshakes). TRN-0216, TRN-0221, TRN-0223 to TRN-0226 and TRN-0370 to TRN-0375 claimed (TRN 259/259); TRN-0222 stays deferred until 5-7b, whose facade process passes the invocation's Runtime as the one expected. G327 re-decided by the owner (the library's zeroing as an option, off by default, `BORINGSSL_ZERO_RECORD_BUFFERS`: iftech/boringssl#13 and iftech/nim-boringssl#26; the buffer was never zeroed upstream, c0e15d1d having moved it to plain malloc/free when it introduced zeroing in `OPENSSL_free`). **5-2d** (G327's follow-up, after nim-boringssl 0.0.16). The pin moves to `https://github.com/iftech/nim-boringssl == 0.0.16` (`nimble.lock` from `nimble -y lock` in a clean copy; `nix/nimble-deps.json` from `nix/update-nimble-deps.sh`), which brings upstream BoringSSL `26584e7a`; only `boring.nim` imports it, and the TLS suite passes on it unchanged. `config.nims` turns the option on; `boring.recordBuffersErased`; `stream.carrierErases`, `requireErasure` and `TlsConfig.carriesMarked`; the stream's own plaintext copies erased (G327's entry). `readFrame` now hands over a `TlsFrame` reference and `writeFrame` takes an `openArray` and seals it at once. Test hook `stream.recordErasureMissingForTests` (it can only add the refusal). `test_remote_tls.nims`: `useMalloc` and the audit build (`base/wipeaudit`); three cases in suite `tls.erasure`. Removed by the re-pin's P4d (I108, G327): the option, `recordBuffersErased`, `carrierErases`, `requireErasure`, `carriesMarked` and the hook, with two of the three cases. **5-2c** (G128, 2026-11-18). `tests/support/tlspeer.py` and `tlspeers.nim`, five cases in suite `tls.independent peer`: our client against a pyOpenSSL server and the other way round (TLS 1.3, both certificates through the enrollment checks, the exporter equal at both ends, a clean close), TLS 1.2-only peers refused both ways, a client with no certificate refused, and a P-256-only server reached through HelloRetryRequest. No claim changes. | 2026-11-17 |
+| I99 | IMPL | Tier 5 step 5-2: the `logos.remote.tls-tcp` carrier's library (TRANSPORT §8.4 l.1200-1226, §8.4.1 l.1230-1298; RUNTIME l.1978-1984, l.2669-2706; INTERFACE l.381, l.388-393; CA l.1268; D28, G277; owner decision B1; G323–G328; plan `tier5-plans/step5-2-tls.md`, spike `tier5-plans/step5-2-spike.md`). Parts 5-2b (the connection, the signing seam, credentials), 5-2a (the trust snapshot and enrollment checks, after batch B's B2), 5-2c (pyOpenSSL peers, G128) | **5-2b** (built first: B2 does not gate it). A core-library API under `src/logos_core/transport/tls/`, face `transport/tls.nim`, not exported by `transport.nim`; the TLS processes that run it (facade and listener processes, logosd's signing service, the key holder) are 5-7a's and 5-7b's. `boring.nim` is the only module that imports nim-boringssl, so only the TLS suite and the TLS programs compile BoringSSL (spike §6: about 80 CPU-seconds per cold build); it links I44's `-lstdc++` on Linux and I46's static libc++ on Android, both live again. `params.nim`: the exporter label, `ecdsa_secp256r1_sha256`, the groups (G326), `TlsTcpAddress`, the SNI name check, and `TlsConfig` [IMPL]: handshake deadline 10 s (connect included), 64 handshakes at once per listener and 1024 connections held per listener (more closed at once, unread), 64 KiB of ciphertext taken but not consumed per connection, 16 MiB of ciphertext sealed but not sent per connection (a frame that would pass it while output waits is refused, nothing sealed), the frame limits of TRANSPORT §2.1, 2 s for teardown. `credential.nim`: a P-256 key from BoringSSL's CSPRNG, PKCS#8 in and out (nothing after the key; P-256 only), a self-signed X.509 v3 certificate (random 127-bit serial, one CN, validity and KU/EKU as asked, `ecdsa-with-SHA256`), the DER SPKI an enrollment holds, `signP256`. `signing.nim`: `Signer`, `SignResult`, `checkSignInput` (G323). `engine.nim`: one connection, sans-I/O, between two memory BIOs: `advance` (need input, need a signature, established, failed), the private-key method suspending the handshake until `answerSignature`, the peer's certificates checked inside the handshake by the `PeerCheck` the engine was given (a failure is a `bad_certificate` alert; 5-2a gives the enrollment checks), the RFC 9266 exporter, `close_notify` as a clean end and a transport end without it as a failure. `stream.nim`: the chronos driver (one reader per connection holding back at the bound; one flush routine a reader never waits for, writers waiting their turn; teardown closes the transport first; one acceptor per listening socket), `connect` (the host's addresses in resolver order while TCP connect fails; any TLS failure ends the attempt), `serve`, `TlsStream` (exists only once the handshake and the peer check passed; TRANSPORT §2.1 frames; the channel binding given once and wiped at close), `StreamRegistry.closePeer`. Test hooks (D27, with markers): `testsigner.keySigner` (the key in the process), `newTlsContextForTests` (TLS 1.2 allowed, no certificate), `abortForTests`. On Windows the test builds compile BoringSSL without assembly (`tests/config.nims`): the Windows leg has no nasm (planning, 2026-11-16, departing from I45 for the TLS suite; to revisit at M12 for real Windows deployments). Suite `test_remote_tls` (21 cases; the peer checks are a fixture that pins one SPKI per Runtime id). TRN-0219, TRN-0220, TRN-0228, TRN-0233 and TRN-0376 claimed; the suite also tags TRN-0221, TRN-0222 and TRN-0227 as evidence for 5-2a and 5-7a. **5-2a** (after B2 and B3, decided 2026-11-17). `trust.nim`: the trust snapshot, immutable once built from protected input (anchor identifiers to certificate DER at one anchor-set revision; each Runtime's current tls-tcp record, `active` with its anchor and one or two keys, `revoked`, or `conflicting` holding both records' keys), refusing malformed input, and `isRuntimeId` (lowercase UUIDv4). `x509.nim`: validity, Key Usage, Extended Key Usage, BoringSSL's unprocessed-critical flag and the SPKI of a DER certificate; extensions that do not parse are refused. `verify.nim`: `checkPeer`, G324's nine ordered checks, and the two `PeerCheck`s, `expectRuntime` (client) and `anyEnrolled` (server), with G325's `systemClock` and `TimeFloor`. B3 changes enrollments only at restart, so `closePeer` serves shutdown until something revokes live. A separate commit adds the macOS sanitizer fix to `boring.nim` (the Xcode SDK and libc++ for ASan and TSan; only builds that compile BoringSSL; planning, 2026-11-17). Suite `test_remote_tls`: 35 cases (14 new: the snapshot, the verifier's matrix and order, and enrollment handshakes). TRN-0216, TRN-0221, TRN-0223 to TRN-0226 and TRN-0370 to TRN-0375 claimed (TRN 259/259); TRN-0222 stays deferred until 5-7b, whose facade process passes the invocation's Runtime as the one expected. G327 re-decided by the owner (the library's zeroing as an option, off by default, `BORINGSSL_ZERO_RECORD_BUFFERS`: iftech/boringssl#13 and iftech/nim-boringssl#26; the buffer was never zeroed upstream, c0e15d1d having moved it to plain malloc/free when it introduced zeroing in `OPENSSL_free`). **5-2d** (G327's follow-up, after nim-boringssl 0.0.16). The pin moves to `https://github.com/iftech/nim-boringssl == 0.0.16` (`nimble.lock` from `nimble -y lock` in a clean copy; `nix/nimble-deps.json` from `nix/update-nimble-deps.sh`), which brings upstream BoringSSL `26584e7a`; only `boring.nim` imports it, and the TLS suite passes on it unchanged. `config.nims` turns the option on; `boring.recordBuffersErased`; `stream.carrierErases`, `requireErasure` and `TlsConfig.carriesMarked`; the stream's own plaintext copies erased (G327's entry). `readFrame` now hands over a `TlsFrame` reference and `writeFrame` takes an `openArray` and seals it at once. Test hook `stream.recordErasureMissingForTests` (it can only add the refusal). `test_remote_tls.nims`: `useMalloc` and the audit build (`base/wipeaudit`); three cases in suite `tls.erasure`. Removed by the re-pin's P4d (I108, G327): the option, `recordBuffersErased`, `carrierErases`, `requireErasure`, `carriesMarked` and the hook, with two of the three cases. **5-2c** (G128, 2026-11-18). `tests/support/tlspeer.py` and `tlspeers.nim`, five cases in suite `tls.independent peer`: our client against a pyOpenSSL server and the other way round (TLS 1.3, both certificates through the enrollment checks, the exporter equal at both ends, a clean close), TLS 1.2-only peers refused both ways, a client with no certificate refused, and a P-256-only server reached through HelloRetryRequest. No claim changes. **Amended 2026-12-03 (TRN-0054, TRN-0055; TRANSPORT l.366-368):** over tls-tcp a length prefix over the limit is answered with ProtocolError INVALID_PARAMS, sent within `closeWaitMs` (2 s) [IMPL], and the connection is closed. Nothing of the body is read, frames before it are delivered, and nothing follows the ProtocolError. The local leg, the limit and the tests: G414. Core `c63fb2d7`, accepted by planning the same day at `ff43f756` (G416). | 2026-11-17 |
 | I100 | IMPL | Tier 5 step 5-4: the Windows spike and the Windows CI leg (TRANSPORT §8.2.1 l.1148-1172; Tier 5 plan A6, A8; G107, G123, G334, R6). Parts 5-4a (the probes), 5-4b (the leg), 5-4c (blocking) | **5-4a. The probes** (`[IMPL]` tools, never part of `nimble test`). `tools/winprobe/winprobe.c` measures what §8.2.1 makes Windows support depend on: AF_UNIX basics and paths, `SIO_AF_UNIX_GETPEERPID` attribution across listener creator and acceptor, listener transfer by handle list and by `WSADuplicateSocketW` and their hygiene, the held process reference, the access right `connect` needs, OWNER RIGHTS, DACLs and owners, the volume, the reparse-tag and file-id check, ancestors, the G108 carrier without `socketpair`, Job Objects, the logosctl socket's peer, and the build with its `afunix.sys`. It reruns itself under a filtered token when elevated. `tools/winprobe/loopprobe.nim` (with `loopprobe.c`) drives AF_UNIX sockets from chronos 4.4.1's Windows dispatcher four ways, through its exported API only, up to the documented connection limit: no chronos fork is needed (A8). The raw facts per build are committed in `tools/winprobe/facts/`, the machine part of account SIDs and the account name replaced: 10.0.26200.9974 (winvm.lan), and from the leg's trial run 10.0.26100.33674 (`windows-2025`, `afunix.sys` 6.2.26100.32684) and 10.0.20348.5870 (`windows-2022`, 6.2.20348.5866). The decisions they support are G329-G333 (G332's reading of T l.1156 and G333's key decided by the owner, 2026-11-17, items 6 and 7). **5-4b. The leg** (G334, R6): `tools/ci/windows.ps1` and the `windows` job; the ci.yml header names R6's legs, and `workflow_dispatch` gains a `windows_only` input for a trial of the leg alone. Guards: `test_transport_io`'s cases move to `tests/transport_io_body.nim`, included where unix-stream exists, else one skipped case; `test_host_authority` checks the evidence key's 0600 mode on POSIX only ([I85]). README's Windows paragraph: the toolchain and the script, no nasm. Revision notes on D12 (R6), G105, G123 and G125. **Found by the leg's first full run on winvm.lan** (every suite under orc, 161 minutes; the two below failed, the rest passed): (1) `artifact.privateDir` made one directory per process on Windows (`lcn-artifacts-<pid>`), so a second Realizer in the process staged `a1` over the first one's mapped copy, which Windows cannot replace or remove: `test_realizer` failed twice with `realization-failed` "cannot create the staged copy". [IMPL] It now makes a new directory per call, `lcn-artifacts-<pid>-<n>` created exclusively, as `mkdtemp` does on POSIX. (2) `test_orchestration` read the module's state file while the module replaced it, which on Windows can fail to open (two cases); the test's read is retried. **TRN-0352's Windows test** (TRANSPORT l.1152; Fable's conditions on the plan): `tests/test_windows_profile.nim`, suite `trn.windows`, Windows only (elsewhere one skipped case): the Loader is wired without a hosted placement (no Module Host supervisor exists on Windows) and advertises the direct strategies only; with a Module Host program configured in code, a `hosted_dynamic` request in each placement is refused `loader-unsupported-strategy`, the Loader's journal holds only `hosted_dynamic` realize requests for it (never a direct one), the marker library's load-time code never runs and no copy is staged; `checkEndpointBase` and `makeEndpointDir` fail `eeUnsupported` and leave the base empty, and a local-transport rule fails `openEngine` with INVALID_PARAMS. Tagged [TRN-0352]; the unit stays `deferred:tier-5` until 5-4c makes the leg block. **5-4c. Blocking** (2026-11-19): run 44452740346 on master (`152fd1f`) passed all 55 jobs, every Windows job included, so the job's `continue-on-error` goes (the probe step keeps its own) and TRN-0352 is claimed, its reason saying the evidence runs on the Windows leg only (`conformance/claims/TRN.toml`). The leg's history before it: six runs, one Windows failure, in 44432718146 (shard 4/4: `test_orchestration`'s RUN-0686 case timed out on a stale entry in the orchestration state), whose likely cause, a durable replace refused while another handle holds the file, `152fd1f` retries (30 runs on winvm.lan did not reproduce the failure). **Status:** 5-4a, 5-4b and 5-4c built; the trial run of the leg was 44077261405 (G334). | 2026-11-16 |
 | I101 | IMPL | Tier 5 step N-1: the module kit's gaps on the node track (INTERFACE §2.4, §2.6-§2.9; TIER5-PLAN N-1, §7 A7; plan `tier5-plans/stepN-1-kit.md`; G339-G342). Parts N-1.1: pairing and toolchain; N-1.2: consumer helpers; N-1.3: the thread-confined mode; N-1.4: the deferred provider; N-1.5: interface-only provider kits; N-1.6: logosd's placements, `kit-toolchains` and the author's guide; N-1d: the carrier codec's cost | **N-1.1.** `run.mixed` in `test_hosted_routes`: modules built with the other memory manager in the Runtime and the Module Host (G342; passes on the Mac in orc, refc, orc-release, ASan and TSan). `lcn-gen kit` writes the library's export lists, and the test libraries link with them (G341). Kit libraries and `liblogos_runtime` are built with `-d:noSignalHandler`, and `liblogos_runtime` restores the SIGPIPE disposition chronos changes (G340). The Nim 2.2.4 probe and the libraries' switch sets (G341). Linux, sub-parts 3-6 and the kit's nimble package wait for framework.lan and the repository split plan. **N-1.2.** lcn-gen's plain consumer helpers (G339): `codegen/consumert.nim` under every generated `<stem>_calls.nim` (wrapped route handles, typed subscriptions with ABI 3 end reports, typed prepared calls with a deadline, the handler rule by thread, `callbackEnter`), `kit/routes.nim` for module code (`RouteSet`, `openRoute`, `renewRoute`, `closeRoute`, typed Runtime Control subscriptions), the regenerated calls fixtures, `rcclient`'s timeout and 6cac8335 citations, `kit_facade` as a list of roots in the layers lint, the IFC-0192/0666 and IFC-0966/0967 inspection items. Tests: `test_consumert`, `test_events`' authority pass, `test_hosted_routes` C-14. **N-1.3.** `lcn-gen kit --confined` (G335-G337): `codegen/confinedrt.nim` (one module thread per context running chronos, jobs handed off while the caller waits, inline re-entry, serving waits, the confined scope, the publisher thread, `publishAsync`, `post`/`lcn_kit_post`, destroy and failed initialization), the `logos_sdk/confined` facade, kitgen's `--confined` template, `kitbuild`'s `--import:logos_sdk/base/hostsignals` and the template's restore (G340, P5). The consumer helpers' dispatcher (G339, P1, P2): `codegen/handover.nim`, the confined paths of `consumert`, `newRouteSet(services)`. The ledger fixture and its generated kit and calls files; the `kit-chronos` rule and the `confined_facade` root in the layers lint; `test_kit_mixed` on the aarch64 MSan skip list; IFC-0281 and IFC-0282 claimed for confined modules. Tests: `test_kit_confined` (27 cases), `test_kit_dylib`'s SIGPIPE case and the ledger built with the other memory manager, `test_kit_mixed` (MX-1 to MX-3; orc Runtime only, G277). Merged with I115: a completion's checked status is zeroed in `checkCompletion` (fix 2's copy) and again by its caller once the helper returns, in `onCompleteCb` or `runDone`; `onDone`'s failure text is erased as I115 has it. I115's `releaseLastFailure` reaches the module thread: `moduleMain` calls `enterThread` and, last, `releasePerThread`, which runs every `onThreadRelease` hook; `failureResult` runs there only for an entry re-entered inline. **N-1.4.** `lcn-gen kit --confined --async-api` (G338): `confinedrt`'s deferred provider (`confinedSubmit`, `confinedRequestCancel`, the outstanding list, the cancel notice, the owner block, destroy's NOT_READY), `codegen/confinedcalls.nim` (`invokeAsync`), `kitrt.normalizedFailure`, `consumert.dispatcher`, kitgen's `asyncApi` option and its export-list entry, the regenerated ledger kit, the confined sensor kit (`sdk/tests/generated/confined/`) and `sdk/tests/support/fakeprovider.nim`. Units: IFC-0743, 0746, 0748, 0750, 0751, 0752, 0754, 0762, 0763, 0766, 0769 and 0779 claimed; IFC-0753 gains the generated provider's tests; IFC-0758 and IFC-0767 stay out of scope, relabelled. Tests: `test_kit_confined` (38 cases), `test_kit_dylib`'s confined sensor, `test_kit_mixed` MX-4. **N-1.5.** `lcn-gen kit --module:NAME` without a primary document, and `--extends` (G339): the generators over a `ModuleBinding` (`accept.documents`, `context`, `exposedCount`; `surface.callSurface`; `payload.validator`, whose `contracts` became `documents`; `nimgen.nimTypeNames` and `nimModule`; `cmirror.kitMirrors`; `nimrt.loadBindingSchema`; `kitrt.loadBindingValidator`), kitgen's binding overloads, `fixturegen`'s `binding` and `extends`, and the `metrics_only_module`, `gauge_module`, `tally_module` and `idle_module` fixtures; every existing generated file is unchanged. Units: IFC-0880 and IFC-0881 gain the kit's cases, IFC-0231, IFC-0230 and IFC-0878 the kit's descriptors and exports; no claim changes. Tests: `test_kit` (6 cases), `test_kit_dylib` (2), `test_nimgen` (1). **N-1.6.** The confined ledger, built with refc, in orc logosd: `direct_dynamic` and `hosted_dynamic`, called through `logosctl call` (`test_logosd`, 2 cases; skipped under refc, G277; G342 amended). The `kit-toolchains` flake check (Linux): the test kit libraries built with logos-storage-nim's and logos-delivery's switch sets through `kitbuild`'s `LCN_KIT_SWITCHES`, with `test_kit_dylib` (refc), `run.mixed` and `test_kit_mixed` (orc) against them; confined mode's chronos range (G341 amended). `sdk/docs/MODULE-KIT.md`, the author's guide, whose example `sdk/tests/test_module_kit_guide.nim` takes from the guide's own blocks, generates, builds with the guide's build line and calls through its exports. DEPLOYMENT §22 says when a refc module must be confined; I71 and G100 point here. No unit changes status. **N-1d (2026-11-21).** The carrier codec's cost (TIER5-PLAN §8, from MX-2's profile): every carrier frame's check rebuilt the selection plan of `LcnCarrierMessage`'s choice, and the Runtime decoded each lane-1 frame twice. `choice.PlannedSet` is a schema set with the plan of every choice in its documents' type, request, response and event declarations, built once by `planned` and keyed by document and node identity, each entry holding its node; `validatePath` and `validates` over it take the arm from those plans and run the same checks over the whole value as over the set, and a choice it does not hold is planned when met, as before. `GeneratedSchema` keeps one per document in place of the bare set: built at load with that set, private, never changed after, and freed with the schema. `addPlans` takes `arm`'s plans from it, so a load plans no more than before. One per schema rather than a cache per thread: a generated schema is already loaded once per thread (`perThread`), so its plans are per thread with no thread variable or release of their own; a plan depends on the whole set (its documents and imports), so it stays with the set it was built from and cannot outlive it or serve another; built at load and only read after, it needs no lookup-and-insert and no lock. `hostsup.route` hands the lane-1 request it decoded to the proxy worker in its `ProxyJob`, and `runJob` no longer decodes the frame again: each frame is still decoded and fully validated once. The trace's second encode in `sendMsg` (test-hook builds) stays. Measured on the Mac, three runs each, `--mm:orc` and `-d:asan`: one `rc_link_released` frame encodes in 11-14 µs instead of 8.8-13.7 ms and decodes in 18-25 µs instead of 8.8-11.5 ms (ASan: 72-74 µs instead of 61-82 ms, 116-120 µs instead of 72-82 ms); loading the carrier schema takes the same both ways, 24-25 ms over three runs (ASan 164-170 ms over two). In a stamped copy of MX-2, before: the kit's queue filled, 241-245 of the 320 posts were refused, and the 63 events queued when the posts ended drained in 6.7-7.3 s, 8.7-9.4 a second (ASan: 70.7-74.8 s, 0.84-0.89 a second); after: none is refused, and all 320 are delivered 0.66-0.96 s after the first post, 333-483 a second (ASan: 2.98-3.06 s, 105-107 a second), the posting threads' pace. MX-2 itself under ASan, two runs each: 163.4-168.7 s before, 9.3-11.3 s after; the whole `test_kit_mixed` under ASan, one run each: 227.6 s before, 47.2 s after. MX-2 accepts any refused count; the full queue's answer stays tested in `test_kit_confined` (G337). Validators over a bare set still plan per value: `iface/payload`'s (the kits' request checks), `transport/boundary`, `cli/args` and the package records; each can move to a `PlannedSet` the same way. Test: `test_commitment`'s I101 case (for every choice of a module and the common and supporting documents it reaches, the planned plan is `selectionPlan`'s; accepted and rejected values validate alike, with the same paths; a choice the set does not hold is planned when met). | 2026-11-16, 2026-11-20, 2026-11-21 |
 | I102 | IMPL | Tier 5 step N-2: the CLI module `lcn_call` and its launcher (plan `tier5-plans/stepN-2-cli.md`; G343–G350). Parts N-2a to N-2d | **N-2a.** `src/logos_core/cli/`: the launcher protocol (`cli.cddl`, `wire.nim`), descriptor passing (`fdpass`), argument parsing (`args.nim`), output (`present.nim`), the contract, settings and kit (`lcn_call.cddl`, `settings.cddl`); `tests/test_cli.nim`. Nothing user-visible yet. **N-2b** (planning's rulings P1–P6, 2026-11-20; plan R7). The module (`cli/server`, `routes`, `rpc`, `commands`, `hops`, `callsettings`, `src/lcn_call.nim`); compose and config (`cli`, the reserved names, S6–S8, the events rule, the artifact); the launcher and `logosctl call`, `describe` and `module wait`; packaging (`lcnCallLib`, the compiled hash); DAEMON.md §5 and §7a, DEPLOYMENT.md; tests `test_lcn_call` (L-1 to L-10, L-13), `test_cli`, `test_daemon_config`, `test_deployment`, `test_logosd`. The first run found two defects: liblcn_call's callbacks ran on host threads without registering with its Nim runtime (now `callbackEnter` from `codegen/kitrt` is each callback's first statement, G339), and the Module Host's prepared `establish_route` and `renew_route` kept no route material (RUN-0174; `host/rcbinding`, `test_hosted_routes` C-2b). Under refc and on a loaded host, two commands could lease a handle whose route was about to expire; one command now renews at a time and the others wait for it (G348). A refc build starts no marked provider (G277), so `test_lcn_call` L-5 runs under orc and arc only. Units: evidence for BCP-0085 to BCP-0090 and IFC-0942, no new gated unit. Amendment notes: D13, D26, G89, G294, G296, G302. **N-2c** (streams; plan R9: events cannot be marked, so N-2c refuses none). `cli/streams.nim`: the streams' hub, created at `_MODULE_init` with the Runtime Control binding's subscription-end observer, a bounded queue per stream (1024 events or 16 MiB), and the route table's end hook, which now reports a route's end and its subscriptions' ends by handle. `subscribe` and `events` in `cli/commands.nim` and `src/logosctl.nim`; a stream ends 6 when `lcn_call` stops (`server.nim`). DAEMON.md §7a, "Streams". Tests: `test_lcn_call` L-11 (`--count`, `--for`, name forms, text, EOF, a stalled reader, the provider and `lcn_call` stopping; a revoked grant, which `lcn_call` issues itself through the authority's `issue_grant` under an issue rule; a short decision validity) and L-12, `test_logosd` (SIGINT; a stream at logosd's stop). Amendment notes: G346, G349. **N-2d** (marked calls, local targets only; owner, 2026-11-17; Fable's review). A marked request from files or stdin only, refused before anything is read otherwise or on another node or in a refc build; every copy `lcn_call` and the launcher make wiped at its last use; no value in an error or the log; a marked response's line built at its exact size (`cli/markedout.nim`). `@FILE` reads every scalar kind. DAEMON.md §7a, CONFORMANCE.md (the non-claims). Tests: `test_cli` "cli.marked", "cli.markedout"; `test_lcn_call` L-5; new `test_wipe_cli` W-13 (`tests/support/lcncall_live.nim`, the harness it shares with `test_lcn_call`), the free scan in the audit hosts and the launcher's process. It found two copies: `args.readFileData`'s union closure captured the file's bytes, so every read left one in the closure's environment (the arms now get a pointer), and `runCall` did not wipe its copies of a marked request's argument names, where a mistyped name can hold anything typed (planning's mistyped-name case; now wiped on every return). Amendment notes: G349. **CI fixes** (run 44888184613 on 0a459c9). One product fault: on the macOS nix build directory the Capability Authority's endpoint did not fit `sun_path`, so `lcn_call`'s `issue_grant` failed (L-11); a socket name is now shortened to fit (G58, amended 2026-11-21), and the Runtime's open refuses an endpoint directory that leaves no room for one. The rest were bounds that a loaded runner outlasted: under refc and the sanitizers the live harness's stop deadline and shutdown grace (5 s, 15 s under MSan), the Hello deadline (10 s, TSan's first route), its waits (60 s) and L-10's decision validity (8 s). The harness now gives every bound but L-13's stop deadline room (`Load`, 4 under refc, with `Slow`; the Hello deadline a command's wait), and names what a failed shutdown left. `test_logosd`'s `module wait --timeout 300` bounded the first reply too, which ASan missed: 2 s times `Slow` now, and logosctl says "no reply within N ms" rather than the server's idle-timeout words. A hosted consumer's connect failure now names its cause. `test_lcn_call`'s cost (three CI sanitizer jobs ran out of their 90 minutes; tsan took 3256 s against orc's 185 s on macOS): the cases of the default shape (L-2 to L-7, L-9, L-12) share one session, its `lcn_call` and its routes (`share`; a failed case ends it, so the next boots afresh), every other case starts only the providers it uses, and L-10 times its commands by the first decision's `expires_at` rather than by fixed sleeps (under MSan a command took 4 s, so calls 7 s apart missed `lcn_call`'s 5 s renewal window and the decision ended): it keeps the route in use, each gap a third of the idle close, until one command starts 4.5 s before that decision ends, then calls past the end; a command whose deadline outlasts the decision renews it (R5), so the idle close at half the validity comes before the decision ends, which the case checks; each case prints its cost (boots, shutdowns, commands). On the Mac, orc 147.6 s to 110.8 s and refc 319 s to 232 s, nine boots instead of sixteen. After master's N-1d, TSan saw two orderings in the Module Host that hold only through the Runtime (code N-1d did not change; its faster frames changed the timing): `endpoint.sv`, set on the lifecycle thread and read by the main thread's `order` (now published with release and acquire, `serving`), and a delivery worker's read of a subscription record that `rcUnsubscribeOp` frees on another thread (now copied under `subLock`, which the handler's end takes again before `rc_delivered`). Tests: `test_transport_io` (binds that validate and connect at exactly `sun_path`: the full name, one byte cut, the floor; one byte past the floor fails and leaves nothing; names that are not module names are refused), `test_transported` (the open refuses a base with no room; G257's uncreatable endpoint is now a read-only base), `test_logosd` (a session directory with no room: the start fails, 2), `test_host` (its endpoint directory case had a work directory under `build/` that leaves no room, so its work directories are short now, and the unsafe base is refused for being writable by others). | 2026-11-21 |
@@ -15990,6 +16963,13 @@ of work follows the tiers in `docs/SPEC-STATUS.md`: most settled areas first.
 | I146 | IMPL | The Module Host's dispatch pool claims a worker at each post (Tier 5 step 5-6a-2, found while building I141; planning, 2026-11-23) | **Cause.** `host/endpoint.nim`'s pool (4b-3, I91) ran each admitted call on a dispatch worker, growing while no worker was idle. Two races: (1) `post` grew only when `idle` was 0, and a new worker counted as idle from its start until it had taken a job, so of two calls posted together the second found `idle` 1 and was queued with no worker of its own; a provider that blocks in its call (meter channel 23) then held it until that call ended. Under orc-release, four held meter calls sent at once to one hosted meter ran three; under orc and refc the four ran. (2) `post` took the new thread's index (`p.count - 1`) after releasing the lock, so two posts that both grew could start the same `Thread` object; it could not yet happen, since both callers of `post` (the verdict and a cancel hook) run on the ordering thread, and the fix keeps the right form for a later caller (Fable §13.4). **Fix.** `host/dispatchcount.nim` (pure): every job is claimed at its post, under the pool's lock, by an idle worker, by a new worker whose thread index the claim returns, or, every worker busy at the cap, as waiting; a worker whose job ended takes a waiting one before it counts itself idle. A worker no longer changes the counts when it takes a job. **Tests.** `test_module_host` suite "the dispatch pool's counts" (every platform): two posts before any worker has taken a job start two workers at distinct indexes; the cap's waiting job goes to the next worker to finish; an exhaustive walk of every order of four posts and the workers' receives leaves four blocking calls running, and the same walk over the counting before I146 leaves one queued; a second walk adds the jobs' ends (cap 2, five jobs) and checks at every state that the workers not running a job minus the jobs claimed and not received equals `idle` minus `waiting`, with never both above zero, reaching every claim kind and both outcomes of `finished` (Fable §13.4, §13.5). The dispatch worker's 0-job, which nothing sent and which `post` would have miscounted, is gone: the workers end with the process. `test_system_binding`'s own-worker case again sends its four held calls at once (it failed so under orc-release before the fix). No earlier failure in these records or the shared notes is tied to the race; none is claimed. |
 | I147 | IMPL | `hostspawn.c`'s spawn has one declaration (Tier 5 step 5-6a-2, found at its merge turn when the Mac froze twice; 2026-11-24) | **The fault.** I141 gave `lcn_host_spawn` a `system` parameter before `pid_out` (G492's fd 6) and updated `runtime/hostsup.nim`'s `importc` only. Three more declarations kept the seven-parameter list: `runtime/remotesup.nim` (the remote listener's spawn), `daemon/remoteside.nim` (the key holder's) and `tests/test_remote_lifecycle.nim` (its `logos_remote` harness). Each Nim `importc` emits its own C prototype in its own translation unit, so nothing failed to compile. The C side took `system` from the slot of the pid pointer and `pid_out` from an unset register: the child started, its pid was written through that garbage pointer, and the caller's `pid` stayed -1. In the harness, `exitOf(-1, ms)` waits on any child and at its deadline sends `kill(-1, SIGKILL)`, which reaches every process the user owns. Under the merge turn's Mac reach this ended the session twice, both times while `test_remote_lifecycle` ran under orc (its binary built 15:19:06 and 15:40:00, the resets 15:28:04 and 15:44:15). In logosd it was undefined behaviour: a write through a garbage pointer, and the supervisor's `kill(Pid(-p.pid), SIGKILL)` aimed at pid 1 while the real listener and key holder were never signalled. Master never had it: the parameter and the stale copies met only on `step5-6a-2`. **The fix.** One declaration, which the C compiler checks. `runtime/hostspawn.h` holds the prototype and `hostspawn.c` includes it; `hostsup`'s private `cHostSpawn` takes it with `header:`, so Nim writes no prototype of its own and a call with the wrong arguments fails to compile (the old seven-argument declaration, compiled against the header in a scratch file: "too few arguments to function call, expected 8, have 7"). `hostsup.lcnHostSpawn*` wraps it and is what every caller imports: `remotesup`, `remoteside` and the test pass `system = -1`, and `tools/lint/layers.toml` lets the daemon import `runtime/hostsup` for it. The wrapper turns a success with no pid above 1 into a failure (`SpawnNoPid`, "the spawn reported no process id"), so nothing waits on or signals such a pid. Every group signal in `hostsup`, `remotesup` and `remoteside` goes through `hostsup.signalGroup`, which refuses a leader of 1 or less and sends nothing (`kill(-leader)`: -0 is the caller's own group, -1 every process the user owns, -(-1) init); `hostsup` writes the refusal to stderr, `remotesup` notes it, `remoteside` logs a warning. The tests signal and wait through `tests/support/signals.nim` (`signalPid`, `signalPidGroup`, `pidGone`, `requirePid`), which fails the test on a pid of 1 or less before anything is sent or waited on: the remote harness (`spawnRemote`, `exitOf`, `gone`, the SIGSTOP case), `daemonproc`, `peerproc`, `hostowner`, and the kills in `test_logosd`, `test_logosd_pm`, `test_hosted`, `test_hosted_routes` and `test_lcn_call`. `tools/lint/cimports.py` (the flake check `lint-cimports`) refuses a second `importc` of a non-static function our C sources define (`src`, `sdk/src` and the test trees): on the tree before the fix it names the three stale copies; on the fix's tree it finds 192 such functions, 108 imported, none twice. So `lcn_host_spawn` is the only function our C sources define that more than one module imported, and the only one moved behind a header. The sweep for `kill(` found no other pid that comes from a spawn: `logosd` and `daemon/supervise` signal `getpid()`, and the SDK suites `test_entry` and `test_kit_dylib` end their children with osproc's `Process.kill()`, whose spawn raises when it fails. **Tests.** `test_module_host`'s "a spawn that reports success with its pid left at -1 ... fails cleanly" (the test hook `failNextSpawnPid`): `spawnProcess` and a host's `spawn` both fail with "the spawn reported no process id", no group signal is sent (`groupSignalsSent`), a group signal to -1, 0 or 1 is refused unsent, and a real group is still signalled. `test_remote_lifecycle`, whose harness cases run the spawn as logosd does. The full I147 diff's reach (`tools/affected_suites --changed`, flake.nix aside: 62 suites, every one inside 5-6a-2's 71); flake.nix's edit only adds `lint-cimports`, and the drvPath diff shows no suite's derivation changed by it. |
 | I148 | IMPL | Tier 5 step 5-6b-3: `logosctl package` and `catalog` through `lcn_call` (step5-6 plan draft 3.1, part 5-6b-3, §5.7, §10.3; G503; the owner's Q14 (a); ruling 4) | **Built.** `cli.cddl`'s `lcn.cli_package_command` (list, inspect, install, remove, update, handoff, watch) and `lcn.cli_catalog_command` (list), regenerated `cli_types.nim`; `logosctl` parses them (`packageOf`) and sends a watch with no deadline. `lcn_call`: `commands.nim`'s package section types each request from the described contract (`pmChecked`), reads every page (`listAll`, at most 3 restarts), counts its own page calls and watches (`PmGate`, 2 and 4, shared by every command; `enter`, `leave`), gives an opaque refusal of a reader's method the text naming its three causes (`readerStop`, `PmRefusal`) and the error arm exit 5 (`packageStop`). An operation with `--progress` and a watch subscribe and call on one route whose access names both (`openSub`, `subCall`), since the Package Manager publishes in the call's own scope; `rpc.callAsync` runs a `Side` tick on the subscription's wake pipe while the call is in flight (`CallResult.ended` when it ends the call). Progress lines on stderr (`present.progressLine`); the watch lists at its start, at each hint, every 30 s and after a loss, and writes a changed list. A watch is a stream (`server.isStream`). logosd adds S13 (the Package Manager publishes its events) and, with `lcn_call`, S14 (`compose.systemRules`, `pmContract`): `discover` in a pattern of its own with no provider, the rest at `package_manager`. `package remove` prints `NAME VERSION is not installed`, since `{}` is the answer whether or not it was installed (PM §15 l.1693-1699; planning, 2026-11-25). DAEMON.md §5 and §7a. G500 now states the 256 KiB page budget's figures, the 1 MiB ones, the oversized record's bound and the one constant (planning, 2026-11-25), and the page job uses `listing.fits`. **Found while building.** S14 first had one pattern naming the provider, which covers no discovery (a discovery names none), so every command was NOT_AUTHORISED; `test_logosd_pm` found it. **Tests.** `test_cli` (the package units), `test_daemon_config` (S13, S14; S1-S14 word for word), `test_logosd_pm` (end to end on S14 alone; a non-reader), `test_pm_queries` (the budget against `limit`). **Claims.** PKG-0554, PKG-0555 and PKG-0573 by test (planning, 2026-11-25): PKG-0555 through the test hook `LCN_TEST_CLI_WATCH`, PKG-0573 in `test_cli` (`classify`) and the non-reader's install. **Limits.** The aggregate query bounds are not visible to `lcn_call`. **Merge follow-up (Fable §17, planning 2026-11-25).** A cancelled page job keeps its place and snapshot until the read-only worker answers it, whose answer is then dropped (G500; PKG-0558): a list-and-cancel loop meets the bound. A lost watch is made again every 1 s for up to 30 s from the loss, `NOT_READY` included, with one notice on stderr per loss, so a stop and start of the Package Manager keeps a watch (G503). A fifth watch writes a notice as it waits, and its `--for` is the gate's deadline (exit 2). The gate's and the watch's waits sleep off POSIX instead of spinning (`waitCancel`). The refusal lines are limited for each caller, per line, 60 s, with counts (G495). **§17.7 (planning and Fable, 2026-11-25).** The limiter (`pm/linelimit.nim`, renamed from `refusals.nim`) is bounded: at 1024 kinds with none past its window, a new kind's line is counted into one overflow kind for all callers, never added. A new kind past the bound sweeps for kinds past their window at most once a window. The lines it covers go through it with a kind apart from the line (method, event, caller): a refused call's, a reader's watch lines (admitted, cancelled, ended), an operation's and a reader's handoff's cancel lines, and the engine's line when a reader's handoff fails, 8 of a kind a minute per caller (a refusal once); the cancel lines name the caller. It does not cover an operation's own lines (at most one end line per operation, its limit and fault lines) or a reader's list's detail line on a store fault, a stated limit (Fable §17.8; G495). The shell holds it, and flushes it as it closes. Every reason reaching `refuse` is fixed text. PKG-0559 has its own claims entry, deferred by name with G504's five conditions. DAEMON.md §7a says a list is collected whole before anything is written. Tests: `test_pm_install` (the cancel and the loop), `test_pm_queries` (the limiter; five more refusals, no line), `test_logosd_pm` (PKG-0555's hook case split in two, a loss with no refresh and a refresh with no loss; a real loss, the stop and start under a watch; the fifth watch). | 2026-11-25 |
+| I168 | IMPL | nim-libp2p's limits L18–L21, each with its issue draft (#227–#230), and how libp2p_module meets them (Tier 5 steps N-5d.2 and N-5d.4b; plan `tier5-plans/stepN-5d-plan.md` §3.10; planning, 2026-11-27) | The library is wrapped as it is (the owner's rule, 2026-11-22); the drafts are in `upstream-drafts/ISSUES.md`, not filed. **L18** (draft #228; N-5d.2): a lookup ended at its deadline answers no records and `timed_out: true`, since a running lookup's results are kept in a local set and lost on cancel. The contract and libp2p_module's README say so; returning what it has would need a library patch. **L19** (draft #227; N-5d.2): under Nim 2.2.14, three of nim-libp2p 2.4.1's own modules, and the kit's `--import:` of `logos_sdk/base/hostsignals`, fail its `UnusedImport` error. `logos_module/config.nims` turns unused imports off for `logos_module/`. **L20** (draft #229; N-5d.2): `Switch.stop` waits for every dial Kademlia gave up on, up to the dialer's 30 s, which `SwitchBuilder` cannot change (29.7 s measured). The module's `GracefulStop` gives the library's stop 5 s, one bound on the whole `switch.stop()` and not one per dial (`src/libp2p_module.nim:57`, `:292`). Then it stops the switch's transports, which close their connections together (`libp2p/transports/tcptransport.nim:170-174`, `quictransport.nim:483-484`), and the switch gets the rest of G548's 10 s (`src/libp2p_module.nim:303`): 5.0 s over TCP, 5.3 s over QUIC (N-5d.4b). **L21** (`registrar.nim:84-109`, `iptree.nim:118-149`): a registrar's waiting time scores an advertiser's address against every advertisement it holds, for any service, so it answers with a ticket of up to 900 s (all 900 s on loopback's one address). (i) A replacement waits out the registrars that hold the old advertisement (draft #230; N-5d.2). (ii) **One address, one advertiser at a time:** several nodes on one host, or behind one NAT address, are not taken by the same registrar at once (N-5d.4b's three-node case; the same mechanism, so no new draft, a pointer under #230). A node registers at the peers it knows when it advertises, then at its maintenance every 10 min. libp2p_module's README states both under Advertisements; its replace test accepts either record (N-5d.2), and its three-node case has the first node advertise before the second starts (N-5d.4b, G558). | 2026-11-27 |
+| I190 | IMPL | nim-libp2p's limit L22, with its issue draft (#237): one failed dial probed for two routing tables counts twice, so `max_conns_per_peer: 1` holds a peer back for 10 s (Tier 5 step N-5d.4c, G650; plan `tier5-plans/stepN-5d-plan.md` §3.10; planning, 2026-11-27) | The library is wrapped as it is; the draft is in `upstream-drafts/ISSUES.md`, not filed, with a deterministic repro (`upstream-drafts/kad237/`). Kademlia keys its admission probes per routing table (`ProbeKey`, `types.nim:686`) and their failures per peer (`probe_backoff.nim:61-88`). So a peer that is a candidate for two tables at once, Kademlia's own and a service's, counts one failed dial twice, and its first backoff is 2 × `timeout`, 10 s. With `max_conns_per_peer: 1`, two nodes that dial each other at once lose one connection (`connmanager.nim:484-491`), the other node's probes fail together, and a lookup finds none of the peer's records for 10 s, doubling per repeat up to 5 min (on framework.lan, 1 to 5 runs in 8). libp2p_module passes no limit unless one is configured, so nim-libp2p's own, 2 per peer at this pin, applies (G650). Its README states what 1 costs. `test_contract_discovery_nodes`'s simultaneous-dial case checks it in 8 runs and catches a regression on Linux only. | 2026-11-27 |
+| I191 | IMPL | rln_module's method calls dispatch once: `respond` is a proc, and `call` binds the invocation's result first (Tier 5 step N-5d.7a, found by 7a.6's smoke; planning, 2026-11-27) | **The fault.** A Nim template substitutes a parameter's expression at each use, typed or not. rln_module's `call` passed `await m.invoke(meth, args)` straight to its `respond` template, which reads its argument at `a.isErr` and again at `a.get` or `a.error`. So each of the fourteen methods dispatched twice, one after the other, and answered with the second reply. Through logosd, `generate_proof` reserved two message ids per proof (ids 1, 3, 5, …). `validate_proof`'s first dispatch recorded the nullifier, so the second answered `duplicate` (7a.6's smoke: 53 of 53). `register_membership` and the keystore calls also ran twice. rln_module is unpublished, so no published version had the fault, and its README gets no limit. **The fix** (logos-rln-modules `84e36d0`, branch `n5d7a`): `respond`, `call` and the failure mapping move to `src/module/calls.nim`. `respond` is a generic proc, so its argument is evaluated once. `call` binds `let reply = await m.invoke(…)` before `respond`. lez_rln_module's handlers already bound the invocation first, so its `respond` never doubled; it is a proc now too. **Test:** `test_impl_calls` uses a counting fake `invoke`. A call dispatches once on a value, a refusal, an invocation failure and a cancellation. The fake answers a refusal to any dispatch past its script, so a second dispatch shows as a wrong answer. Against the old form all 6 cases fail: a value comes back as `internal`, and a cancellation hits a ResultDefect. With the fix all 6 pass (macOS, 2026-11-27). **Why the suites missed it:** the contract suite counts entry threads, not dispatches, and its cases answer the same on a second dispatch. Only the proof check through logosd answers differently. **Scan:** no other template in either module uses an expression parameter more than once. | 2026-11-27 |
+| I192 | IMPL | rln_module's `register_membership` registers nothing while the provisioning pass's membership is live: that membership is registry-wide, so it backs every scope (Tier 5 step N-5d.7b, found by e7b-1; plan draft 2's steps 2 and 5 reshaped) | **What the plan assumed.** Plan draft 2's step 2 registered a second identity by hand and saw it turn active. Its step 5 cancelled an rln `register_membership` while the call's lez leg waited. **What the crate does.** The provisioning pass registers under `REGISTRY_WIDE`, the empty `rln_identifier` (`rust-lib/src/ensure.rs:38-44`). `scope_matches` (`lib.rs:316`) treats an empty identifier as backing every application on the registry. `register_membership` is idempotent per scope (`lib.rs:759-778`): a live record that matches answers at once. So while the pass's membership is live, `register_membership` for any scope answers that membership. It calls nothing on lez and fires no event. This is the crate's design, and the spec allows it (a membership "MAY back any application whose scope names its registry"), so the crate is wrapped as it is, with no issue draft. **The harness** (`e2e7b.py`, from e7b-2) checks this instead. Step 2 checks that `register_membership` for another scope answers the provisioning membership's hash. Step 3 checks that no other membership turned active. Step 5's rln leg cancels a `get_merkle_proof` whose lez leg waits on the stopped sequencer (exit 130), then checks that the next one answers. All of these pass in e7b-3 (64 of 64). **The README** (82b2bcd) is right where it says "`register_membership` still registers by hand" (l.95): that is about a pass that ended without a membership. But its cancel limit's example, "a cancelled `register_membership` still registers", holds only for a scope that no live membership backs. 7b ran the same limit with `get_merkle_proof`. The rewording goes to planning. | 2026-11-27 |
+| I193 | IMPL | On the Mac, logosd and a hosted Module Host run inside a Nix build as the build user, so 7c's macOS leg can be a Nix check (Tier 5 step N-5d.7b, plan draft 2 §5's probe; an input to 7c's plan) | **The probe** (scratch, `n5d-scratch/n5d7b-probe`) builds core f01756e's ledger fixture as a module library with a one-module configuration. Inside a `runCommand` it then runs `logosctl init`, logosd, one `ledger.post`, `module stop` and `daemon stop`. probe-2 passed on 2026-11-27 in 10 s as `_nixbld1`: the call answered `{"total":1}` and logosd exited 0. Linux passed first (framework.lan, pr-2). **Limits for 7c:** (1) `/bin/ps` sees no processes inside a build, so "no Module Host left" rests on logosd's exit and the daemon's reaping. (2) Session paths gain about 40 bytes inside a build. The longest socket was 83 bytes; lez_rln_module's would be 84, under macOS's 104. (3) logosd's output must stay off the build's log pipe, with an exit trap, or a failed step holds the build open until its bound (probe-1). (4) A library linked in `$TMPDIR` carries the build path as its install name, so a 7c derivation sets `-install_name`. The module packages already carry their store path. | 2026-11-27 |
+| I194 | IMPL | A send from a node with no usable RLN membership waits for delivery's 60 s delivery window and fails with delivery's general text: no RLN reason reaches delivery_module's `message_error_event` (Tier 5 step N-5d.7c, plan step 5; read at logos-delivery `d20ee361`, confirmed by Fable's review `tier5-plans/fable-checks/n5d7c-plan.md` §9) | **What delivery does.** Its external backend checks the membership before it asks for a proof (`logos_delivery/waku/rln/rln_lez/rln_lez.nim:112-127`). rln_module answers `get_membership_state` for a scope with no records with its `unknown` view (`rust-lib/src/lib.rs:869-895`), which delivery parses as `Unknown` (`rln_lez/transport.nim:438-441`). Every status other than Active and GracePeriod returns `NotReady` (l.122-123), and only Pending can settle. So no `generate_proof` is sent. The send service leaves a `NotReady` or `Transient` task waiting, writes no reason (`send_service.nim:470-472`) and tries again at each 1 s tick (l.42). `failExpired` ends it once the delivery window, 1 min from admission (l.23), has passed, with "Unable to send within retry time window" (l.379-396). A failed membership read is transient whatever its class (`rln_lez.nim:84-85, 120-121`). **What it is not.** The step plan's typed, retryable RLN reason (§3.3, G535) is L14's case: a proof was made and its self-validation got no verdict. delivery fails a member's proof that rln refuses for good at once, by rln's class (`send_service.nim:467-469`); that path is reached only once the gate has passed, and the gate's cache (`membershipVerified`, `rln_lez.nim:26-28`) is never cleared. **How it is wrapped** (planning's ruling, Fable §9.3: Q9 (a)): delivery_module maps the window's text to its general arm, with no retry mark. The README's limit says that a send from a node with no usable membership waits a minute and fails with the general reason, that a pending membership turning active inside that minute lets the send go, and that `get_membership_state` gives the cause. The issue draft is #245. N-5d.7c.2's step 5 checks it. | 2026-11-27 |
+| I213 | IMPL | rln_module: a member's switch to a new root can beat a peer's read of that root, so the peer answers `invalid` and delivery's relay rejects the message (Tier 5 step N-5d.7c, plan step 4b; read at logos-rln-modules `1f08b01`/`cbb355d`, Fable's review `tier5-plans/fable-checks/n5d7c-plan.md` §10.1; the run adds its figures) | **The prover's side.** A member proves from a cached Merkle path. The cache is filled at start and refreshed by the poller on every fourth 15 s tick (`rust-lib/src/poller.rs:11-20, 40-41, 54-63`; `path_cache.rs:1-3`). A proof fetches a path only on a cache miss, and another member's registration is not a miss (`lib.rs:1314-1325`). So after the root moves, the member keeps proving against the old root for 0 to 60 s, and then switches. 7a.6's 41-47 s lag was one draw from that cycle. **The validator's side.** A peer's window is the registry's root history, a few roots by count (lez-rln `ROOT_HISTORY_SIZE` = 4), read every 10 s (`roots.rs:18-21`). One registration moves the old root one step back, so the old root stays valid. A proof whose root the window does not hold yet answers `invalid`, and the miss only wakes the refresher for the next proof (`lib.rs:1484-1490`; `roots.rs:39-60`). The crate's own comment calls this the race of a freshly published root. **What it costs.** When the member's switch lands before the peer's read, a send in that gap is answered `invalid`, delivery's relay validator turns that into a Reject, and the peer scores the sender down. By the two cycles, the member is ahead in about one case in twelve. **How it is wrapped.** The crate is wrapped as it is. rln_module's README limits say so (7c.1's README commit), and so will delivery_module's README (N-5d.5's owed items). N-5d.7c.2's step 4b allows at most one such `invalid`, recorded with its gap; a second one, or an `invalid` for a root the peer held, fails the step. | 2026-11-27 |
 | I170 | IMPL | Tier 5: `logosctl daemon start` (G88's third follow-up, G560; the owner's "Yes, before run 2", 2026-11-26; planning's brief; Fable's review `tier5-plans/fable-checks/daemon-start.md` and planning's rulings on it) | **Built.** `src/logos_core/cli/daemonstart.nim` (which logosd: the one beside logosctl, links resolved, checked as `module_host` is; the log `logs/logosd.log`, three earlier ones kept, rotated under the session lock; the environment: `HOME`, `runtime.module_host_env`'s names read under the lock, the sanitizer settings, never `LOGOSCTL_SESSION_DIR`; the early exit reaped; the log's tail cleaned with `logtext.oneLine` and bounded) over `cli/daemonspawn.c` and its header (one `posix_spawn`: a session of its own, the session directory, the file mask 077, fd 0 `/dev/null`, the log on 1 and 2, every other descriptor close-on-exec first on every system, every signal at its default). `cli/startwait.nim`: the start list's wait, the node launcher's rule in one copy. `runtime/sanitizervars.nim`: the sanitizer settings logosd passes to its remote program and `daemon start` to logosd, one list (`remotesup` now passes `MSAN_OPTIONS` too); `tools/lint/layers.toml` lets the CLI import it. `src/logosctl.nim`: `daemon start [--wait-ready] [--log-level L]`; up when logosd lives, the socket answers `status` and its listener's pid is logosd's (`peerCred`); exits 0, 1 (`not-a-session`, `session-locked`, `logosd-unusable`, `logosd-ended` with 1), 2 (`logosd-ended`, `start-timeout` with its phase) and 4 (`instance-failed`); 120 s by default; a SIGINT or SIGTERM during the wait prints logosd's pid and log; a failed start names the session's deployment; the global `--timeout` takes a duration. `daemon/session.nim`: the layout gains `logs/`; each holder of the session lock records `<pid> <program>` through the lock's descriptor (`privateAccess`, so `durable.nim` is unchanged), parsed strictly (`parseHolder`, `holderOf`). The flake: `logosctl`'s package links its logosd into `bin/` (no store path compiled in, G145); `logosd-smoke` keeps its direct start and adds one through `logosctl daemon start --wait-ready`, stopped with `daemon stop --wait`, its clean stop read from the session's log: it checks the package's link, then starts from a copy of logosd's package with logosctl in its `bin/`, since the build sandbox shows the store as owned by nobody, which the program check refuses. `tests/support/daemonbuild.nim` links the suites' logosd beside their logosctl; `nix/msan-dlopen-suites.json` lists `test_daemon_start`, which loads a library (I77 (8)). **Docs.** DAEMON.md (the quick start; §2 `logs/` and the lock's advisory record; §12 where the log is and the exits; §13 the command, its environment contract and the platform caveats; §14 its wait), README, CONFORMANCE unchanged (no claim moves). **Tests.** `test_daemon_start` (new): the record's strict parse and the tail's cleaning; a start with JSON and text, its session, working directory, file mask (Linux) and the lock's record, `status`, `daemon stop --wait`, the rotation; a second start refused (1) with logosd's pid, its log untouched by inode and content, and with an unnamed holder; logosd's exit 1 (a lost store, G192) as 1 with the log's tail; a timeout under `test_hooks.ctl_command_delay_ms` (2, phase, pid, non-production); `--wait-ready` with a hosted instance ready and one failing its digest (4, logosd running); `--wait-ready` across an unclean end (the restored `error` waited on until recovered) and with an instance the operator stopped (named, not waited for); the environment of logosd and of its Module Host, no inherited descriptor (a pipe's EOF), SIGHUP, SIGINT and SIGCHLD at their defaults under an ignoring shell (Linux `SigIgn`) and a Module Host's end seen; a session path with spaces in a command substitution, `--log-level warn` and the NON-PRODUCTION notice; another logosd answering on a shared socket directory not taken as this start's; stand-ins beside a copy of logosctl (exit 3 as 2 with the escape sequences cleaned, exit 1 as 1, three old logs, the umask, a link resolved to its directory, a group-writable or missing logosd refused); the usage errors and an empty directory left empty for `init`. `tests/support/procinfo.nim`. | 2026-11-26 |
 | I171 | IMPL | Tier 5 wave 3 step W3-S, the core part: per-module stop deadlines, the orderly-end diagnostic and the preparation service (plan `tier5-plans/stepW3-S-plan.md` draft 3, §3.1-§3.7, §4.1; G561-G567; planning's build go and C3 go, 2026-11-26) | **Built.** C1 (`a0517c3`): the host field `stop_deadlines` (`runtime/host_config.cddl`, regenerated `host_config_types.nim`; `host_config.nim`'s checks; `plumbing.nim`'s lookup; `engine.nim`'s `newStopDeadline`, `stopDeadlineOf`, `drainDeadline`, `applyExpired`), HOST-CONFIG.md's `stop_deadlines` section and the `runtime` rows (G561, G566). C1d (`04a2185`): `daemon/daemon_config_types.nim` regenerated by `tools/regen_nim.nim`, nothing else (planning's C1d ruling). C2 (`d373b89`): `HostEndNote.clean` and `hostEnded`'s line (G567). C3 (`a5dbd6e`): `orchestration/prepare.nim` (the entries and their checks, the private thread layout, the schedule, one call's open, prepare and close), the worker's preparation service (`worker.nim`: requests and waiters in shared memory, the registry by `runtime_instance_id`, `closeService` from `destroyModule`, quiescing in `decideOne`, the run with at most 16 calls), P7 in `orchestration.nim`, P5's `preparationNeeds`, the test hooks `stallPreparations` and `setQuiesceLimitForTests`; the fixture `tests/kit/stopper_module.cddl` and `stopper_impl.nim` (direct, per-slot atomics) with its generated kit (`genfixtures_core.nim`); HOST-CONFIG.md's Preparations and P7 (G562-G565). C3b (`79e7389`): a phase's entries kept by the worker until the phase ends, `undoPreparation` and `endPreparation` taking none, the kept undo deadlines in the registry's block for the caller's wait, P7's protected-input and one-validator text (Fable's check §9). C4b: G569, the owner's acceptance in G562, and this row's deviation text. **Found while building.** `get_readiness` answers no provider address (`engine.nim`'s answer leaves `provider` out, while `list_modules`' record carries it), so a call reads the instance's record from `list_modules`; a follow-up for the engine, not changed here. A `discover` rule that names providers covers no discovery (the request names none), as I148 found for S14: P5's text and the capability-authority case grant it in a rule of its own. In a refc build `establish_route` refuses every route to a contract that marks a payload (G277), so no preparation of such a module succeeds there: the stopper fixture marks none, and the marked-method refusal is `test_orchestration`'s case on a contract of its own (`methodRoot`; C3d, after server.lan's refc run of `test_orchestration_host` failed on the marked stopper). **Gate fixes.** C3c: `?` hoisted out of the unpack constructors (lint-ctor-try), `test_orchestration_host` in `nix/msan-dlopen-suites.json`, IFC 3.9.1 read with `mirror()` (lint-xpkg); C1e: G561's hosted stop case holds the forced end, as S-24 does, since Linux confirms it before a poll sees `cleanup-timeout`; C3d as above. **Tests.** `test_host` (the `stop_deadlines` checks and lookup), `test_engine`, `test_hosted`, `test_hosted_permissions` (C1); `test_hosted`, `test_wipe_routes` (C2); `test_orchestration` (the checks, `entryFor`, the schedule and the squeeze, the layout's round trip, the line, P7 with no orchestrator) and `test_orchestration_host` (C3, 14 cases, first Fable's open limit: the `direct_static` orchestrator calls a `hosted_dynamic` provider over its own route, its comment naming Fable's evidence P-1, MX-4 and W-7; C3b's kept-entry case makes 15). **Found too:** the orchestrator's declaration cannot change under a retained store (G569). **Deviations from the plan.** The entries reach the orchestrator with each stop's or shutdown's P7 request, where plan §3.2 put `preparations` and `prepare_grace_ms` in the orchestrator's `config.cddl` and `settings.nim` checked them: planning's ruling (a), final after Fable's check §9, since a changed declaration makes every retained logosd store unrealizable (RUNTIME l.1319-1322; G569). `config.cddl`, its types and `settings.nim` are unchanged; Fable's four changes are built: the phase's entries kept until the phase ends (C3b), protected input only and the one validator with two callers (P7's doc comment, C3b; the daemon's caller in W3-S.3), and the Nim type in P7 with the daemon's own CDDL rule (C3; the rule in W3-S.3). P7 refuses only the orchestrator's own worker, not Runtime threads (W3-S.3's ctl instance calls from its handler; the wait is bounded). `endPreparation`'s bound is the grace passed, not the longest chain of undo deadlines. The quiescing limit has a test hook. No `observe_end` registration: one call per route, closed by the worker. **Limits.** A preparation's answer is released unread (G562). | 2026-11-26 |
 | I172 | IMPL | Tier 5 wave 3 step W3-S.3, the daemon part of W3-S: logosd's preparation requests (plan `tier5-plans/stepW3-S-plan.md` §4.2-§4.3, §6, §7; G568; planning's W3-S.3 brief, 2026-11-27, on X0.5's tip `199fd11`, rebased onto master `c214316`) | **Built.** D0 (`8637ae3`, core): the stopper fixture (`stopper_impl.nim`, `stopper_module.cddl` and its generated kit) moves to `logos_core/testing/kit` and `generated`, shared through `kittree` as G459's vault and bulk are, so `test_logosd` can host it. D0b (`637c041`, core): P5's `PreparationRcMethods` (`describe_provider`, `establish_route`, `close_route`) and HOST-CONFIG.md's needs. D1 (`ac793f4`): `daemon_config.cddl`'s `stop_deadlines`, `orchestration.preparations` (`lcn.dc_preparation`, `lcn.dc_preparation_undo`) and `prepare_grace_ms`, the regenerated types, `config.nim`'s checks (`PrepSettings`, `preparationContract`), compose's pass-through and S2's per-entry rules (`preparationGrants`), DAEMON.md §3, `orchestration/prepare` on lint-layers' daemon allowlist. D2 (`d09abee`): `preparing.nim` (the handoff), logosd's helper thread and second signal, `startDaemon`'s `startFailed` hook, the ctl instance's `stop_module` and `shutdown_runtime` flows, logosctl's waits, S2's Runtime Control methods, `test_hooks.prepare_unavailable`, RUN-1079's claim (core's and the SDK's files give it `out-of-scope:daemon`, X0.5's claimant rule), DAEMON.md §5, §7, §13, §14. D3 (`c846c95`): DEPLOYMENT.md §1 (G569's sentence), §13 (the Preparation row, the stop-timeout sum and table, the node's storage preparation), §26, the facts, the units' comments. D4: G568, this row, G563/G564/G569's status, I171's commit ids after the rebase onto X0.4 (`a0517c3`, `04a2185`, `d373b89`, `a5dbd6e`, `79e7389`), SPEC-STATUS. **Found while building.** P5's text named only provider-access actions, and logosd's S2 granted the orchestrator no `describe_provider`: every preparation failed `NOT_AUTHORISED` in the first live run. Core's own capability-authority case grants every Runtime Control method, so it could not show it; fixed in core by D0b. A failed start destroys the Runtime inside `startDaemon` before logosd marks the signal paths ended, so a first signal's late request could reach a destroyed handle: the `startFailed` hook clears the handle first (the window existed before W3-S.3 for a signal, and a preparation would have widened it to the phase's bound). **Tests.** `test_daemon_config` (the fields and checks, the contract under capability-authority, `stop_deadlines`' pass-through, G569's unchanged orchestrator record, S2 decided by the CA with the route's Runtime Control methods), `test_logosd` (a suite of six: SIGTERM, a second SIGTERM, `daemon stop`, `module stop` with its undo after a stale `--if-revision`, RUN-1079's hang and unavailable cases), `test_deployment` (the sixth default; the units' 90 s against the sum at the defaults and the node's figures). **Not tested:** another consumer's `shutdown_runtime` (no test module holds that grant; nothing but `ctlmodule.nim` calls P7). **Deviations from the plan.** A test hook, `prepare_unavailable`, makes the service unavailable by naming an unregistered Runtime, rather than failing the orchestrator's binding; the shell's waits read the bound from the session's daemon configuration as it is, which a configuration changed since the start can make shorter or longer than the running logosd's; DAEMON.md §7 and §14 say so, and that the stop or shutdown carries on (planning's acceptance of both deviations in its merge go, 2026-11-27). | 2026-11-27 |
