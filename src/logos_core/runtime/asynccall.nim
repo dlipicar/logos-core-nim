@@ -433,16 +433,19 @@ proc introspectSession(c: ptr AsyncCall): bool =
     c.engine.post(Msg(kind: mkAsync, event: aeTerminal, target: c))
   won
 
+proc suppressLocked(c: ptr AsyncCall) =
+  c.phase = cpDone
+  if c.owned != nil:
+    ownedRelease(c.owned)
+    c.owned = nil
+  broadcast(c.cond)
+
 proc suppress*(c: ptr AsyncCall) =
   ## [IMPL] The consumer's realization ended: a completion callback that has
   ## not begun never will.
   withLock c.lock:
     if c.phase == cpTerminal:
-      c.phase = cpDone
-      if c.owned != nil:
-        ownedRelease(c.owned)
-        c.owned = nil
-      broadcast(c.cond)
+      c.suppressLocked()
 
 proc freeCall(c: ptr AsyncCall) =
   if c.owned != nil:
@@ -1008,6 +1011,33 @@ proc releaseOp(call: ptr LogosAsyncCall) {.cdecl.} =
     # callback is not waited for.
     while c.phase in {cpTerminal, cpCompleting} and c.completer != me:
       wait(c.cond, c.lock)
+  dropCall(c)
+
+proc abandonCall*(call: ptr LogosAsyncCall) {.nimcall, gcsafe, raises: [].} =
+  ## [IMPL] The release of a Runtime Control call by its ended Module Host, at
+  ## the host's last reference: `releaseOp`, except that it may run on the
+  ## Runtime thread, so a decided call whose callback has not begun never runs
+  ## it. A callback that has begun uses the host's records, so it is waited
+  ## for: it sends to a host that ended, which fails at once.
+  let c = callOf(call)
+  if c == nil:
+    return
+  var won = false
+  withLock c.lock:
+    case c.phase
+    of cpPrepared:
+      c.phase = cpDone
+    of cpSubmitted:
+      c.decideLocked(failed(failure(ecCancelled, "the call was released")), okCancelled)
+      won = true
+    else:
+      discard
+    if c.phase == cpTerminal:
+      c.suppressLocked()
+    while c.phase == cpCompleting:
+      wait(c.cond, c.lock)
+  if won:
+    c.engine.post(Msg(kind: mkAsync, event: aeTerminal, target: c))
   dropCall(c)
 
 var asyncVtable = LogosAsyncCallVtable(

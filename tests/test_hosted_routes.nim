@@ -1616,6 +1616,60 @@ when defined(posix) or defined(windows):
         e.finish()
         check noHostLeft()
 
+    test "[SPEC INTERFACE l.2038-2046] a killed host's prepared Runtime Control calls give their places back, submitted or not":
+      let cfg = hosted()
+      var c = cfg.serving()
+      let e = fixtureEngine(cfg)
+      discard e.started(consumerRecord(), "c")
+      check codeIn(c.run("rc get_self a0")) == Opt.some(ecOk)
+      let before = e.asyncCallsForTests
+      check codeIn(c.run("prepare rc 0 get_self a0 -")) == Opt.some(ecOk)
+      check codeIn(c.run("prepare rc 1 get_self a0 -")) == Opt.some(ecOk)
+      check codeIn(c.run("prepare rc 2 get_self a0 -")) == Opt.some(ecOk)
+      discard c.run("submit 1")
+      check c.noted("done", "1 0 ")
+      # Released by the module: its place is free at once.
+      check codeIn(c.run("release-call 2")) == Opt.some(ecOk)
+      check e.asyncCallsForTests == before + 2
+      let freed = hostsFreedForTests()
+      require e.killHost("c")
+      check waitUntil(
+        proc(): bool =
+          hostsFreedForTests() == freed + 1
+      )
+      check waitUntil(
+        proc(): bool =
+          e.asyncCallsForTests == before,
+        2,
+      )
+      e.finish()
+
+    test "[SPEC INTERFACE l.2038-2046] a killed host is not freed under the completion callback of its prepared Runtime Control call":
+      let cfg = hosted()
+      var c = cfg.serving()
+      let e = fixtureEngine(cfg)
+      discard e.started(consumerRecord(), "c")
+      let before = e.asyncCallsForTests
+      let freed = hostsFreedForTests()
+      let begun = asyncDonesForTests()
+      holdAsyncDoneForTests(true)
+      check codeIn(c.run("prepare rc 0 get_self a0 -")) == Opt.some(ecOk)
+      discard c.run("submit 0")
+      check waitUntil(
+        proc(): bool =
+          asyncDonesForTests() == begun + 1
+      )
+      require e.killHost("c")
+      sleep(500 * Slow)
+      check hostsFreedForTests() == freed
+      holdAsyncDoneForTests(false)
+      check waitUntil(
+        proc(): bool =
+          hostsFreedForTests() == freed + 1
+      )
+      check e.asyncCallsForTests == before
+      e.finish()
+
     test "[RUN-0177] [RUN-0178] [RUN-0179] C-2 the Runtime's own checks at materialization: another contract's construction input is VERSION_MISMATCH and malformed input INVALID_PARAMS, the host keeping its material; a route closed between establishment and materialization is NOT_READY":
       let cfg = hosted()
       var c = cfg.serving()

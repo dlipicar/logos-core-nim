@@ -266,6 +266,7 @@ type
     rc: ptr LogosRuntimeControlBinding
     publish: LogosPublishFn
     publishUserData: pointer
+    abandon: AbandonFn ## the supervisor's, which may end before the host
     payloadDepth*: int
     lane0: Channel[seq[byte]] ## lane-0 frames for the Loader; empty: the host ended
     subs: ptr ProxySubObj
@@ -320,6 +321,11 @@ type
     ## callee posts precedes anything they report [R27]. A callee that keeps
     ## `h` retains it.
 
+  AbandonFn* = proc(call: ptr LogosAsyncCall) {.nimcall, gcsafe, raises: [].}
+    ## Releases a local prepared call of a host that ended without releasing
+    ## it. Never waits for the Runtime thread; returns once no callback of the
+    ## call runs or will (`asynccall.abandonCall`).
+
   SupervisorObj = object
     program: cstring
     env: cstringArray ## the allow-listed `NAME=value` entries, nil-terminated
@@ -342,6 +348,7 @@ type
     queued: int ## jobs sent and not yet taken, under `lock`
     onEnd: EndNotify
     onEndCtx: pointer
+    abandon: AbandonFn
     onIo: IoSink ## [G273] where a host's loop events go
     onIoCtx: pointer
     nextIndex: Atomic[uint64]
@@ -400,6 +407,11 @@ when defined(posix) or defined(windows):
       return
     s.onEnd = fn
     s.onEndCtx = ctx
+
+  proc setAbandon*(s: HostSupervisor, fn: AbandonFn) =
+    ## Before the first host.
+    if s != nil:
+      s.abandon = fn
 
   proc setIoSink*(s: HostSupervisor, fn: IoSink, ctx: pointer) =
     ## [G273] Before the first spawn: the engine's sink for the events of
@@ -487,6 +499,7 @@ when defined(posix) or defined(windows):
     h.rc = rc
     h.publish = publish
     h.publishUserData = publishUserData
+    h.abandon = s.abandon
     h.payloadDepth = payloadDepth
     h.lane0.open()
     h.outQ.open()
@@ -511,6 +524,23 @@ when defined(posix) or defined(windows):
     withLock h.lock:
       h.services = services
 
+  when defined(lcnTestHooks):
+    var doneHeld: Atomic[bool]
+    var donesBegun, hostsFreed: Atomic[int]
+
+    proc holdAsyncDoneForTests*(on: bool) =
+      ## Every completion callback of a host's prepared Runtime Control call
+      ## stays where it begins while `on`.
+      doneHeld.store(on)
+
+    proc asyncDonesForTests*(): int =
+      ## How many such callbacks began in this process.
+      donesBegun.load
+
+    proc hostsFreedForTests*(): int =
+      ## How many hosts this process has freed.
+      hostsFreed.load
+
   proc releaseRemoteAsyncs(h: Host) =
     ## [G573; G711] Gives back the calls an ended host had prepared through its
     ## remote bindings: their completions use its records. Nothing of the host
@@ -529,9 +559,20 @@ when defined(posix) or defined(windows):
         return
       call.vtable.release(addr call)
 
+  proc abandonAsyncs(h: Host) =
+    ## Gives up the local calls an ended host prepared and never released: each
+    ## holds one of `MaxAsyncCalls`, and its completion uses the host's records.
+    var a = h.asyncs
+    while a != nil:
+      if a.call.vtable != nil and h.abandon != nil:
+        h.abandon(addr a.call)
+        a.call.vtable = nil
+      a = a.next
+
   proc freeHost(h: Host) =
     # [G711] First what may still call back with `subs` and `asyncs`.
     h.releaseRemoteAsyncs()
+    h.abandonAsyncs()
     var rem = h.remotes
     h.remotes = nil
     while rem != nil:
@@ -586,6 +627,8 @@ when defined(posix) or defined(windows):
     deinitCond(h.cond)
     deinitLock(h.lock)
     freeShared(h)
+    when defined(lcnTestHooks):
+      discard hostsFreed.fetchAdd(1)
 
   proc dropHost*(h: Host) =
     ## Gives up one reference; the last frees the host's descriptors.
@@ -1637,6 +1680,10 @@ when defined(posix) or defined(windows):
   ) {.cdecl.} =
     ## The completion of a host's prepared call: it goes to the host.
     bindingEnter()
+    when defined(lcnTestHooks):
+      discard donesBegun.fetchAdd(1)
+      while doneHeld.load:
+        sleep(1)
     let p = cast[ptr ProxyAsyncObj](userData)
     var done = LcnCarrierAsyncDone(call: p.hostCall, failure: failed(res))
     if done.failure.isNone:
@@ -2693,6 +2740,9 @@ else:
     nil
 
   proc setEndNotify*(s: HostSupervisor, fn: EndNotify, ctx: pointer) =
+    discard
+
+  proc setAbandon*(s: HostSupervisor, fn: AbandonFn) =
     discard
 
   proc newHost*(

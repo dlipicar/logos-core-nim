@@ -15943,6 +15943,7 @@ proc openEngine*(cfg: EngineConfig): Result[Engine, EngineError] =
     # [plan §2.3; G265] Its threads start with the first spawn.
     e.hosts = newSupervisor(cfg.moduleHost.get, cfg.moduleHostEnv, cfg.allowCoreDumps)
     setEndNotify(cast[HostSupervisor](e.hosts), hostEndSink, cast[pointer](e))
+    setAbandon(cast[HostSupervisor](e.hosts), abandonCall)
   when defined(lcnTestHooks):
     e.ownFaults = cfg.loaderFaults.isNil
     e.faults = (if e.ownFaults: newLoaderFaultBox() else: cfg.loaderFaults)
@@ -16102,6 +16103,11 @@ when defined(lcnTestHooks):
       cast[Host](r.subs[0])
     else:
       nil
+
+  proc asyncCallsForTests*(e: Engine): int =
+    ## A test hook: the asynchronous calls prepared and not yet freed, which
+    ## `MaxAsyncCalls` bounds.
+    e.outstanding.load
 
   proc realizationForTests*(e: Engine, instance: string): string =
     ## A test hook (plan §2.3): `instance`'s realization status as
