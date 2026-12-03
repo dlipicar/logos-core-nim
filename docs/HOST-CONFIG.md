@@ -379,7 +379,8 @@ one exception is the `permissions` array of a `permissions.initial` entry, which
 | `allow_core_dumps` | Optional; default false. Whether the processes this Runtime starts may dump core (DECISIONS G795). False: each Module Host and `logos_remote` process turns its own core dumps off before it loads a module or receives a key (below, "Module Hosts"), and their command lines are as they were before the field existed. True: each gets the argument `--allow-core-dumps`, keeps the limits it inherits and writes one warning line to standard error. It is for debugging only: a core image can hold marked values and keys. It does not change the embedding application's own process ("What the host can expect", "Core dumps"). No effect on Windows. |
 
 Each deadline is 1 to 3600000 milliseconds. Paths must be absolute, so their meaning does not depend
-on the host's working directory.
+on the host's working directory. A direct-static build, as Android's and iOS's are, refuses
+`module_host` and `remote_program` (below, "Direct-static builds").
 
 ### `policy`
 
@@ -1289,7 +1290,8 @@ binds as a system service (RUNTIME l.1548-1583; DECISIONS I89). The Loader is th
 `logos_module_loader`, built into the library as a `direct_static` binding. It advertises the two
 direct strategies, and `hosted_dynamic` with the `process` placement when `runtime.module_host` is set
 (LOADER §4; DECISIONS G264). It never advertises `force_release`. A strategy or placement it does not
-advertise is refused with `unsupported-strategy` before any artifact is read (LOADER l.377).
+advertise is refused with `unsupported-strategy` before any artifact is read (LOADER l.377). A
+direct-static build advertises `direct_static` alone (below, "Direct-static builds").
 
 - **Built in, never configured** (BCP l.292; DECISIONS G246, G253). The Runtime's construction
   always establishes, authorizes and binds the Loader, before anything else. Its instance id, module
@@ -1363,6 +1365,28 @@ advertise is refused with `unsupported-strategy` before any artifact is read (LO
   success or failure, again at release, and when the instance is retired; its directory stays. The
   bytes' digest is part of the realization request's key (LOADER l.368-370), so a changed input is a
   new request.
+
+## Direct-static builds
+
+[IMPL; DECISIONS G900] A library built with `lcnDirectStaticOnly` realizes `direct_static` alone. The
+define's default is a constant in core's source (`src/logos_core/directstatic.nim`), on for Android and
+iOS and off everywhere else, so it also holds for a project of another tree that compiles core.
+`-d:lcnDirectStaticOnly` turns it on and `-d:lcnDirectStaticOnly=false` off. No other build is changed.
+
+- **What the library does not do.** It maps no library and starts no program: no object compiled from
+  core's sources calls `dlopen`, `dlsym`, `posix_spawn`, `fork` or `exec`.
+- **The Module Loader** advertises `direct_static` and nothing else (LOADER l.252-255). A module
+  instance of another strategy that reaches it fails its start with `loader-unsupported-strategy`.
+- **`create` refuses** with `LOGOS_ERR_INVALID_PARAMS`, each message ending "is refused: this build
+  realizes direct_static alone (lcnDirectStaticOnly)":
+  - a `modules` entry ("module instance …: direct_dynamic …") or a declaration ("declaration …:
+    hosted_dynamic …") of another strategy, a package-backed one included;
+  - `runtime.module_host` and `runtime.remote_program`, whatever the path names. Without the remote
+    program no listener is enabled and no facade started. Remote transport runs in a program of its own
+    today; a form of it for phones is open (DECISIONS G125).
+- **No rule for `package_manager`.** Its mark needs a `hosted_dynamic` instance (G490), and that check
+  alone answers for it. Whether a phone runs a Package Manager is open (DECISIONS G105).
+- `module_host_env` and `allow_core_dumps` are accepted and have no effect.
 
 ## Module Hosts
 

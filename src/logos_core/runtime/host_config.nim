@@ -36,6 +36,7 @@ import ../transport/tls/trust
 import logos_sdk_common/contracts/rc_types
 from ./rcaddress import mismatching
 from ./remoterecords import addressKey, isQuic
+from ../directstatic import DirectStaticOnly, DirectStaticRule
 
 export results
 
@@ -810,6 +811,31 @@ proc checkProgramFile*(field, path: string): Result[void, string] =
     # [plan §2.1] Nothing is started as a separate program here.
     err(field & " is not supported on this platform")
 
+proc checkDirectStatic(c: HostConfig, r: LcnAppRuntime): Result[void, ConfigError] =
+  ## [IMPL; G900] With `lcnDirectStaticOnly`: no module or declaration of another
+  ## strategy, and neither program, whatever the path names.
+  for m in c.modules:
+    if m.record.strategy != stDirectStatic:
+      return err(
+        configError(
+          "module instance " & m.instance & ": " & $m.record.strategy & " is refused: " &
+            DirectStaticRule
+        )
+      )
+  for d in c.declarations:
+    if d.record.strategy != stDirectStatic:
+      return err(
+        configError(
+          "declaration " & d.record.module & ": " & $d.record.strategy & " is refused: " &
+            DirectStaticRule
+        )
+      )
+  if r.module_host.isSome:
+    return err(configError("module_host is refused: " & DirectStaticRule))
+  if r.remote_program.isSome:
+    return err(configError("remote_program is refused: " & DirectStaticRule))
+  ok()
+
 proc checkHostProgram(path: string): Result[void, ConfigError] =
   ## The Module Host's program (`checkProgramFile`).
   checkProgramFile("module_host", path).isOkOr:
@@ -1390,6 +1416,8 @@ proc decodeHostConfig*(
   ?checkTransport(c, cfg.transport)
   c.endpointDir = cfg.runtime.endpoint_dir.get(c.workDir / "endpoints")
   ?checkPath("endpoint_dir", c.endpointDir)
+  if DirectStaticOnly:
+    ?checkDirectStatic(c, cfg.runtime)
   ?checkModuleHost(c, cfg.runtime)
   ?checkTransfers(c, cfg.state_transfers)
   ?checkProtectedInputs(c, cfg.protected_inputs)
