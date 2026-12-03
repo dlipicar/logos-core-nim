@@ -2142,6 +2142,11 @@ proc endFacadeRoutes(st: State, provider: string, failure: RouteFailureCode) =
   if st.shared.remoteSrc == nil or st.shared.remoteSrcHooks.endFacadeRoutes == nil:
     return
   for x in st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, provider):
+    if x notin st.srcRoutes:
+      # [SPEC RUNTIME l.3341 (RUN-1049)] Its first materialization may be past
+      # the source actor and not here yet (`materializeRemote`).
+      st.srcRoutes[x] =
+        Route(id: x.route, consumer: x.consumer, mode: rmLocalTransport, state: rtReady)
     st.endSrcRoute(st.srcRoutes.getOrDefault(x), rtFailed, Opt.some(failure))
 
 proc routesFollow(st: State, x: Inst) =

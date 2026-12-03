@@ -21,6 +21,8 @@ when defined(posix) or defined(windows):
   import
     ../src/logos_core/runtime/
       [authz, engine, host_config, host_config_types, plumbing, remotesup]
+  from ../src/logos_core/runtime/bindings import attemptOf
+  from ../src/logos_core/runtime/callside import AttemptServices
   import ../src/logos_core/testing/[remotebuild, shortdir, slowdown, tls_fixtures]
   import ./support/[fakeca, remotepair, scriptedtarget]
 
@@ -1355,6 +1357,49 @@ when defined(posix) or defined(windows):
       endsWith("cs-2", "failed facade-failed", killFacade)
       require startFacadeRc(p.c1Rc, MeterModule).code == ecOk
       endsWith("cs-3", "failed remote-stopped", stopTarget)
+
+    test "[RUN-1049] [SPEC RUNTIME l.3341] [IMPL-DECISION G697] a materialization that reaches the Runtime thread after its facade's end is refused":
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFacades: @[mkFacadeCfg("fac-late", partyB.id, dstPort, root)],
+        ),
+      )
+      defer:
+        p.finish()
+      let est = establishFacade(p.c1Rc, "late-k1", root, Opt.some("fac-late"))
+      require est.code == ecOk
+      let route = est.resp.routes[0].route
+      check p.src.srcRouteForTests("c1", route) == ""
+      require stopFacadeRc(p.c1Rc, MeterModule).code == ecOk
+      check p.src.srcRouteForTests("c1", route) == "failed provider-unavailable"
+      # What `materializeRemote` sends once its session is open.
+      let late = p.src.call(
+        plumbing.Request(
+          kind: rqMaterializeRemote,
+          origin: moduleOrigin("c1"),
+          attempt: attemptOf(cast[ptr AttemptServices](p.c1Rc.state)),
+          route: route,
+          root: root,
+          rebuilt: true,
+          hosted: true,
+          module: MeterModule,
+          accessBytes: encode(LogosNSRuntimeControlRouteAccess()).tryGet,
+          payload: p.meterSchema,
+        )
+      )
+      require late.error.isSome
+      check late.error.get.code == ecNotReady
+      check late.error.get.message == "the remote route is failed"
 
     test "[RUN-0580] [RUN-0609] [SPEC RUNTIME l.2444] [IMPL-DECISION G697] a route that ended with its facade takes no further call once the stop or the refresh is answered, whatever an evaluation of connect_remote waits for":
       resetFake()
