@@ -216,7 +216,7 @@ type
     ## What only another thread than the actor and the Runtime thread may ask
     ## the engine: to close a route, or to evaluate binding `bid` again.
     stop: bool
-    consumer, attempt, route, why: string
+    consumer, attempt, route: string
     asyncId: uint64 ## the call whose completion waits for it; 0: none
     bid, authSeq: uint64
     target: string
@@ -492,7 +492,6 @@ proc engineMain(r: RemoteSrc) {.thread.} =
           origin: moduleOrigin(j.consumer),
           attempt: j.attempt,
           route: j.route,
-          reason: j.why,
           code: ecNotReady,
         )
       )
@@ -2165,7 +2164,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
           r.sup.post(srun, [toMessage(LcnRchCloseConn(id: sconn))])
         sr.sessions.setLen(0)
         r.closeAtTarget(st, sr)
-        closed.add(sr.consumer & "\x1F" & sr.consumerAttempt & "\x1F" & sr.routeId)
+        closed.add(sr.consumer & "\x1F" & sr.routeId)
     answer(m.reply, SrcReply(ok: true, list: closed))
   of smRetainResolvedRoute:
     # [5-7b; RUN-1167, TXT-0182..0187] Retain a facade- or continuation-resolved
@@ -2740,20 +2739,18 @@ proc nextFacadeKey(): Result[string, InvocationFailure] =
     key.add(toHex(int(b), 2).toLowerAscii)
   ok(key)
 
-proc endFacadeRoutes*(r: RemoteSrc, provider, failure: string) =
+proc endFacadeRoutes*(
+    r: RemoteSrc, provider: string
+): seq[tuple[consumer, route: string]] =
   ## [5-7b; RUN-0610, TXT-0187] Terminates remote routes directly backed by
-  ## facade `provider` (never continuation-resolved routes), with their
-  ## `route_failure.code`. Safe to call from the Runtime thread: notifies engine
-  ## asynchronously via `engineMain`.
+  ## facade `provider` (never continuation-resolved routes). Safe to call from
+  ## the Runtime thread, which ends its own records of the routes named.
   if r == nil or r.closing.load:
     return
-  let ans = r.ask(SrcMsg(kind: smEndFacadeRoutes, textA: provider))
-  for entry in ans.list:
+  for entry in r.ask(SrcMsg(kind: smEndFacadeRoutes, textA: provider)).list:
     let parts = entry.split('\x1F')
-    if parts.len == 3:
-      r.postEngine(
-        EngineJob(consumer: parts[0], attempt: parts[1], route: parts[2], why: failure)
-      )
+    if parts.len == 2:
+      result.add((parts[0], parts[1]))
 
 proc commitFacadeRefresh(e: Engine, c: FacadeRefreshCommit): bool {.discardable.} =
   ## Whether the facade is usable after it: not when the facade was stopped,

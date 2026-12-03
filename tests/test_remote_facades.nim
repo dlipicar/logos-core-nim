@@ -21,7 +21,7 @@ when defined(posix) or defined(windows):
     ../src/logos_core/runtime/
       [authz, engine, host_config, host_config_types, plumbing, remotesup]
   import ../src/logos_core/testing/[remotebuild, shortdir, slowdown, tls_fixtures]
-  import ./support/[remotepair, scriptedtarget]
+  import ./support/[fakeca, remotepair, scriptedtarget]
 
   let
     repo = currentSourcePath().parentDir.parentDir
@@ -1317,6 +1317,70 @@ when defined(posix) or defined(windows):
       endsWith("cs-2", "failed facade-failed", killFacade)
       require startFacadeRc(p.c1Rc, MeterModule).code == ecOk
       endsWith("cs-3", "failed remote-stopped", stopTarget)
+
+    test "[RUN-0580] [RUN-0609] [SPEC RUNTIME l.2444] [IMPL-DECISION G697] a route that ended with its facade takes no further call once the stop or the refresh is answered, whatever an evaluation of connect_remote waits for":
+      resetFake()
+      defer:
+        resetFake()
+      let (w, s) = nextCaseDir()
+      let dstPort = freePort()
+      let root = meterContractRoot()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          dstPort: dstPort,
+          dstAllowVault: true,
+          srcFakeCa: true,
+          srcFacades: @[mkFacadeCfg("fac-last", partyB.id, dstPort, root)],
+        ),
+      )
+      defer:
+        p.finish()
+      # An open binding: a policy change has its consumer evaluated again.
+      var rb: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, dstPort, p.rcRoot, rb).code == ecOk
+      defer:
+        rb.vtable.release(addr rb)
+      let read = encode(MeterReadRequest(channel: 4)).tryGet
+      for n, record in ["failed provider-unavailable", "failed remote-stopped"]:
+        checkpoint record
+        let est = establishFacade(p.c1Rc, "lc-" & $n, root, Opt.some("fac-last"))
+        require est.code == ecOk
+        let route = est.resp.routes[0].route
+        var h: LogosRouteHandle
+        require materializeOn(p.c1Rc, route, root, p.meterSchema, h).code == ecOk
+        check callRoute(addr h, "read", read).code == ecOk
+        hold()
+        setScript(rule(vHang, "rc:?", "c1"))
+        check publish(
+          PolicyChangedName,
+          policyChanged(uint64(n), uint64(n + 1), Opt.some(newSeq[(string, string)]())),
+        )
+        check waitUntil(
+          proc(): bool =
+            hanging.load == 1
+        )
+        if n == 0:
+          check stopFacadeRc(p.c1Rc, MeterModule).code == ecOk
+        else:
+          require p.dst.stop(MeterId).tryGet.state == msUnloaded
+          check establishFacade(p.c1Rc, "lc-stopped", root, Opt.some("fac-last")).code ==
+            ecNotReady
+        check p.src.srcRouteForTests("c1", route) == record
+        check callRoute(addr h, "read", read).code == ecNotReady
+        fakeca.release()
+        setScript()
+        check waitUntil(
+          proc(): bool =
+            hanging.load == 0
+        )
+        h.vtable.release(addr h)
+        if n == 0:
+          require startFacadeRc(p.c1Rc, MeterModule).code == ecOk
 
     test "[RUN-1048] [IMPL-DECISION G697] a stop that finishes after a later start leaves the started facade's process alone":
       let (w, s) = nextCaseDir()
