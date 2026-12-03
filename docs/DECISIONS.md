@@ -9065,6 +9065,9 @@ their history.
   itself is unchanged; changing it, with a rule for signers (G727), is a follow-up. Test: `test_authority`,
   [IMPL-DECISION G295] "a runtime-control deny whose targets do not name modules alone is refused at load, and at a
   replacement; a modules-only one refuses a lifecycle request".
+  `targets: {}` is refused too, although such a deny did refuse a facade selected by its provider: its writer meant
+  every target, and the refusal says to leave `targets` out (Fable's second check,
+  `tier5-plans/fable-checks/rc-deny-load-refusal-and-remote.md`; core `80ba7388`).
 
 ### G296 — The logosctl instance and its socket
 - **Kind:** Choice (G-ctl; K20, as approved: U4; D13(a) with its four conditions; decision 9; the G83
@@ -10211,7 +10214,15 @@ their history.
     evaluations run one after the other on a thread of their own, each within the evaluation deadline. Connections a
     facade or a continuation opened have no G574 decision (5-7b) and are not concerned.
   - Under an internal policy nothing changes while the Runtime runs.
-- **Tests:** `tests/test_remote_source.nim` (`[SPEC CA l.929-943] [IMPL-DECISION G574]`).
+- **Amended 2026-12-03 [IMPL]:** the load refuses a deny rule whose remote `runtime-control` scope has `methods`,
+  `events`, or `targets`. The source asks once, with no list, so such a deny never matched, and with an allow for that
+  Runtime the consumer connected: a deny must not fail open. A deny with `runtimes` alone refuses the connection, and
+  a rule in the target Runtime's policy refuses a part. The warning above stays for an allow and an issue rule, which
+  fail closed. Core `80ba7388` (`policy.compileRule`); Fable's check as in G295's note of the same day. Unlike
+  G295's follow-up, no change of the matching can give that deny its meaning.
+- **Tests:** `tests/test_remote_source.nim` (`[SPEC CA l.929-943] [IMPL-DECISION G574]`); `tests/test_authority.nim`
+  ([IMPL-DECISION G574] "a runtime-control deny with runtimes that lists methods, events or targets is refused at
+  load, and at a replacement; …").
 
 ### G575 — Stop-deadline abort of in-flight calls on remote bindings
 - **Kind:** IMPL · **Amends:** G260 · **Specs:** RUNTIME §10.1, l.225-232 (RUN-0045).
