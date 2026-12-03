@@ -1225,8 +1225,10 @@ when defined(posix) or defined(windows):
       let f = newFx(exports = @[], snap = failSnapshot)
       f.refusedDial(clientContext(stranger), keySigner(stranger.key, tlsClient))
       f.refusedDial(clientContext(stranger), keySigner(stranger.key, tlsClient))
-      let pending = f.tcpTo() # a handshake in progress at the stop
       var rc = f.rcOpen()
+      # A handshake in progress at the stop: opened last, since it has its own
+      # deadline, which the session above can outlast in a sanitized build.
+      let pending = f.tcpTo()
       discard rc.setListener(f.port, false) # its own connection ends with it
       rc.close()
       check f.reaches(fcEnrollment, EnrollmentStep, 2)

@@ -24,6 +24,9 @@ var
   vaultCancels*: Atomic[int] ## `request_cancel` calls
   rereadIntact*, rereadChanged*: Atomic[int]
 
+let Filling = cast[pointer](1)
+  ## a slot being filled or taken: no invocation yet, and its module and sum are the
+  ## thread's that put this here
 let kit = vaultModuleStaticSymbols()
 
 proc symbol(suffix: string): pointer =
@@ -66,9 +69,10 @@ proc submit(
   kitEnter()
   for i in 0 ..< MaxHeld:
     var expected: pointer = nil
-    if held[i].compareExchange(expected, inv):
+    if held[i].compareExchange(expected, Filling):
       heldModules[i].store(module)
       heldSums[i].store(sumOf(inv.paramsCbor, inv.paramsCborLen))
+      held[i].store(inv) # published last: the test takes it at once
       return
   doAssert false, "too many held vault invocations"
 
@@ -89,14 +93,16 @@ proc takeVault*(seconds = 10): Parked {.gcsafe.} =
   while waited < seconds * 1000:
     for i in 0 ..< MaxHeld:
       let p = held[i].load
-      if p != nil:
+      if p != nil and p != Filling:
         var expected = p
-        if held[i].compareExchange(expected, nil):
-          return Parked(
+        if held[i].compareExchange(expected, Filling):
+          result = Parked(
             module: cast[ptr LogosModuleContext](heldModules[i].load),
             inv: cast[ptr LogosProviderInvocation](p),
             sum: heldSums[i].load,
           )
+          held[i].store(nil)
+          return
     sleep(1)
     inc waited
 
