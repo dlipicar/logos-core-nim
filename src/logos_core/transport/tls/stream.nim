@@ -17,7 +17,10 @@ import std/deques
 import chronos
 import results
 import ../framing
+from ../envelope import Message, MessageKind, toCbor
 import logos_sdk_common/base/[testhooks, wipe]
+import logos_sdk_common/cbor
+from logos_sdk_common/iface/outcome import ErrorCode, InvocationFailure
 import ./[engine, params, signing]
 when defined(windows):
   import ../io/[sock, watch, winasync]
@@ -342,6 +345,12 @@ proc close*(s: TlsStream) {.async: (raises: []).} =
       discard
   await s.release()
 
+func protocolErrorBody*(code: ErrorCode): seq[byte] =
+  ## [SPEC TRANSPORT §1.3, §2.3] A ProtocolError without message or detail.
+  encodeCbor(
+    toCbor(Message(kind: mkProtocolError, protocolError: InvocationFailure(code: code)))
+  )
+
 proc wipe*(f: TlsFrame) =
   ## Erases a frame's body.
   if f != nil:
@@ -380,6 +389,8 @@ proc absorb(s: TlsStream, data: openArray[byte]): Result[void, string] =
       s.inBody = false
   ok()
 
+proc sealFrame(s: TlsStream, body: openArray[byte]): Result[void, string] {.gcsafe.}
+
 proc readFrame*(
     s: TlsStream
 ): Future[Result[Opt[TlsFrame], string]] {.async: (raises: [CancelledError]).} =
@@ -387,6 +398,10 @@ proc readFrame*(
   ## without close_notify, a TLS failure or a frame over `frameLimit` is an
   ## error, after which the stream is to be closed. The frame is the caller's,
   ## to erase when it holds a marked payload.
+  ##
+  ## [SPEC TRANSPORT l.367-368 (TRN-0054, TRN-0055)] Of a frame over `frameLimit`
+  ## nothing is read but its prefix. ProtocolError INVALID_PARAMS is the last
+  ## frame sealed, which `close` sends.
   while true:
     if s.ready.len > 0:
       return ok(Opt.some(s.ready.popFirst()))
@@ -401,8 +416,8 @@ proc readFrame*(
     of rdData:
       let got = s.absorb(s.readBuf.toOpenArray(0, o.n - 1))
       if got.isErr:
-        s.framingError = got.error
-        return err(got.error)
+        discard s.sealFrame(protocolErrorBody(ecInvalidParams))
+        s.framingError = got.error # after the frames before it
     of rdNeedInput:
       try:
         await s.flush()
@@ -426,6 +441,8 @@ proc sealFrame(s: TlsStream, body: openArray[byte]): Result[void, string] =
   ## while earlier output waits is refused before anything is sealed.
   if s.closed or s.closing:
     return err("closed")
+  if s.framingError.len > 0:
+    return err(s.framingError)
   if not fits(body.len, s.cfg.peerFrameLimit):
     return err("a frame of " & $body.len & " bytes is over the peer's limit")
   let retained = s.outputRetained

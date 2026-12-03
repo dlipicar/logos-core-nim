@@ -13,6 +13,8 @@ import unittest2
 import ./support/requirelog
 import results
 import logos_sdk_common/base/[wipe, wipeaudit]
+from logos_sdk_common/iface/outcome import ErrorCode
+from ../src/logos_core/transport/framing import MinFrameLimit, prefixOf
 import ../src/logos_core/transport/tls/boring
 import ../src/logos_core/testing/[slowdown, tlsecho]
 
@@ -437,6 +439,22 @@ suite "tls.streams":
       2000,
     )
     check "over the limit" in seen.readErrors[0]
+    waitFor s.close()
+    waitFor l.close()
+
+  test "[TRN-0054] [TRN-0055] [TRN-0199] a length prefix over the limit: the frame before it is delivered, then INVALID_PARAMS goes back, nothing after it, and the connection is closed":
+    let seen = Seen()
+    let l = listen(b, seen, [a])
+    let s = l.dial(a, b).get
+    # One record: a frame of one byte, then the prefix alone.
+    check s.engine.writeApp(@[0'u8, 0, 0, 1, 7] & @(prefixOf(MinFrameLimit + 1))).isOk
+    discard waitFor s.writeFrame(@[1'u8])
+    let back = waitFor s.readFrame()
+    check back.isOk and back.get.isSome and
+      back.get.get.body == protocolErrorBody(ecInvalidParams)
+    let last = waitFor s.readFrame()
+    check last.isOk and last.get.isNone # close_notify
+    check seen.frames == 1 # whose echo was refused
     waitFor s.close()
     waitFor l.close()
 

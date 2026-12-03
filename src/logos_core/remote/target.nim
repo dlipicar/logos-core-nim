@@ -70,7 +70,6 @@ const
   ExitLost = 70
   RuntimeControlModule = "logos_runtime_control"
   PendingLegTtlMs = 60_000 ## [IMPL] pending local leg ticket redemption window
-  RefusalMs = 500 ## [IMPL] for the ProtocolError that answers a bad Hello response
 
 type
   Phase = enum

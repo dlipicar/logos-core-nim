@@ -21,6 +21,7 @@ when defined(posix) or defined(windows):
   import logos_sdk_common/hash/hashinput
   import logos_sdk_common/iface/[accept, outcome]
   import ../../src/logos_core/transport/[boundary, envelope, hello, limits]
+  from ../../src/logos_core/transport/framing import MinFrameLimit, prefixOf
   import ../../src/logos_core/transport/tls
   import ../../src/logos_core/transport/tls/stream as tlsstream
   import ../../src/logos_core/testing/tls_fixtures
@@ -114,12 +115,15 @@ when defined(posix) or defined(windows):
       holdClose*: Atomic[bool] ## and `close_route`
       muteClose*: Atomic[bool] ## `close_route` gets no answer
       refusedWith*: Atomic[int]
-        ## the code of the ProtocolError that answered the Hello response; -1: none
+        ## the code of the ProtocolError that answered the Hello response, or a
+        ## length over the limit; -1: none
       cancels*: Atomic[int] ## in smUnresponsiveRc
       subscribes*, unsubscribes*: Atomic[int]
       emit*: Atomic[int] ## how many Events each subscription has had in all
       endSubs*: Atomic[bool] ## from now on subscriptions are ended
       breakConns*: Atomic[bool] ## from now on a Request gets a malformed answer
+      overLimit*: Atomic[bool]
+        ## from now on a Request gets a length prefix over the limit
       hidden*: Atomic[bool]
         ## from now on the asking consumer may not see the provider: NOT_AUTHORISED
         ## where it is selected, and NOT_READY where none is
@@ -246,16 +250,19 @@ when defined(posix) or defined(windows):
       while on[].load and not t.stopping.load:
         await sleepAsync(milliseconds(5))
 
+  proc awaitRefusal(t: ScriptedTarget, s: TlsStream) {.async.} =
+    ## The connection stays open until the source ends it.
+    while not t.stopping.load:
+      let f = await s.readFrame()
+      if f.isErr or f.get.isNone:
+        return
+      let m = decodeMessage(f.get.get.body)
+      if m.isOk and m.get.kind == mkProtocolError:
+        t.refusedWith.store(ord(m.get.protocolError.code))
+
   proc badHello(t: ScriptedTarget, s: TlsStream, frame: seq[byte]) {.async.} =
-    ## The connection then stays open until the source ends it.
     if (await s.writeFrame(frame)).isOk:
-      while not t.stopping.load:
-        let f = await s.readFrame()
-        if f.isErr or f.get.isNone:
-          return
-        let m = decodeMessage(f.get.get.body)
-        if m.isOk and m.get.kind == mkProtocolError:
-          t.refusedWith.store(ord(m.get.protocolError.code))
+      await t.awaitRefusal(s)
 
   type EndedSubs = ref seq[uint64] ## ids a connection's Unsubscribes ended
 
@@ -419,6 +426,12 @@ when defined(posix) or defined(windows):
       if dm.kind != mkRequest:
         continue
       let req = dm.request
+      if t.overLimit.load:
+        discard s.engine.writeApp(prefixOf(MinFrameLimit + 1))
+        # Sends the prefix too; the source reads no byte of a body.
+        discard await s.writeFrame(@[0xA0'u8])
+        await t.awaitRefusal(s)
+        return
       if t.breakConns.load:
         discard await s.writeFrame(@[0xA0'u8])
         continue

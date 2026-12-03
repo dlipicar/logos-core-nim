@@ -1800,6 +1800,23 @@ when defined(posix) or defined(windows):
       check until(st.activeConns.load == 0)
       rb.vtable.release(addr rb)
 
+    test "[TRN-0055] [IMPL-DECISION G713] a target that sends a length over the limit gets INVALID_PARAMS and a closed connection, and the call in flight is TRANSPORT_ERROR":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      let st =
+        startScriptedTarget(ScriptConfig(server: partyB, client: partyA, mode: smOkRc))
+      defer:
+        stopScriptedTarget(st)
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, st.port, p.rcRoot, rb).code == ecOk
+      st.overLimit.store(true)
+      check rcCall(addr rb, "get_self", @[0xA0'u8]).code == ecTransport
+      check until(st.activeConns.load == 0)
+      check st.refusedWith.load == ord(ecInvalidParams)
+      rb.vtable.release(addr rb)
+
     test "[IMPL-DECISION G575] [IMPL-DECISION G713] a dial ends with its consumer's stop, and a connection that opens after it is closed":
       let (w, s) = nextCaseDir()
       let p =

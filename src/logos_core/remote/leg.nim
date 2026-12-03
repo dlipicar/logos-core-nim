@@ -24,7 +24,8 @@
 ##
 ## One leg per connection; the end of either ends both (TRANSPORT
 ## l.1274-1277). A frame from the leg over the peer's frame limit ends them
-## too, as a frame over the TLS side's own limit does. Frames are relayed one
+## too, as a frame over the TLS side's own limit does, and is answered
+## INVALID_PARAMS as that one is (l.367-368). Frames are relayed one
 ## at a time, each written before the next is read, so neither side's
 ## retained output grows past one frame.
 ##
@@ -37,6 +38,7 @@
 
 import chronos
 import results
+from logos_sdk_common/iface/outcome import ErrorCode
 import ../transport/framing
 import ../transport/io/[api, peercred, sock]
 import ../transport/tls/stream
@@ -66,6 +68,9 @@ const
     ## [IMPL] how long the leg's connect is waited for and a full backlog
     ## retried: the local caller's Hello deadline (G61)
   LegRetryMs = 10 ## [IMPL] between attempts at a full backlog, as the caller
+  RefusalMs* = 500
+    ## [IMPL] for a ProtocolError before a close: a peer that reads nothing holds
+    ## it up no longer
 
 when defined(posix):
   proc waitConnected(
@@ -182,13 +187,20 @@ proc readLeg*(
     leg: LegTransport, limit: uint32
 ): Future[Opt[seq[byte]]] {.async: (raises: [CancelledError]).} =
   ## The leg's next frame body; none at its end, a failure, or a length over
-  ## `limit` (nothing of such a body is read).
+  ## `limit`. [SPEC TRANSPORT l.367-368 (TRN-0054, TRN-0055)] Nothing of such a
+  ## body is read, and ProtocolError INVALID_PARAMS goes back; the caller closes.
   var prefix: array[4, byte]
   try:
     await leg.readExactly(addr prefix[0], 4)
   except TransportError:
     return Opt.none(seq[byte])
   let n = parsePrefix(prefix, limit).valueOr:
+    try:
+      discard await leg.writeLeg(protocolErrorBody(ecInvalidParams)).wait(
+        milliseconds(RefusalMs)
+      )
+    except AsyncTimeoutError:
+      discard
     return Opt.none(seq[byte])
   var body = newSeq[byte](int(n))
   if n > 0:
