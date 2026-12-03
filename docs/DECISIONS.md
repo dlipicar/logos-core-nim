@@ -13775,7 +13775,9 @@ their history.
 - **Only the log has it.** `failure.reason`, the persisted record, Runtime Control answers and events keep the
   Runtime's own sentence. The text takes the private handoff between the Loader and the Runtime (`sidetable`,
   the attempt's inbound entry: code, message and reason cut to the bound, the detail left out), never the
-  Loader's contract error (`errorOf` still drops the cause), and goes when the entry is withdrawn.
+  Loader's contract error (`errorOf` still drops the cause), and goes when the entry is withdrawn. For a hosted
+  module the Runtime's side writes that sentence from the code the host sent, and does not read the host's
+  `message`: the module shares the host's process (Fable, 2026-12-02).
 - **Not withheld:** an instance with protected input (G400) is treated the same: the input is "not for secrets".
   A module that quotes its configuration in a failure message puts that in the operator's log; it should not
   quote a value that is a secret.
@@ -13785,7 +13787,7 @@ their history.
   mechanism had written it.
 - **A module's own line stays.** The Package Manager still logs a refused input itself (G400), so a refusal there
   can be in the log twice.
-- **Tests:** `test_engine`, `test_hosted` (direct and hosted).
+- **Tests:** `test_engine`, `test_hosted` (direct and hosted). No test has a Module Host that sends other words.
 - **Status:** built 2026-12-02 (review fixes).
 
 ## 13. Implementation defaults chosen without a separate question

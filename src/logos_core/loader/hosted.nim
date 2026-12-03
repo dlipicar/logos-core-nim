@@ -126,12 +126,16 @@ proc startHosted*(
   of K.lcn_Carrier_init_failed:
     let f = m.arm_lcn_Carrier_init_failed
     h.endHost("its initialization failed")
+    if f.phase.kind == LcnCarrierInitFailedPhaseChoiceKind.Init:
+      # [IMPL-DECISION G796] The record keeps this sentence, so the Runtime's
+      # side writes it: the host's `message` may be the module's.
+      if f.cause.isNone:
+        return failedWith(realizationFailed("_MODULE_init() failed"), fpInit)
+      return failedWith(initFailure(toAbi(f.cause.get)), fpInit)
     var e = loaderError(codeOf(f.code), f.message)
     if f.cause.isSome:
       e.cause = Opt.some(toAbi(f.cause.get))
-    let phase =
-      if f.phase.kind == LcnCarrierInitFailedPhaseChoiceKind.Init: fpInit else: fpNone
-    failedWith(e, phase)
+    failedWith(e)
   of K.lcn_Carrier_fatal:
     h.endHost("it failed")
     failedWith(
