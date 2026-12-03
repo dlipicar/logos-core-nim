@@ -691,7 +691,7 @@ suite "run.engine: readiness and failures (RUNTIME §3.3, §3.4, §3.6, §9.3, �
     if l.len == 1:
       check ": \"line one line two xxx" in l[0]
       check l[0].endsWith("xxx...\" (text from long)")
-      check l[0].count('x') == 256 - "line one line two ".len - "...".len
+      check l[0].split('"')[1].len == 256
     # No message: the code alone. A status that breaks the contract: the check's
     # own words, which no module supplied.
     discard failing("silent", gmFailSilent)
