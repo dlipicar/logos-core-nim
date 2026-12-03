@@ -69,7 +69,7 @@ type
     ## How long a draining session may still answer what it admitted.
     dbNone ## it does not drain
     dbProviderStop ## the provider's stop deadline
-    dbConsumerStop ## the consumer's stop deadline
+    dbConsumerStop ## a margin before the consumer's stop deadline (`insideStop`)
     dbShutdownGrace ## the shutdown grace
     dbFromEnd ## `stop_deadline` from the route's end [IMPL]
     dbCleanup

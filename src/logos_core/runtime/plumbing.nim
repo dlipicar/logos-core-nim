@@ -1847,6 +1847,21 @@ proc post*(s: ptr Shared, m: sink Msg) =
     discard # [IMPL] cannot happen for these value-only messages
   s.bell.ring()
 
+proc insideStop*(deadline: MonoTime): MonoTime =
+  ## [IMPL-DECISION G575, G260] When the Runtime ends what a stopping instance
+  ## still waits for: a margin before its stop deadline, 1 s or a quarter of
+  ## what is left, in which the module wakes its thread and returns from
+  ## `_MODULE_destroy`. At the deadline itself a hosted one is ended. Never
+  ## after the deadline, never in the past, and not within 10 ms unless the
+  ## deadline is.
+  let
+    now = getMonoTime()
+    left = inNanoseconds(deadline - now)
+  if left <= 0:
+    return now
+  let wait = max(10_000_000'i64, left - min(1_000_000_000'i64, left div 4))
+  now + initDuration(nanoseconds = min(left, wait))
+
 proc diagnose*(s: ptr Shared, text: string, warn = false) =
   ## [SPEC RUNTIME l.1149] Records a diagnostic from any thread.
   s.post(Msg(kind: mkDiagnostic, text: text, warn: warn))

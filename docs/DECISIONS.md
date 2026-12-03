@@ -3764,7 +3764,7 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   | `close_route` | drain | `stop_deadline` from the end `[IMPL]` |
   | a provider stop (an execution-authority stop included) | drain | the provider's stop deadline |
   | shutdown | drain | the shutdown grace |
-  | a consumer stop `[IMPL]` | drain | the consumer's stop deadline |
+  | a consumer stop `[IMPL]` | drain | G575's margin before the consumer's stop deadline (amended 2026-12-03) |
   | a consumer failure, a provider failure `[IMPL]` | drain | the drain deadline of the failed instance's cleanup release |
 
   Batch B 7 named the provider stop, shutdown and `close_route`. The consumer's stop and failure and
@@ -3805,6 +3805,24 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   `io_terminate` carries the code and the phase. A session draining for readiness that its authority
   then ends rises to NOT_AUTHORISED and never falls (RUNTIME l.1267). The "close with no ProtocolError"
   above stays only for the rows that close at once.
+- **Amended 2026-12-03 (the consumer stop's bound; found by a test Fable asked for; Fable and planning agree):** the
+  bound was the consumer's stop deadline itself. A module thread inside a synchronous call to a hosted provider that
+  ignores its cancellation then came back at the moment in which a hosted consumer's host is ended, so
+  `_MODULE_destroy`, which joins that thread (INTERFACE l.1957-1958), never finished; a direct consumer's stop had
+  answered with `cleanup-timeout`. Now the drain ends G575's margin before the deadline (`plumbing.insideStop`): min(1 s,
+  a quarter of what is left), never after the deadline.
+  - **What it can lose:** the answer of a provider that ignored its cancellation and finishes within the margin. The
+    caller gets TRANSPORT_ERROR, which claims nothing about the execution (RUNTIME l.1271-1272).
+  - **Not changed:** a shutdown. There every route's end is the shutdown row, whose bound is the grace itself, at which
+    every host is ended: a hosted consumer inside such a call does not finish its destroy. So inside a shutdown a remote
+    call is cut the margin before the grace and a call to a local hosted provider is not. The rule wanted there is a
+    bound after the cancel (G575's last note). The consumer-failure row keeps the cleanup deadline: a failed instance
+    owes nobody an orderly destroy.
+  - A direct provider's synchronous call runs on the consumer's own thread and cannot be ended. The spec does not say
+    whether the Runtime must end a stopping instance's own calls before destroy (comments document, `3b136443`).
+  - **Test:** `test_hosted_routes` S-18b, hosted and direct consumer, a provider that answers its cancellation and one
+    that does not.
+  - The amended row is on the owner's list for the next approval.
 
 ### G261 — Event output overflow on a transported subscriber
 - **Kind:** FREE (TRANSPORT l.804-817 leaves the bound to the implementation; D3) · **Specs:** TRANSPORT
@@ -10249,6 +10267,8 @@ their history.
     `runtime/engine.nim`), and a prerequisite waits for its dependents (`shutdownStep`). A module whose remote call
     does not answer is released only the margin before the grace ends, and its prerequisites in `ordering` get less
     than that. The rule wanted there would be a bound on the wait after the cancel, not a margin.
+- **Scope 2026-12-03:** the margin holds for a stopping consumer's calls on transported local routes too, outside a
+  shutdown (G260's amendment of that day).
 
 ### G97 — Today's lifecycle and configuration methods
 - **Kind:** FREE · **Specs:** INTERFACE §1.4 (contract content is the author's); CONFIG; RUNTIME §3.4.

@@ -3488,16 +3488,10 @@ proc beginStop*(r: RemoteSrc, consumer, attempt: string, deadline: MonoTime) =
   ## TRANSPORT_ERROR before `_MODULE_destroy` hits `cleanup-timeout`.
   if r == nil or r.closing.load:
     return
-  let now = getMonoTime()
-  let remNs = inNanoseconds(deadline - now)
-  let effective =
-    if remNs <= 0:
-      now
-    else:
-      let marginNs = min(1_000_000_000'i64, remNs div 4)
-      now + initDuration(nanoseconds = max(10_000_000'i64, remNs - marginNs))
   discard r.ask(
-    SrcMsg(kind: smBeginStop, textA: consumer, textB: attempt, deadline: effective)
+    SrcMsg(
+      kind: smBeginStop, textA: consumer, textB: attempt, deadline: insideStop(deadline)
+    )
   )
 
 proc authorityChanged*(r: RemoteSrc) =
