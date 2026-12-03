@@ -15209,8 +15209,8 @@ their history.
     whose handle is already released does nothing.
 - **Status:** built with the SDKs (v0.1.0, 2026-11-30); the Rust SDK's shared mode, whose teardown came before the
   author's `destroy`, was put in this order on 2026-12-02 (logos-sdk-rust `dbdfd57`). Its `destroy` takes the module
-  there, so steps 2 and 5 are one. In confined mode its MODULE-KIT §5 states a limit against this order, which goes
-  with G788 (not written yet).
+  there, so steps 2 and 5 are one. In confined mode its MODULE-KIT §5 states a limit against this order, which G788
+  records.
 - **Amended 2026-12-02 (Fable's ruling, planning agrees; review of 2026-12-02, section F):** where a confined module
   is destroyed. In Rust, on the module thread: the type may be `!Send`. In C++, on the thread that called
   `_MODULE_destroy`: `destroy()` is the last of the author's code on the module thread, and the destructor, the
@@ -15260,8 +15260,8 @@ their history.
   had let it go to the module's standard error, but a hosted module's standard error is the daemon's log, and
   INTERFACE l.375 binds it. A Rust library's hook prints the location and a fixed text inside code the SDK guards,
   and leads to the hook before it elsewhere (logos-sdk-rust `c8a2862`). C++'s is G792.
-- **More of it:** G790 says for C++ what a failed instance begins and answers. The Rust SDK's row, G788, is not
-  written yet.
+- **More of it:** what a failed instance begins and answers is G788 for Rust and G790 for C++. Rust's hook is G785
+  and G786.
 
 ### G613 — The Rust and C++ SDKs: a broken precondition aborts the process
 - **Kind:** IMPL (`tier5-plans/stepSDK-plan.md` §3.2, §12; row added 2026-12-03), on G338 · **Specs:** none: the
@@ -15284,6 +15284,95 @@ their history.
   `entry_partly_converted_input_is_erased_when_a_step_throws`.
 - **Status:** built 2026-12-02 (logos-sdk-cpp `eb9699d`; `a5914af` for the other places where an allocation can
   fail); accepted by planning the same day at `111c272`.
+
+### G785 — The Rust SDK: a panic's message is not printed
+- **Kind:** IMPL (the choice that G612 left; review item F4) · **Specs:** INTERFACE §1.4.1, l.375 (marked payloads
+  must not enter logs or diagnostics).
+- **What was wrong:** Rust's default panic hook wrote a caught panic's message to standard error before the catch.
+  The message can hold a marked payload, and a hosted module's standard error is the daemon's log.
+- **Decision:**
+  - A panic in guarded code prints its location and a fixed text, with a backtrace under `RUST_BACKTRACE`, and never
+    the payload. Guarded code is what runs inside the SDK's `catch` and on its threads. Any other panic goes to the
+    hook that was there before.
+  - The first `catch`, which is `_MODULE_init`'s, installs the hook, one for the library.
+  - **The guard fails closed:** where it cannot be told whether the thread is guarded, as late in a thread's end,
+    the message is not printed.
+  - **Author threads opt in** with `guard_thread`. It catches nothing.
+- **Tests:** `crates/logos-sdk/tests/panic_hook.rs`: `a_guarded_panic_prints_no_message`,
+  `an_unguarded_panic_is_the_previous_hooks`.
+- **Status:** built 2026-12-02 (logos-sdk-rust `c8a2862`); accepted by planning 2026-12-03 at `ca21451`.
+
+### G786 — The Rust SDK: installing the panic hook again, and modules built to abort
+- **Kind:** IMPL, on G785 · **Specs:** RUNTIME l.3654, l.3657.
+- **What was wrong:** a hook that a module's library installs after the SDK's sees every panic with its payload. A
+  library may also start threads that nobody can mark, and in an abort profile the hook is the only code of the
+  SDK's that runs.
+- **Decision:** `reinstall_panic_hook(scope)` puts the SDK's hook in front again. Calling it again neither stacks
+  hooks nor recurses.
+  - **`HookScope::Guarded`** covers guarded code and keeps the other hook for the rest. During the exchange Rust's
+    default hook is the current one for a moment, since the standard library cannot wrap a hook at once.
+  - **`HookScope::WholeLibrary`** covers every panic of the library, on any thread, for the process's life. The
+    other hook is dropped, and there is no such moment.
+  - On a panicking thread the standard library allows no change of hook: the call only notes a whole library's
+    scope.
+- **Abort profiles:** a module built to unwind reports an unrecoverable failure itself (RUNTIME l.3654), and the
+  Runtime detects the loss of one built to abort (l.3657). Both conform. The three modules that are built so
+  (`rln_module`, `lez_rln_module`, `membership_allocation_client_module`) keep `panic = "abort"` in a process of
+  their own (G784 for the first two). A panic ends it, and the wipes owed on a failure path do not run.
+- **Tests:** `panic_hook.rs`: the four "whole library" probes of `a_guarded_panic_prints_no_message`, and
+  `a_panic_that_aborts_prints_no_message` (the example `panic_abort`, built with `panic = "abort"`; Unix).
+- **Status:** built 2026-12-02 (logos-sdk-rust `27846b4`); accepted by planning 2026-12-03 at `ca21451`. The
+  membership module's README says what an abort costs (its `09a0578`). `rln_module` calls
+  `reinstall_panic_hook(HookScope::WholeLibrary)` after its SDK is bumped, which is still to be done.
+
+### G787 — The Rust SDK: a confined typed call is decided once, and what was partly read is wiped
+- **Kind:** [SPEC INTERFACE l.1309-1310, l.361-362]; [IMPL] for how.
+- **What was wrong:**
+  - A handler returned OK on an instance that another thread had failed meanwhile. The generated code had already
+    written the response owner and the outputs when the answer was replaced with MODULE_ERROR. A nonzero result
+    requires both to stay as the caller initialized them (l.1309).
+  - The generated typed calls gathered a request's members and lists in plain vectors, so a conversion that failed
+    later on freed them unwiped, a marked payload included.
+- **Decision:**
+  - The generated code asks `Invocation::check_instance` after the handler returned and right before it writes. Its
+    OK is final: a failure after it is later than the answer. Shared mode has no such case, since its entry returns
+    the body's own result.
+  - What was read before a conversion fails is wiped, by containers that wipe on drop (`PartialMap`, `PartialArray`)
+    and whose `Debug` shows no value. A request is `Sensitive` before the call's future is made, since a failed
+    instance may drop that future unrun.
+- **Tests:** `tests/goldens/tests/typed_call.rs` `a_failed_instances_answer_writes_nothing`;
+  `crates/logos-sdk/tests/confined.rs` `a_written_answer_stands`; `tests/goldens/tests/wipe.rs`
+  `marked_payloads_are_wiped` (its failing conversions).
+- **Status:** built 2026-12-02 (logos-sdk-rust `9d48d87`, `be79710`, `39f785b`, on review item F2's `b87f5a1` and
+  `9d8e8b3`, which wipe the copies of a request that no handler takes); accepted by planning 2026-12-03 at
+  `ca21451`. Providers rendered before it are rendered again.
+
+### G788 — The Rust SDK: a failed instance starts none of the author's handlers
+- **Kind:** IMPL (review items F1 and F8), on G611, G612 · **Specs:** none beyond G611's and G612's.
+- **What was wrong:** a confined instance that had failed left the calls in flight waiting for ever. A failed
+  instance still ran its event, end and completion handlers. A panic in a callback that answers no call was
+  swallowed, or ended the process or the publisher thread when it was a waker's.
+- **Decision:**
+  - A failed instance starts no posted closure, event, end or completion handler and no cancel hook of the author's.
+    They are dropped unrun, and a completion's response is wiped. The SDK's part goes on: the subscription and the
+    route end, and a task that awaits a call wakes with MODULE_ERROR in place of the result.
+  - A confined instance's calls in flight are answered MODULE_ERROR, and their tasks are dropped.
+  - **A panic in a callback that answers no call fails the instance,** with the one report of G611, whose reason
+    names the kind of callback: a posted closure, an event, end or completion handler, a cancel hook, or the waker
+    of an executor of the author's. The other waiters are still woken, on a failed instance too.
+  - An answered invocation drops its unused cancel hook [IMPL], and so does a synchronous entry at its end. A hook
+    that is set on an invocation that is answered or cancelled already is dropped at once. A hook that answers the
+    invocation holds it, so the two kept each other for ever.
+- **Limit, against G609:** confined destroy drops the module before the SDK's releases and before the service thread
+  is joined, because what the module's `Drop` gives back is handed to that thread. So a completion handler of a
+  prepared call that the author still holds may run during the `Drop` and after it (its MODULE-KIT §5).
+- **Tests:** `confined.rs`: `a_panic_answers_every_call_in_flight`, `a_callback_panic_fails_the_instance`,
+  `a_waker_panic_fails_the_instance`, `an_answered_call_frees_its_cancel_hook`; `shared.rs`
+  `a_callback_panic_fails_the_instance`; unit tests `a_failed_instance_runs_no_callback`,
+  `a_failed_instance_starts_no_handler`, `a_handler_panic_fails_the_instance`,
+  `a_waker_panic_does_not_end_the_publisher`; the last part of `marked_payloads_are_wiped`.
+- **Status:** built 2026-12-02 and 2026-12-03 (logos-sdk-rust `08b414c`, `0cc4092`, `deb7a39`, `7165554`, `afdbc23`,
+  `451c4ea`); accepted by planning 2026-12-03 at `ca21451`.
 
 ### G790 — The C++ SDK: a failed instance begins none of the module's code
 - **Kind:** IMPL (review items F1 and F15; Fable's rulings, planning agrees, 2026-12-02), on G611, G612 · **Specs:**
@@ -15830,6 +15919,10 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G612 | the Rust and C++ SDKs: what a failure report carries, and what a failed instance still runs | IMPL | 12 |
 | G613 | the Rust and C++ SDKs: a broken precondition aborts the process | IMPL | 12 |
 | G724 | the C++ SDK's converters build in place, so a refused request is erased | SPEC, IMPL | 12 |
+| G785 | the Rust SDK: a panic's message is not printed | IMPL | 12 |
+| G786 | the Rust SDK: installing the panic hook again, and modules built to abort | IMPL | 12 |
+| G787 | the Rust SDK: a confined typed call is decided once, and what was partly read is wiped | SPEC, IMPL | 12 |
+| G788 | the Rust SDK: a failed instance starts none of the author's handlers | IMPL | 12 |
 | G790 | the C++ SDK: a failed instance begins none of the module's code | IMPL | 12 |
 | G791 | the C++ SDK: an event handler ends its own subscription only | SPEC, IMPL | 12 |
 | G792 | the C++ SDK's terminate handler writes a fixed text, and keeps its library loaded | IMPL | 12 |
