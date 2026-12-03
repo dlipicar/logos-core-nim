@@ -13845,10 +13845,16 @@ their history.
   4. The index `state/package-auto-grants.cbor` stays, for two uses: a repeated `--request-key` issues nothing twice, and
      it has the ids `grant revoke` takes. Grants are issued first and recorded second. A crash between the two leaves
      grants the index lacks; the repeat then issues the same scopes once more, which widens nothing. So there is no sweep
-     at start.
+     at start. Nothing removes an entry, so the file only grows, and:
+     - a write that would pass the 4 MiB a read accepts is refused and logged, the file as it was: `logosd` does not start
+       with one it cannot read. The log alone then has the ids of later creates' grants, and a repeat issues them again;
+     - a create that finds the index unreadable issues nothing, logs it and leaves the file alone. Nothing tells a first
+       create from a repeat then, and a new file with one entry would let repeats issue revoked grants again. The repeat
+       issues them once the file can be read.
 - **Not used by `logosd` now:** the core's `runtimeSetOnRetire` (G696) stays for other hosts, with its test.
 - **Cost:** retired instances' grants count toward the authority's 16,384 grants until revoked or expired.
-- **Tests:** daemon `tests/test_daemon_config.nim` (S15), `tests/test_logosd_pkg_selection.nim` `[IMPL-DECISION G728]`.
+- **Tests:** daemon `tests/test_daemon_config.nim` (S15, the index), `tests/test_logosd_pkg_selection.nim`
+  `[IMPL-DECISION G728]`.
 - **Status:** built 2026-12-02.
 
 ### G729 — `logosctl permissions set` needs an operator rule (owner O3)
