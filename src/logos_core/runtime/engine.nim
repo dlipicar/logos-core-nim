@@ -6964,6 +6964,8 @@ proc facadeRefreshCommit(st: State, q: Request) =
     # nothing answered): the one another read of the same provider stays.
     surface = f.reflected.surface
     surfaceContracts = f.reflected.surfaceContracts
+  # Read before: under refc the constructor below empties `f.reflected` first.
+  let learnedBy = if provider == known: f.reflected.learnedBy else: c.consumer
   f.reflected = ReflectedState(
     valid: true,
     ready: c.ready,
@@ -6973,7 +6975,7 @@ proc facadeRefreshCommit(st: State, q: Request) =
     refreshedAtNs: st.monoNow,
     observedNs: c.observedNs,
     remoteProvider: provider,
-    learnedBy: (if provider == known: f.reflected.learnedBy else: c.consumer),
+    learnedBy: learnedBy,
     surface: surface,
     surfaceContracts: surfaceContracts,
   )
