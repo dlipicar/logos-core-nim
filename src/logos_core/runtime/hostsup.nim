@@ -1859,7 +1859,7 @@ when defined(posix) or defined(windows):
         let pr = createShared(ProxyRemoteObj)
         pr.host = h
         pr.binding = b
-        pr.refs = 1
+        pr.refs = 2 # the list's, and this worker's: the host may guess its id
         withLock h.lock:
           inc h.nextRemote
           pr.id = h.nextRemote
@@ -1871,6 +1871,7 @@ when defined(posix) or defined(windows):
           addr pr.binding, forwardRemoteSubEnd, pr
         )
         r.remote = Opt.some(pr.id)
+        h.dropRemote(pr)
       h.reply(r)
     of K.lcn_Carrier_rc_release_remote:
       let c = m.arm_lcn_Carrier_rc_release_remote

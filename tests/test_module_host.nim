@@ -885,8 +885,43 @@ when defined(posix) or defined(windows):
     {.cast(gcsafe).}:
       outCall[] = LogosAsyncCall(vtable: addr heldCall, state: createShared(int))
 
+  # A remote binding the host releases, by the id it is about to get, while the
+  # proxy worker that connected it registers its subscription-end handler.
   var
-    heldVtable = LogosRuntimeControlVtable(prepareCall: heldPrepare)
+    guessing: Host
+    remoteReleases, releasedWithin: Atomic[int]
+
+  proc guessedRelease(
+      binding: ptr LogosRuntimeControlBinding
+  ) {.cdecl, gcsafe, raises: [].} =
+    discard remoteReleases.fetchAdd(1)
+
+  proc guessedObserve(
+      binding: ptr LogosRuntimeControlBinding,
+      handler: LogosSubscriptionEndHandler,
+      userData: pointer,
+  ): LogosResult {.cdecl, gcsafe, raises: [].} =
+    {.cast(gcsafe).}:
+      guessing.proxyForTests(toMessage(LcnCarrierRcReleaseRemote(id: 2, remote: 1)))
+    releasedWithin.store(remoteReleases.load)
+
+  var guessedVtable = LogosRuntimeControlVtable(
+    release: guessedRelease, observeSubscriptionEnd: guessedObserve
+  )
+
+  proc guessedConnect(
+      binding: ptr LogosRuntimeControlBinding,
+      endpointCbor: ptr UncheckedArray[uint8],
+      endpointCborLen: csize_t,
+      expectedRoot: ptr ContractRoot,
+      outBinding: ptr LogosRuntimeControlBinding,
+  ): LogosResult {.cdecl, gcsafe, raises: [].} =
+    {.cast(gcsafe).}:
+      outBinding[] = LogosRuntimeControlBinding(vtable: addr guessedVtable)
+
+  var
+    heldVtable =
+      LogosRuntimeControlVtable(prepareCall: heldPrepare, connectRemote: guessedConnect)
     heldRc = LogosRuntimeControlBinding(vtable: addr heldVtable)
 
   proc cancelling(h: Host) {.thread.} =
@@ -932,6 +967,23 @@ when defined(posix) or defined(windows):
       releasing(h)
       check cancels.load == 1 and callReleases.load == 1
       h.dropHost()
+      s.closeSupervisor()
+
+  suite "host.supervisor: a host's remote binding (INTERFACE §5.2 l.3891-3896)":
+    test "[SPEC INTERFACE l.3893] the host's release of a remote binding, sent before its connect_remote was answered, waits for the operation that worker has on it":
+      let s = newSupervisor(host, @SanitizerEnv)
+      let h = s.newHost(addr heldRc, nil, nil, 1024).get
+      guessing = h
+      h.proxyForTests(
+        toMessage(
+          LcnCarrierRcConnectRemote(
+            id: 1, endpoint: @[0xa0'u8], expected_root: newSeq[byte](32)
+          )
+        )
+      )
+      check releasedWithin.load == 0 and remoteReleases.load == 1
+      h.dropHost()
+      check remoteReleases.load == 1
       s.closeSupervisor()
 else:
   import unittest2
