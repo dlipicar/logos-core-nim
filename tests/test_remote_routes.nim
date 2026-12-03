@@ -66,7 +66,7 @@ when defined(posix) or defined(windows):
   import ../src/logos_core/transport/io/[endpoint, peercred]
   from ../src/logos_core/transport/framing import prefixOf
   from ../src/logos_core/transport/io/sock import
-    fdClose, sockAccept, sockRecv, wouldBlock
+    fdClose, setNonblock, sockRecv, wouldBlock
   import ../src/logos_core/transport/session as tsession
   import
     ../src/logos_core/testing/kit/vault_impl,
@@ -630,8 +630,14 @@ when defined(posix) or defined(windows):
     var fd: cint = -1
     discard waitUntil(
       proc(): bool =
-        fd = sockAccept(listener)
-        fd >= 0
+        when defined(posix):
+          # Not `sockAccept`: on Darwin it passes over a connection whose peer
+          # has closed, and what such a one brought is asked here.
+          fd = cint(posix.accept(SocketHandle(listener), nil, nil))
+          fd >= 0 and setNonblock(fd) == 0
+        else:
+          fd = sockAccept(listener)
+          fd >= 0
     )
     doAssert fd >= 0, "nobody connected"
     var idle = 0
