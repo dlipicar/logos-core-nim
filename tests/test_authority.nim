@@ -1138,6 +1138,61 @@ suite "cap.evaluate: decisions":
     check e.evaluate("m-a", @[onP]).decisionOf.denialOf == DenialKind.Scope_denied
     e.close()
 
+  test "[IMPL-DECISION G295] the load report names each runtime-control deny whose targets do not name modules alone: it refuses no lifecycle request":
+    let retire = decls(@[declName("retire_module")])
+
+    proc policyWith(t: LcnApSubject): seq[byte] =
+      policyBytes(
+        @[
+          allowRule(anyone(), @[rcPattern(methods = retire)]),
+          denyRule(anyone(), @[rcPattern(methods = retire, targets = Opt.some(t))]),
+        ]
+      )
+
+    # What the Runtime asks before it retires m-b, of module beta.
+    let request = toScope(
+      RuntimeControlScope(
+        runtime: Rt,
+        contract: rcContract(),
+        methods: Opt.some(@[rcMethodRoot("retire_module")]),
+        modules: Opt.some(@["beta"]),
+        instances: Opt.some(@["m-b"]),
+      )
+    )
+    for t in [
+      subject(instances = @["m-b"]),
+      subject(signers = @[newSeq[byte](48)]),
+      subject(packages = @["logos-b"]),
+      subject(instances = @["m-b"], modules = @["beta"]),
+    ]:
+      let report = loadPolicy(policyWith(t)).get.denyTargetsReport
+      check report.len == 1
+      if report.len == 1:
+        check report[0].contains("is a runtime-control deny whose targets")
+      var e = open(policyWith(t))
+      check e.evaluate("m-a", @[request]).decisionOf.allowed
+      e.close()
+    let byModule = policyWith(subject(modules = @["beta"]))
+    check loadPolicy(byModule).get.denyTargetsReport.len == 0
+    var e = open(byModule)
+    check not e.evaluate("m-a", @[request]).decisionOf.allowed
+    e.close()
+    # An allow rule with such targets, and a deny without targets, are not named.
+    let quiet = policyBytes(
+      @[
+        allowRule(
+          anyone(),
+          @[
+            rcPattern(
+              methods = retire, targets = Opt.some(subject(instances = @["m-b"]))
+            )
+          ],
+        ),
+        denyRule(anyone(), @[rcPattern(methods = retire)]),
+      ]
+    )
+    check loadPolicy(quiet).get.denyTargetsReport.len == 0
+
   test "[CAP-0093] [CAP-0094] the commitment is the union of request, rule and grant":
     let retain = LcnApCommitment(response: Opt.some("retain-root"))
     var e = open(

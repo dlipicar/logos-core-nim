@@ -6865,7 +6865,7 @@ proc createModule(st: State, q: Request, x: Inst) =
     pin = rp.pin
     pinPersistent = rp.persistentState
   if not found and not pinFound:
-    # [SPEC RUNTIME l.1822, l.3485; G195 replaced] No selectable declaration:
+    # [SPEC RUNTIME l.1822, l.3487; G195 replaced] No selectable declaration:
     # `declaration-unavailable`, to a caller authorized to create `module`
     # (the `require` above answered any other NOT_AUTHORISED, TXT-0198).
     # Nothing is created or retained, so a replay is evaluated afresh.
