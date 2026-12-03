@@ -44,6 +44,8 @@ when defined(posix) or defined(windows):
     ../src/logos_core/testing/[modulehostbuild, shortdir, signals],
     logos_sdk_common/testing/kitruntime,
     logos_sdk/testing/kitbuild
+  when defined(windows):
+    import ./support/winproc
   import logos_sdk/testing/fixtures/meter_impl
   import logos_sdk/testing/generated/meter_module_calls
 
@@ -299,6 +301,24 @@ when defined(posix) or defined(windows):
           check e.stop("p").tryGet.state == msUnloaded
           check noHostLeft()
           e.finish()
+
+    when defined(windows):
+      test "[IMPL-DECISION G332] [IMPL-DECISION G745] a Module Host runs without SeBackup and SeRestore, which an elevated Runtime's token may hold enabled":
+        let cfg = hostedConfig()
+        discard cfg.prepare("quiet", "")
+        let e = fixtureEngine(cfg)
+        discard e.create(probe(), "p").tryGet
+        check e.start("p").tryGet.state == msReady
+        let pids = hostsLeft()
+        check pids.len == 1
+        for pid in pids:
+          for name in ["SeBackupPrivilege", "SeRestorePrivilege"]:
+            checkpoint name & " of the Runtime: " &
+              $privilegeEnabled(getCurrentProcessId(), name)
+            check not privilegeEnabled(pid, name)
+        check e.stop("p").tryGet.state == msUnloaded
+        check noHostLeft()
+        e.finish()
 
     test "[IMPL-DECISION G442] a hosted probe's stack trace lands in the sanitizer check's report directory (the canary)":
       when not Sanitized:

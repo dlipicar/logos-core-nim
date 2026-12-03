@@ -363,8 +363,8 @@ one exception is the `permissions` array of a `permissions.initial` entry, which
 
 | Field | Meaning |
 |---|---|
-| `work_dir` | Absolute path of a directory the Runtime owns. `direct_dynamic` artifacts are copied into private subdirectories here, verified and mapped from the copy (LOADER §3; DECISIONS I74). Created with mode 0700 at `logos_runtime_start` if missing. |
-| `state_root` | Optional absolute path under which module state directories are assigned (G143). Created with mode 0700 at `start` if missing. |
+| `work_dir` | Absolute path of a directory the Runtime owns. `direct_dynamic` artifacts are copied into private subdirectories here, verified and mapped from the copy (LOADER §3; DECISIONS I74). Created with mode 0700 (Windows: a protected DACL for this user alone) at `logos_runtime_start` if missing; one that exists is taken as it is (DECISIONS G753). |
+| `state_root` | Optional absolute path under which module state directories are assigned (G143). Created at `start` if missing, as `work_dir` is. |
 | `store_dir` | Optional absolute path of the directory that holds the Runtime's persistent state (below, "Persistent Runtime state"). It must be apart from `work_dir` and `state_root`: neither inside the other nor equal. [IMPL] The comparison is by path text and case-sensitive, so on a case-insensitive filesystem (Windows, and macOS by default) paths that differ only in case are not detected. Without it nothing persists. |
 | `runtime_instance_id` | Optional `runtime_instance_id` for the Runtime, 1 to 128 bytes of text; only with `store_dir`. Without it, the identity is generated when the store is created and kept with it. |
 | `startup_deadline_ms` | How long one module realization may take from authorization to `ready`, including its `_MODULE_init` (RUNTIME §3.4; G61). Default 120000. It does not bound the Module Loader's start, which has its own deadline (below, "The Module Loader"). |
@@ -374,7 +374,7 @@ one exception is the `permissions` array of a `permissions.initial` entry, which
 | `max_payload_depth` | The Runtime's one payload depth limit (INTERFACE §4.5.1 l.3104; DECISIONS G241, I88): how many arrays and maps may nest on any path of a payload, counted from the payload's own root (the root map is depth 1; byte-string contents are not traversed). It applies to every payload the Runtime decodes or validates: route call requests and responses, asynchronous calls, events, Runtime Control requests and responses, and configuration values (defaults, provisioned and updated). A payload one level deeper is refused before it is dispatched, accepted or delivered, with `LOGOS_ERR_INVALID_PARAMS` and no detail for a request (a provider's too-deep response or event is a `LOGOS_ERR_MODULE` failure or a dropped publication). 128 to 1024; default 1024. A transported route (Tier 4b) gives its frame decoder this limit plus the envelope's own levels. Modules built with lcn-gen's kit check their own inputs at 1024. |
 | `endpoint_dir` | Absolute path of the directory under which the Runtime creates the endpoints of transported routes (TRANSPORT §8.2; DECISIONS G58, I90): one fresh `<8 hex>` directory of mode 0700 per served provider, holding the socket `logos_<module>.sock`. Default `<work_dir>/endpoints`. Used only when a `routing` rule selects `local-transport`: then it is created with mode 0700 at `start` if missing, and it must be a real directory of the Runtime's user that no one else can write to, or a root-owned sticky directory such as `/tmp`. Keep it short: the socket's name is shortened when the path would not fit the platform's `sun_path` (104 bytes on macOS, 108 on Linux, its NUL included), down to `logos_.sock` (DECISIONS G58, amended 2026-11-21); a directory that leaves no room for `<endpoint_dir>/<8 hex>/logos_.sock` cannot hold an endpoint, and `start` fails, as it does for a base that is not such a directory. Directories a crashed Runtime left behind are not removed. |
 
-| `module_host` | Absolute path of the `logos-module-host` program (DECISIONS G264, I91), which runs each `hosted_dynamic` instance in a process of its own (below, "Module Hosts"). It is protected deployment input like the rest of this file (LOADER l.107-108), and is checked when the configuration is read: the path's last component is not a symbolic link, it is a regular file owned by the Runtime's user or by root, writable by its owner only, and executable by its owner. Its directories are the deployment's to protect. Without it the Module Loader does not advertise `hosted_dynamic` and a `hosted_dynamic` module or declaration is refused ("hosted_dynamic needs module_host"). Not supported on Windows. |
+| `module_host` | Absolute path of the `logos-module-host` program (DECISIONS G264, I91), which runs each `hosted_dynamic` instance in a process of its own (below, "Module Hosts"). It is protected deployment input like the rest of this file (LOADER l.107-108), and is checked when the configuration is read: the path's last component is not a symbolic link, it is a regular file owned by the Runtime's user or by root, writable by its owner only, and executable by its owner. Its directories are the deployment's to protect. Without it the Module Loader does not advertise `hosted_dynamic` and a `hosted_dynamic` module or declaration is refused ("hosted_dynamic needs module_host"). On Windows it needs the `logos.local.unix-stream` profile (a build G333 lists), and the checks are its DACL's: owned by the Runtime's user, SYSTEM, Administrators or TrustedInstaller, and writable by no one else. |
 | `module_host_env` | The names of the environment variables every Module Host gets, each with the value the Runtime's own process has when `start` runs (a name it does not have is left out). Each name is 1 to 128 bytes, without `=`, listed once; the list is not empty when present. Nothing else of the Runtime's environment reaches a host, not even `PATH`. Typical entries are a sanitizer's options or `TZ`. |
 | `allow_core_dumps` | Optional; default false. Whether the processes this Runtime starts may dump core (DECISIONS G795). False: each Module Host and `logos_remote` process turns its own core dumps off before it loads a module or receives a key (below, "Module Hosts"), and their command lines are as they were before the field existed. True: each gets the argument `--allow-core-dumps`, keeps the limits it inherits and writes one warning line to standard error. It is for debugging only: a core image can hold marked values and keys. It does not change the embedding application's own process ("What the host can expect", "Core dumps"). No effect on Windows. |
 
@@ -533,8 +533,12 @@ evidence names the same Runtime across starts.
   205 key generation): a new 96-byte file of the current user, mode 0600 before the key is written,
   never overwriting one; it prints the 48-byte public key in hex. `create` reads the key file: an
   absolute path to a regular file (not a symbolic link) owned by the process user with mode 0600,
-  exactly 96 bytes, whose public half its seeds derive (owner and mode are not checked on Windows);
-  otherwise `LOGOS_ERR_INVALID_PARAMS` with "call_audit.evidence: …". The key is held in memory until
+  exactly 96 bytes, whose public half its seeds derive;
+  otherwise `LOGOS_ERR_INVALID_PARAMS` with "call_audit.evidence: …". On Windows (DECISIONS G752) the
+  file is made, and checked, as the store's directory is ("Persistent Runtime state"): the user alone in
+  a new file's access list; a file that someone other than that user, SYSTEM, Administrators or
+  TrustedInstaller owns, has any right in or may replace is refused, and
+  `icacls <file> /inheritance:r /grant:r "%USERNAME%:F"` makes it private. The key is held in memory until
   `destroy` overwrites it and is never logged. Use it for call evidence only, never as a package
   signing key (`lcn-pkg keygen` makes those), a TLS key or a key of another algorithm (CAP-0401).
 - **Verifiers.** Give each verifier the `kid`, this Runtime's `runtime_instance_id` and the public key
@@ -577,8 +581,8 @@ and routes already established are never moved (RUNTIME l.879).
 - A `local-transport` rule whose callee is `logos_capability_authority` is allowed: an ordinary
   consumer's route to the authority is then served over a socket like any provider's. The Runtime's own
   policy evaluations stay direct.
-- `local-transport` is refused on platforms without the `logos.local.unix-stream` profile (Windows,
-  TRANSPORT §8.2.1).
+- `local-transport` is refused on platforms without the `logos.local.unix-stream` profile (a Windows
+  build that G333 does not list; TRANSPORT §8.2.1).
 - A `direct` rule naming, as callee or as caller, a module this file places `hosted_dynamic` is
   refused ("routing: the direct routing rule ... names ..., which is hosted_dynamic"): a direct route
   needs one address space. For a hosted instance no configuration named (a `create_module` one),
@@ -660,7 +664,7 @@ present, not empty, and only with `store_dir` and `state_root`.
 |---|---|
 | `from` | The instance replaced: one the store knows, running or retired, and not listed in `modules` (RUNTIME l.3446). |
 | `to` | The replacement: listed in `modules` with its own `state_assignment`, and new to the store. |
-| `mode` | `move` (the source's directory becomes the replacement's) or `copy` (the replacement gets a copy and the source's directory stays as it was; not on Windows). Required: there is no default. |
+| `mode` | `move` (the source's directory becomes the replacement's) or `copy` (the replacement gets a copy and the source's directory stays as it was). Required: there is no default. |
 | `max_bytes` | `copy` only: the most the copied tree's files may hold, 1 to 2^40; 1 GiB when absent. |
 
 An instance is the `from` of one entry at most and the `to` of one entry at most. Neither side may be
@@ -1455,8 +1459,9 @@ ends it for the Module Loader; nothing restarts it (LOADER l.105). The packaged 
   `lcn.storage_fetch` reads then go between the two hosts directly, and a `direct_*` placement of either
   would put package archives into the Runtime's process (`sdk/docs/STORAGE-FETCH.md` §8).
 - **Exit statuses** of the program, for a log: 0 after an orderly release; 2 when it was not started
-  by a Runtime (descriptor 3 is not a connected local stream socket); 70 when its carrier broke the
-  protocol or closed unexpectedly. The Windows build is a stub that exits 2.
+  by a Runtime (descriptor 3 is not a connected local stream socket; on Windows a `--parent=`,
+  `--parent-handle=` or `--carrier=` argument is missing or names none, or the build is not one G333
+  lists); 70 when its carrier broke the protocol or closed unexpectedly.
 
 ## Runtime limits
 
@@ -1592,8 +1597,11 @@ identity, and every configured instance is new.
   created with mode 0700 and refused at `start` (`LOGOS_ERR_MODULE`) if group or other may access it
   or another user owns it; the files are created 0600. Each change is written to a temporary file,
   flushed to the medium (`F_FULLFSYNC` on macOS), renamed over the old file and the directory flushed,
-  so after a crash the file holds either the old state or the new one. On Windows the store inherits
-  the directory's ACL: give the directory an owner-only ACL yourself. The state is at most
+  so after a crash the file holds either the old state or the new one. On Windows (DECISIONS G742) the
+  directory is created with its user as owner and a protected access list for that user alone, which the
+  files inherit. One that exists is refused when someone other than that user, SYSTEM, Administrators or
+  TrustedInstaller owns it or has any right in its access list, or may replace it through a directory above it;
+  `icacls <dir> /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"` makes it private. The state is at most
   `MaxStoreBytes` (64 MiB); a change that would exceed it fails like a write.
 - **One Runtime per store.** The Runtime holds an exclusive lock on `lock` from `start` until
   `destroy`. A second `start` on the same store, in this process or another, returns
@@ -1793,8 +1801,10 @@ removes the file before its initialization.
 - **The record.** `xfer-<hash>.cbor` in `store_dir` (`store.cddl`'s `lcn.xfer_record`): the source,
   its assignment, the mode, the bytes and files copied (0 for `move`), the Runtime epoch and the time
   of the transfer. It stays when `b` is retired: retirement keeps audit history (RUNTIME l.3453).
-- **Windows.** `move` renames with `MoveFileExW` (write-through, never replacing). `copy` is not
-  supported there: `LOGOS_ERR_MODULE`, nothing changed.
+- **Windows.** `move` renames with `MoveFileExW` (write-through, never replacing). `copy` flushes
+  every file; directories have no flush there. A reparse point in the source is refused like a link.
+  The state transfer and the Package Manager do not handle `\\?\` paths: keep every path they make or read
+  below Windows' ordinary limit of 260 characters.
 
 | Refusal at `start` | Code |
 |---|---|
@@ -1808,7 +1818,6 @@ removes the file before its initialization.
 | Another instance's retained `requested` intent names `a` as its origin (RUNTIME l.3433-3435) | `LOGOS_ERR_NOT_READY` |
 | `copy`: `a`'s directory holds an entry other than a directory or a regular file ("…: sub/link") | `LOGOS_ERR_INVALID_PARAMS` |
 | `copy`: more than `max_bytes`, 1,000,000 entries or 64 levels, or too little free space | `LOGOS_ERR_MODULE` |
-| `copy` on Windows | `LOGOS_ERR_MODULE` |
 | The store cannot be written, a `copy` cannot read or write a file (the staging directory is removed), or the rename fails | `LOGOS_ERR_MODULE` |
 
 A held restart lock stays refused until the process holding it is gone: nothing ends a host of an

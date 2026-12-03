@@ -30,8 +30,9 @@
 ## [G414; step 5-7a-3] A `hello_admit` that names a local leg admitted a
 ## remote provider session: the process opens the leg and relays the
 ## connection to it (`leg.nim`), and sends the admit's response only when the
-## leg cannot be opened. Nothing of such a connection goes to logosd but its
-## `conn_closed`. `rc_out` frames go back on their connection; `close_conn`
+## leg cannot be opened; a leg whose endpoint is not the Runtime's is answered
+## with TRANSPORT_ERROR (G740). Nothing of such a connection goes to logosd but
+## its `conn_closed`. `rc_out` frames go back on their connection; `close_conn`
 ## ends one, its leg with it; the process reports each end as `conn_closed`.
 ## Anything else, or a frame that does not decode, ends the process.
 ##
@@ -51,9 +52,14 @@ when defined(posix):
 elif defined(windows):
   import std/[strutils, winlean]
   import ../transport/io/[sock, winasync]
+  from ../transport/io/winhandoff import disableBackupPrivileges, ignoreConsoleSignals
 import chronos
 import results
 import logos_sdk_common/base/[parentwatch, testhooks]
+import logos_sdk_common/cbor
+import logos_sdk_common/iface/outcome
+from ../transport/envelope import Message, MessageKind, toCbor
+import ../transport/io/peercred
 import ../transport/tls/[engine, params, signing, stream, trust, verify]
 import ./[carrier, failfold, leg]
 
@@ -74,6 +80,9 @@ const
   WedgeVar* = "LCN_REMOTE_TEST_WEDGE_MS"
     ## [plan §3.1; lcnTestHooks builds only] block the event loop this long,
     ## from 200 ms after `listening` (sent by then), for the wedged-loop test
+  LegPeerVar* = "LCN_REMOTE_TEST_LEG_PEER"
+    ## [G740; lcnTestHooks builds only] when set, each leg expects another
+    ## operating-system identity than the Runtime's, for the mismatch test
 
 type
   Phase = enum
@@ -100,6 +109,7 @@ type
     client: SignClient
     listener: TlsListener
     legLimit: uint32 ## [G414] the largest frame a leg may relay: the peer's
+    legPeer: LegPeer ## [G740] whom a leg's endpoint must be
     conns: Table[uint64, Conn]
     next: uint64
     fold: FailFold ## [G571] failed handshakes not yet reported
@@ -188,6 +198,11 @@ proc send(r: Remote, m: LcnRchMessage) =
         lost("the control channel failed")
   )
 
+func protocolError(code: ErrorCode): seq[byte] =
+  encodeCbor(
+    toCbor(Message(kind: mkProtocolError, protocolError: InvocationFailure(code: code)))
+  )
+
 proc nowMs(): int64 =
   getMonoTime().ticks div 1_000_000
 
@@ -270,14 +285,21 @@ proc serveConn(r: Remote, s: TlsStream) {.async: (raises: []).} =
       # [G414] A remote provider session: the leg answers the Hello.
       let l = c.leg.get
       c.leg = Opt.none(LcnRchLeg)
-      var t: Result[LegTransport, string]
+      var t: Result[LegTransport, LegFailure]
       try:
-        t = await openLeg(l.path)
+        t = await openLeg(l.path, r.legPeer)
       except CancelledError:
         break serve
       if t.isErr:
+        # [SPEC TRANSPORT §8.2] A peer mismatch is reported as TRANSPORT_ERROR
+        # (TRN-0190). `conn_closed` below then ends the session in the Runtime,
+        # which revokes the leg's unused ticket (TRN-0191).
+        var answer = v.get
+        if t.error.mismatch:
+          say("a provider session's local leg was refused: " & t.error.msg)
+          answer = protocolError(ecTransport)
         try:
-          discard await s.writeFrame(v.get)
+          discard await s.writeFrame(answer)
         except CancelledError:
           discard
         break serve
@@ -448,8 +470,29 @@ proc run(r: Remote) {.async: (raises: []).} =
         await r.stop()
         return
 
+proc expectedLegPeer(parentHandle: uint64): LegPeer =
+  ## [SPEC TRANSPORT §8.2, §8.2.1; G740] The Runtime that started this process
+  ## creates every endpoint it names, under the operating-system user both run
+  ## as. `parentHandle`: its inherited process handle, held for this process's
+  ## life (Windows; unused elsewhere).
+  when defined(posix):
+    result = LegPeer(uid: effectiveUid())
+  elif defined(windows):
+    var sid: array[256, char]
+    if winSelfSidRaw(addr sid[0], cint(sid.len)) <= 0:
+      ended("cannot read this process's user SID", ExitLost)
+    result =
+      LegPeer(runtimeHandle: parentHandle, expectedSid: $cast[cstring](addr sid[0]))
+  when defined(lcnTestHooks):
+    if getEnv(LegPeerVar).len > 0:
+      when defined(posix):
+        result.uid = result.uid + 1
+      elif defined(windows):
+        result.expectedSid = "S-1-5-18"
+
 proc runRemote*() {.noreturn.} =
   ## The whole program.
+  var parentHandle = 0'u64
   when defined(posix):
     discard posix.signal(posix.SIGPIPE, posix.SIG_IGN)
     let args = commandLineParams()
@@ -482,6 +525,11 @@ proc runRemote*() {.noreturn.} =
   elif defined(windows):
     if not unixStreamSupported():
       ended("the remote profiles require a G333-qualified Windows build", ExitUsage)
+    # [G745] As a Module Host: no access control of G332 may be bypassed here.
+    disableBackupPrivileges().isOkOr:
+      ended(error, ExitLost)
+    ignoreConsoleSignals().isOkOr:
+      ended(error, ExitLost)
     let args = commandLineParams()
     if args.len == 0 or args[0] != RoleListener:
       ended(
@@ -492,6 +540,7 @@ proc runRemote*() {.noreturn.} =
       ended("no --parent=<pid> argument", ExitUsage)
     let parentH = parseUintFlag(args, "--parent-handle=").valueOr:
       ended("no --parent-handle=<h> argument", ExitUsage)
+    parentHandle = uint64(parentH)
     let ctlU = parseUintFlag(args, "--ctl=").valueOr:
       ended("no --ctl=<fd> argument", ExitUsage)
     let listenU = parseUintFlag(args, "--listen=").valueOr:
@@ -518,8 +567,13 @@ proc runRemote*() {.noreturn.} =
       ended("the control channel cannot be used: " & error, ExitLost)
   else:
     ended("not supported on this platform", ExitUsage)
-  let r =
-    Remote(ctl: ctl, listenFd: listenFd, reader: newRchReader(), phase: phSnapshot)
+  let r = Remote(
+    ctl: ctl,
+    listenFd: listenFd,
+    reader: newRchReader(),
+    phase: phSnapshot,
+    legPeer: expectedLegPeer(parentHandle),
+  )
   r.client = newSignClient(
     tlsServer,
     proc(id: uint64, alg: uint16, input: seq[byte]): bool {.gcsafe, raises: [].} =

@@ -46,6 +46,10 @@
 #define ENOBUFS 119
 #endif
 
+#ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
+#define PROC_THREAD_ATTRIBUTE_JOB_LIST 0x0002000D /* Windows 10 */
+#endif
+
 /* afunix.h is not shipped in all MinGW-w64 trees */
 #define LCN_UNIX_PATH_MAX 108
 typedef struct {
@@ -253,49 +257,6 @@ static int get_self_sid(PSID *out_sid, char *str_buf, int str_cap) {
   int r = copy_token_user_sid(tok, out_sid, str_buf, str_cap);
   CloseHandle(tok);
   return r;
-}
-
-static int get_self_owner_sid(PSID *out_sid) {
-  if (!out_sid) return -EINVAL;
-  HANDLE tok = NULL;
-  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok))
-    return win32_neg(GetLastError());
-  DWORD need = 0;
-  GetTokenInformation(tok, TokenOwner, NULL, 0, &need);
-  if (need == 0) {
-    DWORD e = GetLastError();
-    CloseHandle(tok);
-    return win32_neg(e);
-  }
-  TOKEN_OWNER *to = (TOKEN_OWNER *)HeapAlloc(GetProcessHeap(), 0, need);
-  if (!to) {
-    CloseHandle(tok);
-    return -ENOMEM;
-  }
-  if (!GetTokenInformation(tok, TokenOwner, to, need, &need) || !to->Owner) {
-    DWORD e = GetLastError();
-    HeapFree(GetProcessHeap(), 0, to);
-    CloseHandle(tok);
-    return win32_neg(e);
-  }
-  DWORD sid_len = GetLengthSid(to->Owner);
-  PSID copy = (PSID)LocalAlloc(LMEM_FIXED, sid_len);
-  if (!copy) {
-    HeapFree(GetProcessHeap(), 0, to);
-    CloseHandle(tok);
-    return -ENOMEM;
-  }
-  if (!CopySid(sid_len, copy, to->Owner)) {
-    DWORD e = GetLastError();
-    LocalFree(copy);
-    HeapFree(GetProcessHeap(), 0, to);
-    CloseHandle(tok);
-    return win32_neg(e);
-  }
-  HeapFree(GetProcessHeap(), 0, to);
-  CloseHandle(tok);
-  *out_sid = copy;
-  return 0;
 }
 
 /* ---------------------------------------------- core socket operations */
@@ -532,10 +493,10 @@ int lcn_win_enum_events(int fd, uintptr_t ev, int *err_connect, int *err_read,
   return (int)ne.lNetworkEvents;
 }
 
-static int poll_select_once(const int *fds, int nfds, int write_mode, int timeout_ms,
+/* At most FD_SETSIZE sockets. */
+static int poll_select_part(const int *fds, int lim, int write_mode, int timeout_ms,
                             uint8_t *ready_out) {
-  if (nfds <= 0) return 0;
-  int lim = nfds > FD_SETSIZE ? FD_SETSIZE : nfds;
+  if (lim <= 0) return 0;
   fd_set rwset, eset;
   FD_ZERO(&rwset);
   FD_ZERO(&eset);
@@ -569,6 +530,27 @@ static int poll_select_once(const int *fds, int nfds, int write_mode, int timeou
     }
   }
   return count;
+}
+
+/* [G748] More sockets than one select takes are polled in parts. */
+static int poll_select_once(const int *fds, int nfds, int write_mode, int timeout_ms,
+                            uint8_t *ready_out) {
+  if (nfds <= FD_SETSIZE)
+    return poll_select_part(fds, nfds, write_mode, timeout_ms, ready_out);
+  ULONGLONG start = GetTickCount64();
+  for (;;) {
+    int count = 0;
+    for (int at = 0; at < nfds; at += FD_SETSIZE) {
+      int lim = nfds - at > FD_SETSIZE ? FD_SETSIZE : nfds - at;
+      int r = poll_select_part(fds + at, lim, write_mode, 0,
+                               ready_out ? ready_out + at : NULL);
+      if (r < 0) return r;
+      count += r;
+    }
+    if (count > 0 || timeout_ms == 0) return count;
+    if (timeout_ms > 0 && GetTickCount64() - start >= (ULONGLONG)timeout_ms) return 0;
+    Sleep(5);
+  }
 }
 
 int lcn_win_poll_sockets(uintptr_t wake_ev, const int *fds, int nfds, int write_mode,
@@ -910,6 +892,17 @@ int lcn_win_socket_pair(const char *protected_dir, int *fds) {
       return -EIO;
     }
   }
+  /* [G747] Both ends are this process's: another one may have connected first. */
+  uint32_t apid = 0, cpid = 0;
+  int pr = lcn_win_peer_pid(afd, &apid);
+  if (pr == 0) pr = lcn_win_peer_pid(cfd, &cpid);
+  if (pr == 0 && (apid != GetCurrentProcessId() || cpid != GetCurrentProcessId()))
+    pr = -EACCES;
+  if (pr < 0) {
+    lcn_win_close(cfd);
+    lcn_win_close(afd);
+    return pr;
+  }
   fds[0] = afd;
   fds[1] = cfd;
   return 0;
@@ -1175,21 +1168,32 @@ int lcn_win_spawn_ex(const char *exe, const char *cmdline, const char *const *en
   BOOL inherit = FALSE;
   DWORD flags = (DWORD)extra_flags;
   if (wenv != NULL) flags |= CREATE_UNICODE_ENVIRONMENT;
-  if (job != 0) flags |= CREATE_SUSPENDED;
+  /* [G750] The job is an attribute of the creation: a process that is assigned
+     to it afterwards outlives a Runtime that ends in between. */
+  HANDLE hjob = (HANDLE)job;
+  DWORD nattr = (hcount > 0 ? 1 : 0) + (job != 0 ? 1 : 0);
 
-  if (hcount > 0) {
-    inherit = TRUE;
+  if (hcount > 0) inherit = TRUE;
+  if (nattr > 0) {
     flags |= EXTENDED_STARTUPINFO_PRESENT;
     SIZE_T sz = 0;
-    InitializeProcThreadAttributeList(NULL, 1, 0, &sz);
+    InitializeProcThreadAttributeList(NULL, nattr, 0, &sz);
     al = (LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(), 0, sz);
     if (!al) {
       rc = -ENOMEM;
       goto cleanup_handles;
     }
-    if (!InitializeProcThreadAttributeList(al, 1, 0, &sz) ||
-        !UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, hlist,
-                                   (SIZE_T)hcount * sizeof(HANDLE), NULL, NULL)) {
+    if (!InitializeProcThreadAttributeList(al, nattr, 0, &sz)) {
+      DWORD e = GetLastError();
+      HeapFree(GetProcessHeap(), 0, al);
+      rc = win32_neg(e);
+      goto cleanup_handles;
+    }
+    if ((hcount > 0 &&
+         !UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, hlist,
+                                    (SIZE_T)hcount * sizeof(HANDLE), NULL, NULL)) ||
+        (job != 0 && !UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                                                &hjob, sizeof hjob, NULL, NULL))) {
       DWORD e = GetLastError();
       DeleteProcThreadAttributeList(al);
       HeapFree(GetProcessHeap(), 0, al);
@@ -1216,23 +1220,6 @@ int lcn_win_spawn_ex(const char *exe, const char *cmdline, const char *const *en
   HeapFree(GetProcessHeap(), 0, wcmd);
 
   if (!ok) return win32_neg(e);
-
-  if (job != 0) {
-    if (!AssignProcessToJobObject((HANDLE)job, pi.hProcess)) {
-      DWORD je = GetLastError();
-      TerminateProcess(pi.hProcess, 1);
-      CloseHandle(pi.hThread);
-      CloseHandle(pi.hProcess);
-      return win32_neg(je);
-    }
-    if (ResumeThread(pi.hThread) == (DWORD)-1) {
-      DWORD re = GetLastError();
-      TerminateProcess(pi.hProcess, 1);
-      CloseHandle(pi.hThread);
-      CloseHandle(pi.hProcess);
-      return win32_neg(re);
-    }
-  }
 
   if (out_proc)
     *out_proc = (uintptr_t)pi.hProcess;
@@ -1405,110 +1392,6 @@ int lcn_win_sock_local_port(int fd, uint16_t *out_port) {
   return -EAFNOSUPPORT;
 }
 
-int lcn_win_spawn_with_handles(const char *exe, const char *cmdline,
-                               const uintptr_t *handles, int nhandles, uintptr_t job,
-                               uintptr_t *out_proc, uintptr_t *out_thread,
-                               uint32_t *out_pid) {
-  if (!cmdline || nhandles < 0 || nhandles > 64) return -EINVAL;
-  if (out_proc) *out_proc = 0;
-  if (out_thread) *out_thread = 0;
-  if (out_pid) *out_pid = 0;
-
-  WCHAR wexe[1024];
-  WCHAR *wexe_ptr = NULL;
-  if (exe && exe[0] != '\0') {
-    int r = utf8_to_wide(exe, wexe, (int)(sizeof wexe / sizeof wexe[0]));
-    if (r < 0) return r;
-    wexe_ptr = wexe;
-  }
-  WCHAR wcmd[8192];
-  int r = utf8_to_wide(cmdline, wcmd, (int)(sizeof wcmd / sizeof wcmd[0]));
-  if (r < 0) return r;
-
-  STARTUPINFOEXW si;
-  ZeroMemory(&si, sizeof si);
-  si.StartupInfo.cb = sizeof si;
-  PROCESS_INFORMATION pi;
-  ZeroMemory(&pi, sizeof pi);
-
-  HANDLE hlist[64];
-  LPPROC_THREAD_ATTRIBUTE_LIST al = NULL;
-  BOOL inherit = FALSE;
-  DWORD flags = 0;
-  if (job != 0) flags |= CREATE_SUSPENDED;
-
-  if (nhandles > 0) {
-    inherit = TRUE;
-    flags |= EXTENDED_STARTUPINFO_PRESENT;
-    for (int i = 0; i < nhandles; i++) {
-      hlist[i] = (HANDLE)handles[i];
-      if (!SetHandleInformation(hlist[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
-        DWORD e = GetLastError();
-        for (int j = 0; j < i; j++) SetHandleInformation(hlist[j], HANDLE_FLAG_INHERIT, 0);
-        return win32_neg(e);
-      }
-    }
-    SIZE_T sz = 0;
-    InitializeProcThreadAttributeList(NULL, 1, 0, &sz);
-    al = (LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(), 0, sz);
-    if (!al) {
-      for (int i = 0; i < nhandles; i++) SetHandleInformation(hlist[i], HANDLE_FLAG_INHERIT, 0);
-      return -ENOMEM;
-    }
-    if (!InitializeProcThreadAttributeList(al, 1, 0, &sz) ||
-        !UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, hlist,
-                                   (SIZE_T)nhandles * sizeof(HANDLE), NULL, NULL)) {
-      DWORD e = GetLastError();
-      DeleteProcThreadAttributeList(al);
-      HeapFree(GetProcessHeap(), 0, al);
-      for (int i = 0; i < nhandles; i++) SetHandleInformation(hlist[i], HANDLE_FLAG_INHERIT, 0);
-      return win32_neg(e);
-    }
-    si.lpAttributeList = al;
-  }
-
-  BOOL ok = CreateProcessW(wexe_ptr, wcmd, NULL, NULL, inherit, flags, NULL, NULL,
-                           &si.StartupInfo, &pi);
-  DWORD e = ok ? 0 : GetLastError();
-
-  if (al) {
-    DeleteProcThreadAttributeList(al);
-    HeapFree(GetProcessHeap(), 0, al);
-  }
-  for (int i = 0; i < nhandles; i++) {
-    SetHandleInformation(hlist[i], HANDLE_FLAG_INHERIT, 0);
-  }
-  if (!ok) return win32_neg(e);
-
-  if (job != 0) {
-    if (!AssignProcessToJobObject((HANDLE)job, pi.hProcess)) {
-      DWORD je = GetLastError();
-      TerminateProcess(pi.hProcess, 1);
-      CloseHandle(pi.hThread);
-      CloseHandle(pi.hProcess);
-      return win32_neg(je);
-    }
-    if (ResumeThread(pi.hThread) == (DWORD)-1) {
-      DWORD re = GetLastError();
-      TerminateProcess(pi.hProcess, 1);
-      CloseHandle(pi.hThread);
-      CloseHandle(pi.hProcess);
-      return win32_neg(re);
-    }
-  }
-
-  if (out_proc)
-    *out_proc = (uintptr_t)pi.hProcess;
-  else
-    CloseHandle(pi.hProcess);
-  if (out_thread)
-    *out_thread = (uintptr_t)pi.hThread;
-  else
-    CloseHandle(pi.hThread);
-  if (out_pid) *out_pid = (uint32_t)pi.dwProcessId;
-  return 0;
-}
-
 int lcn_win_wait_process(uintptr_t proc, uint32_t timeout_ms, uint32_t *out_exit_code) {
   if (proc == 0) return -EINVAL;
   DWORD w = WaitForSingleObject((HANDLE)proc, (DWORD)timeout_ms);
@@ -1585,18 +1468,22 @@ int lcn_win_disable_backup_privileges(void) {
   if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok))
     return win32_neg(GetLastError());
   const char *names[2] = {SE_BACKUP_NAME, SE_RESTORE_NAME};
-  for (int i = 0; i < 2; i++) {
-    LUID luid;
-    if (LookupPrivilegeValueA(NULL, names[i], &luid)) {
-      TOKEN_PRIVILEGES tp;
-      tp.PrivilegeCount = 1;
-      tp.Privileges[0].Luid = luid;
-      tp.Privileges[0].Attributes = 0; /* disable */
-      AdjustTokenPrivileges(tok, FALSE, &tp, sizeof tp, NULL, NULL);
+  DWORD e = ERROR_SUCCESS;
+  for (int i = 0; i < 2 && e == ERROR_SUCCESS; i++) {
+    TOKEN_PRIVILEGES tp;
+    tp.PrivilegeCount = 1;
+    tp.Privileges[0].Attributes = 0; /* disable */
+    if (!LookupPrivilegeValueA(NULL, names[i], &tp.Privileges[0].Luid) ||
+        !AdjustTokenPrivileges(tok, FALSE, &tp, sizeof tp, NULL, NULL)) {
+      e = GetLastError();
+      if (e == ERROR_SUCCESS) e = ERROR_ACCESS_DENIED;
+    } else if (GetLastError() != ERROR_SUCCESS && GetLastError() != ERROR_NOT_ALL_ASSIGNED) {
+      /* ERROR_NOT_ALL_ASSIGNED: the token does not hold it, as an ordinary user's does not */
+      e = GetLastError();
     }
   }
   CloseHandle(tok);
-  return 0;
+  return e == ERROR_SUCCESS ? 0 : win32_neg(e);
 }
 
 static HANDLE open_nofollow_w(const WCHAR *wpath, DWORD access) {
@@ -1604,6 +1491,26 @@ static HANDLE open_nofollow_w(const WCHAR *wpath, DWORD access) {
                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                      OPEN_EXISTING,
                      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+}
+
+/* [G746] How the Runtime starts a child, so that Ctrl+C on its console is its own. */
+uint32_t lcn_win_child_console_flags(void) {
+  const DWORD out[2] = {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+  for (int i = 0; i < 2; i++) {
+    DWORD mode = 0;
+    /* a console handle works on its own console only: the child has to be on it */
+    if (GetConsoleMode(GetStdHandle(out[i]), &mode)) return CREATE_NEW_PROCESS_GROUP;
+  }
+  return CREATE_NO_WINDOW;
+}
+
+static BOOL WINAPI ignore_console_signal(DWORD event) {
+  return event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT;
+}
+
+/* [G746] In the child: the Runtime ends it, and a process group ignores Ctrl+C alone. */
+int lcn_win_ignore_console_signals(void) {
+  return SetConsoleCtrlHandler(ignore_console_signal, TRUE) ? 0 : win32_neg(GetLastError());
 }
 
 int lcn_win_check_volume(const char *path, char *errbuf, int errcap) {
@@ -1766,6 +1673,32 @@ int lcn_win_mkdir_protected(const char *path, char *errbuf, int errcap) {
   return 0;
 }
 
+/* What entry i of a file's DACL grants: 1 with the principal and its rights, 0 for a deny
+   entry, which grants nothing, and -1 for an entry this code does not read (an object or
+   compound entry, an unknown type): its callers take that as access for others. */
+static int ace_grant(PACL dacl, DWORD i, BYTE *flags, PSID *sid, ACCESS_MASK *mask) {
+  LPVOID p = NULL;
+  if (!GetAce(dacl, i, &p)) return -1;
+  ACE_HEADER *hdr = (ACE_HEADER *)p;
+  *flags = hdr->AceFlags;
+  switch (hdr->AceType) {
+  case ACCESS_ALLOWED_ACE_TYPE:
+  case ACCESS_ALLOWED_CALLBACK_ACE_TYPE: { /* the same start; a condition follows the SID */
+    ACCESS_ALLOWED_ACE *aa = (ACCESS_ALLOWED_ACE *)p;
+    *sid = (PSID)&aa->SidStart;
+    *mask = aa->Mask;
+    return 1;
+  }
+  case ACCESS_DENIED_ACE_TYPE:
+  case ACCESS_DENIED_OBJECT_ACE_TYPE:
+  case ACCESS_DENIED_CALLBACK_ACE_TYPE:
+  case ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE:
+    return 0;
+  default:
+    return -1;
+  }
+}
+
 static int check_dacl_protected_self_only(PSECURITY_DESCRIPTOR psd, PACL dacl,
                                           PSID self_sid) {
   if (!psd || !dacl || !self_sid) return 0;
@@ -1777,18 +1710,14 @@ static int check_dacl_protected_self_only(PSECURITY_DESCRIPTOR psd, PACL dacl,
   if (!GetAclInformation(dacl, &asi, sizeof asi, AclSizeInformation)) return 0;
   int saw_self = 0;
   for (DWORD i = 0; i < asi.AceCount; i++) {
-    LPVOID ace_ptr = NULL;
-    if (!GetAce(dacl, i, &ace_ptr)) return 0;
-    ACE_HEADER *hdr = (ACE_HEADER *)ace_ptr;
-    if ((hdr->AceFlags & INHERITED_ACE) != 0) return 0;
-    if (hdr->AceType == ACCESS_ALLOWED_ACE_TYPE) {
-      ACCESS_ALLOWED_ACE *aa = (ACCESS_ALLOWED_ACE *)ace_ptr;
-      PSID sid = (PSID)&aa->SidStart;
-      if (EqualSid(sid, self_sid)) {
-        saw_self = 1;
-      } else {
-        return 0;
-      }
+    BYTE flags = 0;
+    PSID sid = NULL;
+    ACCESS_MASK mask = 0;
+    int g = ace_grant(dacl, i, &flags, &sid, &mask);
+    if (g < 0 || (flags & INHERITED_ACE) != 0) return 0;
+    if (g == 1) {
+      if (!EqualSid(sid, self_sid)) return 0;
+      saw_self = 1;
     }
   }
   return saw_self;
@@ -1829,21 +1758,16 @@ int lcn_win_file_info(const char *path, lcn_win_file_info_t *out) {
 
   PSID self_sid = NULL;
   if (get_self_sid(&self_sid, NULL, 0) == 0) {
-    PSID owner_sid = NULL;
-    (void)get_self_owner_sid(&owner_sid);
     PSID owner = NULL;
     PACL dacl = NULL;
     PSECURITY_DESCRIPTOR psd = NULL;
     if (GetSecurityInfo(h, SE_FILE_OBJECT,
                         OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
                         NULL, &dacl, NULL, &psd) == ERROR_SUCCESS) {
-      if (owner &&
-          (EqualSid(owner, self_sid) || (owner_sid && EqualSid(owner, owner_sid))))
-        out->is_owner_self = 1;
+      if (owner && EqualSid(owner, self_sid)) out->is_owner_self = 1;
       out->dacl_protected_self_only = check_dacl_protected_self_only(psd, dacl, self_sid);
       LocalFree(psd);
     }
-    if (owner_sid) LocalFree(owner_sid);
     LocalFree(self_sid);
   }
   CloseHandle(h);
@@ -1883,6 +1807,169 @@ static int sid_is_trusted_ancestor_principal(PSID sid, PSID self_sid, PSID sys_s
   if (sys_sid && EqualSid(sid, sys_sid)) return 1;
   if (adm_sid && EqualSid(sid, adm_sid)) return 1;
   if (ti_sid && EqualSid(sid, ti_sid)) return 1;
+  return 0;
+}
+
+/* [G742] [G752] A private directory or file of this user's, the counterpart of POSIX's "mode
+   0700 (0600), owned by the user": a real directory or file, no link, owned by this user or by
+   a principal that has every right anyway (an elevated process of the user makes them owned by
+   Administrators), whose DACL gives nobody else any right. A directory's inherit-only entry
+   counts: it would give others the files made in it, which they can open by their full path
+   without any right on the directory. */
+static int check_private(const char *path, int want_dir, char *errbuf, int errcap) {
+  WCHAR wpath[1024];
+  int r = utf8_to_wide(path, wpath, (int)(sizeof wpath / sizeof wpath[0]));
+  if (r < 0) {
+    set_err(errbuf, errcap, "is not a valid UTF-8 path");
+    return r;
+  }
+  HANDLE h = open_nofollow_w(wpath, FILE_READ_ATTRIBUTES | READ_CONTROL);
+  if (h == INVALID_HANDLE_VALUE) {
+    DWORD e = GetLastError();
+    set_err(errbuf, errcap, "cannot be inspected (err=%lu)", (unsigned long)e);
+    return win32_neg(e);
+  }
+  FILE_ATTRIBUTE_TAG_INFO ati;
+  memset(&ati, 0, sizeof ati);
+  PSID owner = NULL;
+  PACL dacl = NULL;
+  PSECURITY_DESCRIPTOR psd = NULL;
+  DWORD e = 0;
+  if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &ati, sizeof ati))
+    e = GetLastError();
+  else
+    e = GetSecurityInfo(h, SE_FILE_OBJECT,
+                        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
+                        NULL, &dacl, NULL, &psd);
+  CloseHandle(h);
+  if (e != ERROR_SUCCESS) {
+    set_err(errbuf, errcap, "cannot be inspected (err=%lu)", (unsigned long)e);
+    return win32_neg(e);
+  }
+  if ((ati.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    LocalFree(psd);
+    set_err(errbuf, errcap, "is a reparse point");
+    return -EACCES;
+  }
+  if (((ati.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) != want_dir) {
+    LocalFree(psd);
+    set_err(errbuf, errcap, want_dir ? "is not a directory" : "is not a regular file");
+    return -EINVAL;
+  }
+
+  /* self, then SYSTEM, Administrators and TrustedInstaller; in the DACL also the two names
+     for whoever owns the object: OWNER RIGHTS and, for what is made in it, CREATOR OWNER */
+  const char *const names[5] = {"S-1-5-18", "S-1-5-32-544", k_trusted_installer_sid,
+                                "S-1-3-4", "S-1-3-0"};
+  PSID known[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
+  int rc = get_self_sid(&known[0], NULL, 0);
+  for (int i = 0; i < 5 && rc == 0; i++)
+    if (!ConvertStringSidToSidA(names[i], &known[i + 1])) rc = win32_neg(GetLastError());
+  if (rc < 0) {
+    set_err(errbuf, errcap, "cannot be inspected: no SID to compare with");
+  } else {
+    int trusted = 0;
+    for (int i = 0; i < 4 && owner; i++)
+      if (EqualSid(owner, known[i])) trusted = 1;
+    ACL_SIZE_INFORMATION asi;
+    if (!trusted) {
+      set_err(errbuf, errcap, "is owned by another user");
+      rc = -EACCES;
+    } else if (!dacl) {
+      set_err(errbuf, errcap, "is accessible to group or other: it has no DACL");
+      rc = -EACCES;
+    } else if (!GetAclInformation(dacl, &asi, sizeof asi, AclSizeInformation)) {
+      set_err(errbuf, errcap, "cannot be inspected: its DACL cannot be read");
+      rc = -EIO;
+    } else {
+      for (DWORD i = 0; i < asi.AceCount && rc == 0; i++) {
+        BYTE flags = 0;
+        PSID sid = NULL;
+        ACCESS_MASK mask = 0;
+        int g = ace_grant(dacl, i, &flags, &sid, &mask);
+        if (g == 0 || (g == 1 && mask == 0)) continue;
+        int ours = 0;
+        for (int k = 0; k < 6 && g == 1; k++)
+          if (EqualSid(sid, known[k])) ours = 1;
+        if (ours) continue;
+        LPSTR text = NULL;
+        if (g == 1) ConvertSidToStringSidA(sid, &text);
+        set_err(errbuf, errcap,
+                "is accessible to group or other: its DACL gives %s rights 0x%08lx%s",
+                text ? text : "an unknown principal", (unsigned long)mask,
+                (flags & INHERITED_ACE) != 0 ? " (inherited)" : "");
+        if (text) LocalFree(text);
+        rc = -EACCES;
+      }
+    }
+  }
+  LocalFree(psd);
+  for (int i = 0; i < 6; i++)
+    if (known[i]) LocalFree(known[i]);
+  return rc;
+}
+
+/* `durable.ensurePrivateDir` */
+int lcn_win_check_private_dir(const char *path, char *errbuf, int errcap) {
+  return check_private(path, 1, errbuf, errcap);
+}
+
+/* `durable.checkPrivateFile` */
+int lcn_win_check_private_file(const char *path, char *errbuf, int errcap) {
+  return check_private(path, 0, errbuf, errcap);
+}
+
+/* [G752] `durable.createPrivateFile`, the counterpart of POSIX's O_CREAT | O_EXCL with 0600.
+   The call that makes the file sets its owner and its protected DACL, so nobody else can ever
+   open it, and refuses a name that is there, a link's included. Flushed; removed if it cannot
+   be written whole. */
+int lcn_win_create_private_file(const char *path, const void *data, int len, char *errbuf,
+                                int errcap) {
+  WCHAR wpath[1024];
+  int r = utf8_to_wide(path, wpath, (int)(sizeof wpath / sizeof wpath[0]));
+  if (r < 0) {
+    set_err(errbuf, errcap, "invalid UTF-8 path");
+    return r;
+  }
+  char sid_str[256] = "";
+  r = get_self_sid(NULL, sid_str, (int)sizeof sid_str);
+  if (r < 0) {
+    set_err(errbuf, errcap, "cannot read current user SID");
+    return r;
+  }
+  char sddl[640];
+  snprintf(sddl, sizeof sddl, "O:%sD:P(A;;FA;;;%s)", sid_str, sid_str);
+  PSECURITY_DESCRIPTOR psd = NULL;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl, SDDL_REVISION_1, &psd,
+                                                            NULL)) {
+    DWORD e = GetLastError();
+    set_err(errbuf, errcap, "ConvertStringSecurityDescriptor failed (err=%lu)",
+            (unsigned long)e);
+    return win32_neg(e);
+  }
+  SECURITY_ATTRIBUTES sa;
+  sa.nLength = sizeof sa;
+  sa.lpSecurityDescriptor = psd;
+  sa.bInheritHandle = FALSE;
+  HANDLE h = CreateFileW(wpath, GENERIC_WRITE, 0, &sa, CREATE_NEW,
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  DWORD e = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+  LocalFree(psd);
+  if (h == INVALID_HANDLE_VALUE) {
+    set_err(errbuf, errcap, "CreateFileW failed (err=%lu)", (unsigned long)e);
+    return win32_neg(e);
+  }
+  DWORD n = 0;
+  if (!WriteFile(h, data, (DWORD)len, &n, NULL) || !FlushFileBuffers(h))
+    e = GetLastError();
+  else if (n != (DWORD)len)
+    e = ERROR_WRITE_FAULT;
+  CloseHandle(h);
+  if (e != 0) {
+    DeleteFileW(wpath);
+    set_err(errbuf, errcap, "cannot be written (err=%lu)", (unsigned long)e);
+    return win32_neg(e);
+  }
   return 0;
 }
 
@@ -1987,14 +2074,27 @@ int lcn_win_check_ancestors(const char *path, int check_leaf_write, char *errbuf
       rc = -EINVAL;
       break;
     }
+    PSID owner = NULL;
     PACL dacl = NULL;
     PSECURITY_DESCRIPTOR psd = NULL;
-    DWORD sr = GetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
-                               &dacl, NULL, &psd);
+    DWORD sr = GetSecurityInfo(h, SE_FILE_OBJECT,
+                               OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
+                               NULL, &dacl, NULL, &psd);
     CloseHandle(h);
     if (sr != ERROR_SUCCESS) {
-      set_err(errbuf, errcap, "cannot read ancestor DACL (err=%lu)", (unsigned long)sr);
+      set_err(errbuf, errcap, "cannot read ancestor owner and DACL (err=%lu)",
+              (unsigned long)sr);
       rc = win32_neg(sr);
+      break;
+    }
+    /* [G744] An owner may always change the DACL, whatever it says. */
+    if (!owner ||
+        !sid_is_trusted_ancestor_principal(owner, self_sid, sys_sid, adm_sid, ti_sid)) {
+      LocalFree(psd);
+      char u8[512] = "";
+      wide_to_utf8(parts[idx], u8, (int)sizeof u8);
+      set_err(errbuf, errcap, "%s is owned by another user", u8);
+      rc = -EACCES;
       break;
     }
     if (!dacl) {
@@ -2020,24 +2120,22 @@ int lcn_win_check_ancestors(const char *path, int check_leaf_write, char *errbuf
       risky |= FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_WRITE_DATA;
     }
     for (DWORD i = 0; i < asi.AceCount; i++) {
-      LPVOID ace_ptr = NULL;
-      if (!GetAce(dacl, i, &ace_ptr)) continue;
-      ACE_HEADER *hdr = (ACE_HEADER *)ace_ptr;
-      if ((hdr->AceFlags & INHERIT_ONLY_ACE) != 0) continue;
-      if (hdr->AceType == ACCESS_ALLOWED_ACE_TYPE) {
-        ACCESS_ALLOWED_ACE *aa = (ACCESS_ALLOWED_ACE *)ace_ptr;
-        PSID sid = (PSID)&aa->SidStart;
-        if (!sid_is_trusted_ancestor_principal(sid, self_sid, sys_sid, adm_sid, ti_sid)) {
-          if ((aa->Mask & risky) != 0) {
-            char u8[512] = "";
-            wide_to_utf8(parts[idx], u8, (int)sizeof u8);
-            set_err(errbuf, errcap,
-                    "%s is writable by others (permissive ACE mask=0x%08lx)", u8,
-                    (unsigned long)aa->Mask);
-            rc = -EACCES;
-            break;
-          }
-        }
+      BYTE flags = 0;
+      PSID sid = NULL;
+      ACCESS_MASK mask = 0;
+      int g = ace_grant(dacl, i, &flags, &sid, &mask);
+      if (g == 0 || (g == 1 && (flags & INHERIT_ONLY_ACE) != 0)) continue;
+      /* OWNER RIGHTS (S-1-3-4) is the owner, read above */
+      if (g == 1 && IsWellKnownSid(sid, (WELL_KNOWN_SID_TYPE)71)) continue;
+      if (g < 0 || (!sid_is_trusted_ancestor_principal(sid, self_sid, sys_sid, adm_sid,
+                                                       ti_sid) &&
+                    (mask & risky) != 0)) {
+        char u8[512] = "";
+        wide_to_utf8(parts[idx], u8, (int)sizeof u8);
+        set_err(errbuf, errcap, "%s is writable by others (permissive ACE mask=0x%08lx)", u8,
+                (unsigned long)mask);
+        rc = -EACCES;
+        break;
       }
     }
     LocalFree(psd);
@@ -2147,20 +2245,17 @@ int lcn_win_check_program_file(const char *path, char *errbuf, int errcap) {
                           FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC | WRITE_OWNER |
                           GENERIC_WRITE | GENERIC_ALL;
       for (DWORD i = 0; i < asi.AceCount; i++) {
-        LPVOID ace_ptr = NULL;
-        if (!GetAce(dacl, i, &ace_ptr)) continue;
-        ACE_HEADER *hdr = (ACE_HEADER *)ace_ptr;
-        if ((hdr->AceFlags & INHERIT_ONLY_ACE) != 0) continue;
-        if (hdr->AceType == ACCESS_ALLOWED_ACE_TYPE) {
-          ACCESS_ALLOWED_ACE *aa = (ACCESS_ALLOWED_ACE *)ace_ptr;
-          PSID sid = (PSID)&aa->SidStart;
-          if (!sid_is_trusted_ancestor_principal(sid, self_sid, sys_sid, adm_sid, ti_sid)) {
-            if ((aa->Mask & risky) != 0) {
-              set_err(errbuf, errcap, "is writable by its group or others");
-              rc = -EACCES;
-              break;
-            }
-          }
+        BYTE flags = 0;
+        PSID sid = NULL;
+        ACCESS_MASK mask = 0;
+        int g = ace_grant(dacl, i, &flags, &sid, &mask);
+        if (g == 0 || (g == 1 && (flags & INHERIT_ONLY_ACE) != 0)) continue;
+        if (g < 0 || (!sid_is_trusted_ancestor_principal(sid, self_sid, sys_sid, adm_sid,
+                                                         ti_sid) &&
+                      (mask & risky) != 0)) {
+          set_err(errbuf, errcap, "is writable by its group or others");
+          rc = -EACCES;
+          break;
         }
       }
     }

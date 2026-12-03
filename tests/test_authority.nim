@@ -5,6 +5,8 @@
 ## is `test_authority_module`.
 
 import std/[atomics, monotimes, os, sets, strutils, tables, times]
+when defined(windows):
+  from ../src/logos_core/transport/io/sock import winProtectPath
 import unittest2
 import logos_sdk_common/cbor
 import
@@ -1654,7 +1656,14 @@ suite "cap.ids: decision and grant ids":
     copyDir(e.dir, copy)
     removeFile(copy / "lock")
     for d in [copy, copy / GrantsDir, copy / AuditDir]:
-      setFilePermissions(d, {fpUserRead, fpUserWrite, fpUserExec})
+      when defined(windows):
+        # `copyDir` makes directories with the DACL of where they are made,
+        # which may let others write; `setFilePermissions` does not change it.
+        # [G742] The counterpart of 0700.
+        var errBuf: array[256, char]
+        check winProtectPath(cstring(d), 1, addr errBuf[0], cint(errBuf.len)) == 0
+      else:
+        setFilePermissions(d, {fpUserRead, fpUserWrite, fpUserExec})
     var f = open(policyBytes(@[alphaCalls()]), dir = copy)
     e.a = openTest(e.dir, policyBytes(@[alphaCalls()]), e.facts, e.clock, e.sink.sink)
     let d3 = e.evaluate("m-a", @[callM1()]).decisionOf.decision_id

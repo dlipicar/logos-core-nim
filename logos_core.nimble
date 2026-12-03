@@ -98,16 +98,29 @@ proc runSuites(flags, outDir: string, sanitizer = false) =
   let (k, n) = shardOf(getEnv("LCN_SHARD"))
   if n > 1:
     echo "Shard " & $k & "/" & $n & " of " & $suites.len & " suites"
+  # [DECISIONS G751] With `LCN_KEEP_GOING` set, as the Windows leg's script sets it, a suite that
+  # fails does not stop the run: the rest run too, and the task fails at the end, naming each.
+  let keepGoing = getEnv("LCN_KEEP_GOING").len > 0
+  var failed: seq[string]
   for i, file in suites:
     if i mod n == k - 1:
-      let command = "nim c -r " & flags & " --outdir:build/tests/" & outDir & " " & file
+      let suite = file.extractFilename.changeFileExt("")
+      var command = "nim c -r " & flags & " --outdir:build/tests/" & outDir & " " & file
       if sanitizer:
-        let suite = file.extractFilename.changeFileExt("")
-        exec "bash tools/sanitizer/reports.sh run --suite " & suite &
-          " --dir build/tests/" & outDir & "/sanitizer-reports/" & suite & " -- " &
-          command
+        command =
+          "bash tools/sanitizer/reports.sh run --suite " & suite & " --dir build/tests/" &
+          outDir & "/sanitizer-reports/" & suite & " -- " & command
+      if keepGoing:
+        try:
+          exec command
+        except OSError:
+          echo "FAILED: " & suite
+          failed.add suite
       else:
         exec command
+  if failed.len > 0:
+    echo $failed.len & " suites failed: " & failed.join(", ")
+    quit(QuitFailure)
 
 task test, "Run every test suite under --mm:orc":
   runSuites("--mm:orc", "orc")

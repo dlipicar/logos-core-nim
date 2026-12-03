@@ -18,8 +18,12 @@ when defined(posix) or defined(windows):
   import logos_sdk_common/testing/specdata
   import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
   import ../src/logos_core/runtime/[authz, engine, plumbing, remotesup]
-  import ../src/logos_core/testing/[shortdir, slowdown, tls_fixtures]
+  import
+    ../src/logos_core/testing/
+      [modulehostbuild, remotebuild, shortdir, slowdown, tls_fixtures]
   import ./support/[remotepair, scriptedtarget]
+  when defined(windows):
+    import ./support/winproc
 
   let
     repo = currentSourcePath().parentDir.parentDir
@@ -377,6 +381,33 @@ when defined(posix) or defined(windows):
       check connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rbNew).code == ecOk
       check rcCall(addr rbNew, "list_routes", @[0xA0'u8]).code == ecOk
       rbNew.vtable.release(addr rbNew)
+
+    test "[IMPL-DECISION G741] [IMPL-DECISION G745] [IMPL-DECISION G746] idle logos_remote processes, the target and the listener, wait for their events (no measurable CPU time), without SeBackup and SeRestore, and not on the console of a Runtime that writes elsewhere":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      var rb: LogosRuntimeControlBinding
+      check connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecOk
+      check rcCall(addr rb, "list_routes", @[0xA0'u8]).code == ecOk
+      let pids = hostPids(remoteProgram())
+      check pids.len >= 2
+      when defined(windows):
+        var before: seq[int]
+        for pid in pids:
+          before.add(cpuMs(pid))
+        sleep(2_000)
+        for pid in pids:
+          # [G745] An elevated token may hold them enabled: both roles drop them.
+          check not privilegeEnabled(pid, "SeBackupPrivilege")
+          check not privilegeEnabled(pid, "SeRestorePrivilege")
+          # [G746] Nor are they on this console, unless the output goes there.
+          check onThisConsole(pid) == writesToConsole()
+        for i, pid in pids:
+          let used = cpuMs(pid) - before[i]
+          checkpoint("logos_remote " & $pid & " used " & $used & " ms of CPU in 2 s")
+          check used < 500
+      rb.vtable.release(addr rb)
 
     test "[RUN-0577] [RUN-0578] target denies meter while source allows -> refused with no route; target allow recorded":
       let (w, s) = nextCaseDir()

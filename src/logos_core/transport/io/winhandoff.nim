@@ -1,16 +1,17 @@
 ## TRANSPORT §8.2.1 l.1159-1161; DECISIONS G331, G108: Windows listener transfer,
 ## restricted handle inheritance, Job Object containment, and Q12 carrier pair.
 ##
-## - At launch: `spawnHostWithHandles` passes ONLY the explicitly listed handles
+## - At launch: `spawnProcessEx` passes ONLY the explicitly listed handles
 ##   via `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` (never inherit-all; TRN-0357,
-##   TRN-0358), optionally assigning the child to a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
-##   Job Object before resuming it.
+##   TRN-0358), and creates the child in its `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
+##   Job Object (G750).
 ## - Runtime identity handle: `duplicateRuntimeHandle` creates a handle carrying
 ##   ONLY `PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` (`0x00101000`, TRN-0364).
 ## - To a running host: `duplicateListenerForHost` calls `WSADuplicateSocketW`
 ##   targeted at a live, independently held process handle; `adoptDuplicatedListener`
 ##   reconstructs and validates the listening AF_UNIX socket via `adoptListener`
-##   and never binds a replacement (TRN-0357..TRN-0359).
+##   and never binds a replacement. No product code calls them: every listener
+##   goes at launch (G331).
 ## - Carrier pair (G108(a) / Q12): `createCarrierPair` builds a connected AF_UNIX
 ##   pair in a protected per-instance directory and deletes the path immediately.
 
@@ -88,38 +89,6 @@ when defined(windows):
     if r < 0:
       return err("DuplicateHandle failed: " & errText(r))
     ok(uint64(h))
-
-  proc spawnHostWithHandles*(
-      exe, cmdline: string, handles: openArray[uint64], job = WinJob()
-  ): Result[WinSpawnedProcess, string] =
-    ## [SPEC TRANSPORT §8.2.1; TRN-0357, TRN-0358; G331] Spawns `exe` with
-    ## `cmdline`, inheriting ONLY `handles` via `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`
-    ## (or zero handles when `handles` is empty).
-    if not unixStreamSupported():
-      return err("unix-stream is not supported on this Windows build (§8.2.1)")
-    var list: seq[uint]
-    for h in handles:
-      list.add(uint(h))
-    let ptrList =
-      if list.len > 0:
-        addr list[0]
-      else:
-        nil
-    var ph, th: uint
-    var pid: uint32
-    let r = winSpawnWithHandles(
-      cstring(exe),
-      cstring(cmdline),
-      ptrList,
-      cint(list.len),
-      uint(job.handle),
-      addr ph,
-      addr th,
-      addr pid,
-    )
-    if r < 0:
-      return err("CreateProcessW failed: " & errText(r))
-    ok(WinSpawnedProcess(procHandle: uint64(ph), threadHandle: uint64(th), pid: pid))
 
   proc spawnProcessEx*(
       exe, cmdline: string,
@@ -239,6 +208,21 @@ when defined(windows):
       discard fdClose(fd)
       return err(adopted.error.msg)
     ok(fd)
+
+  proc childConsoleFlags*(): uint32 =
+    ## [DECISIONS G746] `extraFlags` for a child of the Runtime. A Runtime that
+    ## writes to a console keeps the child on it, so its output shows there, in a
+    ## process group of its own; else the child has a console of its own without
+    ## a window. The child calls `ignoreConsoleSignals`.
+    winChildConsoleFlags()
+
+  proc ignoreConsoleSignals*(): Result[void, string] =
+    ## [DECISIONS G746] Ctrl+C and Ctrl+Break on the Runtime's console are the
+    ## Runtime's, as a process group of its own gives on POSIX.
+    let r = winIgnoreConsoleSignals()
+    if r < 0:
+      return err("cannot ignore the console's signals: " & errText(r))
+    ok()
 
   proc disableBackupPrivileges*(): Result[void, string] =
     ## [DECISIONS G332] Disables `SeBackupPrivilege` and `SeRestorePrivilege` on

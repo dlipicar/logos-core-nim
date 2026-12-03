@@ -5,6 +5,10 @@
 import std/[os, sets, strutils, tables]
 when defined(posix):
   import std/posix
+elif defined(windows):
+  import std/osproc
+  from ../src/logos_core/transport/io/sock import
+    WinFileInfo, winFileInfo, winProtectPath
 import unittest2
 import logos_sdk_common/cbor
 import ../src/logos_core/durable
@@ -99,10 +103,23 @@ proc sample(): Snapshot =
     ],
   )
 
+when defined(windows):
+  proc makePrivate(dir: string) =
+    var errBuf: array[256, char]
+    doAssert winProtectPath(cstring(dir), 1, addr errBuf[0], cint(errBuf.len)) == 0,
+      $cast[cstring](addr errBuf[0])
+
+  proc icacls(dir, what: string) =
+    let (output, rc) = execCmdEx("icacls " & quoteShell(dir) & " " & what)
+    doAssert rc == 0, output
+
 proc writeRaw(dir: string, bytes: seq[byte]) =
   createDir(dir)
   when defined(posix):
     discard chmod(cstring(dir), 0o700)
+  elif defined(windows):
+    # [G742] The counterpart of 0700: `build/` may be writable by others.
+    makePrivate(dir)
   var s = newString(bytes.len)
   for i, b in bytes:
     s[i] = char(b)
@@ -355,6 +372,21 @@ suite "run.store: the Runtime state store [IMPL]":
       check r.isErr
       check "group or other" in r.error
       check chmod(cstring(dir), 0o700) == 0
+      check openStore(dir).isOk
+    elif defined(windows):
+      # [G742] The user as owner and a protected DACL for that user alone.
+      let dir = freshDir() / "nested"
+      var (s, _) = openStore(dir).tryGet
+      s.write(sample()).tryGet
+      s.close()
+      var info: WinFileInfo
+      check winFileInfo(cstring(dir), addr info) == 0
+      check info.is_owner_self == 1 and info.dacl_protected_self_only == 1
+      icacls(dir, "/grant *S-1-5-32-545:(RX)")
+      let r = openStore(dir)
+      check r.isErr
+      check "group or other" in r.error
+      icacls(dir, "/remove:g *S-1-5-32-545")
       check openStore(dir).isOk
 
   test "a second open of one directory is refused while the first holds it":

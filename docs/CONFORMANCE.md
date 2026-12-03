@@ -447,7 +447,7 @@ with a fresh state assignment of its own (G305), the state of an instance it rep
   commit owes. Directories and regular files only; owners, times, extended attributes and ACLs are
   not kept. The state passes through the Runtime's process (the owner's F1), one 64 KiB buffer zeroed
   before it is freed; that erasure is claimed for orc builds only (R5), like the marked-payload
-  erasure. `copy` is not built on Windows (`LOGOS_ERR_MODULE`).
+  erasure. Windows has no flush of a directory: there the copy flushes its files alone.
 - Part 7c builds the separately authorized disposal of preserved state (RUNTIME l.3587-3588, BCP
   l.394-395): `logosctl state purge`, offline, for a retired instance's directory only, never while a
   transfer from it is owed; and `logosctl state list`. The tombstone keeps the assignment reserved.
@@ -984,7 +984,9 @@ decisions 2026-11-17 items 6 and 7).
   - **TRANSPORT** (`§8.2.1` = `"claimed"`): `TRN-0351` and `TRN-0353` to `TRN-0367` join `TRN-0352` (claimed
     in step 5-4c), evidenced by `tests/test_windows_profile.nim` (suite `trn.windows`, with child helper
     `tests/support/winpeer.nim`) running on Windows (`winvm.lan` and non-elevated `winvm-other`, under both
-    `orc` and `orc-release`; skipped on POSIX).
+    `orc` and `orc-release`; skipped on POSIX). Since 2026-12-02 (the review's §4) `TRN-0357` to
+    `TRN-0359` are tested on the Runtime's own spawn and the real Module Host, in `test_module_host` (H-14's
+    Windows half, H-6), not on helpers that only tests called.
   - Pre-claim cross-user DACL denial (Probe 3 across `winvm\dlipicar` and `winvm\other`) and real
     non-elevated standard-logon qualification (Probe 4 under `winvm-other`, recorded in
     `tools/winprobe/facts/26200.9974-winvm-other-standard.txt`) confirmed all G329–G333 invariants before
@@ -2021,6 +2023,10 @@ The hooks so far (markers `host`, `engine`, `plumbing`, `sidetable`, `loader`, `
   under `logosd` calls it, so the audit cannot be armed in a deployment. A host built without the
   define treats an `init` that carries the field, even an empty list, as carrier loss
   (`test_module_host` H-15). The carrier trace exempts exactly that field.
+
+- `logos_remote` (marker `remote_listener`): `LCN_REMOTE_TEST_LEG_PEER` (G740) makes the process expect
+  another identity than its Runtime's at a provider session's local leg. `remotesup` passes the variable
+  on in a test-hook build only.
 
 - logosctl's closing (DECISIONS I97): `plumbing.holdRcAnswerForTests`, `releaseRcAnswerForTests` and
   `rcAnswerHeldForTests` hold a Runtime Control method's successful call between the Runtime's answer

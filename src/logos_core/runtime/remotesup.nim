@@ -518,7 +518,7 @@ when defined(posix) or defined(windows):
       if v.len > 0:
         result.add(name & "=" & v)
     when defined(lcnTestHooks):
-      for name in ["LCN_REMOTE_TEST_WEDGE_MS"]:
+      for name in ["LCN_REMOTE_TEST_WEDGE_MS", "LCN_REMOTE_TEST_LEG_PEER"]:
         let v = getEnv(name)
         if v.len > 0:
           result.add(name & "=" & v)
@@ -612,6 +612,7 @@ when defined(posix) or defined(windows):
         inheritEnv = false,
         handles = inheritHandles,
         job = job,
+        extraFlags = childConsoleFlags(),
       )
       discard fdClose(pair[1])
       discard winCloseHandle(lockH)
@@ -956,6 +957,7 @@ when defined(posix) or defined(windows):
         inheritEnv = false,
         handles = inheritHandles,
         job = job,
+        extraFlags = childConsoleFlags(),
       )
       discard fdClose(pair[1])
       discard winCloseHandle(lockH)

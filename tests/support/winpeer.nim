@@ -11,12 +11,34 @@
 ##   raw-accept <listenerFd> <carrierFd> <outFile>
 ##   rogue-listener <sockPath> <carrierFd> <outFile>
 ##   sleep <ms>
+##   private-dir <path> <outFile>
+##   pair-rusher <dir> <stopFile>: connects to every socket file that appears in
+##     <dir>, until <stopFile> exists; writes how many connections it made there
+##   spawn-storm: many threads start children in one kill-on-close job, and the
+##     process ends while they do
+##   unelevated <role> <args...>: runs that role with this user's unelevated
+##     token (Administrators deny-only, no administrative privileges), and ends
+##     with its exit code
 
 when defined(windows):
-  import std/[monotimes, os, strutils, times]
+  import std/[monotimes, os, strutils, times, widestrs]
   import logos_sdk_common/base/hex
+  import ../../src/logos_core/durable
   import ../../src/logos_core/transport/io/[endpoint, sock, winhandoff]
-  import ./trnowner
+  import ./[trnowner, winproc]
+
+  type
+    StartupInfoW = object ## STARTUPINFOW
+      cb: uint32
+      reserved, desktop, title: pointer
+      x, y, xSize, ySize, xChars, yChars, fill, flags: uint32
+      showWindow, cbReserved2: uint16
+      reserved2: pointer
+      stdIn, stdOut, stdErr: uint
+
+    ProcessInformation = object ## PROCESS_INFORMATION
+      process, thread: uint
+      pid, tid: uint32
 
   type ObjectBasicInformation = object
     attributes: uint32
@@ -250,8 +272,7 @@ when defined(windows):
     let cmdline =
       quoteShell(selfExe) & " raw-accept " & $uint64(lfd) & " " & $uint64(carrierFd) &
       " " & quoteShell(outFile)
-    let spawned =
-      spawnHostWithHandles(selfExe, cmdline, [uint64(lfd), uint64(carrierFd)])
+    let spawned = spawnWith(selfExe, cmdline, [uint64(lfd), uint64(carrierFd)])
     discard fdClose(lfd)
     if spawned.isErr:
       discard writeExact(carrierFd, "SPAWN_ERR\n")
@@ -272,6 +293,160 @@ when defined(windows):
     let rc = acceptAndCountBytes(lfd, carrierFd, outFile)
     discard fdClose(lfd)
     rc
+
+  proc rolePrivateDir(): int =
+    let r = ensurePrivateDir(paramStr(2))
+    writeFile(paramStr(3), (if r.isOk: "accepted" else: r.error))
+    0
+
+  proc currentProcess(): uint {.
+    importc: "GetCurrentProcess", stdcall, dynlib: "kernel32"
+  .}
+
+  proc rolePairRusher(): int =
+    let dir = paramStr(2)
+    let stopFile = paramStr(3)
+    var made = 0
+    var held: seq[cint]
+    while not fileExists(stopFile):
+      for path in walkFiles(dir / "*.s"):
+        let fd = unixSocket()
+        if fd < 0:
+          break
+        # A connection that waits for the accept counts too: it is in the queue.
+        let r = sockConnect(fd, cstring(path))
+        if r == 0 or r == -EINPROGRESS:
+          held.add(fd)
+        else:
+          discard fdClose(fd)
+    for fd in held:
+      if connectResult(fd) == 0:
+        inc made
+      discard fdClose(fd)
+    writeFile(stopFile & ".made", $made)
+    0
+
+  proc terminateProcess(
+    h: uint, code: uint32
+  ): cint {.importc: "TerminateProcess", stdcall, dynlib: "kernel32".}
+
+  var stormJob: WinJob
+
+  proc storm(x: int) {.thread.} =
+    {.cast(gcsafe).}:
+      let exe = getAppFilename()
+      while true:
+        discard spawnProcessEx(
+          exe,
+          quoteShellCommand([exe, "sleep", "20000"]),
+          [],
+          inheritEnv = true,
+          [],
+          job = stormJob,
+        )
+
+  proc roleSpawnStorm(): int =
+    stormJob = createKillOnCloseJob().valueOr:
+      return 1
+    var threads: array[12, Thread[int]]
+    for i in 0 ..< threads.len:
+      createThread(threads[i], storm, i)
+    sleep(400)
+    discard terminateProcess(currentProcess(), 0)
+    0
+
+  proc openProcessToken(
+    p: uint, access: uint32, tok: ptr uint
+  ): cint {.importc: "OpenProcessToken", stdcall, dynlib: "advapi32".}
+
+  proc createRestrictedToken(
+    tok: uint,
+    flags, nDisable: uint32,
+    disable: pointer,
+    nDelete: uint32,
+    delete: pointer,
+    nRestrict: uint32,
+    restrict: pointer,
+    restricted: ptr uint,
+  ): cint {.importc: "CreateRestrictedToken", stdcall, dynlib: "advapi32".}
+
+  proc setTokenInformation(
+    tok: uint, class: uint32, info: pointer, size: uint32
+  ): cint {.importc: "SetTokenInformation", stdcall, dynlib: "advapi32".}
+
+  proc sddlToDescriptor(
+    sddl: cstring, revision: uint32, sd: ptr pointer, size: ptr uint32
+  ): cint {.
+    importc: "ConvertStringSecurityDescriptorToSecurityDescriptorA",
+    stdcall,
+    dynlib: "advapi32"
+  .}
+
+  proc getDescriptorDacl(
+    sd: pointer, present: ptr cint, dacl: ptr pointer, defaulted: ptr cint
+  ): cint {.importc: "GetSecurityDescriptorDacl", stdcall, dynlib: "advapi32".}
+
+  proc createProcessAsUserW(
+    tok: uint,
+    app, cmdline: WideCString,
+    procAttr, threadAttr: pointer,
+    inherit: cint,
+    flags: uint32,
+    env: pointer,
+    dir: WideCString,
+    si: ptr StartupInfoW,
+    pi: ptr ProcessInformation,
+  ): cint {.importc: "CreateProcessAsUserW", stdcall, dynlib: "advapi32".}
+
+  proc roleUnelevated(): int =
+    const LuaToken = 0x4'u32
+    var tok, restricted: uint
+    # TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT
+    if openProcessToken(currentProcess(), 0x8B'u32, addr tok) == 0:
+      return 90
+    if createRestrictedToken(tok, LuaToken, 0, nil, 0, nil, 0, nil, addr restricted) == 0:
+      return 91
+    # An elevated token's default DACL names Administrators, which the new token
+    # has for denials only: the process could not open its own objects.
+    var sid: array[256, char]
+    var sd, dacl: pointer
+    var present, defaulted: cint
+    if winSelfSidRaw(addr sid[0], cint(sid.len)) <= 0 or
+        sddlToDescriptor(
+          cstring("D:(A;;GA;;;" & $cast[cstring](addr sid[0]) & ")(A;;GA;;;SY)"),
+          1,
+          addr sd,
+          nil,
+        ) == 0 or getDescriptorDacl(sd, addr present, addr dacl, addr defaulted) == 0 or
+        setTokenInformation(restricted, 6, addr dacl, uint32(sizeof(dacl))) == 0:
+      return 94 # TokenDefaultDacl
+    var args: seq[string]
+    for i in 2 .. paramCount():
+      args.add(paramStr(i))
+    let cmdline = quoteShell(getAppFilename()) & " " & quoteShellCommand(args)
+    var si: StartupInfoW
+    si.cb = uint32(sizeof(si))
+    var pi: ProcessInformation
+    if createProcessAsUserW(
+      restricted,
+      newWideCString(getAppFilename()),
+      newWideCString(cmdline),
+      nil,
+      nil,
+      0,
+      0x08000000'u32, # CREATE_NO_WINDOW
+      nil,
+      nil,
+      addr si,
+      addr pi,
+    ) == 0:
+      return 92
+    var code: uint32 = 93
+    discard winWaitProcess(pi.process, 30_000, addr code)
+    if code > 0xFFFF'u32:
+      stdout.writeLine("ended with 0x" & toHex(code))
+      return 95
+    int(code)
 
   proc main() =
     if paramCount() < 1:
@@ -298,6 +473,14 @@ when defined(windows):
       of "sleep":
         sleep(parseInt(paramStr(2)))
         0
+      of "private-dir":
+        rolePrivateDir()
+      of "pair-rusher":
+        rolePairRusher()
+      of "spawn-storm":
+        roleSpawnStorm()
+      of "unelevated":
+        roleUnelevated()
       else:
         2
     quit(rc)

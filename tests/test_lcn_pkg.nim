@@ -19,6 +19,9 @@ import ../src/logos_core/package/lgx
 import ../src/logos_core/permissions
 import ../src/logos_core/pm/catalog
 import ../src/lcn_pkg
+when defined(windows):
+  import std/osproc
+  from ../src/logos_core/transport/io/sock import WinFileInfo, winFileInfo
 
 const work = "build" / "scratch" / "test_lcn_pkg"
 
@@ -83,6 +86,18 @@ suite "pkg.cli: lcn-pkg producer commands":
       keyOf(keyPath) != keyOf(other)
     when defined(posix):
       check getFilePermissions(keyPath) == {fpUserRead, fpUserWrite}
+    elif defined(windows):
+      # [G752] Whatever the directory hands down, as a key made under `D:\` gets it.
+      let dir = work / "open"
+      createDir(dir)
+      check execCmdEx("icacls " & quoteShell(dir) & " /grant *S-1-5-32-545:(OI)(CI)(M)")[
+        1
+      ] == 0
+      check keygen(dir / "dev.key") == 0
+      for path in [keyPath, dir / "dev.key"]:
+        var info: WinFileInfo
+        check winFileInfo(cstring(path), addr info) == 0
+        check info.is_owner_self == 1 and info.dacl_protected_self_only == 1
     # The file is the FIPS 205 secret key SK.seed || SK.prf || PK.seed || PK.root:
     # its key pair signs and verifies.
     let k = keyOf(keyPath)

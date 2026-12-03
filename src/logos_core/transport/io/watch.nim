@@ -95,6 +95,7 @@ elif defined(windows):
       acceptArg, connectArg, readArg, writeArg: pointer
       acceptQueued, readQueued, writeQueued: bool
       readPending: bool
+      acceptPending: bool ## an FD_ACCEPT came while no callback was registered
       closeSeen: bool
       writeBlocked: bool
       connectSeen: bool
@@ -158,6 +159,7 @@ elif defined(windows):
       return
     w.acceptQueued = false
     if not w.acceptCb.isNil:
+      w.acceptPending = false
       w.acceptCb(w.acceptArg)
 
   proc onDeferredRead(arg: pointer) {.gcsafe, raises: [].} =
@@ -205,9 +207,12 @@ elif defined(windows):
           return
     if (bits and FdAccept) != 0:
       if not w.acceptCb.isNil:
+        w.acceptPending = false
         w.acceptCb(w.acceptArg)
         if w.closed:
           return
+      else:
+        w.acceptPending = true
     if (bits and FdClose) != 0:
       w.closeSeen = true
     if (bits and (FdRead or FdClose)) != 0:
@@ -285,9 +290,15 @@ elif defined(windows):
       return false
     w.acceptCb = cb
     w.acceptArg = arg
+    let selected = w.mask == FdAccept
     if not ensureMask(w, FdAccept):
       return false
-    if not w.acceptQueued:
+    # [G741] The callback is called without an event only for the connections
+    # no event will name: those that came before FD_ACCEPT was selected, and
+    # one whose event found no callback. `accept` records FD_ACCEPT again for
+    # every other one. A call on each registration would make a caller that
+    # registers again after each drained `accept` spin.
+    if (not selected or w.acceptPending) and not w.acceptQueued:
       w.acceptQueued = true
       callSoon(onDeferredAccept, cast[pointer](w.id))
     true

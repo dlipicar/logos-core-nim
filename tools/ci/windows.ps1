@@ -5,7 +5,9 @@
 #   windows.ps1 toolchain [-ToolDir D]   pinned Nim and MinGW-w64 into D, hashes checked, on PATH
 #   windows.ps1 setup                    Nimble's package list, then `nimble setup -l`
 #   windows.ps1 build                    `nimble build` (`lcn-pkg`, `logos-module-host`, `logos_remote`)
-#   windows.ps1 test                     `nimble test`, sharded by LCN_SHARD as on Linux and macOS
+#   windows.ps1 test                     `nimble test`, sharded by LCN_SHARD as on Linux and macOS;
+#                                        every suite of the shard runs, and the step fails at the
+#                                        end naming the ones that failed (LCN_KEEP_GOING, G751)
 #   windows.ps1 probe [-OutDir O]        tools/winprobe on this build, compared with the committed facts
 #
 # Every step after `toolchain` puts D's tools first on PATH itself, so each step also runs alone.
@@ -189,6 +191,7 @@ function Step-Test {
   Use-Toolchain
   Set-Location $Repo
   Write-Host "LCN_SHARD=$env:LCN_SHARD"
+  $env:LCN_KEEP_GOING = '1'
   Assert-NimPin
   Invoke-Native 'nimble test' { nimble --useSystemNim test }
 }

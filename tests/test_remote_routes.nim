@@ -36,6 +36,7 @@ when defined(posix) or defined(windows):
     import std/posix
   elif defined(windows):
     import ../src/logos_core/transport/io/sock except OsError
+    from ../src/logos_core/transport/io/winasync import closeWait
   from std/times import initDuration
   import unittest2
   import logos_sdk_common/cbor
@@ -60,7 +61,12 @@ when defined(posix) or defined(windows):
   from ../src/logos_core/runtime/routes import selectContract, methodRoot
   from ../src/logos_core/runtime/hostsup import nil # compiles hostspawn.c
   import ../src/logos_core/remote/[carrier, failfold]
+  from ../src/logos_core/remote/leg import openLeg, writeLeg
   import ../src/logos_core/transport/[boundary, envelope, hello]
+  import ../src/logos_core/transport/io/[endpoint, peercred]
+  from ../src/logos_core/transport/framing import prefixOf
+  from ../src/logos_core/transport/io/sock import
+    fdClose, sockAccept, sockRecv, wouldBlock
   import ../src/logos_core/transport/session as tsession
   import
     ../src/logos_core/testing/kit/vault_impl,
@@ -618,6 +624,31 @@ when defined(posix) or defined(windows):
         f.seen(text)
     )
 
+  proc acceptedBytes(listener: cint): seq[byte] =
+    ## What the next connection to `listener` brings until its end, or until
+    ## nothing more comes for a while.
+    var fd: cint = -1
+    discard waitUntil(
+      proc(): bool =
+        fd = sockAccept(listener)
+        fd >= 0
+    )
+    doAssert fd >= 0, "nobody connected"
+    var idle = 0
+    while idle < 10:
+      var b: array[64, byte]
+      let n = sockRecv(fd, addr b[0], csize_t(b.len))
+      if n > 0:
+        for i in 0 ..< int(n):
+          result.add(b[i])
+        idle = 0
+      elif n < 0 and wouldBlock(n):
+        inc idle
+        sleep(20)
+      else:
+        break
+    discard fdClose(fd)
+
   # Cases ---------------------------------------------------------------------------------
 
   suite "run.remote-routes: establishment and the descriptor (RUNTIME l.2755-2766, l.2879-2904)":
@@ -951,6 +982,57 @@ when defined(posix) or defined(windows):
       if mine.isOk:
         check f.e.remoteSessionsForTests(routes[0].route) == @[mine.get]
       ka.close()
+      rc.close()
+      f.finish()
+
+    test "[TRN-0187] [TRN-0188] [TRN-0189] [TRN-0190] [IMPL-DECISION G740] a leg sends nothing to an endpoint whose peer is not the expected Runtime: it closes the connection and says it is a mismatch":
+      let base = shortBase / "leg"
+      createDir(base)
+      check protectEndpointBase(base).isOk
+      let ep = createEndpoint(base, MeterModule).tryGet
+      defer:
+        discard removeEndpoint(ep)
+      # This process created the endpoint: it is the Runtime here.
+      var mine = selfPeerIdentity().tryGet
+      defer:
+        closePeerIdentity(mine)
+      let good = waitFor openLeg(ep.path, mine)
+      check good.isOk
+      if good.isOk:
+        # Sent before the accept: the frame is in the backlogged connection.
+        check waitFor good.get.writeLeg(@[1'u8, 2, 3])
+        check ep.listener.acceptedBytes() == @(prefixOf(3)) & @[1'u8, 2, 3]
+        waitFor good.get.closeWait()
+      var others = @[mine]
+      when defined(posix):
+        others[0].uid = mine.uid + 1
+      elif defined(windows):
+        # [SPEC TRANSPORT §8.2.1] Another user's identity; no process reference.
+        others[0].expectedSid = "S-1-5-18"
+        others.add(mine)
+        others[1].runtimeHandle = 0
+      for other in others:
+        let t = waitFor openLeg(ep.path, other)
+        check t.isErr and t.error.mismatch
+        check ep.listener.acceptedBytes() == newSeq[byte]()
+
+    test "[TRN-0190] [TRN-0191] [LDR-0055] [IMPL-DECISION G740] logos_remote answers a session TRANSPORT_ERROR when its local leg's endpoint is not the expected Runtime's: the leg's Hello is not sent, and the session ends with its ticket unused":
+      putEnv("LCN_REMOTE_TEST_LEG_PEER", "other")
+      defer:
+        delEnv("LCN_REMOTE_TEST_LEG_PEER")
+      let f = newFx()
+      var rc = f.rcOpen()
+      let (_, routes) = rc.establish("k1")
+      let route = routes[0].route
+      let (code, s) = f.session(routes[0].ticketOf)
+      check code == ecTransport
+      var k = s
+      check k.s.endOf().ended
+      # The Runtime admitted it, and ended it with no leg at the provider's
+      # endpoint, so the leg's ticket was revoked unused (`endRemoteSession`).
+      check f.logged("of route " & route & " ended: its connection closed")
+      check f.e.remoteSessionsForTests(route).len == 0
+      check not f.seen("local leg closed")
       rc.close()
       f.finish()
 

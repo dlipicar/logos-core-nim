@@ -494,7 +494,10 @@ proc runHost*() {.noreturn.} =
   elif defined(windows):
     if not unixStreamSupported():
       notStarted("hosted placement is not supported on this Windows build")
-    discard disableBackupPrivileges()
+    disableBackupPrivileges().isOkOr:
+      notStarted(error)
+    ignoreConsoleSignals().isOkOr:
+      notStarted(error)
     let args = commandLineParams()
     let parent = parentArg(args).valueOr:
       notStarted("no --parent=<pid> argument")

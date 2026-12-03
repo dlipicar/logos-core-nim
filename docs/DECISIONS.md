@@ -1534,7 +1534,8 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   waited by `registerWaitable(…, WT_EXECUTEINWAITTHREAD, InfiniteDuration, …)`; `WSAEnumNetworkEvents` in
   the callback, the existing try-until-WOULDBLOCK code on top, so `conn`, `caller` and `callee` are
   shared. Every accepted socket gets its own `WSAEventSelect` before its first read, since it starts
-  with the listener's event and mask. **No chronos fork** (A8).
+  with the listener's event and mask. **No chronos fork** (A8). When a registration may call back without an
+  event: G741.
 - **The coupling:** chronos 4.4.1 exports `registerWaitable`, `closeWaitable`, `WaitableHandle`,
   `PtrCustomOverlapped`, `CompletionData.udata`, `getThreadDispatcher`, `poll` and `ThreadSignalPtr`, and
   calls `registerWaitable` "a private procedure" in its own source. The lock file holds the version; the
@@ -1562,6 +1563,17 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   logosd created the listener, not which process serves it (T l.1111); a path redirected to another
   listener logosd created would pass, which takes the Runtime's identity or an administrator: the
   same-identity case of G58, no finer on POSIX. While logosd is down, new connections fail closed.
+- **The accepting side compares no process (review 2026-12-02, round 2; lines of 6cac8335).** `remote/target`
+  takes a local leg from any process whose pid the query names, where POSIX compares the uid; `io/callee` reads
+  the pid for diagnostics alone, as it reads the uid on POSIX. No requirement is missing there: the peer
+  verification of §8.2 is the caller's, before its Hello (T l.1110-1115; TRN-0187), and so is that of §8.2.1
+  (T l.1144-1150: "before connection", "before Hello or ticket disclosure"). T l.1152 is about what that query
+  names for the caller's listener. The accepting side redeems the ticket before it answers the Hello (T l.1118,
+  l.1122; `serveLeg` by its digest, once), and peer credentials do not replace that (T l.990). POSIX's uid
+  check adds that the peer runs as the Runtime's user. On Windows the endpoint's protected DACL does, for this
+  user alone: another principal cannot connect (TRN-0355's test). Opening the process the connection names, to
+  read its user, would rest on an identifier learned from the connection, which may already be another's
+  process (T l.1147), so it would prove nothing more.
 - **Status:** built and claimed in step 5-9 (`src/logos_core/transport/io/{sock_win.c,peercred.nim}`, I177), on G333's builds only.
 
 ### G331 — Listener transfer and handle hygiene on Windows
@@ -1572,6 +1584,11 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   has held since creating it, the `WSAPROTOCOL_INFOW` sent over that host's carrier (measured: the
   handle list leaks nothing unlisted; the sharing record gives a third process nothing and the target
   nothing a second time). G108's Windows carrier as noted there.
+- **The second way has no product caller (review 2026-12-02, round 2):** every listener goes to its Module Host at
+  launch. `duplicateListenerForHost` and `adoptDuplicatedListener` stay for this decision and its test
+  (`test_windows_profile`'s G331 test, with `winpeer`'s `host-dup` and `third-dup`). No claimed unit rests on them:
+  TRN-0357 allows either way, TRN-0357 to TRN-0359 are tested in `test_module_host`, and `winprobe`, the evidence
+  of TRN-0366, has its own call.
 - **Status:** built and claimed in step 5-9 (`src/logos_core/transport/io/{sock_win.c,winhandoff.nim}`, I177).
 
 ### G332 — Filesystem protection of Windows endpoints
@@ -1587,9 +1604,10 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   token, the endpoint's final path equal to the expected path's own final path (case and 8.3 names
   alias; the runners' `TEMP` is an 8.3 path), and every ancestor from the trusted root down not a
   reparse point and giving delete, delete-child, change-security or ownership rights to no one but
-  SYSTEM, Administrators, TrustedInstaller and the Runtime's user. Paths are compared by object, never
-  as strings. logosd and Module Hosts do not run with SeBackup or SeRestore enabled, which bypass every
-  DACL check. **T l.1156 reading (i)** (owner): one OS user is not a security boundary (G58's non-claim);
+  SYSTEM, Administrators, TrustedInstaller and the Runtime's user, nor owned by anyone else (G744). Paths
+  are compared by object, never as strings. (`3feff154` took the token's default owner for the user here;
+  undone by G742, 2026-12-02.) logosd and Module Hosts, and `logos_remote` (G745), do not run with SeBackup or
+  SeRestore enabled, which bypass every DACL check. **T l.1156 reading (i)** (owner): one OS user is not a security boundary (G58's non-claim);
   a consumer that is the Runtime's own user holds the other rights as that user, not through the entry
   that grants use, and CONFORMANCE's same-identity non-claim covers Windows in the same words.
 - **Status:** built and claimed in step 5-9 (`src/logos_core/transport/io/{sock_win.c,endpoint.nim}`, I177).
@@ -3823,7 +3841,9 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
   `initInputFor`, `initModule`, `checkInit`), so a hosted realization makes the direct one's checks
   with the direct one's errors (LOADER l.388-403). Exit statuses: 0 after `released` (or the
   carrier's end once stopping), 2 when not started by a Loader, 70 when the carrier breaks the
-  protocol. On Windows the configuration refuses `module_host` and the program is a stub that exits 2.
+  protocol. On Windows the configuration refuses `module_host` and the program is a stub that exits 2
+  (until step 5-9 and M12, I177: on a build G333 lists it is checked and run, the handles passed as
+  arguments in place of fds 3 to 6).
 - **Status:** decided and built 2026-11-14 (I91, part 4b-3.1a). `test_module_host`, `test_hosted`,
   `test_host`.
 - **Amended 2026-11-21 (Tier 5 step 5-7a-1, I117; Fable's check of the 5-7a plan, item 5):** `argv`
@@ -5193,6 +5213,7 @@ behaviour it leaves open; all were chosen fail-closed so evil-peer tests are una
 - **Revised 2026-11-10 (6a4dfa28):** PM-06: the call-evidence key is SLH-DSA-SHA2-192s (CA §9.1 l.1217-1287, l.1265-1273). The implementation is R4.
 - **Built for the library 2026-11-12 (step 8b-3, I85):** host config `call_audit.evidence` (kid and an
   absolute 0600 key file of the process user), read at `create`; `tools/evidence_keygen.nim` makes a key.
+  On Windows: G752.
   `logosctl init` and `trust evidence-keys` remain Tier 4b.
 - **Built for logosd 2026-11-15 (I95, parts 4b-6a to 4b-6c; batch E item 19):** `logosctl init` makes
   the key with the Runtime id; the kid is the first 16 bytes of BLAKE3-256 of the public key, and
@@ -9713,7 +9734,8 @@ their history.
   the provider's served endpoint, under the same route, decision, access and expiry, naming the session
   (`legBindingOf`; `RouteBinding.leg`). `hello_admit` gives the listener process that endpoint's path and
   the leg's Hello. The process (`remote/leg.nim`) connects as the local caller does (the exact path; a
-  full backlog retried every 10 ms for at most 10 s, `LegConnectMs`) and relays frames both ways, one
+  full backlog retried every 10 ms for at most 10 s, `LegConnectMs`), verifies the peer before its first
+  byte (G740, 2026-12-02; until then it did not) and relays frames both ways, one
   at a time. A frame from the leg over the peer's frame limit ends both. The served endpoint judges the
   leg and its calls as any local session's, and the provider's call context names the forwarded
   consumer with its own Runtime. No payload passes through logosd, and no key, remote ticket or channel
@@ -13935,6 +13957,230 @@ their history.
 - **Status:** built 2026-12-02. Tested on Linux. On macOS only the two steps are (`test_coredumps`' probe);
   Windows, where the helper does nothing, is type-checked.
 
+### G740 — The remote leg verifies its endpoint's peer before the Hello (amends G414)
+- **Kind:** IMPL, the fix of a missing MUST · **Specs:** TRANSPORT l.1110-1116 (§8.2), l.1163-1168
+  (§8.2.1); `TRN-0187` to `TRN-0191`, `TRN-0360`, `TRN-0365`.
+- **What was wrong (review 2026-12-02, D3):** `remote/leg.nim` connected to the provider's served endpoint
+  and sent the leg's Hello, ticket included, without looking at the peer. The local caller (`io/caller.nim`)
+  always did look.
+- **Decision:** `openLeg` takes the expected identity (`LegPeer`) and calls `peercred.verifyPeer` once the
+  connection stands, before the descriptor is adopted for writing. The identity does not come from the leg's
+  path: on POSIX it is the uid the process runs as, which is the Runtime's that started it; on Windows it
+  is the Runtime's process handle, inherited at launch (G330), with the process's own user SID.
+- **On a mismatch:** the connection is closed with nothing written. The session's peer gets a ProtocolError
+  TRANSPORT_ERROR, and the process says why on its stderr, naming no peer. The connection's end makes the
+  Runtime end the remote session, which revokes the leg's ticket unused (`endRemoteSession`). A leg that
+  cannot connect keeps its outcome of G414.
+- **The target role** needs no change: its one leg is opened by the ordinary caller.
+- **Test hook:** `LCN_REMOTE_TEST_LEG_PEER`, read by a `lcnTestHooks` build of `logos_remote` only, replaces
+  the expected identity by another one.
+- **Tests:** `test_remote_routes`, two cases of "the provider session": the leg alone against an endpoint whose
+  peer is not the expected one (nothing received), and the real process, whose session answers
+  TRANSPORT_ERROR with the ticket revoked.
+- **Status:** built (branch `review-windows`).
+
+### G741 — An accept watch on Windows waits for FD_ACCEPT (amends G329)
+- **Kind:** IMPL · **Specs:** none; G329's readiness backend.
+- **What was wrong (review 2026-12-02, D4):** `watchAddAccept` queued the callback on every call. The accept
+  loops of `transport/tls/stream.nim` and `remote/target.nim` register one callback per wait, so an idle
+  `logos_remote` ran its event loop without pause.
+- **Decision:** a registration queues the callback only when it selects FD_ACCEPT on the socket for the first
+  time (connections may have come before), or when an FD_ACCEPT arrived while no callback was registered
+  (`acceptPending`). Winsock records FD_ACCEPT again after each `accept`, so no other connection is missed.
+- **Measured on winvm.lan (2 cores), CPU time of one idle process in 2 s:** 1984 ms before
+  for the listener and the target alike, 0 after. The watch alone: 37,225 calls in 300 ms before, 0 after.
+- **Tests:** `test_remote_source` (the target and the listener process, both idle); `test_windows_profile` (no
+  calls on an idle listener, and an event that found no callback is reported at the next registration).
+- **Status:** built (branch `review-windows`).
+
+### G742 — What a private directory is on Windows (amends G332; `durable.ensurePrivateDir`)
+- **Kind:** IMPL · **Specs:** none for the state directories themselves; G332 for the endpoints.
+- **What was wrong (review 2026-12-02, D1, D7):** `30cbc2a9` refused a directory owned by anyone but the token
+  user. An elevated process makes directories owned by BUILTIN\Administrators, so a v0.4.x store, a restored
+  copy or a directory made by hand could not be reopened. `3feff154` then took the token's default owner as
+  self in `lcn_win_file_info`. That helped an elevated process only, and it loosened the endpoint checks that
+  read the same field, against G332 ("the owner equal to the Runtime's user under any token"). And where the
+  DACL was not the protected self-only one, only write rights were looked at: others could read.
+- **Decision:** two questions, two answers.
+  - `lcn_win_file_info.is_owner_self` is the token user again, for the endpoints (G332).
+  - `lcn_win_check_private_dir` is POSIX's "0700, owned by the user": a real directory, no reparse point; owned
+    by the user, Administrators, SYSTEM or TrustedInstaller; and a DACL that gives a right, of any kind, to
+    nobody but those four, OWNER RIGHTS and CREATOR OWNER. An inherit-only entry counts, because files made in
+    the directory would carry it, and Windows lets everyone open a file by its full path without a right on its
+    directories. A null DACL, an unreadable entry or an entry of an unknown type is access for others.
+  - `ensurePrivateDir` asks the second, and still walks the ancestors of every directory that is not a protected
+    self-only one of the user's.
+- **What an operator sees:** a directory under `D:\`, or one made in a folder others may use, is refused with the
+  principal and the rights. `icacls <dir> /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"` makes it private.
+- **Tests make a copied directory private themselves** (`winProtectPath`), as they `chmod 0700` on POSIX:
+  `copyDir` and `setFilePermissions` change no DACL. That is how the CAP-0298 case passes on the GitHub
+  runners, whose `D:\` lets Users write by inheritance; the check was right.
+- **Tests:** `test_windows_profile` (each case elevated, and with the same user's unelevated token),
+  `test_store`, `test_authority` (CAP-0298).
+- **Status:** built (branch `review-windows`).
+
+### G743 — A state directory that cannot be made private fails the realization on Windows (amends G143)
+- **Kind:** IMPL · **Specs:** LOADER §5.1.
+- **What was wrong (review 2026-12-02, D8):** `realizer.stateDirFor` discarded `winProtectPath`'s result, so a
+  directory whose DACL could not be set was handed to the module as it was. On POSIX a failed
+  `setFilePermissions` is `realization-failed`.
+- **Decision:** the same on Windows, and the directory is then checked as `ensurePrivateDir` checks one (G742's
+  `lcn_win_check_private_dir`). A junction fails: its own DACL protects nothing behind it.
+- **Tests:** `test_realizer` (Windows only): a junction, and another principal's directory.
+- **Status:** built (branch `review-windows`).
+
+### G744 — The Windows ancestor check reads the owner, and every entry that grants (amends G332)
+- **Kind:** IMPL · **Specs:** TRANSPORT l.1154 (TRN-0353), l.1155 (TRN-0354); G332.
+- **What was wrong (review 2026-12-02, D6):** `lcn_win_check_ancestors` read the DACL of each ancestor and not
+  its owner. An owner may change the DACL at any time, so an ancestor another user owns lets that user replace
+  the endpoint, whatever its entries say. And the walk, the endpoint's own DACL check and the program check read
+  plain allow entries only: one of another form (a conditional, "callback" entry) that gives others a right was
+  passed over, as was an entry that could not be read.
+- **Decision:** an ancestor's owner must be the Runtime's user, SYSTEM, Administrators or TrustedInstaller, the
+  principals G332 lets hold the rights. Allow entries of every form count, conditional ones as if their condition
+  held. An entry of an unknown type, or one that cannot be read, counts as a right for others. Deny entries
+  grant nothing and are passed over. An entry for OWNER RIGHTS is the owner's, who was just read.
+- **Tests:** `test_windows_profile` (a conditional entry on an ancestor, an endpoint's directory, a private
+  directory and a program; an ancestor LocalService owns).
+- **Status:** built (branch `review-windows`).
+
+### G745 — A host that cannot drop SeBackup and SeRestore does not start (amends G332)
+- **Kind:** IMPL · **Specs:** TRANSPORT l.1154-1156 through G332.
+- **What was wrong (review 2026-12-02, D5):** G332 says logosd and Module Hosts do not run with those two
+  privileges enabled. `lcn_win_disable_backup_privileges` reported success when a lookup or the adjustment
+  failed, and `logos-module-host` ignored its result. `logos_remote` never called it.
+- **Decision:** the call fails unless both privileges are off afterwards (a token that does not hold one has it
+  off). `logos-module-host` then exits 2, and `logos_remote`'s listener and target processes end before they
+  read their channel. logosd's own call is the daemon's.
+- **Tests:** `test_hosted` (a Module Host started by an owner that has both enabled, as an SSH session of an
+  administrator does) and `test_remote_source` (both `logos_remote` processes) read the children's tokens.
+- **Status:** built (branch `review-windows`).
+
+### G746 — A Windows child of the Runtime does not get the console's Ctrl+C (amends G331)
+- **Kind:** IMPL · **Specs:** none; POSIX gives each child a process group of its own (plan R5).
+- **What was wrong (review of the daemon port, 2026-12-02, H4 and M1; measured on winvm.lan):** every child was
+  started with no console flags. Ctrl+C in logosd's console ended the Module Hosts and `logos_remote` at once
+  (0xC000013A), before the Runtime's orderly stop. A Runtime without a console had Windows open one, with a
+  window, for each child.
+- **Decision:** no child's stop path waits for a console signal, so none gets one.
+  - If the Runtime's standard output or error is a console, the child stays on it, in a process group of its own
+    (`CREATE_NEW_PROCESS_GROUP`, which makes it ignore Ctrl+C), and the child's program refuses Ctrl+C and
+    Ctrl+Break itself. Measured: a child on another console cannot write to an inherited console handle
+    (`ERROR_INVALID_HANDLE`), so its output would be lost.
+  - Otherwise (a file, a pipe, no console) it gets a console of its own without a window (`CREATE_NO_WINDOW`).
+- **Limit:** closing the window of a foreground logosd still ends its children with it. Only Ctrl+C and
+  Ctrl+Break can be refused.
+- **Where:** `hostsup.winSpawnHostProc` and both spawns of `remotesup`; `logos-module-host` and `logos_remote`.
+  The key holder is logosd's to start.
+- **Tests:** `test_module_host` (the real program, from an owner with a console of its own, with a file, and
+  without a console), `test_remote_source` (both processes).
+- **Status:** built (branch `review-windows`).
+
+### G747 — Both ends of a Windows carrier pair are the Runtime's (amends G108, G331)
+- **Kind:** IMPL · **Specs:** none; G108's carrier.
+- **What was wrong (review 2026-12-02, D9):** the pair is made by listen, connect and accept, and nothing said
+  who had connected. Another process of the user (or of anyone, if the directory's protection did not hold) that
+  connected first became the Runtime's end of a host's carrier. Measured on winvm.lan against a process that
+  connects to every socket it sees: 1197 ends of the pairs made in 4 seconds were connected to that process.
+- **Decision:** `lcn_win_socket_pair` asks `SIO_AF_UNIX_GETPEERPID` at both ends and gives the pair only if both
+  name this process (the accepted side names who connected, the other who listened: winprobe Q5, Q12).
+- **What stays:** the pairs of a supervisor are made in one protected directory under `%TEMP%` (`lcn_hc_*`,
+  `lcn-rs-*`), not in the instance's as G108 says, with no volume or ancestor check; with both ends checked, what
+  such a directory could be turned into no longer matters. A process that is killed leaves the empty directory
+  behind.
+- **The next start does not remove those (round 2).** Nothing tells a dead owner from a live one. `lcn_hc_*` is
+  random and names no process; the pid in `lcn-rs-*` may be another process's by now, or a live one's in another
+  session. The directory of a live Runtime is empty too, but for the moment a pair is made, so removing it would
+  succeed and its next Module Host could not start. A handle held on the directory without `FILE_SHARE_DELETE`
+  would tell, but no released Runtime holds one. They are empty and the user's own; delete them while no Runtime
+  runs. `GetTempPath` falls back to the profile directory when neither `TMP` nor `TEMP` is set: look there too.
+- **Tests:** `test_windows_profile` (a process that races for the connection).
+- **Status:** built (branch `review-windows`).
+
+### G748 — A Windows poll sees every socket it is given (amends G329)
+- **Kind:** IMPL · **Specs:** none.
+- **What was wrong (review 2026-12-02, D10):** `lcn_win_poll_sockets` looked at the first 1024 (`FD_SETSIZE`)
+  and ignored the rest, so a supervision thread with more hosts than that never heard from the last ones.
+- **Decision:** more sockets than one `select` takes are polled in parts, every 5 ms until one is ready or the
+  time is over.
+- **Tests:** `test_windows_profile` (1101 sockets, the last one ready).
+- **Status:** built (branch `review-windows`).
+
+### G749 — The restart lock's directory is checked when it exists (amends G275)
+- **Kind:** IMPL · **Specs:** RUNTIME l.578, l.3398 through G275.
+- **What was wrong (review 2026-12-02, D10):** on Windows `takeHostLock` protected `<work_dir>/hosts` when it made
+  it and took an existing one as it was; POSIX sets its mode to 0700 each time. Someone who may write there can
+  remove a held lock's file name and so hide a host of an earlier run.
+- **Decision:** `ensurePrivateDir` (G742), as for the remote processes' locks: a directory others may use is
+  refused, and no lock is taken.
+- **Tests:** `test_module_host` (Windows only).
+- **Status:** built (branch `review-windows`).
+
+### G750 — A Windows child is created in its Job Object (amends G331)
+- **Kind:** IMPL · **Specs:** none; G331's containment.
+- **What was wrong (review 2026-12-02, D10):** the child was created suspended, assigned to its job, then
+  resumed. A Runtime that ended in between left a suspended process that nothing ends, with the restart lock's
+  handle: the instance could not start again until someone found it. Measured on winvm.lan: a process that ended
+  while twelve threads started children left five behind.
+- **Decision:** the job is an attribute of the creation (`PROC_THREAD_ATTRIBUTE_JOB_LIST`, Windows 10), so there is
+  no such moment, and no suspended start.
+- **With it:** `lcn_win_spawn_with_handles`, a second spawn only tests called, is gone. Their children start as the
+  Runtime's do, by `spawnProcessEx`.
+- **Tests:** `test_windows_profile` (a process that ends while twelve threads start children leaves none).
+- **Status:** built (branch `review-windows`).
+
+### G751 — The Windows leg runs every suite of its shard (amends G334)
+- **Kind:** IMPL · **Specs:** none (CI).
+- **What was wrong (review 2026-12-02, D2):** `nimble test` stops at the first suite that fails, so a red Windows
+  shard showed one failure and hid the rest. The Nix legs build every suite.
+- **Decision:** `tools/ci/windows.ps1 test` sets `LCN_KEEP_GOING`. With it, `runSuites` (`logos_core.nimble`) goes on
+  after a suite that fails to build or to pass, then names the failed ones and fails the task. Without it nothing
+  changes: the other legs and a plain `nimble test` stop at the first.
+- **Checked:** on winvm.lan, by `windows.ps1 test` over four small suites, the first failing and the third not
+  building. Before, it stopped at the first. Now all four are tried, the step fails, and its last line names the two.
+- **Status:** built (branch `review-windows`).
+
+### G752 — A private key file on Windows (amends G149, I41)
+- **Kind:** IMPL · **Specs:** CA §9.1 (the key is the deployment's to protect); PM §4.3 for the signing key.
+- **What was wrong (review 2026-12-02, round 2):** `loadEvidenceKey` checked neither owner nor access list on
+  Windows, `writeEvidenceKeyFile` overwrote a file that was there and left the new one with its directory's
+  entries, and so did `lcn-pkg keygen` with a package signing key: in a directory others may read, so could the key be.
+- **Decision:**
+  - `durable.createPrivateFile` makes both key files. On Windows the call that creates the file gives it its
+    owner and a protected DACL for that user alone; a name that is there, a link's too, is refused. On POSIX
+    it is `O_EXCL` with 0600, also for `lcn-pkg keygen`, which made the file first and restricted it then.
+  - `durable.checkPrivateFile`, at `loadEvidenceKey` on Windows: G742's questions for a file (a regular file,
+    no link; the same four owners; no right for anyone else). Unless the file or its directory is the user's
+    with a protected DACL for that user alone, nobody else may replace it through a directory above it.
+- **Files looked at and left:** every other file POSIX makes 0600 or 0400 is inside a directory that is made
+  private and checked, and inherits its DACL: `durable.writeAtomic`, `createAppend` and the locks; the
+  protected realization input (`protinput`, which may hold secrets; G743's state directory); the Package
+  Manager's spool, probe and extracted files; the restart locks. `lcn-pkg sign --key` checks its key file on
+  no platform (I41). Core reads no other private key from a file.
+- **Not files:** the directories of `artifact.privateDir` and `host.privateDir`: G753.
+- **Tests:** `test_evidence` (the writer on every platform; the check on Windows), `test_host` (a key others may
+  read, at `create`), `test_lcn_pkg`.
+- **Status:** built (branch `review-windows`).
+
+### G753 — The artifact directory, and a new work_dir or state_root, are private on Windows (amends I74, I100)
+- **Kind:** IMPL · **Specs:** LOADER §3 (no path-replacement gap between the check and the mapping).
+- **What was wrong (review 2026-12-02, round 2):** `artifact.privateDir` (`mkdtemp`'s 0700 on POSIX) and
+  `host.privateDir` (0700) made plain directories on Windows, and `setFilePermissions` changes no DACL. Below a
+  directory others may change, as `D:\` is on a GitHub runner, another user had the right to replace a staged
+  library between its hash and its mapping.
+- **Decision:** `winMkdirProtected` makes both, with the user as owner and a protected DACL for that user alone.
+  The artifact directory is still a new one per call (I100): a name that is there is passed over. The staged copy
+  inherits the DACL.
+- **A `work_dir` or `state_root` that exists is taken as it is, on both systems:** its mode or DACL is the
+  deployment's and is not checked (`store_dir`'s is, G742). Whoever may delete the entries of an existing
+  `work_dir` (on Windows `FILE_DELETE_CHILD`, which Modify does not include; on POSIX write without the sticky
+  bit) may still move the artifact directory away and put another in its place. A file in the place of either
+  fails the start on Windows and, on POSIX, the first realization that needs the directory: both as before.
+- **Who reads them:** the Runtime and its Module Hosts, processes of the same user, which load the staged copies.
+  The Runtime removes neither directory, as before; the user can.
+- **Tests:** `test_realizer`, `test_host` (Windows only: below a directory that gives Users modify).
+- **Status:** built (branch `review-windows`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14342,6 +14588,21 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G769 | a nix build starts as many C compilers as its `cores`, not the machine's processors | IMPL | 12 |
 
 | G795 | core dumps off in every program of ours, with the switch `allow_core_dumps` | IMPL | 12 |
+
+| G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
+| G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
+| G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |
+| G743 | a state directory that cannot be made private fails the realization on Windows (amends G143) | IMPL | 12 |
+| G744 | the Windows ancestor check reads the owner, and every entry that grants (amends G332) | IMPL | 12 |
+| G745 | a host that cannot drop SeBackup and SeRestore does not start (amends G332) | IMPL | 12 |
+| G746 | a Windows child of the Runtime does not get the console's Ctrl+C (amends G331) | IMPL | 12 |
+| G747 | both ends of a Windows carrier pair are the Runtime's (amends G108, G331) | IMPL | 12 |
+| G748 | a Windows poll sees every socket it is given (amends G329) | IMPL | 12 |
+| G749 | the restart lock's directory is checked when it exists (amends G275) | IMPL | 12 |
+| G750 | a Windows child is created in its Job Object (amends G331) | IMPL | 12 |
+| G751 | the Windows leg runs every suite of its shard (amends G334) | IMPL | 12 |
+| G752 | a private key file on Windows (amends G149, I41) | IMPL | 12 |
+| G753 | the artifact directory, and a new work_dir or state_root, are private on Windows (amends I74, I100) | IMPL | 12 |
 
 ---
 

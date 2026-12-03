@@ -28,6 +28,7 @@ import logos_sdk_common/contracts/rc_types
 import logos_sdk_common/crypto/blake3
 import logos_sdk_common/iface/[accept, surface]
 import ./logos_core/coredumps
+from ./logos_core/durable import createPrivateFile
 import ./logos_core/package/[lgx, records]
 import ./logos_core/permissions
 import ./logos_core/pm/catalog
@@ -188,16 +189,16 @@ proc keygen*(output: string): int =
     return fail(output & " exists; refusing to overwrite a key")
   var (sk, pk) = generateKeyPair().valueOr:
     return fail(error)
-  # Created empty and restricted before the key is written.
-  writeBytes(output, newSeq[byte]()).isOkOr:
-    return fail(error)
   try:
-    setFilePermissions(output, {fpUserRead, fpUserWrite})
+    let dir = output.parentDir
+    if dir.len > 0:
+      createDir(dir)
   except CatchableError as e:
-    return fail("cannot restrict " & output & ": " & e.msg)
+    return fail("cannot write " & output & ": " & e.msg)
   var text = sk.toHex & "\n"
   sk.clear()
-  let written = writeBytes(output, bytesOf(text))
+  # [G752] For its owner alone before the key is written.
+  let written = createPrivateFile(output, text.toOpenArrayByte(0, text.high))
   zeroMem(addr text[0], text.len)
   written.isOkOr:
     return fail(error)

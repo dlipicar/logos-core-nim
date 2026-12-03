@@ -7,20 +7,24 @@
 ## Elsewhere (POSIX) this suite compiles and skips.
 
 when defined(windows):
-  import std/[monotimes, os, osproc, sequtils, strutils, times]
+  import std/[algorithm, monotimes, os, osproc, sequtils, strutils, tables, times]
   import unittest2
   import logos_sdk_common/base/hex
   import logos_sdk_common/cbor
   import logos_sdk_common/crypto/blake3
   import logos_sdk_common/pins
+  from ../src/logos_core/durable import ensurePrivateDir
   import ../src/logos_core/loader/logos_module_loader_types
   import ../src/logos_core/runtime/[engine, hostsup]
   from ../src/logos_core/runtime/artifact import ArtifactRecord
   from ../src/logos_core/runtime/routing import RoutingRule, rmLocalTransport
+  from ../src/logos_core/transport/io/watch import
+    watchAddAccept, watchRegister, watchRemoveAccept, watchUnregister
+  from chronos import nil
   import ../src/logos_core/transport/io/[api, endpoint, peercred, sock, winhandoff]
   import logos_sdk/testing/kitbuild
   import ../src/logos_core/testing/[loaderharness, shortdir]
-  import ./support/trnowner
+  import ./support/[trnowner, winproc]
 
   const repoRoot = currentSourcePath().parentDir.parentDir
 
@@ -140,6 +144,93 @@ when defined(windows):
   proc makeJunction(linkPath, targetPath: string): bool =
     runCmdOk("cmd /c mklink /J " & quoteShell(linkPath) & " " & quoteShell(targetPath))
 
+  proc sddlToDescriptor(
+    sddl: cstring, revision: uint32, sd: ptr pointer, size: ptr uint32
+  ): cint {.
+    importc: "ConvertStringSecurityDescriptorToSecurityDescriptorA",
+    stdcall,
+    dynlib: "advapi32"
+  .}
+
+  proc setFileSecurity(
+    path: cstring, what: uint32, sd: pointer
+  ): cint {.importc: "SetFileSecurityA", stdcall, dynlib: "advapi32".}
+
+  proc trySetDacl(path, sddl: string): bool =
+    ## The DACL of `path`, as written: entries `icacls` cannot make included.
+    var sd: pointer
+    doAssert sddlToDescriptor(cstring(sddl), 1, addr sd, nil) != 0, sddl
+    # DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION
+    setFileSecurity(cstring(path), 0x80000004'u32, sd) != 0
+
+  proc setDacl(path, sddl: string) =
+    doAssert trySetDacl(path, sddl), path
+
+  proc moveFileEx(
+    src, dst: cstring, flags: uint32
+  ): cint {.importc: "MoveFileExA", stdcall, dynlib: "kernel32".}
+
+  proc selfSid(): string =
+    var sid: array[256, char]
+    doAssert winSelfSidRaw(addr sid[0], cint(sid.len)) > 0
+    $cast[cstring](addr sid[0])
+
+  proc connected(fd: cint): bool =
+    ## The end of a connection `sockConnect` left in progress.
+    var f = fd
+    var ready: uint8
+    winPollSockets(0, addr f, 1, 1, 5_000, addr ready, nil) == 1 and
+      connectResult(fd) == 0
+
+  proc currentProcess(): uint {.
+    importc: "GetCurrentProcess", stdcall, dynlib: "kernel32"
+  .}
+
+  proc openProcessToken(
+    p: uint, access: uint32, tok: ptr uint
+  ): cint {.importc: "OpenProcessToken", stdcall, dynlib: "advapi32".}
+
+  proc sddlToSid(
+    text: cstring, sid: ptr pointer
+  ): cint {.importc: "ConvertStringSidToSidA", stdcall, dynlib: "advapi32".}
+
+  proc createRestrictedToken(
+    tok: uint,
+    flags, nDisable: uint32,
+    disable: pointer,
+    nDelete: uint32,
+    delete: pointer,
+    nRestrict: uint32,
+    restrict: pointer,
+    restricted: ptr uint,
+  ): cint {.importc: "CreateRestrictedToken", stdcall, dynlib: "advapi32".}
+
+  proc impersonateLoggedOnUser(
+    tok: uint
+  ): cint {.importc: "ImpersonateLoggedOnUser", stdcall, dynlib: "advapi32".}
+
+  proc revertToSelf(): cint {.importc: "RevertToSelf", stdcall, dynlib: "advapi32".}
+
+  proc impersonateStranger() =
+    ## This thread becomes a principal whose token has this user and
+    ## Administrators for denials only and no privilege but to pass directories.
+    const DisableMaxPrivilege = 0x1'u32
+    var tok, restricted: uint
+    # TOKEN_DUPLICATE | TOKEN_IMPERSONATE | TOKEN_QUERY
+    doAssert openProcessToken(currentProcess(), 0xE'u32, addr tok) != 0
+    var sids: array[2, tuple[sid: pointer, attributes: uint]]
+    doAssert sddlToSid(cstring(selfSid()), addr sids[0].sid) != 0
+    doAssert sddlToSid("S-1-5-32-544", addr sids[1].sid) != 0
+    doAssert createRestrictedToken(
+      tok, DisableMaxPrivilege, 2, addr sids[0], 0, nil, 0, nil, addr restricted
+    ) != 0
+    doAssert impersonateLoggedOnUser(restricted) != 0
+    discard winCloseHandle(tok)
+    discard winCloseHandle(restricted)
+
+  proc revertStranger() =
+    doAssert revertToSelf() != 0
+
   suite "trn.windows: Windows local-transport profile (TRANSPORT §8.2.1; G329-G333)":
     test "[TRN-0351] multi-process process-placement round-trip: protected endpoint, inherited listener transfer, held Runtime handle verification, Hello, RPC, event, close":
       check unixStreamSupported()
@@ -160,7 +251,7 @@ when defined(windows):
       let cmdline =
         quoteShell(winPeerExe) & " host-inherit " & $uint64(ep.listener) & " " &
         $uint64(childCtl)
-      var child = spawnHostWithHandles(
+      var child = spawnWith(
           winPeerExe, cmdline, [uint64(ep.listener), uint64(childCtl)], job
         )
         .expect("spawn host-inherit")
@@ -317,7 +408,7 @@ when defined(windows):
         check "not supported on this platform" in opened.error.message
       check filesUnder(unsupBase).len == 0
 
-    test "[TRN-0353] [TRN-0354] [TRN-0355] protected non-null self-only DACLs, permissive parent/ancestor rejection, and connect-only ACE separation":
+    test "[TRN-0353] [TRN-0354] protected non-null self-only DACLs, and permissive parent/ancestor rejection":
       # Endpoint created under protected base carries explicit owner + protected self-only DACL
       let ep = createEndpoint(epBase, Provider).expect("createEndpoint")
       defer:
@@ -359,19 +450,107 @@ when defined(windows):
       check badJunc.isErr and badJunc.error.kind == eeBase
       check "reparse" in badJunc.error.msg.toLowerAscii
 
-      # TRN-0354/TRN-0355: adding a non-owner ACE (e.g. Everyone connect or delete) breaks
-      # protected self-only validation; connect right (0x100002) excludes DELETE/WRITE_DAC/WRITE_OWNER.
-      const ConnectMask = 0x00100002'u32 # FILE_WRITE_DATA | SYNCHRONIZE (Q6)
-      const MutateMask =
-        0x00010000'u32 or 0x00040000'u32 or 0x00080000'u32 or 0x00000040'u32
-      check (ConnectMask and MutateMask) == 0'u32
-
+      # TRN-0354: adding a non-owner ACE breaks protected self-only validation.
       let ep2 = createEndpoint(epBase, Provider).expect("ep2")
       defer:
         discard removeEndpoint(ep2)
       check runCmdOk("icacls " & quoteShell(ep2.path) & " /grant *S-1-1-0:(W)")
       let v2 = validateEndpoint(ep2)
       check v2.isErr and v2.error.kind == eeInvalid
+
+    test "[TRN-0355] another principal can do nothing to an endpoint, nor connect; given the right to use it alone, it connects, and still cannot delete, rename or replace it, or change its security or its directory's":
+      let ep = createEndpoint(epBase, Provider).expect("ep")
+      defer:
+        discard removeEndpoint(ep)
+      let dir = ep.dir.path
+
+      proc attempts(): seq[string] =
+        ## What succeeded, done by a principal that is neither this user nor an
+        ## administrator.
+        impersonateStranger()
+        defer:
+          revertStranger()
+        let fd = unixSocket()
+        let r = sockConnect(fd, cstring(ep.path))
+        if r == 0 or (r == -EINPROGRESS and connected(fd)):
+          result.add("connect")
+        discard fdClose(fd)
+        if trySetDacl(ep.path, "D:P(A;;FA;;;WD)"):
+          result.add("socket security")
+        if trySetDacl(dir, "D:P(A;;FA;;;WD)"):
+          result.add("directory security")
+        if moveFileEx(cstring(ep.path), cstring(ep.path & ".x"), 1) != 0:
+          result.add("rename")
+        if moveFileEx(cstring(dir), cstring(dir & "x"), 0) != 0:
+          result.add("directory rename")
+        let other = unixSocket()
+        if sockBind(other, cstring(dir / "o.sock")) == 0:
+          result.add("bind beside it")
+        discard fdClose(other)
+        if winDeleteFile(cstring(ep.path)) == 0:
+          result.add("delete")
+
+      check attempts() == newSeq[string]()
+      check validateEndpoint(ep).isOk
+      # FILE_WRITE_DATA | SYNCHRONIZE: what `connect` needs (winprobe Q6), for
+      # everyone. No endpoint of a Runtime has such an entry, and validation
+      # refuses it.
+      setDacl(ep.path, "D:P(A;;FA;;;" & selfSid() & ")(A;;0x100002;;;WD)")
+      check attempts() == @["connect"]
+      check validateEndpoint(ep).isErr
+      # The same attempts by this user succeed: they are real.
+      check winDeleteFile(cstring(ep.path)) == 0
+
+    test "[TRN-0353] [IMPL-DECISION G744] an ancestor another principal owns is refused, whatever its DACL; so is one whose DACL gives others a right by an entry of another form":
+      let parent = work / "owned-parent"
+      createDir(parent)
+      let base = parent / "base"
+      createDir(base)
+      check protectEndpointBase(base).isOk
+      let mine = "(A;OICI;FA;;;" & selfSid() & ")"
+      setDacl(parent, "D:P" & mine)
+      check checkEndpointBase(base).isOk
+      # Others may read it and look through it: no right to replace anything.
+      setDacl(parent, "D:P" & mine & "(A;OICI;0x1200a9;;;BU)")
+      check checkEndpointBase(base).isOk
+      # Nor does the entry that names the owner, who is this user.
+      setDacl(parent, "D:P" & mine & "(A;OICI;FA;;;OW)")
+      check checkEndpointBase(base).isOk
+      # A conditional entry (a "callback" one) grants like a plain one.
+      let others = "(XA;OICI;0x1f01ff;;;BU;(@USER.lcn==\"x\"))"
+      setDacl(parent, "D:P" & mine & others)
+      let x = checkEndpointBase(base)
+      check x.isErr and x.error.kind == eeBase and "writable by others" in x.error.msg
+      # The same for the endpoint's own directory, a private directory and a
+      # program the Runtime starts.
+      setDacl(parent, "D:P" & mine)
+      let ep = createEndpoint(base, Provider).expect("ep")
+      check validateEndpoint(ep).isOk
+      setDacl(ep.dir.path, "D:P" & mine & others)
+      let v = validateEndpoint(ep)
+      check v.isErr and v.error.kind == eeInvalid
+      setDacl(ep.dir.path, "D:P" & mine)
+      check removeEndpoint(ep).isOk
+      let store = work / "conditional-store"
+      check ensurePrivateDir(store).isOk
+      setDacl(store, "D:P" & mine & others)
+      check ensurePrivateDir(store).isErr
+      let program = work / "conditional.exe"
+      writeFile(program, "x")
+      var errBuf: array[256, char]
+      setDacl(program, "D:P" & mine)
+      check winCheckProgramFile(cstring(program), addr errBuf[0], cint(errBuf.len)) == 0
+      setDacl(program, "D:P" & mine & others)
+      check winCheckProgramFile(cstring(program), addr errBuf[0], cint(errBuf.len)) < 0
+      # The owner: it may change the DACL at any time (it holds WRITE_DAC).
+      if not runCmdOk("icacls " & quoteShell(parent) & " /setowner *S-1-5-19"):
+        skip() # only an elevated process can give a directory away
+      else:
+        let o = checkEndpointBase(base)
+        check o.isErr and o.error.kind == eeBase and
+          "owned by another user" in o.error.msg
+        check runCmdOk("icacls " & quoteShell(parent) & " /setowner *S-1-5-32-544")
+        check checkEndpointBase(base).isOk
 
     test "[TRN-0356] IO_REPARSE_TAG_AF_UNIX, 128-bit FileIdInfo, normalized final path, and rejection of leaf substitution":
       let ep = createEndpoint(epBase, Provider).expect("ep")
@@ -420,7 +599,7 @@ when defined(windows):
       discard winRemoveDir(cstring(ep.dir.path))
       discard savedListener
 
-    test "[TRN-0357] [TRN-0358] [TRN-0359] handle-list hygiene, targeted WSADuplicateSocketW handoff, third-process/exited-target refusal, and no fallback bind":
+    test "[IMPL-DECISION G331] handle-list hygiene, targeted WSADuplicateSocketW handoff, third-process/exited-target refusal, and no fallback bind":
       # 1. Handle-list hygiene: unlisted inheritable Event is ABSENT in child
       let ep = createEndpoint(epBase, Provider).expect("ep")
       defer:
@@ -435,8 +614,8 @@ when defined(windows):
       let hygCmd =
         quoteShell(winPeerExe) & " hygiene " & $uint64(unlistedEv) & " " &
         $uint64(ep.listener) & " " & quoteShell(hygOut)
-      var hygProc = spawnHostWithHandles(winPeerExe, hygCmd, [uint64(ep.listener)])
-        .expect("spawn hygiene")
+      var hygProc =
+        spawnWith(winPeerExe, hygCmd, [uint64(ep.listener)]).expect("spawn hygiene")
       check waitProcess(hygProc, 10_000).get == 0'u32
       closeProcess(hygProc)
       let hygText = readFile(hygOut).strip()
@@ -451,9 +630,8 @@ when defined(windows):
         discard fdClose(parentCtl)
 
       let dupCmd = quoteShell(winPeerExe) & " host-dup " & $uint64(childCtl)
-      var hostProc = spawnHostWithHandles(winPeerExe, dupCmd, [uint64(childCtl)]).expect(
-          "spawn host-dup"
-        )
+      var hostProc =
+        spawnWith(winPeerExe, dupCmd, [uint64(childCtl)]).expect("spawn host-dup")
       discard fdClose(childCtl)
       defer:
         closeProcess(hostProc)
@@ -466,11 +644,12 @@ when defined(windows):
       check readyLine.startsWith("READY ")
       let ticket = decodeTicketHex(readyLine.split(' ')[1])
 
-      # Third process handed the SAME WSAPROTOCOL_INFOW MUST fail adoption (TRN-0358)
+      # Third process handed the SAME WSAPROTOCOL_INFOW MUST fail adoption
       let thirdPair = createCarrierPair(ep.dir.path).expect("third carrier")
       let thirdCmd = quoteShell(winPeerExe) & " third-dup " & $uint64(thirdPair[1])
-      var thirdProc = spawnHostWithHandles(winPeerExe, thirdCmd, [uint64(thirdPair[1])])
-        .expect("spawn third-dup")
+      var thirdProc = spawnWith(winPeerExe, thirdCmd, [uint64(thirdPair[1])]).expect(
+          "spawn third-dup"
+        )
       discard fdClose(thirdPair[1])
       check carrierWriteBytes(thirdPair[0], protoBytes)
       check carrierReadLine(thirdPair[0]) == "REJECTED"
@@ -496,17 +675,15 @@ when defined(windows):
       check carrierReadLine(parentCtl) == "BYE"
       check waitProcess(hostProc, 10_000).isOk
 
-      # 3. Exited target handle is refused by duplicateListenerForHost (TRN-0358)
-      var shortProc = spawnHostWithHandles(
-          winPeerExe, quoteShell(winPeerExe) & " sleep 10", []
-        )
+      # 3. Exited target handle is refused by duplicateListenerForHost
+      var shortProc = spawnWith(winPeerExe, quoteShell(winPeerExe) & " sleep 10", [])
         .expect("spawn sleep")
       check waitProcess(shortProc, 10_000).isOk
       let dupDead = duplicateListenerForHost(ep.listener, shortProc.procHandle)
       check dupDead.isErr
       closeProcess(shortProc)
 
-      # 4. Failed handoff never binds a fallback listener (TRN-0359)
+      # 4. Failed handoff never binds a fallback listener
       let unbound = unixSocket()
       check unbound >= 0
       let adoptBad = adoptListener(unbound)
@@ -518,8 +695,8 @@ when defined(windows):
         discard removeDir(failDir)
       let badPair = createCarrierPair(failDir.path).expect("bad carrier")
       let badCmd = quoteShell(winPeerExe) & " host-dup " & $uint64(badPair[1])
-      var badHost = spawnHostWithHandles(winPeerExe, badCmd, [uint64(badPair[1])])
-        .expect("spawn bad host-dup")
+      var badHost =
+        spawnWith(winPeerExe, badCmd, [uint64(badPair[1])]).expect("spawn bad host-dup")
       discard fdClose(badPair[1])
       let bogusProto = newSeq[byte](int(winProtocolInfoSize()))
       check carrierWriteBytes(badPair[0], bogusProto)
@@ -541,7 +718,7 @@ when defined(windows):
         quoteShell(winPeerExe) & " check-handle-rights " & $rh & " " &
         quoteShell(rightsOut)
       var rightsProc =
-        spawnHostWithHandles(winPeerExe, rightsCmd, [rh]).expect("spawn rights check")
+        spawnWith(winPeerExe, rightsCmd, [rh]).expect("spawn rights check")
       check waitProcess(rightsProc, 10_000).get == 0'u32
       closeProcess(rightsProc)
       check readFile(rightsOut).strip().toLowerAscii == "access=0x00101000"
@@ -571,9 +748,8 @@ when defined(windows):
       let ceCmd =
         quoteShell(winPeerExe) & " creator-exit " & quoteShell(ceSock) & " " &
         $uint64(cePair[1]) & " " & quoteShell(ceOut)
-      var ceProc = spawnHostWithHandles(winPeerExe, ceCmd, [uint64(cePair[1])]).expect(
-          "spawn creator-exit"
-        )
+      var ceProc =
+        spawnWith(winPeerExe, ceCmd, [uint64(cePair[1])]).expect("spawn creator-exit")
       discard fdClose(cePair[1])
       # Duplicate a minimal handle to the creator while it is alive/exiting, hold it across exit
       let deadCreatorHandle =
@@ -615,8 +791,7 @@ when defined(windows):
       let rCmd =
         quoteShell(winPeerExe) & " rogue-listener " & quoteShell(rSock) & " " &
         $uint64(rPair[1]) & " " & quoteShell(rOut)
-      var rProc =
-        spawnHostWithHandles(winPeerExe, rCmd, [uint64(rPair[1])]).expect("spawn rogue")
+      var rProc = spawnWith(winPeerExe, rCmd, [uint64(rPair[1])]).expect("spawn rogue")
       discard fdClose(rPair[1])
       check carrierReadLine(rPair[0]) == "READY"
       discard fdClose(rPair[0])
@@ -680,17 +855,41 @@ when defined(windows):
       check not isQualifiedBuild(19045'u32, 19045'u32) # Windows 10
       check not isQualifiedBuild(26200'u32, 19045'u32) # mismatched driver build
       check not isQualifiedBuild(99999'u32, 99999'u32) # unknown future build
+      # What was established is what the committed runs of the probe say: the
+      # peer query names the process that listened, not the one that accepts
+      # (variant 1 is the Runtime's launch: the host inherits the listener), and
+      # the inherited listener works.
       let factsDir = repoRoot / "tools" / "winprobe" / "facts"
+      var established: seq[tuple[osBuild, afunixBuild: uint32]]
+      for path in walkFiles(factsDir / "*-winprobe.txt"):
+        checkpoint path
+        var facts: Table[string, string]
+        for line in lines(path):
+          let parts = line.split(' ', 2)
+          if parts.len == 3 and parts[0] == "fact" and ':' in parts[1]:
+            facts[parts[1]] = parts[2]
+        for run in ["elevated", "standard"]:
+          template fact(name: string): string =
+            facts.getOrDefault(run & ":" & name)
+
+          if fact("Q15.version").len == 0:
+            continue
+          let
+            os = fact("Q15.version").split('.')
+            afunix = fact("Q15.afunix_sys").split('.')
+            runtime = fact("Q2.v1.consumer_peerpid")
+          check fact("Q2.v1.spawn_host").startsWith("ok runtime_pid=")
+          check runtime ==
+            fact("Q2.v1.spawn_host").split("runtime_pid=")[1].split(' ')[0] & " err=0"
+          check runtime != fact("Q2.v1.host_pid") & " err=0"
+          check fact("Q2.v1.consumer_peerpid_after_accept") == runtime
+          check fact("Q2.v1.consumer_served") == "ok"
+          check fact("Q3.v1.host_acceptconn") == "1"
+          established.add((uint32(parseUInt(os[2])), uint32(parseUInt(afunix[2]))))
+      check established.deduplicate.sorted == @QualifiedWindowsBuilds.sorted
+      # The probe of the real transport loop ran on the same builds.
       for pair in QualifiedWindowsBuilds:
-        var foundWin = false
-        var foundLoop = false
-        for f in walkDir(factsDir):
-          let name = extractFilename(f.path)
-          if name.startsWith($pair.osBuild & ".") and name.endsWith("-winprobe.txt"):
-            foundWin = true
-          if name.startsWith($pair.osBuild & ".") and name.endsWith("-loopprobe.txt"):
-            foundLoop = true
-        check foundWin and foundLoop
+        check toSeq(walkFiles(factsDir / ($pair.osBuild & ".*-loopprobe.txt"))).len > 0
 
       # 2. TRN-0367: listener created by parent Runtime, served by child host.
       # Passing the ACCEPTOR's process handle instead of the CREATOR's handle MUST fail!
@@ -701,7 +900,7 @@ when defined(windows):
       let cmdline =
         quoteShell(winPeerExe) & " host-inherit " & $uint64(ep.listener) & " " &
         $uint64(pair[1])
-      var hostProc = spawnHostWithHandles(
+      var hostProc = spawnWith(
           winPeerExe, cmdline, [uint64(ep.listener), uint64(pair[1])]
         )
         .expect("spawn host")
@@ -848,6 +1047,217 @@ when defined(windows):
         if ev.isSome and ev.get.outcome.ok:
           inc answered
       check answered == N
+
+    test "[IMPL-DECISION G747] a carrier pair joins this process to itself: another process that connects to the pair's socket first never becomes an end of it":
+      let dir = work / "pairs"
+      check ensurePrivateDir(dir).isOk
+      let stop = work / "pairs.stop"
+      removeFile(stop)
+      let rusher =
+        startProcess(winPeerExe, args = ["pair-rusher", dir, stop], options = {})
+      sleep(300)
+      var pairs, strangers, refused = 0
+      let until = getMonoTime() + initDuration(seconds = 4)
+      while getMonoTime() < until:
+        let p = createCarrierPair(dir).valueOr:
+          inc refused
+          continue
+        inc pairs
+        for fd in p:
+          var pid: uint32
+          check winPeerPid(fd, addr pid) == 0
+          if int(pid) != getCurrentProcessId():
+            inc strangers
+          discard fdClose(fd)
+      writeFile(stop, "")
+      check rusher.waitForExit(20_000) == 0
+      rusher.close()
+      check strangers == 0
+      check pairs > 0
+      checkpoint $pairs & " pairs, " & $refused & " refused, the other process made " &
+        readFile(stop & ".made") & " connections"
+      check parseInt(readFile(stop & ".made")) > 0
+
+    test "[IMPL-DECISION G748] a poll of more sockets than one select takes sees the last one":
+      let dir = work / "poll"
+      check ensurePrivateDir(dir).isOk
+      let quiet = createCarrierPair(dir).expect("pair")
+      let busy = createCarrierPair(dir).expect("pair")
+      var fds = newSeq[cint]()
+      for _ in 0 ..< 1100:
+        let d = dupFd(quiet[0])
+        doAssert d >= 0, $d
+        fds.add(d)
+      fds.add(busy[0])
+      var b = [byte 1]
+      check sockSend(busy[1], addr b[0], 1) == 1
+      let ev = winCreateEvent()
+      for wake in [0'u, ev]:
+        var ready = newSeq[uint8](fds.len)
+        var woke: cint
+        let n = winPollSockets(
+          wake, addr fds[0], cint(fds.len), 0, 1000, addr ready[0], addr woke
+        )
+        check n == 1
+        check ready[^1] == 1
+        check ready.count(1'u8) == 1
+      # Nothing is ready: it waits as long as it was told to.
+      var ready = newSeq[uint8](fds.len)
+      var woke: cint
+      check sockRecv(busy[0], addr b[0], 1) == 1
+      let start = getMonoTime()
+      check winPollSockets(
+        0, addr fds[0], cint(fds.len), 0, 200, addr ready[0], addr woke
+      ) == 0
+      check getMonoTime() - start >= initDuration(milliseconds = 180)
+      discard winCloseHandle(ev)
+      for fd in fds:
+        discard fdClose(fd)
+      for fd in [quiet[0], quiet[1], busy[1]]:
+        discard fdClose(fd)
+
+    test "[IMPL-DECISION G750] a process that ends while it starts children leaves none behind: each is in its job from its first moment":
+      for round in 0 ..< 5:
+        let p = startProcess(winPeerExe, args = ["spawn-storm"], options = {})
+        let pid = p.processID
+        check p.waitForExit(30_000) == 0
+        p.close()
+        var left = childrenOf(pid)
+        let until = getMonoTime() + initDuration(seconds = 10)
+        while left.len > 0 and getMonoTime() < until:
+          sleep(100)
+          left = childrenOf(pid)
+        for c in left:
+          discard runCmdOk("taskkill /f /pid " & $c)
+        check left.len == 0
+        if left.len > 0:
+          break
+
+    test "[IMPL-DECISION G742] ensurePrivateDir: a directory an elevated process made is accepted, elevated and unelevated; one that gives others a right, or that another principal owns, is refused; an endpoint's owner stays the user":
+      proc judged(dir: string, unelevated: bool): string =
+        ## What `ensurePrivateDir` says in a process of this user.
+        let outFile = work / "private.txt"
+        removeFile(outFile)
+        let (output, rc) = execCmdEx(
+          quoteShell(winPeerExe) & (if unelevated: " unelevated" else: "") &
+            " private-dir " & quoteShell(dir) & " " & quoteShell(outFile)
+        )
+        doAssert rc == 0, "winpeer private-dir: " & $rc & " " & output
+        readFile(outFile)
+
+      proc icacls(dir, what: string): bool =
+        runCmdOk("icacls " & quoteShell(dir) & " " & what)
+
+      const
+        Admins = "*S-1-5-32-544"
+        Users = "*S-1-5-32-545"
+        LocalService = "*S-1-5-19"
+      let old = work / "elevated-store"
+      createDir(old)
+      if not icacls(old, "/setowner " & Admins):
+        # Only an elevated process can give a directory to Administrators.
+        skip()
+      else:
+        # As v0.4 made it: a plain directory, its DACL inherited.
+        check judged(old, unelevated = false) == "accepted"
+        check judged(old, unelevated = true) == "accepted"
+        # The entries a user profile's directories have.
+        check icacls(
+          old,
+          "/inheritance:r /grant " & quoteShell(getEnv("USERNAME") & ":(OI)(CI)F") &
+            " *S-1-5-18:(OI)(CI)F " & Admins & ":(OI)(CI)F *S-1-3-0:(OI)(CI)(IO)F " &
+            "*S-1-3-4:(OI)(CI)F",
+        )
+        for unelevated in [false, true]:
+          check judged(old, unelevated) == "accepted"
+        # What others may not have: any right on it, or on what is made in it.
+        for grant in ["(RX)", "(AD)", "(OI)(CI)(IO)(R)", "(CI)(IO)(RX)"]:
+          checkpoint grant
+          let dir = work / "shared-store"
+          check ensurePrivateDir(dir).isOk
+          check icacls(dir, "/grant " & Users & ":" & grant)
+          for unelevated in [false, true]:
+            check "accessible to group or other" in judged(dir, unelevated)
+          check icacls(dir, "/remove:g " & Users)
+          check judged(dir, unelevated = false) == "accepted"
+          removeDir(dir)
+        # The same rights through inheritance, as under `D:\` (2026-12-02's CI).
+        let open = work / "open-parent"
+        createDir(open)
+        check icacls(open, "/grant " & Users & ":(OI)(CI)(M)")
+        createDir(open / "copied")
+        check "accessible to group or other" in
+          judged(open / "copied", unelevated = false)
+        # Another owner.
+        check icacls(old, "/setowner " & LocalService)
+        for unelevated in [false, true]:
+          check "owned by another user" in judged(old, unelevated)
+
+        # [G332] An endpoint's directory and socket: the owner is the Runtime's
+        # user under any token, never Administrators.
+        let ep = createEndpoint(epBase, Provider).expect("ep")
+        defer:
+          discard removeEndpoint(ep)
+        check validateEndpoint(ep).isOk
+        for path in [ep.path, ep.dir.path]:
+          check icacls(path, "/setowner " & Admins)
+          check validateEndpoint(ep).error.kind == eeInvalid
+          check icacls(path, "/setowner " & quoteShell(getEnv("USERNAME")))
+          check validateEndpoint(ep).isOk
+
+    test "[IMPL-DECISION G741] a one-shot accept watch on an idle listener is not called again and again, and an accept event that came without a callback is not lost":
+      var calls {.global.}: int
+      let ep = createEndpoint(epBase, Provider).expect("ep")
+      defer:
+        discard removeEndpoint(ep)
+      let fd = ep.listener
+      check watchRegister(fd)
+      defer:
+        watchUnregister(fd)
+      # As the accept loops of `remote/target` and `transport/tls/stream`: one
+      # callback per wait, registered again after `accept` had nothing left.
+      proc again(arg: pointer) {.gcsafe, raises: [].} =
+        inc calls
+        let lfd = cast[cint](cast[int](arg))
+        watchRemoveAccept(lfd)
+        while true:
+          let c = sockAccept(lfd)
+          if c < 0:
+            break
+          discard fdClose(c)
+        discard watchAddAccept(lfd, again, arg)
+
+      proc polled(ms: int) =
+        chronos.waitFor chronos.sleepAsync(chronos.milliseconds(ms))
+
+      proc connected(): cint =
+        result = unixSocket()
+        doAssert result >= 0 and setFlags(result) == 0
+        let r = sockConnect(result, cstring(ep.path))
+        doAssert r == 0 or r == -EINPROGRESS, $r
+
+      let arg = cast[pointer](int(fd))
+      check watchAddAccept(fd, again, arg)
+      polled(100)
+      calls = 0
+      polled(300)
+      check calls <= 1
+      # A connection is still reported.
+      calls = 0
+      let one = connected()
+      polled(300 * Slow)
+      check calls >= 1
+      discard fdClose(one)
+      # Its event comes with no callback registered: the next registration
+      # reports it.
+      watchRemoveAccept(fd)
+      let two = connected()
+      polled(300 * Slow)
+      calls = 0
+      check watchAddAccept(fd, again, arg)
+      polled(300 * Slow)
+      check calls >= 1
+      discard fdClose(two)
 else:
   import unittest2
 

@@ -68,10 +68,6 @@ int lcn_win_create_job(uintptr_t *out_job);
 int lcn_win_assign_job(uintptr_t job, uintptr_t proc);
 int lcn_win_terminate_job(uintptr_t job, uint32_t exit_code);
 int lcn_win_job_active_count(uintptr_t job, uint32_t *out_count);
-int lcn_win_spawn_with_handles(const char *exe, const char *cmdline,
-                               const uintptr_t *handles, int nhandles, uintptr_t job,
-                               uintptr_t *out_proc, uintptr_t *out_thread,
-                               uint32_t *out_pid);
 int lcn_win_spawn_ex(const char *exe, const char *cmdline, const char *const *env_entries,
                      int nenv, const char *workdir, const uintptr_t *handles,
                      int nhandles, uintptr_t job, int use_std_handles, uintptr_t stdin_h,
@@ -92,10 +88,16 @@ int lcn_win_adopt_duplicated_socket(const void *proto_info, int proto_info_len);
 
 /* G332: Filesystem protection, volume checks, object identity, ancestor checks */
 int lcn_win_disable_backup_privileges(void);
+uint32_t lcn_win_child_console_flags(void);
+int lcn_win_ignore_console_signals(void);
 int lcn_win_check_volume(const char *path, char *errbuf, int errcap);
 int lcn_win_mkdir_protected(const char *path, char *errbuf, int errcap);
 int lcn_win_protect_path(const char *path, int is_dir, char *errbuf, int errcap);
 int lcn_win_file_info(const char *path, lcn_win_file_info_t *out);
+int lcn_win_check_private_dir(const char *path, char *errbuf, int errcap);
+int lcn_win_check_private_file(const char *path, char *errbuf, int errcap);
+int lcn_win_create_private_file(const char *path, const void *data, int len, char *errbuf,
+                                int errcap);
 int lcn_win_final_path(const char *path, char *buf, int cap);
 int lcn_win_paths_equal(const char *a, const char *b);
 int lcn_win_check_ancestors(const char *path, int check_leaf_write, char *errbuf,

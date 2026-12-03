@@ -31,6 +31,8 @@ when defined(posix):
     LockEx = cint(2)
     LockNb = cint(4)
 elif defined(windows):
+  import results
+  import ../durable
   import ../transport/io/sock except OsError
 
 when defined(windows):
@@ -88,15 +90,8 @@ proc takeHostLock*(workDir, instance: string): (LockOutcome, HostLock) =
       return (o, InvalidHostLock)
     (loTaken, fd)
   elif defined(windows):
-    let dir = workDir / "hosts"
-    try:
-      if not dirExists(dir):
-        createDir(workDir)
-        var errBuf: array[256, char]
-        let mr = winMkdirProtected(cstring(dir), addr errBuf[0], cint(errBuf.len))
-        if mr < 0 and cint(-mr) != EEXIST:
-          return (loFailed, InvalidHostLock)
-    except OSError, IOError:
+    # [G749] An existing directory is checked too, as POSIX sets its mode again.
+    if ensurePrivateDir(workDir / "hosts").isErr:
       return (loFailed, InvalidHostLock)
     var h: uint
     let r = winLockExclusiveOpen(cstring(lockPath(workDir, instance)), 0'i32, addr h)

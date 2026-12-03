@@ -13,6 +13,10 @@
 import std/[os, sequtils, strutils, tables]
 when defined(posix):
   import std/posix
+elif defined(windows):
+  import std/osproc
+  from ../src/logos_core/transport/io/sock import
+    winCheckPrivateDir, winCheckPrivateFile, winDisableBackupPrivileges
 import unittest2
 import ../src/logos_core/runtime/realizer
 import logos_sdk_common/crypto/blake3
@@ -378,6 +382,42 @@ suite "run.realizer: implementation binding (RUNTIME §1.2, §2.2-§2.4; LOADER 
     check meterCall(b, 4).status.isOk
     check r.release(a.id, "m1").isOk and r.release(b.id, "m2").isOk
 
+  when defined(windows):
+    test "[IMPL-DECISION G743] a state directory that cannot be made private is realization-failed: the module is not initialized":
+      proc run(cmd: string): bool =
+        let (output, rc) = execCmdEx(cmd)
+        checkpoint output
+        rc == 0
+
+      let r = fresh()
+      r.registerStatic("meter", meterModuleStaticSymbols()).tryGet
+      let root = work / "state"
+      # One it makes itself is private, also where others may write (`D:\`).
+      check r.realize(staticRequest("w1", "meter_module", "meter", Opt.some("w1"))).isOk
+      var errBuf: array[256, char]
+      check winCheckPrivateDir(cstring(root / "w1"), addr errBuf[0], cint(errBuf.len)) ==
+        0
+      # A junction: protecting it leaves the directory behind it as it is.
+      createDir(work / "elsewhere")
+      check run(
+        "cmd /c mklink /J " & quoteShell(root / "w2") & " " &
+          quoteShell(work / "elsewhere")
+      )
+      let j = r.realize(staticRequest("w2", "meter_module", "meter", Opt.some("w2")))
+      check j.isErr and j.error.code == lecRealizationFailed
+      check run("cmd /c rmdir " & quoteShell(root / "w2"))
+      # Another principal's directory, whose DACL this user may not change. Only
+      # an elevated process can make one; with SeRestore it could also change it.
+      createDir(root / "w3")
+      let user = getEnv("USERNAME")
+      let w3 = quoteShell(root / "w3")
+      check run("icacls " & w3 & " /inheritance:r /grant " & quoteShell(user & ":(M)"))
+      if run("icacls " & w3 & " /setowner *S-1-5-19"):
+        check winDisableBackupPrivileges() == 0
+        let o = r.realize(staticRequest("w3", "meter_module", "meter", Opt.some("w3")))
+        check o.isErr and o.error.code == lecRealizationFailed
+        check run("icacls " & w3 & " /setowner " & quoteShell(user))
+
 var declaredRoots: seq[(Digest, int)]
 
 proc declareStub(
@@ -463,6 +503,57 @@ suite "run.realizer: verified dynamic libraries (RUNTIME §2.1, §3.6; LOADER §
     check y.binding == x.binding and y.context != x.context
     check toSeq(walkFiles(dirs[0] / "*")).len == 1
     check r.release(x.id, "d1").isOk and r.release(y.id, "d2").isOk
+
+  when defined(windows):
+    test "[IMPL-DECISION G753] below a directory others may change, the artifact directory and the staged copy give nobody else a right; the copy is mapped, and one that is not mapped is removed with its directory":
+      let open = work / "open"
+      createDir(open)
+      # What `D:\` gives everything made below it.
+      check execCmdEx(
+        "icacls " & quoteShell(open) & " /grant *S-1-5-32-545:(OI)(CI)(M)"
+      )[1] == 0
+      var errBuf: array[256, char]
+      proc privateErr(path: string, isDir: bool): string =
+        let r =
+          if isDir:
+            winCheckPrivateDir(cstring(path), addr errBuf[0], cint(errBuf.len))
+          else:
+            winCheckPrivateFile(cstring(path), addr errBuf[0], cint(errBuf.len))
+        if r < 0:
+          $cast[cstring](addr errBuf[0])
+        else:
+          ""
+
+      check "accessible to group or other" in privateErr(open, true)
+      let r = newRealizer(open, Opt.some(open / "state"))
+      let x = r.realize(
+        dynamicRequest("o1", "meter_module", meterLib, digestOfFile(meterLib))
+      ).tryGet
+      check meterCall(x, 5).response ==
+        diag("{\"label\": \"ch5\", \"reading\": {\"value\": 50}}")
+      let dirs = toSeq(walkDirs(open / "lcn-artifacts-*"))
+      check dirs.len == 1
+      let copies = toSeq(walkFiles(dirs[0] / "*"))
+      check copies.len == 1
+      check privateErr(dirs[0], true) == ""
+      check privateErr(copies[0], false) == ""
+      check r.release(x.id, "o1").isOk
+      # [I100] A new directory per call.
+      let other = privateDir(open).tryGet
+      check other != dirs[0] and privateErr(other, true) == ""
+      let copy = stage(
+        ArtifactRecord(
+          id: "marker_module",
+          localPath: markerLib,
+          hash: digestOfFile(markerLib),
+          hashSuite: HashSuiteId,
+        ),
+        other,
+        "a1",
+      ).tryGet
+      check privateErr(copy, false) == ""
+      removeDir(other)
+      check not dirExists(other)
 
   test "[LDR-0025] [LDR-0141] [RUN-0064] [RUN-0065] [RUN-0127] [RUN-0129] [RUN-0131] [PKG-0514] bytes that do not match the digest are never mapped":
     let marker = work / "marker"

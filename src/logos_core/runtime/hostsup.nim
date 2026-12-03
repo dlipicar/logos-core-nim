@@ -963,6 +963,7 @@ when defined(posix) or defined(windows):
         handles,
         job = job,
         useStdHandles = true,
+        extraFlags = childConsoleFlags(),
       )
 
   proc spawnProcess*(

@@ -42,6 +42,7 @@ elif defined(windows):
   from std/os import getCurrentProcessId
   import std/[strutils, winlean]
   import ../transport/io/[watch, winasync]
+  from ../transport/io/winhandoff import disableBackupPrivileges, ignoreConsoleSignals
 import chronos
 import results
 import logos_sdk_common/base/[parentwatch, testhooks, wipe]
@@ -587,6 +588,8 @@ proc acceptLegs(r: Target) {.async: (raises: []).} =
           if r.closing:
             return
           break
+        # [G330] No identity is read from the connection: the endpoint's DACL lets
+        # this user alone connect, and the ticket decides (`serveLeg`).
         var peerPid: uint32 = 0
         if winPeerPid(cfd, addr peerPid) != 0 or peerPid == 0:
           discard fdClose(cfd)
@@ -787,6 +790,11 @@ proc runTarget*() {.noreturn.} =
   elif defined(windows):
     if not unixStreamSupported():
       ended("the remote profiles require a G333-qualified Windows build", ExitUsage)
+    # [G745] As a Module Host: no access control of G332 may be bypassed here.
+    disableBackupPrivileges().isOkOr:
+      ended(error, ExitLost)
+    ignoreConsoleSignals().isOkOr:
+      ended(error, ExitLost)
     let args = commandLineParams()
     if args.len == 0 or args[0] != RoleTarget:
       ended(

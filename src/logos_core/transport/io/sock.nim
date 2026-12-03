@@ -274,15 +274,6 @@ elif defined(windows):
     job: uint, outCount: ptr uint32
   ): cint {.importc: "lcn_win_job_active_count", header: winHeader.}
 
-  proc winSpawnWithHandles*(
-    exe, cmdline: cstring,
-    handles: ptr uint,
-    nhandles: cint,
-    job: uint,
-    outProc, outThread: ptr uint,
-    outPid: ptr uint32,
-  ): cint {.importc: "lcn_win_spawn_with_handles", header: winHeader.}
-
   proc winSpawnEx*(
     exe, cmdline: cstring,
     envEntries: cstringArray,
@@ -342,6 +333,14 @@ elif defined(windows):
     importc: "lcn_win_disable_backup_privileges", header: winHeader
   .}
 
+  proc winChildConsoleFlags*(): uint32 {.
+    importc: "lcn_win_child_console_flags", header: winHeader
+  .}
+
+  proc winIgnoreConsoleSignals*(): cint {.
+    importc: "lcn_win_ignore_console_signals", header: winHeader
+  .}
+
   proc winCheckVolume*(
     path: cstring, errbuf: ptr char, errcap: cint
   ): cint {.importc: "lcn_win_check_volume", header: winHeader.}
@@ -357,6 +356,18 @@ elif defined(windows):
   proc winFileInfo*(
     path: cstring, info: ptr WinFileInfo
   ): cint {.importc: "lcn_win_file_info", header: winHeader.}
+
+  proc winCheckPrivateDir*(
+    path: cstring, errbuf: ptr char, errcap: cint
+  ): cint {.importc: "lcn_win_check_private_dir", header: winHeader.}
+
+  proc winCheckPrivateFile*(
+    path: cstring, errbuf: ptr char, errcap: cint
+  ): cint {.importc: "lcn_win_check_private_file", header: winHeader.}
+
+  proc winCreatePrivateFile*(
+    path: cstring, data: pointer, len: cint, errbuf: ptr char, errcap: cint
+  ): cint {.importc: "lcn_win_create_private_file", header: winHeader.}
 
   proc winFinalPathRaw*(
     path: cstring, buf: ptr char, cap: cint
