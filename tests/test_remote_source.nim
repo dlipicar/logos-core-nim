@@ -10,6 +10,7 @@
 when defined(posix) or defined(windows):
   import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
   import unittest2
+  import logos_sdk_common/testing/repopaths
   import ./support/requirelog
   import results
   import logos_sdk_common/abi/types
@@ -31,8 +32,8 @@ when defined(posix) or defined(windows):
     import ./support/winproc
 
   let
-    repo = currentSourcePath().parentDir.parentDir
-    work = repo / "build" / "remote-source"
+    repo = repoRoot(1)
+    work = scratchBase(repo / "build") / "remote-source"
   removeDir(work)
   createDir(work)
 

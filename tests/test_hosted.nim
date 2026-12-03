@@ -21,6 +21,7 @@ when defined(posix) or defined(windows):
   when defined(posix):
     import std/posix except Time
   import unittest2
+  import logos_sdk_common/testing/repopaths
   import ../src/logos_core/testing/sanitizerenv
   when defined(linux):
     import ../src/logos_core/testing/corelimits
@@ -50,8 +51,8 @@ when defined(posix) or defined(windows):
   import logos_sdk/testing/generated/meter_module_calls
 
   let
-    repo = currentSourcePath().parentDir.parentDir
-    work = repo / "build" / "hosted" / kitVariant
+    repo = repoRoot(1)
+    work = scratchBase(repo / "build") / "hosted" / kitVariant
   removeDir(work)
   createDir(work)
 

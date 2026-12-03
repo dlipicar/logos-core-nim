@@ -7,6 +7,7 @@
 
 import std/[os, strutils]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/loader/[contract, logos_module_loader_types]
 import logos_sdk_common/iface/accept
 import ../src/logos_core/loader/logos_module_loader_kit as kit
@@ -56,7 +57,7 @@ suite "ldr.schema: the Module Loader contract (LOADER §3-§10)":
   test "[LDR-0167] [LDR-0168] [LDR-0169] [LDR-0170] [LDR-0171] [LDR-0172] [LDR-0173] [LDR-0174] [LDR-0175] [LDR-0176] [LDR-0177] [LDR-0178] [LDR-0179] [LDR-0180] [LDR-0181] [LDR-0182] [LDR-0183] [LDR-0184] [LDR-0185] [LDR-0186] [LDR-0187] [LDR-0188] [LDR-0189] [LDR-0190] [LDR-0191] [TXT-0576] [TXT-0432] [TXT-0439] [TXT-0440] [TXT-0441] Appendix A is the Abstract's and §3-§10's blocks, rule for rule and in order, with the same root":
     # [SPEC LOADER l.737-739] The appendix governs; the eleven blocks the types
     # are generated from are its excerpts in the same order.
-    let mirrors = currentSourcePath().parentDir.parentDir / "spec" / "mirrors" / "LDR"
+    let mirrors = repoRoot(1) / "spec" / "mirrors" / "LDR"
     proc lines(text: string): seq[string] =
       for l in text.splitLines:
         if l.strip.len > 0:

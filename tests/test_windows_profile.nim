@@ -26,7 +26,7 @@ when defined(windows):
   import ../src/logos_core/testing/[loaderharness, shortdir]
   import ./support/[trnowner, winproc]
 
-  const repoRoot = currentSourcePath().parentDir.parentDir
+  const repo = sourceDir(1)
 
   let work = makeShortBase("lcnwp", deepest = "/12345678/logos_storage_module.sock")
   let epBase = work / "ep"
@@ -39,7 +39,7 @@ when defined(windows):
     let outExe = work / "winpeer.exe"
     if fileExists(outExe):
       return outExe
-    let src = repoRoot / "tests" / "support" / "winpeer.nim"
+    let src = repo / "tests" / "support" / "winpeer.nim"
     var args = @[
       getCurrentCompilerExe(),
       "c",
@@ -52,7 +52,7 @@ when defined(windows):
       args.add("-d:release")
     args.add(hostPathArgs(src))
     args.add(["--nimcache:" & (work / "wpnc"), "-o:" & outExe, src])
-    let (output, code) = execCmdEx(quoteShellCommand(args), workingDir = repoRoot)
+    let (output, code) = execCmdEx(quoteShellCommand(args), workingDir = repo)
     doAssert code == 0, "building winpeer.exe failed:\n" & output
     outExe
 
@@ -724,7 +724,7 @@ when defined(windows):
       check readFile(rightsOut).strip().toLowerAscii == "access=0x00101000"
 
       # 2. TRN-0363: verify zero calls to OpenProcess( in src/logos_core/transport/io/
-      for path in walkDirRec(repoRoot / "src" / "logos_core" / "transport" / "io"):
+      for path in walkDirRec(repo / "src" / "logos_core" / "transport" / "io"):
         if path.endsWith(".c") or path.endsWith(".h") or path.endsWith(".nim"):
           check "OpenProcess(" notin readFile(path)
 
@@ -859,7 +859,7 @@ when defined(windows):
       # peer query names the process that listened, not the one that accepts
       # (variant 1 is the Runtime's launch: the host inherits the listener), and
       # the inherited listener works.
-      let factsDir = repoRoot / "tools" / "winprobe" / "facts"
+      let factsDir = repo / "tools" / "winprobe" / "facts"
       var established: seq[tuple[osBuild, afunixBuild: uint32]]
       for path in walkFiles(factsDir / "*-winprobe.txt"):
         checkpoint path

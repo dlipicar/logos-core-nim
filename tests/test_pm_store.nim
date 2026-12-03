@@ -5,6 +5,7 @@
 
 import std/[algorithm, atomics, os, sequtils, strutils]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import logos_sdk/testing/kitbuild
 import ./support/lgxbuild
 
@@ -19,7 +20,7 @@ when defined(posix) or defined(windows):
 
   const Linux = "linux-x86_64"
 
-  let work = currentSourcePath().parentDir.parentDir / "build" / "pm_store" / kitVariant
+  let work = scratchBase(repoRoot(1) / "build") / "pm_store" / kitVariant
   removeDir(work)
   createDir(work)
 

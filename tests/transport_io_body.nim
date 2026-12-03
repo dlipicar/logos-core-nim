@@ -18,12 +18,10 @@ import ../src/logos_core/transport/io/sock
 import
   ./support/[ctl, peerbuild, peerproc, trnowner],
   ../src/logos_core/testing/shortdir,
-  logos_sdk_common/testing/specdata
+  logos_sdk_common/testing/[hosttools, specdata]
 
 # Sockets go under a short private base (plan §5.1; `logos_core/testing/shortdir.nim`).
 let base = makeShortBase("lcnio")
-
-const deviceTarget = defined(android) or defined(ios)
 
 template peerTest(name: string, body: untyped) =
   ## A test with a child-process peer. Skipped on Android and iOS: the peer is
@@ -31,7 +29,7 @@ template peerTest(name: string, body: untyped) =
   ## compiler (plan §2.13).
   test name:
     when deviceTarget:
-      skip()
+      skipWithout "`nim`, which builds the peer (peerbuild.nim)"
     else:
       body
 

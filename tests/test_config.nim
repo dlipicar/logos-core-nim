@@ -10,6 +10,7 @@ import std/[atomics, locks, monotimes, os, strutils, times, typedthreads]
 when defined(posix):
   import std/posix
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/engine
 import ../src/logos_core/runtime/store
 import logos_sdk_common/abi/types
@@ -27,8 +28,8 @@ import logos_sdk/testing/fixtures/[meter_impl, tuner_impl]
 import logos_sdk/testing/generated/[meter_module_calls, tuner_module_types]
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "config" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "config" / kitVariant
 removeDir(work)
 createDir(work)
 

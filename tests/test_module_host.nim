@@ -20,6 +20,7 @@ when defined(posix) or defined(windows):
   elif defined(windows):
     import std/osproc
   import unittest2
+  import logos_sdk_common/testing/repopaths
   import results
   import logos_sdk_common/abi/types
   import logos_sdk_common/iface/outcome
@@ -41,9 +42,7 @@ when defined(posix) or defined(windows):
   import ./support/trnowner
 
   let
-    work =
-      currentSourcePath().parentDir.parentDir / "build" / "module-host-suite" /
-      kitVariant
+    work = scratchBase(repoRoot(1) / "build") / "module-host-suite" / kitVariant
     host = moduleHostProgram()
     probe = buildKitLibrary("probe_impl.nim", "probe")
     meter = buildKitLibrary("meter_impl.nim", "mhmeter")

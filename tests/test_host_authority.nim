@@ -10,6 +10,7 @@
 
 import std/[atomics, locks, monotimes, os, sequtils, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/[engine, host]
 import ../src/logos_core/runtime/host_config_types except
   LcnAuthorityPolicy, LcnAuthorityPolicyAuditMap
@@ -36,8 +37,8 @@ from ../src/logos_core/permissions import HostAmbient
 from ../src/logos_core/crypto/slhdsa import generateKeyPair
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "host_authority" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "host_authority" / kitVariant
 removeDir(work)
 createDir(work)
 

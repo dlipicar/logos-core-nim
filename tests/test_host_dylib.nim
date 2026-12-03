@@ -13,6 +13,7 @@
 
 import std/[monotimes, os, osproc, sequtils, strutils, times]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import logos_sdk_common/abi/host
 import logos_sdk_common/crypto/blake3
 import logos_sdk_common/iface/outcome
@@ -103,8 +104,8 @@ proc torPublish(
 ): cint {.importc: "tor_publish", cdecl.}
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "host-dylib" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "host-dylib" / kitVariant
   library = buildRuntimeLibrary()
   meterLib = buildKitLibrary("meter_impl.nim", "hdmeter")
   sensorLib = buildKitLibrary("sensor_impl.nim", "hdsensor")

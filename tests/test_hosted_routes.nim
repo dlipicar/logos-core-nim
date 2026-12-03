@@ -31,6 +31,7 @@ when defined(posix) or defined(windows):
   when defined(windows):
     from ../src/logos_core/transport/io/sock import WinFileInfo, winFileInfo
   import unittest2
+  import logos_sdk_common/testing/repopaths
   import ./support/requirelog
   import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/[engine, hostsup]
@@ -70,8 +71,8 @@ when defined(posix) or defined(windows):
   from ../src/logos_core/transport/boundary import knowsEvent
 
   let
-    repo = currentSourcePath().parentDir.parentDir
-    work = repo / "build" / "hosted-routes" / kitVariant
+    repo = repoRoot(1)
+    work = scratchBase(repo / "build") / "hosted-routes" / kitVariant
   removeDir(work)
   createDir(work)
 

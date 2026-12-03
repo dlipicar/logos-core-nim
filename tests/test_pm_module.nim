@@ -12,6 +12,7 @@
 
 import std/[algorithm, atomics, monotimes, os, sequtils, strutils, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/engine
 import logos_sdk_common/abi/[checks, types]
 import ../src/logos_core/runtime/routes
@@ -31,8 +32,8 @@ from ../src/logos_core/pm/requests import sourceOf, identityOf, updateOp
 import ../src/logos_core/pm/logos_package_manager_types
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "pm-module" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "pm-module" / kitVariant
   cfgTypesDoc = mirror("CFG/9.configuration-types.cddl")
 removeDir(work)
 createDir(work)

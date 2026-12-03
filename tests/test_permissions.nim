@@ -14,6 +14,7 @@
 
 import std/[algorithm, atomics, monotimes, os, sequtils, strutils, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/engine
 import ../src/logos_core/runtime/[settings, store]
 from ../src/logos_core/runtime/authscopes import AuthorityModule, evaluateRequest
@@ -32,10 +33,10 @@ import logos_sdk/testing/fixtures/meter_impl
 import logos_sdk/testing/generated/meter_module_calls
 
 let
-  repo = currentSourcePath().parentDir.parentDir
+  repo = repoRoot(1)
   work =
-    repo / "build" / (when declared(caParity): "permissions_ca" else: "permissions") /
-    kitVariant
+    scratchBase(repo / "build") /
+    (when declared(caParity): "permissions_ca" else: "permissions") / kitVariant
 removeDir(work)
 createDir(work)
 

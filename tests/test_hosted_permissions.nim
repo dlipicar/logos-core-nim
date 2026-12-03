@@ -17,6 +17,7 @@
 when defined(posix) or defined(windows):
   import std/[algorithm, atomics, monotimes, os, sequtils, strutils, tables, times]
   import unittest2
+  import logos_sdk_common/testing/repopaths
   import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/engine
   import ../src/logos_core/runtime/[hostlock, hostsup, settings, store]
@@ -43,8 +44,8 @@ when defined(posix) or defined(windows):
   import logos_sdk/testing/generated/meter_module_calls
 
   let
-    repo = currentSourcePath().parentDir.parentDir
-    work = repo / "build" / "hosted_permissions" / kitVariant
+    repo = repoRoot(1)
+    work = scratchBase(repo / "build") / "hosted_permissions" / kitVariant
   removeDir(work)
   createDir(work)
 

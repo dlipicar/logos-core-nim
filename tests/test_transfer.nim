@@ -15,6 +15,7 @@ elif defined(windows):
   import std/osproc
   import ../src/logos_core/transport/io/sock except OsError
 import unittest2
+import logos_sdk_common/testing/repopaths
 import
   ../src/logos_core/runtime/[artifact, engine, store, store_types, hostlock, statexfer]
 import logos_sdk_common/pins
@@ -31,8 +32,8 @@ import logos_sdk/testing/fixtures/meter_impl
 import logos_sdk/testing/generated/meter_module_calls
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "transfer" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "transfer" / kitVariant
 removeDir(work)
 createDir(work)
 

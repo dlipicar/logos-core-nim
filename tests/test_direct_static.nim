@@ -8,6 +8,7 @@
 
 import std/[atomics, monotimes, os, strutils, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/directstatic
 import ../src/logos_core/runtime/engine
 import logos_sdk_common/abi/[checks, types]
@@ -34,8 +35,8 @@ static:
   doAssert DirectStaticOnly, "test_direct_static builds with lcnDirectStaticOnly"
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "direct_static" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "direct_static" / kitVariant
 removeDir(work)
 createDir(work)
 

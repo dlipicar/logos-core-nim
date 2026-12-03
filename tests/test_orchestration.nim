@@ -15,6 +15,7 @@
 
 import std/[algorithm, atomics, locks, monotimes, os, sequtils, strutils, tables, times]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import logos_sdk/testing/kitdirs
 import ../src/logos_core/runtime/[configcheck, engine]
 from ../src/logos_core/runtime/rcevents import setRcDrainDelayForTests
@@ -31,8 +32,8 @@ from ../src/logos_core/testing/childbuild import coreSrcDir
 import ./kit/flaky_impl, logos_sdk/testing/fixtures/tuner_impl
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "orchestration"
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "orchestration"
 removeDir(work)
 createDir(work)
 

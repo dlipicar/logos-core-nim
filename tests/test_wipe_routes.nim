@@ -23,6 +23,7 @@ import
     typedthreads,
   ]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/testing/sanitizerenv
 import ../src/logos_core/runtime/[engine, routing]
 from ../src/logos_core/runtime/invoke import commitSync
@@ -54,8 +55,8 @@ import
   ../src/logos_core/testing/generated/vault_module_calls
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "wipe-routes" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "wipe-routes" / kitVariant
 removeDir(work)
 createDir(work)
 

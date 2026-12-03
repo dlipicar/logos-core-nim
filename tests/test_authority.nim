@@ -8,6 +8,7 @@ import std/[atomics, monotimes, os, sets, strutils, tables, times]
 when defined(windows):
   from ../src/logos_core/transport/io/sock import winProtectPath
 import unittest2
+import logos_sdk_common/testing/repopaths
 import logos_sdk_common/cbor
 import
   ../src/logos_core/authority/
@@ -29,8 +30,8 @@ import
   logos_sdk/testing/kitbuild
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "authority" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "authority" / kitVariant
 removeDir(work)
 createDir(work)
 

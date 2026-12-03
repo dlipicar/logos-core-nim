@@ -18,6 +18,7 @@
 
 import std/[atomics, monotimes, os, sequtils, strutils, times]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import
   ../src/logos_core/runtime/
     [dcache, engine, handoffcheck, host, host_config, routes, store]
@@ -52,8 +53,8 @@ import ../src/logos_core/testing/authfixture except
 from ../src/logos_core/permissions import HostAmbient, profileV1
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "package-selection" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "package-selection" / kitVariant
   cfgTypesDoc = mirror("CFG/9.configuration-types.cddl")
 removeDir(work)
 createDir(work)

@@ -37,6 +37,7 @@
 when defined(posix):
   import std/[atomics, monotimes, os, strutils, tables, times, typedthreads]
   import unittest2
+  import logos_sdk_common/testing/repopaths
   import results
   import ../src/logos_core/runtime/engine
   import ../src/logos_core/runtime/plumbing
@@ -368,8 +369,8 @@ when defined(posix):
   # The Runtime's side, in this process ----------------------------------------------------
 
   let
-    repo = currentSourcePath().parentDir.parentDir
-    work = repo / "build" / "standin-runtime" / kitVariant
+    repo = repoRoot(1)
+    work = scratchBase(repo / "build") / "standin-runtime" / kitVariant
   removeDir(work)
   createDir(work)
 

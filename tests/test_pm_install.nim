@@ -5,6 +5,7 @@
 
 import std/[os, sequtils, strutils, tables]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import logos_sdk_common/cbor
 import ../src/logos_core/package/[errors, lgx, manifest, records, resolver]
 import ../src/logos_core/pm/input_types as pm_input_types
@@ -42,7 +43,7 @@ let orgTrust = trustOf(
 ).trustBytes
 let orgTrustInput = trustInputOf([("org", orgPub, @["app", "lib", "logos.example"])])
 
-let work = currentSourcePath().parentDir.parentDir / "build" / "pm_install"
+let work = scratchBase(repoRoot(1) / "build") / "pm_install"
 removeDir(work)
 createDir(work)
 

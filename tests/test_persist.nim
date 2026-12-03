@@ -11,6 +11,7 @@ import std/[algorithm, atomics, monotimes, os, sequtils, strutils, times, typedt
 when defined(posix):
   import std/posix
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/[engine, store, store_types]
 from logos_sdk_common/base/logtext import ForeignTextLimit
 from logos_sdk_common/pins import HashSuiteId
@@ -28,8 +29,8 @@ import logos_sdk/testing/fixtures/meter_impl
 import logos_sdk/testing/generated/meter_module_calls
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "persist" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "persist" / kitVariant
 removeDir(work)
 createDir(work)
 

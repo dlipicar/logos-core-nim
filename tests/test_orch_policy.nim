@@ -6,14 +6,15 @@
 
 import std/[os, strutils, tables]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/durable
 import logos_sdk_common/iface/outcome
 import ../src/logos_core/loader/contract
 import ../src/logos_core/orchestration/[accounting, policy, settings]
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "orch_policy"
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "orch_policy"
 removeDir(work)
 createDir(work)
 

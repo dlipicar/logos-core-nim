@@ -4,9 +4,10 @@
 
 import std/[os, posix, strutils, tables, tempfiles]
 import chronos
+import logos_sdk_common/testing/repopaths
 import ./peerproc, ../../src/logos_core/testing/slowdown
 
-const PeerScript = currentSourcePath().parentDir / "tlspeer.py"
+const PeerScript = sourceDir() / "tlspeer.py" ## the peer runs on the compiling host
 
 type
   PeerBench* = object

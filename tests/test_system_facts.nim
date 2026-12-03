@@ -14,6 +14,7 @@
 
 import std/[os, strutils]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import results
 import logos_sdk_common/cbor
 from logos_sdk_common/pins import HashSuiteId
@@ -27,8 +28,9 @@ from ../src/logos_core/orchestration/settings import
 from ../src/logos_core/pm/contractset import pmContractSet
 import ../src/logos_core/testing/factpins
 
+let tablePath = repoRoot(1) / "tests" / "facts" / "core.tsv"
+
 const
-  TablePath = currentSourcePath().parentDir / "facts" / "core.tsv"
   Command = "nim c -r tests/test_system_facts.nim --write"
   Title = [
     "G569's pins on core's side (DECISIONS G569, G685): how core encodes the declaration facts,",
@@ -158,13 +160,13 @@ proc allPins(): seq[FactPin] =
 
 if writeRequested():
   # [G685] Before any suite: unittest2 would take the flag for a test-name filter.
-  writeTable(TablePath, Title, allPins())
-  echo "wrote ", TablePath
+  writeTable(tablePath, Title, allPins())
+  echo "wrote ", tablePath
   quit 0
 
 suite "G569's pins on core's side [IMPL-DECISION G569] [IMPL-DECISION G685]":
   test "the table holds exactly the facts core computes":
-    let found = problems(readFile(TablePath), Title, allPins(), Command)
+    let found = problems(readFile(tablePath), Title, allPins(), Command)
     for p in found:
       checkpoint(p)
     check found.len == 0

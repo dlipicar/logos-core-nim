@@ -10,6 +10,7 @@
 when defined(posix):
   import std/[atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads]
   import unittest2
+  import logos_sdk_common/testing/repopaths
   import ../src/logos_core/runtime/engine
   import ../src/logos_core/runtime/[host_config, host_config_types]
   import logos_sdk_common/abi/[checks, types]
@@ -31,8 +32,8 @@ when defined(posix):
   from ../src/logos_core/runtime/statexfer import copyTree
 
   let
-    repo = currentSourcePath().parentDir.parentDir
-    work = repo / "build" / "protected-input" / kitVariant
+    repo = repoRoot(1)
+    work = scratchBase(repo / "build") / "protected-input" / kitVariant
   removeDir(work)
   createDir(work)
 

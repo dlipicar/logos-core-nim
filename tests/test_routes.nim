@@ -13,6 +13,7 @@ import
   std/
     [algorithm, atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ./support/requirelog
 import ../src/logos_core/runtime/engine
 import logos_sdk_common/abi/[checks, types]
@@ -30,8 +31,8 @@ import logos_sdk/testing/fixtures/[meter_impl, sensor_impl]
 import logos_sdk/testing/generated/meter_module_calls
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "routes" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "routes" / kitVariant
 removeDir(work)
 createDir(work)
 

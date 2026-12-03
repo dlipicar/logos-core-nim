@@ -15,6 +15,7 @@
 import
   std/[atomics, monotimes, os, osproc, sequtils, strutils, tables, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/engine
 import logos_sdk_common/abi/[checks, types]
 import ../src/logos_core/runtime/routes
@@ -32,8 +33,8 @@ import logos_sdk_common/contracts/generated/lcn_storage_fetch_root
 import ../src/logos_core/pins as core_pins
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "system-binding" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "system-binding" / kitVariant
   cfgTypesDoc = mirror("CFG/9.configuration-types.cddl")
 removeDir(work)
 createDir(work)

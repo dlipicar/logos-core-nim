@@ -7,6 +7,7 @@
 
 import std/[algorithm, os, posix, sequtils, strutils]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import logos_sdk_common/[cbor, commitment, hash]
 import logos_sdk_common/iface/accept
 import ../src/logos_core/crypto/[cose, slhdsa]
@@ -21,8 +22,8 @@ when defined(windows):
   from ../src/logos_core/testing/shortdir import makeShortBase
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "evidence" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "evidence" / kitVariant
 removeDir(work)
 createDir(work)
 

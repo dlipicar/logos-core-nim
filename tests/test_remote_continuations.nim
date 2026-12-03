@@ -5,6 +5,7 @@
 when defined(posix) or defined(windows):
   import std/[atomics, monotimes, os, sequtils, strutils, times]
   import unittest2
+  import logos_sdk_common/testing/repopaths
   import ./support/requirelog
   import results
   import logos_sdk_common/abi/types
@@ -31,8 +32,8 @@ when defined(posix) or defined(windows):
   import ./support/[remotepair, scriptedtarget]
 
   let
-    repo = currentSourcePath().parentDir.parentDir
-    work = repo / "build" / "remote-continuations"
+    repo = repoRoot(1)
+    work = scratchBase(repo / "build") / "remote-continuations"
   removeDir(work)
   createDir(work)
 

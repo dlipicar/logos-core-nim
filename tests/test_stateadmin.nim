@@ -10,10 +10,11 @@ when defined(posix):
 elif defined(windows):
   import std/osproc
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/[plumbing, records, stateadmin, statexfer, store]
 import logos_sdk/testing/kitbuild
 
-let work = currentSourcePath().parentDir.parentDir / "build" / "stateadmin" / kitVariant
+let work = scratchBase(repoRoot(1) / "build") / "stateadmin" / kitVariant
 removeDir(work)
 createDir(work)
 

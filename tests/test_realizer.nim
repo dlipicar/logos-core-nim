@@ -18,6 +18,7 @@ elif defined(windows):
   from ../src/logos_core/transport/io/sock import
     winCheckPrivateDir, winCheckPrivateFile, winDisableBackupPrivileges, winProtectPath
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/realizer
 import logos_sdk_common/crypto/blake3
 import logos_sdk_common/abi/types
@@ -28,7 +29,7 @@ import ../src/logos_core/runtime/config
 import logos_sdk_common/testing/[kitruntime, tunerconfig], logos_sdk/testing/kitbuild
 import logos_sdk/testing/fixtures/[meter_impl, sensor_impl, shapes_impl]
 
-let work = currentSourcePath().parentDir.parentDir / "build" / "realizer" / kitVariant
+let work = scratchBase(repoRoot(1) / "build") / "realizer" / kitVariant
 removeDir(work)
 createDir(work)
 

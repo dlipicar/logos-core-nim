@@ -13,9 +13,6 @@ from ./support/genfixtures_core import
   ldrPrimary, ldrSupporting, orchPrimary, orchStatePrimary, policyPrimary, statePrimary,
   storePrimary, trustdocPrimary
 
-const deviceTarget = defined(android) or defined(ios)
-  ## The contracts are read from the source tree, which a device does not have.
-
 func roots(r: Reconstruction): seq[Digest] =
   if r.primary.isSome:
     result.add(r.primary.get.contract.root)
@@ -59,36 +56,33 @@ proc roundTrip(
 
 suite "core.c-reverse: round trips of core's contracts (INTERFACE §3.8; G158)":
   test "T7.1 [IFC-0356] [IFC-0357] [IFC-0368] [IFC-0381] [IFC-0389] [IFC-0393] [IMPL-DECISION G158] S -> C -> S′ over core's system contracts and generated fixtures":
-    when deviceTarget:
-      skip()
-    else:
-      proc texts(mirrors: openArray[string]): seq[string] =
-        mirrors.mapIt(mirror(it))
+    proc texts(mirrors: openArray[string]): seq[string] =
+      mirrors.mapIt(mirror(it))
 
-      let none: seq[string] = @[]
-      for (name, primary, supp, system) in [
-        ("Capability Authority", caPrimary(), texts(caSupporting), true),
-        ("Loader", ldrPrimary(), texts(ldrSupporting), true),
-        ("host configuration", hostConfigDocument(), none, false),
-        ("package trust", readFile(trustdocPrimary), none, false),
-        ("store", readFile(storePrimary), none, false),
-        ("carrier", readFile(carrierPrimary), none, false),
-        ("authority policy", readFile(policyPrimary), none, false),
-        ("authority state", readFile(statePrimary), none, false),
-        ("orchestrator", readFile(orchPrimary), none, false),
-        ("orchestrator state", readFile(orchStatePrimary), none, false),
-      ]:
-        checkpoint name
-        check roundTrip(primary, [], supp, system)
-      var seen: seq[string]
-      for f in coreNimFixtures:
-        if f.primary notin seen:
-          seen.add(f.primary)
-          checkpoint f.primary
-          check roundTrip(
-            readFile(f.primary), texts(f.interfaces), texts(f.supporting), f.system
-          )
-        if f.configuration.len > 0 and f.configuration notin seen:
-          seen.add(f.configuration)
-          checkpoint f.configuration
-          check roundTrip(readFile(f.configuration))
+    let none: seq[string] = @[]
+    for (name, primary, supp, system) in [
+      ("Capability Authority", caPrimary(), texts(caSupporting), true),
+      ("Loader", ldrPrimary(), texts(ldrSupporting), true),
+      ("host configuration", hostConfigDocument(), none, false),
+      ("package trust", readFile(trustdocPrimary), none, false),
+      ("store", readFile(storePrimary), none, false),
+      ("carrier", readFile(carrierPrimary), none, false),
+      ("authority policy", readFile(policyPrimary), none, false),
+      ("authority state", readFile(statePrimary), none, false),
+      ("orchestrator", readFile(orchPrimary), none, false),
+      ("orchestrator state", readFile(orchStatePrimary), none, false),
+    ]:
+      checkpoint name
+      check roundTrip(primary, [], supp, system)
+    var seen: seq[string]
+    for f in coreNimFixtures:
+      if f.primary notin seen:
+        seen.add(f.primary)
+        checkpoint f.primary
+        check roundTrip(
+          readFile(f.primary), texts(f.interfaces), texts(f.supporting), f.system
+        )
+      if f.configuration.len > 0 and f.configuration notin seen:
+        seen.add(f.configuration)
+        checkpoint f.configuration
+        check roundTrip(readFile(f.configuration))

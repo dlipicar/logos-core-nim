@@ -10,6 +10,7 @@
 
 import std/[atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/engine
 import logos_sdk_common/abi/[checks, types]
 import ../src/logos_core/runtime/routes
@@ -24,8 +25,8 @@ import logos_sdk/testing/generated/meter_module_calls
 import logos_sdk_common/contracts/generated/lcn_storage_fetch_root
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "pm-hosted" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "pm-hosted" / kitVariant
 removeDir(work)
 createDir(work)
 

@@ -11,6 +11,7 @@
 
 import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/engine
 from ../src/logos_core/runtime/firstfresh import
   handedOverForTests, onHandoverThreadForTests
@@ -25,8 +26,8 @@ import ./kit/deferred_adapter, logos_sdk/testing/fixtures/[meter_impl, shapes_im
 import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "async" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "async" / kitVariant
 removeDir(work)
 createDir(work)
 

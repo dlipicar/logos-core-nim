@@ -39,6 +39,7 @@ when defined(posix) or defined(windows):
     from ../src/logos_core/transport/io/winasync import closeWait
   from std/times import initDuration, epochTime
   import unittest2
+  import logos_sdk_common/testing/repopaths
   import logos_sdk_common/cbor
   import logos_sdk_common/crypto/blake3
   import logos_sdk_common/base/hex
@@ -97,8 +98,8 @@ when defined(posix) or defined(windows):
     Ca = "ca"
 
   let
-    repo = currentSourcePath().parentDir.parentDir
-    work = repo / "build" / "remote-routes" / kitVariant
+    repo = repoRoot(1)
+    work = scratchBase(repo / "build") / "remote-routes" / kitVariant
   removeDir(work)
   createDir(work)
 

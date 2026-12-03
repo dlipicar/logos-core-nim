@@ -10,14 +10,15 @@ elif defined(windows):
   from ../src/logos_core/transport/io/sock import
     WinFileInfo, winFileInfo, winProtectPath
 import unittest2
+import logos_sdk_common/testing/repopaths
 import logos_sdk_common/cbor
 import ../src/logos_core/durable
 import ../src/logos_core/runtime/[plumbing, store, store_types]
 import logos_sdk/testing/kitbuild
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "store" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "store" / kitVariant
 removeDir(work)
 createDir(work)
 

@@ -12,6 +12,7 @@
 
 import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/engine
 from ../src/logos_core/runtime/rcevents import setReportDelayForTests
 from logos_sdk_common/contracts/rc_types import rcSchema
@@ -27,10 +28,10 @@ import logos_sdk/testing/fixtures/meter_impl
 import logos_sdk/testing/generated/meter_module_calls
 
 let
-  repo = currentSourcePath().parentDir.parentDir
+  repo = repoRoot(1)
   work =
-    repo / "build" / (when declared(caParity): "rcevents_ca" else: "rcevents") /
-    kitVariant
+    scratchBase(repo / "build") /
+    (when declared(caParity): "rcevents_ca" else: "rcevents") / kitVariant
 removeDir(work)
 createDir(work)
 

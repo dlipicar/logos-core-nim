@@ -32,10 +32,15 @@ import logos_sdk/testing/kitbuild
 
 export kitbuild
 
-const coreSrcDir* = currentSourcePath().parentDir.parentDir.parentDir
+const coreRootBuilt = sourceDir(3)
+  ## core's root as compiled: a checkout's, or an installed package's directory
+
+template coreSrcDir*(): string =
   ## [DECISIONS G459] The directory that holds `logos_core/`: `src/` in a
-  ## checkout, the package's directory in an install (or its `src/`, when Nimble
-  ## nests it). Core's own sources, such as its programs, are found from here.
+  ## checkout or an installed package (Nimble and the Nix dependencies keep
+  ## `src/`). Core's own sources, such as its programs, are found from here. On
+  ## a phone it follows `LCN_REPO_ROOT` (DECISIONS G901).
+  rootIn("LCN_REPO_ROOT", coreRootBuilt) / "src"
 
 proc buildChild*(
     source, name, subdir: string, defines: seq[string] = @[], mm = kitMm

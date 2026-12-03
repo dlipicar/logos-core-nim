@@ -7,6 +7,7 @@
 import
   std/[atomics, monotimes, os, sequtils, strutils, tables, times, typedthreads, unicode]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ./support/requirelog
 import logos_sdk_common/cbor
 import logos_sdk_common/abi/[host, types]
@@ -38,7 +39,7 @@ import
   ../src/logos_core/testing/[shortdir, slowdown]
 import logos_sdk/testing/fixtures/meter_impl
 
-let work = currentSourcePath().parentDir.parentDir / "build" / "host" / kitVariant
+let work = scratchBase(repoRoot(1) / "build") / "host" / kitVariant
 removeDir(work)
 createDir(work)
 
@@ -1339,11 +1340,12 @@ suite "run.host-config: logos-core-nim.app-config.v1 (RUNTIME §13.3; G76)":
       check parseValue(pv).rejects("lcn.app_config")
 
   test "[RUN-0740] docs/HOST-CONFIG.md names the identifier and carries the schema verbatim":
-    let root = currentSourcePath().parentDir.parentDir
+    let root = repoRoot(1)
     let doc = readFile(root / "docs" / "HOST-CONFIG.md")
     check ("# Host configuration: `" & AppConfigFormat & "`") in doc
     check (
-      "```cddl\n" & readFile(root / "src/logos_core/runtime/host_config.cddl") & "```"
+      "```cddl\n" &
+      readFile(root / "src" / "logos_core" / "runtime" / "host_config.cddl") & "```"
     ) in doc
 
 # The test orchestrator --------------------------------------------------------------

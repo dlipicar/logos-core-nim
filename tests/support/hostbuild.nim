@@ -9,7 +9,7 @@ import std/[os, osproc, strutils]
 import logos_sdk_common/testing/testdirs, logos_sdk/testing/kitbuild
 
 const
-  root = currentSourcePath().parentDir.parentDir.parentDir
+  root = sourceDir(2)
   nimExe = getCurrentCompilerExe()
   sanitizerFlags =
     when defined(asan):

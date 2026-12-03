@@ -13,6 +13,7 @@
 
 import std/[atomics, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/engine
 import ../src/logos_core/loader/contract
 import logos_sdk_common/abi/types
@@ -28,7 +29,7 @@ import
 import ./support/[missingartifact, relayfixture]
 import logos_sdk/testing/fixtures/meter_impl
 
-let work = currentSourcePath().parentDir.parentDir / "build" / "engine" / kitVariant
+let work = scratchBase(repoRoot(1) / "build") / "engine" / kitVariant
 removeDir(work)
 createDir(work)
 

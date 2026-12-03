@@ -19,6 +19,7 @@
 
 import std/[atomics, locks, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/runtime/[engine, host, store]
 import ../src/logos_core/runtime/host_config_types except
   LcnAuthorityPolicy, LcnAuthorityPolicyAuditMap
@@ -43,8 +44,8 @@ import logos_sdk/testing/generated/meter_module_types
 import ../src/logos_core/testing/[modulehostbuild, sanitizerenv, shortdir]
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "orchestration_host"
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "orchestration_host"
 removeDir(work)
 createDir(work)
 

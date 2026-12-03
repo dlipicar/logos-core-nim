@@ -8,6 +8,7 @@
 
 import std/[atomics, monotimes, os, strutils, tables, times, typedthreads]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import ../src/logos_core/testing/sanitizerenv
 import ../src/logos_core/runtime/engine
 import logos_sdk_common/abi/[checks, types]
@@ -28,8 +29,8 @@ from logos_sdk/testing/generated/fetch_fake_module_calls import
   FetchFakeSetReadinessRequestReadinessChoiceKind, FetchFakeSetFaultRequest
 
 let
-  repo = currentSourcePath().parentDir.parentDir
-  work = repo / "build" / "storage-fetch" / kitVariant
+  repo = repoRoot(1)
+  work = scratchBase(repo / "build") / "storage-fetch" / kitVariant
 removeDir(work)
 createDir(work)
 

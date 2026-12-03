@@ -5,6 +5,7 @@
 when defined(posix) or defined(windows):
   import std/[atomics, locks, monotimes, os, strutils, times]
   import unittest2
+  import logos_sdk_common/testing/repopaths
   import ./support/requirelog
   import results
   import logos_sdk_common/abi/[host, types]
@@ -27,8 +28,8 @@ when defined(posix) or defined(windows):
   import ./support/[fakeca, remotepair, scriptedtarget]
 
   let
-    repo = currentSourcePath().parentDir.parentDir
-    work = repo / "build" / "remote-facades"
+    repo = repoRoot(1)
+    work = scratchBase(repo / "build") / "remote-facades"
   removeDir(work)
   createDir(work)
 

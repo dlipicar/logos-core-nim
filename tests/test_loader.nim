@@ -11,6 +11,7 @@
 
 import std/[algorithm, locks, os, sequtils, strutils, times]
 import unittest2
+import logos_sdk_common/testing/repopaths
 import logos_sdk_common/cbor
 from ../src/logos_core/directstatic import DirectStaticOnly
 from ../src/logos_core/runtime/callside import nil
@@ -24,7 +25,7 @@ from logos_sdk/testing/kitbuild import kitVariant
 from logos_sdk_common/testing/kitruntime import rcBinding, publishOp, publishState
 import logos_sdk/testing/fixtures/[meter_impl, sensor_impl]
 
-let work = currentSourcePath().parentDir.parentDir / "build" / "loader" / kitVariant
+let work = scratchBase(repoRoot(1) / "build") / "loader" / kitVariant
 removeDir(work)
 createDir(work)
 

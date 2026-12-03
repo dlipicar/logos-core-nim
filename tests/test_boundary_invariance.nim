@@ -16,6 +16,7 @@
 when defined(posix):
   import std/[atomics, monotimes, os, sequtils, strutils, times, typedthreads]
   import unittest2
+  import logos_sdk_common/testing/repopaths
   import ./support/requirelog
   import ../src/logos_core/testing/sanitizerenv
   import ../src/logos_core/runtime/engine
@@ -40,8 +41,8 @@ when defined(posix):
   import ../src/logos_core/testing/tls_fixtures except ENGINE
 
   let
-    repo = currentSourcePath().parentDir.parentDir
-    work = repo / "build" / "boundary-invariance" / kitVariant
+    repo = repoRoot(1)
+    work = scratchBase(repo / "build") / "boundary-invariance" / kitVariant
   removeDir(work)
   createDir(work)
 
