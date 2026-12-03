@@ -408,6 +408,13 @@ process in the `target` role (`runtime/remotesup.nim`; `remote/target.nim`):
   permitted scope includes a marked method before opening a session (defence in depth beside target
   enforcement). Dial-side TLS handshake failures are folded and recorded by cause and verifier step,
   naming no peer (RUN-0587).
+- **A `connect_remote` this Runtime refuses itself** is NOT_AUTHORISED for the module and leaves one of
+  three diagnostics (RUN-0587), each with the consumer and the Runtime it asked for:
+  `connect_remote to the Runtime <id>: not enrolled for consumer <c>`,
+  `…: denied by decision <decision> for consumer <c>`, and
+  `…: no authority decision could be obtained or validated (<decision>) for consumer <c>`. They are
+  folded like the failed handshakes above, per consumer and kind (and per Runtime, for an enrolled one):
+  a line that stands for several names the last of them and ends in `(<n> since the last such line)`.
 
 ## Remote-module facades and continuations (G355, G356, G697, G698)
 

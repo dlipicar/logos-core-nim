@@ -33,8 +33,9 @@ import logos_sdk_common/cbor
 import logos_sdk_common/contracts/rc_types
 import logos_sdk_common/hash/hashinput
 import logos_sdk_common/iface/[accept, outcome, payload, provider, surface]
-import ../remote/carrier
+import ../remote/[carrier, failfold]
 import ../transport/[boundary, envelope, hello, limits, session]
+from ../transport/tls/trust import isRuntimeId
 import
   ./[plumbing, rcaddress, rccallbacks, remotemarked, remoterecords, remotesup, routes]
 from ./routing import RuntimeControlModule
@@ -260,6 +261,7 @@ type
     smRetainResolvedRoute
     smAuthorityChanged
     smReauthorized
+    smRefused
 
   SrcMsg = object
     kind: SrcMsgKind
@@ -312,6 +314,10 @@ type
     stopping: Table[(string, string), MonoTime]
       ## [G575] attempts whose consumer stops, and until when: they open only
       ## what a forwarded `close_route` or `renew_route` needs, and no longer
+    refused: Fold[RefusalKey] ## [RUN-0587] refusals of `connect_remote` held
+    refusedLast: Table[RefusalKey, string] ## the last one held, per key
+
+  RefusalKey = (string, string) ## (consumer, what refused it)
 
   SrcReplySlot = object
     ch: Channel[SrcReply]
@@ -446,9 +452,10 @@ func toErrorCode(v: uint8): ErrorCode =
 
 proc authorize(
     r: RemoteSrc, consumer, attempt, targetRuntime: string, expectedRoot: Digest
-): tuple[verdict: AuthVerdict, until: Opt[uint64], error: EngineError] =
+): tuple[verdict: AuthVerdict, until: Opt[uint64], error: EngineError, by: Opt[string]] =
   ## [G574] One evaluation of the consumer's `connect_remote` scope. The
-  ## outcome decides, never a code.
+  ## outcome decides, never a code. `by` is the evaluation's decision; none
+  ## when nothing was evaluated (the consumer is not running).
   let rep = r.engine.call(
     plumbing.Request(
       kind: rqConnectRemoteAuth,
@@ -459,6 +466,8 @@ proc authorize(
     )
   )
   let decided = rep.answers.len == 1
+  if decided:
+    result.by = Opt.some(rep.answers[0].decisionId)
   if rep.error.isSome:
     result.error = rep.error.get
     if decided and rep.answers[0].outcome in {azAllow, azDeny}:
@@ -467,6 +476,30 @@ proc authorize(
     result.verdict = avAllow
     if decided:
       result.until = rep.answers[0].validUntil
+
+func shown(runtime: string): string =
+  ## A Runtime named by a module or a peer, for a diagnostic: the contract lets
+  ## the id be any text.
+  if isRuntimeId(runtime): runtime else: "(no Runtime id)"
+
+proc noteRefused(
+    r: RemoteSrc, consumer, targetRuntime, what: string, how: string, ofRuntime = true
+) =
+  ## [SPEC RUNTIME l.3140-3155 (RUN-0587)] A `connect_remote` this Runtime
+  ## refuses itself, kept for its observation. The Runtime is the one the
+  ## consumer asked for. Refusals of the same consumer and kind are folded
+  ## (`failfold.nim`), since a module may ask in a loop; `ofRuntime`: per
+  ## Runtime, of which there are no more than are enrolled.
+  r.tell(
+    SrcMsg(
+      kind: smRefused,
+      textA: consumer,
+      textB: (if ofRuntime: what & " " & targetRuntime else: what),
+      textC:
+        "connect_remote to the Runtime " & shown(targetRuntime) & ": " & how &
+        " for consumer " & consumer,
+    )
+  )
 
 proc engineMain(r: RemoteSrc) {.thread.} =
   while true:
@@ -1297,8 +1330,20 @@ proc intercept(
       return SrcReply(ok: false, failure: kept.error)
   SrcReply(ok: true)
 
+proc nowMs(): int64 =
+  getMonoTime().ticks div 1_000_000
+
+proc reportRefused(
+    r: RemoteSrc, st: var ActorState, held: openArray[(RefusalKey, uint64)]
+) =
+  ## The refusals a window held: how many, and the last of them in full.
+  for (k, count) in held:
+    var last = ""
+    discard st.refusedLast.pop(k, last)
+    r.engine.diagnose(last & " (" & $count & " since the last such line)")
+
 proc hasActiveDeadlines(st: ActorState): bool =
-  if st.openWaiters.len > 0 or st.lastCalls.len > 0:
+  if st.openWaiters.len > 0 or st.lastCalls.len > 0 or st.refused.due.isSome:
     return true
   for b in st.bindings.values:
     if b.phase in {bpOpen, bpStopping} and b.stopDeadline.isSome:
@@ -1377,6 +1422,7 @@ proc tickDeadlines(r: RemoteSrc, st: var ActorState) =
       st, b, ecTransport, "the remote call exceeded the instance stop deadline (G575)",
       flOwn,
     )
+  r.reportRefused(st, st.refused.ended(nowMs()))
 
 proc notUsable(b: RemoteBindingObj): Opt[SrcReply] =
   ## Why binding `b` admits no new operation; none: it does.
@@ -1448,6 +1494,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       wipe(sr.ticket)
     st.routes.clear()
     st.sessionRunByConn.clear()
+    r.reportRefused(st, st.refused.rest)
     return false
   of smOutboundFrame:
     let run = m.u64
@@ -1548,6 +1595,12 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
   of smCheckEnroll:
     let okEnr = m.textA in st.enrolled
     answer(m.reply, SrcReply(ok: okEnr, textA: st.localRuntimeId, u64: st.authSeq))
+  of smRefused:
+    let k: RefusalKey = (m.textA, m.textB)
+    if st.refused.hold(k, nowMs()):
+      st.refusedLast[k] = m.textC
+    else:
+      r.engine.diagnose(m.textC)
   of smOpenRcWait:
     let run = m.u64
     let until = st.stopping.getOrDefault((m.textB, m.textC))
@@ -2337,12 +2390,28 @@ proc openRcConn(
   ## `once` connection, which has no callbacks.
   let enr = r.ask(SrcMsg(kind: smCheckEnroll, textA: targetRuntime))
   if not enr.ok:
+    if enr.cause != flOwn and not skipLocalAuth:
+      r.noteRefused(
+        consumer, targetRuntime, "enrollment", "not enrolled", ofRuntime = false
+      )
     return err(callError(ecNotAuthorised, "not authorised", enr.cause))
   let localRuntimeId = enr.textA
   var authUntil: Opt[uint64]
   if not skipLocalAuth:
     let auth = r.authorize(consumer, attempt, targetRuntime, expectedRoot)
     if auth.verdict != avAllow:
+      if auth.by.isSome:
+        if auth.verdict == avRefuse:
+          r.noteRefused(
+            consumer, targetRuntime, "denial", "denied by decision " & auth.by.get
+          )
+        else:
+          r.noteRefused(
+            consumer,
+            targetRuntime,
+            "evaluation",
+            "no authority decision could be obtained or validated (" & auth.by.get & ")",
+          )
       return err(callError(auth.error.code, auth.error.message, flOwn))
     authUntil = auth.until
   if isQuic:

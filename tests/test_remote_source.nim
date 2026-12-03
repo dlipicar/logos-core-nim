@@ -793,6 +793,86 @@ when defined(posix) or defined(windows):
       check p.targetLines ==
         @[wrongPeer, failedTargetText(HandshakeFailure(cause: fcTls), 1)]
 
+    proc refusedLines(p: RemotePair): seq[string] =
+      ## [RUN-0587] The source's records of the `connect_remote`s it refused.
+      for line in p.src.diagnostics():
+        let i = line.find("connect_remote to the Runtime ")
+        if i >= 0:
+          result.add(line[i .. ^1])
+
+    test "[RUN-0587] a connect_remote this Runtime refuses itself leaves its own record: not enrolled, denied by the authority, and no decision obtained":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(
+          srcEnrolled: @[partyB, partyC],
+          srcPolicy: denying(
+            deny(operation = "connect_remote", target = partyC.id),
+            deny(
+              operation = "connect_remote",
+              target = partyB.id,
+              outcome = azEvaluationFailed,
+            ),
+          ),
+        ),
+      )
+      defer:
+        p.finish()
+      const To = "connect_remote to the Runtime "
+      proc refusedAs(target: string): string =
+        ## The new record, without what it says of the decision's id.
+        let before = p.refusedLines.len
+        var rb: LogosRuntimeControlBinding
+        check connectRem(p.c1Rc, target, p.dstPort, p.rcRoot, rb).code == ecNotAuthorised
+        check rb.noBinding
+        require until(p.refusedLines.len == before + 1)
+        result = p.refusedLines[^1]
+        let asked = p.src.answers.filterIt(it.request.operation == "connect_remote")
+        if asked.len > 0:
+          result = result.replace(asked[^1].decisionId, "<id>")
+
+      const Unenrolled = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+      check refusedAs(Unenrolled) == To & Unenrolled & ": not enrolled for consumer c1"
+      check refusedAs(partyC.id) ==
+        To & partyC.id & ": denied by decision <id> for consumer c1"
+      check refusedAs(partyB.id) ==
+        To & partyB.id &
+        ": no authority decision could be obtained or validated (<id>) for consumer c1"
+
+    test "[RUN-0587] a module that asks for refused Runtimes in a loop does not flood the retained records, and each refusal is counted":
+      const Asks = 300
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      for i in 0 ..< Asks:
+        var rb: LogosRuntimeControlBinding
+        # Another id each time, and one that is none.
+        let id =
+          if i == Asks - 1:
+            "line one\nline two"
+          else:
+            "aaaaaaaa-bbbb-4ccc-8ddd-" & align($i, 12, '0')
+        check connectRem(p.c1Rc, id, p.dstPort, p.rcRoot, rb).code == ecNotAuthorised
+      proc counted(): int =
+        ## What the records say in all.
+        for line in p.refusedLines:
+          let i = line.rfind(" (")
+          if line.endsWith(" since the last such line)"):
+            result += parseInt(line[i + 2 ..< line.len].split(' ')[0])
+          else:
+            inc result
+
+      require until(counted() == Asks)
+      check p.refusedLines.len <= 10 # one at once, then one per window
+      check p.refusedLines[^1].startsWith(
+        "connect_remote to the Runtime (no Runtime id): not enrolled for consumer c1 ("
+      )
+
     test "[IFC-0495] [IFC-0496] [IFC-0502] an endpoint that is not one deterministic value naming another Runtime at a remote address is INVALID_PARAMS, with no binding and nothing dialed":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(w, s, partyA, partyB, partyC)

@@ -37,8 +37,10 @@ type
     windowMs: int64
     endsAt: int64
 
-  FailFold* = object
-    slots: Table[FoldKey, Slot]
+  Fold*[K] = object ## The fold itself, over any key.
+    slots: Table[K, Slot]
+
+  FailFold* = Fold[FoldKey]
 
   FoldReport* = object
     failure*: HandshakeFailure
@@ -55,55 +57,67 @@ func failureOf(k: FoldKey): HandshakeFailure =
 func report(k: FoldKey, count: uint64): FoldReport =
   FoldReport(failure: failureOf(k), count: count)
 
+proc hold*[K](fold: var Fold[K], k: K, now: int64): bool =
+  ## One failure of key `k` at `now`: true when it is held for its window's
+  ## end; false when `k` had no window open and it is to be reported at once.
+  fold.slots.withValue(k, slot):
+    if slot.held < high(uint64):
+      inc slot.held
+    return true
+  fold.slots[k] = Slot(held: 0, windowMs: FoldWindowMs, endsAt: now + FoldWindowMs)
+  false
+
 proc add*(fold: var FailFold, f: HandshakeFailure, now: int64): Opt[FoldReport] =
   ## One failure at `now`: the report to send at once, for a key with no
   ## window open; none when the failure is held for its window's end.
   let k = keyOf(f)
-  fold.slots.withValue(k, slot):
-    if slot.held < high(uint64):
-      inc slot.held
-    return Opt.none(FoldReport)
-  fold.slots[k] = Slot(held: 0, windowMs: FoldWindowMs, endsAt: now + FoldWindowMs)
-  Opt.some(report(k, 1))
+  if fold.hold(k, now):
+    Opt.none(FoldReport)
+  else:
+    Opt.some(report(k, 1))
 
-proc due*(fold: FailFold): Opt[int64] =
+proc due*[K](fold: Fold[K]): Opt[int64] =
   ## When the next window ends; none when no window is open.
   for slot in fold.slots.values:
     if result.isNone or slot.endsAt < result.get:
       result = Opt.some(slot.endsAt)
 
-proc sorted(reports: var seq[FoldReport]) =
-  reports.sort(
-    proc(a, b: FoldReport): int =
-      cmp(keyOf(a.failure), keyOf(b.failure))
-  )
-
-proc tick*(fold: var FailFold, now: int64): seq[FoldReport] =
-  ## The windows that ended by `now`: each that held failures reports them and
-  ## opens the next, twice as wide (to `FoldWindowMaxMs`), from `now`; a quiet
-  ## one closes. Reports in key order.
-  var quiet: seq[FoldKey]
+proc ended*[K](fold: var Fold[K], now: int64): seq[(K, uint64)] =
+  ## The windows that ended by `now`: each that held failures gives its key and
+  ## their count and opens the next, twice as wide (to `FoldWindowMaxMs`), from
+  ## `now`; a quiet one closes. In key order.
+  var quiet: seq[K]
   for k, slot in fold.slots.mpairs:
     if slot.endsAt > now:
       continue
     if slot.held == 0:
       quiet.add(k)
     else:
-      result.add(report(k, slot.held))
+      result.add((k, slot.held))
       slot.held = 0
       slot.windowMs = min(slot.windowMs * 2, FoldWindowMaxMs)
       slot.endsAt = now + slot.windowMs
   for k in quiet:
     fold.slots.del(k)
-  result.sorted()
+  result.sort()
 
-proc flush*(fold: var FailFold): seq[FoldReport] =
+proc rest*[K](fold: var Fold[K]): seq[(K, uint64)] =
   ## At a stop: every held count, in key order; the fold is then empty.
   for k, slot in fold.slots.pairs:
     if slot.held > 0:
-      result.add(report(k, slot.held))
+      result.add((k, slot.held))
   fold.slots.clear()
-  result.sorted()
+  result.sort()
+
+proc tick*(fold: var FailFold, now: int64): seq[FoldReport] =
+  ## `ended`, as reports.
+  for (k, count) in fold.ended(now):
+    result.add(report(k, count))
+
+proc flush*(fold: var FailFold): seq[FoldReport] =
+  ## `rest`, as reports.
+  for (k, count) in fold.rest:
+    result.add(report(k, count))
 
 proc windowOf*(fold: FailFold, f: HandshakeFailure): Opt[int64] =
   ## The width of `f`'s key's open window; none when it has none.
