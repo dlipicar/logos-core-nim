@@ -568,7 +568,9 @@ proc materializeRemoteHandle(
     opened: OpenedSession,
     outRoute: ptr LogosRouteHandle,
 ): LogosResult =
+  let src = cast[RemoteSrc](engine.remoteSrc)
   let set = acceptSchemaResponse(schema, AcceptOptions(system: true)).valueOr:
+    src.closeSession(opened)
     return status(ecInvalidParams, "invalid construction input: " & error)
   let schemaPtr =
     if schema.len == 0:
@@ -604,6 +606,7 @@ proc materializeRemoteHandle(
     )
   )
   if reply.error.isSome:
+    src.closeSession(opened)
     freeHandle(h)
     return status(reply.error.get)
   h.conn = reply.conn
@@ -947,6 +950,7 @@ proc hookMaterializeHosted(
       )
     )
   let set = acceptSchemaResponse(schema, AcceptOptions(system: true)).valueOr:
+    r.closeSession(opened)
     return Opt.some(
       Result[HostedRemoteMaterialize, EngineError].err(
         engineError(ecInvalidParams, "invalid construction input: " & error)
@@ -970,6 +974,7 @@ proc hookMaterializeHosted(
     )
   )
   if reply.error.isSome:
+    r.closeSession(opened)
     return Opt.some(Result[HostedRemoteMaterialize, EngineError].err(reply.error.get))
   Opt.some(
     Result[HostedRemoteMaterialize, EngineError].ok(

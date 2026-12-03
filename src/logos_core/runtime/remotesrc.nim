@@ -2715,6 +2715,12 @@ proc openRouteSession*(
     )
   )
 
+proc closeSession*(r: RemoteSrc, opened: OpenedSession) =
+  ## The session gets no handle: it ends now, not when its local ticket expires.
+  if r.enter():
+    r.sup.post(opened.run, [toMessage(LcnRchCloseConn(id: opened.connId))])
+    r.leave()
+
 # Forwarded renew_route / close_route on local binding (RUN-1125, TXT-0163, G572) ------------
 
 proc hasRoute*(r: RemoteSrc, consumer, routeId: string): bool =

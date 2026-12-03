@@ -600,6 +600,34 @@ when defined(posix) or defined(windows):
           check used < 500
       rb.vtable.release(addr rb)
 
+    when defined(posix):
+      test "[IMPL] a provider session whose materialization then fails ends at once, not at its local ticket's 60 s":
+        let (w, s) = nextCaseDir()
+        let p =
+          newRemotePair(w, s, partyA, partyB, partyC, PairOpts(dstAllowVault: true))
+        defer:
+          p.finish()
+        var rb: LogosRuntimeControlBinding
+        require connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecOk
+        defer:
+          rb.vtable.release(addr rb)
+        let est = establishOn(addr rb, "k-left", p.meterRoot, p.meterP)
+        require est.code == ecOk
+        let route = est.routes[0].route
+        # The target process serves its local leg; nothing finds it any more.
+        var moved = 0
+        for path in toSeq(walkDirRec(s / "src")):
+          if path.endsWith(".sock"):
+            moveFile(path, path & ".away")
+            inc moved
+        check moved > 0
+        var h: LogosRouteHandle
+        check materializeOn(addr rb, route, p.meterRoot, p.meterSchema, h).code != ecOk
+        # The session was there, and its connection ended.
+        check until(
+          p.dst.diagnostics.anyIt((" of route " & route & " ended: its ") in it)
+        )
+
     test "[RUN-0577] [RUN-0578] [IFC-0499] target denies meter while source allows -> refused with no route; target allow recorded":
       let (w, s) = nextCaseDir()
       let p = newRemotePair(
