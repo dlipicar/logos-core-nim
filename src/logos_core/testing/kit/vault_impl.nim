@@ -53,6 +53,9 @@ var
 
 initLock(vaultLock)
 
+var heldFileLock: Lock
+initLock(heldFileLock)
+
 proc vaultReset*() =
   ## Every slot empty and zeroed.
   withLock vaultLock:
@@ -177,12 +180,16 @@ proc `fetch`(
 
 proc hold(v: Vault) =
   let dir = v.stateDir.get("/nonexistent")
-  try:
-    let f = open(dir / "held", fmAppend)
-    f.write("held\n")
-    f.close()
-  except CatchableError:
-    discard
+  # [IMPL] One append at a time, as the meter fixture's `noteHeld` does (logos-sdk-nim
+  # meter_impl.nim): on Windows, threads appending at once can write over each other's
+  # lines, and a test counts one line for each held call.
+  withLock heldFileLock:
+    try:
+      let f = open(dir / "held", fmAppend)
+      f.write("held\n")
+      f.close()
+    except CatchableError:
+      discard
   var waited = 0
   while not v.services.isCancelled and not fileExists(dir / "open") and waited < 60_000:
     sleep(1)
