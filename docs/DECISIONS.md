@@ -11696,6 +11696,71 @@ their history.
   `a_lost_reply_is_told_from_a_refusal` and the record table's. The lost reply has a unit test only.
 - **Status:** built 2026-12-02 (logos-blockchain `b1b51ca2e`, `091c53e9f`); accepted by planning 2026-12-03.
 
+### G780 — rln_module's `_destroy` fails the outbound calls that wait (amends G554's status)
+- **Kind:** IMPL (review of 2026-12-02, its item G13), on G554 · **Specs:** INTERFACE l.2100 (`_MODULE_destroy`
+  stops or joins residual work).
+- **What was wrong:** G554 has `_destroy` fail every outbound call before the crate's `stop()`. The port to the Rust
+  SDK only refused new calls. One that was already out ended with the route's close, after the lanes had waited
+  their 200 ms, so its worker was left in a handler.
+- **Decision:** each outbound call registers its completion. `_destroy` fails those still waiting, right after it
+  takes the dispatch away and before `stop()`. Whatever ends a call first takes the completion, so it runs once.
+- **Where G554 is:** G542, G550 to G559 and G650 to G656 are the delivery set's rows on the branch `n5d-core-docs`,
+  not merged yet. This row's amendment goes into G554 when they come.
+- **Tests:** `destroy_with_a_read_out`, which failed before with four lane workers left; it also checks that the
+  fast lane answers while the general one is held.
+- **Status:** built 2026-12-02 (logos-rln-modules `311e251`); accepted by planning the same day at `42c2dd3`.
+
+### G781 — lez_rln_module's timer reads its deadlines again after it wakes any
+- **Kind:** IMPL (review item G13), on G652 · **Specs:** none.
+- **What was wrong:** the timer thread computed its next deadline, let the lock go to wake the ones that were due,
+  and then waited for the deadline it had computed before. One set in between was slept past, for good when nothing
+  else was set. The payer queue's polls, the end of the hold and the 150 s bound all come from this timer (G652).
+- **Decision:** it looks at its deadlines again after waking any.
+- **Tests:** `the_timer_keeps_a_deadline_set_while_it_wakes_another`, which failed before.
+- **Status:** built 2026-12-02 (logos-rln-modules `1832adc`); accepted by planning the same day at `42c2dd3`.
+
+### G782 — lez_rln_module's payer queue takes its bounds and two crate calls from its constructor
+- **Kind:** IMPL (review item G13), on G652 to G655 · **Specs:** INTERFACE l.2112, l.2114-2115, l.3309 (the note).
+- **Decision:** the queue takes its bounds and its two crate calls from its constructor, so that a test gives short
+  ones over a fake crate. The shipped values are unchanged: 150 s, 300 s, 2 s and 4. A test names them.
+- **Tests:** the payer queue's cases (`payer_tests.rs`), on a module thread and a lane of the test's own.
+- **Status:** built 2026-12-02 (logos-rln-modules `0aff845`); accepted by planning the same day at `42c2dd3`.
+- **Note 2026-12-02 (G655; Fable's ruling, taken by planning;
+  `tier5-plans/fable-checks/g655-destroy-sent-registration.md`):** when the queue stops, it ends the waiter whose
+  registration was already sent as cancelled, as the Nim queue did, and keeps `stopping` for those not yet sent
+  (`8250e39`; the test `stop_answers_every_caller_and_leaves_no_task` asserts it). G655's sentence, for its row on
+  `n5d-core-docs`: "The caller of a registration already sent is answered CANCELLED when the Runtime cancels before
+  destroy, and NOT_READY by the SDK when it does not (G338). In both cases the registration may have left, and may
+  land." The README says to read `get_membership` after any invocation failure before sending again, and what a
+  retry can cost (`1d515bf`).
+
+### G783 — The whole-module tests of rln_module and lez_rln_module
+- **Kind:** IMPL (review item G13), on G111, G555 · **Specs:** RUNTIME l.3657 (a lost realization is `error`, and
+  its routes fail).
+- **What was wrong:** the suites that drove the whole module went with the port to the Rust SDK.
+- **Decision:**
+  - A test drives the module through its exports, as a Module Host does, and answers its route and its calls to
+    lez_rln_module from a script. One process holds one instance (G111), so each suite is one test binary.
+  - On macOS they run only as a Nix build user (G555's guard).
+  - **The lost-host test** runs a module hosted under a real logosd, with the SDK's hosted harness and the logosd of
+    its lock, calls it, and ends its host with SIGABRT: for the Runtime that is the end a panic makes (G784). No
+    panic trigger ships.
+- **Tests:** `one_dispatch_per_call`, `destroy_while_waiting_for_funds`, `destroy_with_a_read_out`;
+  `test_host_lost.py` with the checks `rln-module-host-lost` and `lez-rln-module-host-lost`, on Linux.
+- **Status:** built 2026-12-02 (logos-rln-modules `ea11f6f`, `0902b8d`); accepted by planning the same day at
+  `42c2dd3`.
+
+### G784 — Both RLN crates keep `panic = "abort"`
+- **Kind:** IMPL (Fable's ruling, taken by planning, 2026-12-02; review item G13) · **Specs:** RUNTIME l.3657.
+- **Decision:** both crates keep `[profile.release] panic = "abort"`, as upstream ships it. Their own threads are
+  outside the SDK's guard and were shipped fail-stop: without `abort`, a panic on one of them would end that thread
+  only, and the instance would keep serving.
+  - **What it costs,** in both READMEs' Limits: a panic ends the host process, with no `MODULE_ERROR` answer, no
+    `report_failure`, no `_destroy` and no SDK teardown, and the wipes owed on a failure path do not run.
+  - **Never `direct_dynamic`:** there the process is the Runtime's.
+- **Tests:** G783's lost-host checks.
+- **Status:** decided and documented 2026-12-02 (logos-rln-modules `42c2dd3`); accepted by planning the same day.
+
 ### G754 — `lcn.metrics_source`: one interface for a node module's metrics
 - **Kind:** IMPL (built 2026-12-01 with the module ports the owner approved that day; this row was missing, review
   of 2026-12-02, item G10) · **Specs:** INTERFACE l.318-322 (`_implements`, and the bare names of all a module's
@@ -15326,6 +15391,11 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G761 | a stake locked by `blend_join_as_core_node` stays locked until the library is fixed (amends G479) | Owner | 11 |
 | G762 | the blockchain module keeps `report_failure`'s call until it has an outcome | IMPL | 11 |
 | G763 | a spend whose outcome the module cannot know is recorded `interrupted` (amends G472) | IMPL | 11 |
+| G780 | rln_module's `_destroy` fails the outbound calls that wait (amends G554's status) | IMPL | 11 |
+| G781 | lez_rln_module's timer reads its deadlines again after it wakes any | IMPL | 11 |
+| G782 | lez_rln_module's payer queue takes its bounds and two crate calls from its constructor | IMPL | 11 |
+| G783 | the whole-module tests of rln_module and lez_rln_module | IMPL | 11 |
+| G784 | both RLN crates keep `panic = "abort"` | IMPL | 11 |
 | G754 | `lcn.metrics_source`: one interface for a node module's metrics | IMPL | 11 |
 | G482 | an inspection holds its contracts as their encodings | IMPL | 9 |
 | G490 | the Package Manager's system mark | IMPL (Q1 (a)) | 9 |
