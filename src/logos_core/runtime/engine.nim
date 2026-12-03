@@ -6329,6 +6329,7 @@ proc lifecycleCall(st: State, q: Request, x: Inst) =
             facadeWork: fwStart,
             provider: f.providerId,
             facadeTargetRuntime: f.target.runtimeInstanceId,
+            facadeStops: f.stops,
           )
         )
       )
@@ -6339,13 +6340,16 @@ proc lifecycleCall(st: State, q: Request, x: Inst) =
       # continuation-resolved routes).
       let wasRunning = f.localStarted or f.procRun != 0
       inc f.configGen
+      inc f.stops
       f.localStarted = false
       f.procFailed = false
       f.procFailReason = Opt.none(string)
       f.procRun = 0
       f.reflected = ReflectedState()
       if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
-        st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, f.providerId)
+        st.shared.remoteSrcHooks.endFacadeRoutes(
+          st.shared.remoteSrc, f.providerId, $rfProviderUnavailable
+        )
       st.emitFacadeState(f)
       let bytes = st.facadeLifecycleResponse(rmStopModule, f).valueOr:
         q.reply.answerError(ecModule, "the response cannot be encoded")
@@ -6358,7 +6362,12 @@ proc lifecycleCall(st: State, q: Request, x: Inst) =
 
 proc facadeLifecycleCommit(st: State, q: Request) =
   ## [5-7b; RUN-1045..1050] Phase 2 of facade `start_module` after the
-  ## dedicated target process reached `target_ready`.
+  ## dedicated target process reached `target_ready`. For a `stop_module`, which
+  ## phase 1 committed: whether its process is still to be stopped (`pending`).
+  if q.rc.m == rmStopModule:
+    let f = st.facades.getOrDefault(q.module)
+    q.reply.answer(Reply(pending: f.isNil or not f.localStarted))
+    return
   discard st.caller(q).valueOr:
     q.reply.answerError(error.code, error.message)
     return
@@ -6366,6 +6375,11 @@ proc facadeLifecycleCommit(st: State, q: Request) =
   let f = st.facades.getOrDefault(q.module)
   if f.isNil:
     q.reply.answerError(ecNotAuthorised, "not authorised")
+    return
+  if f.stops != q.facadeStops:
+    # [SPEC RUNTIME l.3543-3548; G697] A stop accepted after phase 1 stands:
+    # starting the facade again takes a later start.
+    q.reply.answerError(ecNotReady, "the facade was stopped")
     return
   inc f.configGen
   f.localStarted = true
@@ -6405,7 +6419,9 @@ proc facadeProcEnded(st: State, provider: string, run: uint64, how: string) =
   f.procFailReason = Opt.some("facade process " & how)
   f.procRun = 0
   if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
-    st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, f.providerId)
+    st.shared.remoteSrcHooks.endFacadeRoutes(
+      st.shared.remoteSrc, f.providerId, $rfFacadeFailed
+    )
   st.emitFacadeState(f)
 
 func rcState(s: ModuleState): LogosNSRuntimeControlState =
@@ -7028,17 +7044,57 @@ proc parseFacadeFailure(code: string): Opt[FacadeFailure] =
       return Opt.some(f)
   Opt.none(FacadeFailure)
 
+proc mayForget(st: State, f: Facade, consumer: string): bool =
+  ## [SPEC RUNTIME l.3044, l.3050; G697] Whether `consumer`'s refresh may find
+  ## that the target lists the provider `f` learned no longer: only the
+  ## consumer whose refresh learned it, whose view showed it once, or any
+  ## consumer when that one is no longer live.
+  if f.target.provider.isSome or f.reflected.remoteProvider.isNone:
+    return false
+  if f.reflected.learnedBy == consumer:
+    return true
+  let x = st.instances.getOrDefault(f.reflected.learnedBy)
+  x.isNil or x.state notin {msLoaded, msReady}
+
 proc facadeRefreshCommit(st: State, q: Request) =
   ## [5-7b; RUN-0609, RUN-0610, RUN-1045..1049, RUN-1059, RUN-1174..1176]
   ## Commits a consumer-attributed facade refresh result ONLY when the facade
   ## record still exists, is locally started, and its `configGen` matches the
-  ## generation under which the refresh began.
+  ## generation under which the refresh began. The answer is `ready` while the
+  ## facade is usable as that generation.
   let c = q.facadeRefresh
   let f = st.facades.getOrDefault(c.providerId)
   if f.isNil or not f.localStarted or f.procFailed or f.configGen != c.configGen:
     q.reply.answer(Reply())
     return
-  let prevRemoteProv = f.reflected.remoteProvider
+  if c.forgot.isSome and f.reflected.remoteProvider == c.forgot:
+    f.forgetProvider()
+  if not c.ready and c.failureCode.len == 0:
+    # [SPEC RUNTIME l.3044, l.3063, l.3177; G697] The answer shows no state.
+    q.reply.answer(Reply(ready: f.reflected.ready))
+    return
+  if not c.ready and c.unselected and f.reflected.remoteProvider.isSome and
+      c.shownOf != f.reflected.remoteProvider:
+    # [SPEC RUNTIME l.3044; G697] The refresh named no provider, and another
+    # consumer's learned one meanwhile: what it shows is another provider's.
+    q.reply.answer(Reply(ready: f.reflected.ready))
+    return
+  if c.observedNs != 0 and c.observedNs < f.reflected.observedNs:
+    # [SPEC RUNTIME l.3194-3195; RUN-1176; G697] Two refreshes of one
+    # generation: the target's later answer stands, whichever commits last.
+    q.reply.answer(Reply(ready: f.reflected.ready))
+    return
+  let known = f.reflected.remoteProvider
+  let provider = if c.remoteProvider.isSome: c.remoteProvider else: known
+  var surface = c.surface
+  var surfaceContracts = c.surfaceContracts
+  if surface.len == 0 and provider == known and c.failureCode != $ffContractMismatch:
+    # [RUN-1175; G697] This refresh read no surface (its consumer may not, or
+    # nothing answered): the one another read of the same provider stays.
+    surface = f.reflected.surface
+    surfaceContracts = f.reflected.surfaceContracts
+  # Read before: under refc the constructor below empties `f.reflected` first.
+  let learnedBy = if provider == known: f.reflected.learnedBy else: c.consumer
   f.reflected = ReflectedState(
     valid: true,
     ready: c.ready,
@@ -7046,17 +7102,23 @@ proc facadeRefreshCommit(st: State, q: Request) =
       (if c.ready: Opt.none(FacadeFailure) else: parseFacadeFailure(c.failureCode)),
     reason: c.reason,
     refreshedAtNs: st.monoNow,
-    remoteProvider: (if c.remoteProvider.isSome: c.remoteProvider else: prevRemoteProv),
-    surface: c.surface,
-    surfaceContracts: c.surfaceContracts,
+    observedNs: c.observedNs,
+    remoteProvider: provider,
+    learnedBy: learnedBy,
+    surface: surface,
+    surfaceContracts: surfaceContracts,
   )
   if not c.ready and st.shared.remoteSrc != nil and
       st.shared.remoteSrcHooks.endFacadeRoutes != nil:
     # [RUN-0610, RUN-1176] Terminate existing directly-backed routes when fresh
     # reflection shows the target became unusable.
-    st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, f.providerId)
+    st.shared.remoteSrcHooks.endFacadeRoutes(
+      st.shared.remoteSrc,
+      f.providerId,
+      $toRouteFailureCode(f.reflected.failure.get(ffRemoteStateUnknown)),
+    )
   st.emitFacadeState(f)
-  q.reply.answer(Reply())
+  q.reply.answer(Reply(ready: c.ready))
 
 proc facadeEstablishRetain(st: State, q: Request) =
   ## [5-7b] Retains the redacted `establish_route` response for `request_key`
@@ -7295,6 +7357,7 @@ proc establish(st: State, q: Request, x: Inst) =
           targetRuntime: f.target.runtimeInstanceId,
           targetAddress: f.target.address,
           targetProvider: facadeRemoteProvider(f),
+          mayForget: st.mayForget(f, x.id),
           targetModule: f.target.module,
           primaryContract: f.primaryContract,
           implements: f.implements,
@@ -7551,6 +7614,12 @@ proc pumpReauth(st: State) =
     if r != nil and r.reauth == raQueued and not r.isTerminal:
       st.startReauth(r)
 
+proc remoteAuthorityChanged(st: State) =
+  ## [G574] The `connect_remote` bindings depend on the authority as routes do;
+  ## `remotesrc` evaluates them again.
+  if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.authorityChanged != nil:
+    st.shared.remoteSrcHooks.authorityChanged(st.shared.remoteSrc)
+
 proc reauthRoutes(st: State, grant: string) =
   ## [SPEC CA l.931-944; CAP-0188, CAP-0359; S8b-2 interim (TF-33)] After a
   ## `policy_changed` (`grant` empty) or the revocation or expiry of a grant
@@ -7564,6 +7633,7 @@ proc reauthRoutes(st: State, grant: string) =
       r.reauth = raQueued
       st.reauthQueue.addLast(r.id)
   st.pumpReauth()
+  st.remoteAuthorityChanged()
 
 proc invalidateRoutes(st: State) =
   ## [SPEC CA l.895-899; CAP-0173, CAP-0174] Binding loss: every route the
@@ -7573,6 +7643,7 @@ proc invalidateRoutes(st: State) =
   for r in st.routes.values:
     if r.authority and not r.isTerminal:
       r.reauth = raNeeded
+  st.remoteAuthorityChanged()
 
 proc routeAuthorized(st: State, r: Route): Opt[EngineError] =
   ## [SPEC CA l.895-899, l.931-936; CAP-0173, CAP-0174, CAP-0188] None when
@@ -11218,23 +11289,29 @@ proc hostedReleased(st: State, q: Request) =
 proc connectRemoteAuth(st: State, q: Request) =
   ## [G574] Checks the consumer's attempt and evaluates one unconstrained
   ## remote `runtime-control` scope for `q.instance` (target Runtime) and
-  ## `q.root` (expected Runtime Control contract root).
+  ## `q.root` (expected Runtime Control contract root). The decision is in
+  ## `answers`.
   let x = st.caller(q).valueOr:
     q.reply.answerError(error.code, error.message)
     return
-  st.require(
-    q,
-    AuthzRequest(
-      action: aaRuntimeControl,
-      operation: "connect_remote",
-      consumer: x.id,
-      target: q.instance,
-      targetRuntime: q.instance,
-      contract: @(q.root),
-    ),
-  )
+  let d = st.decide(
+    [
+      AuthzRequest(
+        action: aaRuntimeControl,
+        operation: "connect_remote",
+        consumer: x.id,
+        target: q.instance,
+        targetRuntime: q.instance,
+        contract: @(q.root),
+      )
+    ]
+  ).valueOr:
+    return
+  if not d[0].allows:
+    q.reply.answer(Reply(error: Opt.some(notAuthorised()), answers: d))
+    return
   st.requireReady(q)
-  q.reply.answer(Reply())
+  q.reply.answer(Reply(answers: d))
 
 proc materializeRemote(st: State, q: Request) =
   ## [G416, G573] Records a source-side remote route in `st.srcRoutes` and
@@ -11272,13 +11349,15 @@ proc materializeRemote(st: State, q: Request) =
       consumerAttempt: q.attempt,
     )
     st.srcRoutes[k] = r
+  elif r.isTerminal:
+    # [SPEC RUNTIME l.3341, l.3549; RUN-1049] An ended route is never set back
+    # to ready; its handles and links ended with it.
+    q.reply.answerError(r.endCode, "the remote route is " & $r.state)
+    return
   else:
     r.provider = q.module
     r.selected = sel
     r.access = access
-    r.state = rtReady
-    r.failure = Opt.none(RouteFailureCode)
-    r.endCode = ecOk
     r.expiresAt = q.expiresAt
     r.consumerAttempt = q.attempt
   if q.hosted:
@@ -11341,9 +11420,15 @@ proc materializeRemote(st: State, q: Request) =
 
 proc closeRemoteRoute(st: State, q: Request) =
   ## [G416] Marks a source-side remote route closed and ends its links.
+  ## [SPEC RUNTIME l.3121, l.2444; G697] One that ended with its facade is
+  ## failed, with the cause (`q.reason`).
   let r = st.srcRoutes.getOrDefault((q.origin.instance, q.route))
   if r != nil and not r.isTerminal:
-    st.endSrcRoute(r, rtClosed, Opt.none(RouteFailureCode))
+    var failure = Opt.none(RouteFailureCode)
+    for f in RouteFailureCode:
+      if $f == q.reason:
+        failure = Opt.some(f)
+    st.endSrcRoute(r, (if failure.isSome: rtFailed else: rtClosed), failure)
   q.reply.answer(Reply())
 
 proc materialize(st: State, q: Request) =
@@ -12948,6 +13033,15 @@ when defined(lcnTestHooks):
         f.reflected = ReflectedState()
         st.emitFacadeState(f)
       q.reply.answer(Reply())
+    of "src-route":
+      # [G697] `srcRouteForTests`: the state and failure of a remote route.
+      let r = st.srcRoutes.getOrDefault((q.instance, q.route))
+      var text = ""
+      if r != nil:
+        text = $r.state
+        if r.failure.isSome:
+          text.add(" " & $r.failure.get)
+      q.reply.answer(Reply(id: text))
     of "facade-remove":
       # [5-7b; RUN-1047] `removeFacadeForTests`: removes facade record and ends
       # directly-backed routes (never continuation-resolved routes).
@@ -12957,7 +13051,9 @@ when defined(lcnTestHooks):
         if not st.cfg.facts.isNil:
           discard st.cfg.facts.removeFacade(q.instance)
         if st.shared.remoteSrc != nil and st.shared.remoteSrcHooks.endFacadeRoutes != nil:
-          st.shared.remoteSrcHooks.endFacadeRoutes(st.shared.remoteSrc, q.instance)
+          st.shared.remoteSrcHooks.endFacadeRoutes(
+            st.shared.remoteSrc, q.instance, $rfProviderUnavailable
+          )
         st.hintRc(InvKind.Modules, instanceSubject(f.module, "", f.providerId))
       q.reply.answer(Reply())
     else:
@@ -16066,6 +16162,15 @@ when defined(lcnTestHooks):
         generation: uint64(newPort),
       )
     )
+
+  proc srcRouteForTests*(e: Engine, consumer, route: string): string =
+    ## A test hook (G697): the engine's record of `consumer`'s remote route, as
+    ## its state and its failure code; empty without one.
+    e.call(
+      Request(
+        kind: rqTransportHook, reason: "src-route", instance: consumer, route: route
+      )
+    ).id
 
   proc removeFacadeForTests*(e: Engine, provider: string) =
     ## A test hook (5-7b; RUN-1047): removes a facade record and ends directly-

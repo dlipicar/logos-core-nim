@@ -209,6 +209,38 @@ var bindingSubEnd: SubscriptionEndSlot
   ## [SPEC INTERFACE §2.5 l.1476] the binding's registration; the host has one
   ## instance and one binding
 
+type RemoteHostBinding = object ## One `connect_remote` binding (G573).
+  handle: uint64
+  subEnd: SubscriptionEndSlot
+  reports: int ## [G712] event workers inside `subEnd`; under `subLock`
+  next: ptr RemoteHostBinding
+
+var remoteBindings: ptr RemoteHostBinding ## under `subLock`
+
+proc findRemote(handle: uint64): ptr RemoteHostBinding =
+  ## Under `subLock`.
+  var p = remoteBindings
+  while p != nil:
+    if p.handle == handle:
+      return p
+    p = p.next
+  nil
+
+proc reportRemoteEnd(handle, sub: uint64, code: uint8) =
+  ## [SPEC INTERFACE l.1478-1484; G712] As for the host's own binding; a
+  ## binding's release waits for a running report.
+  var rb: ptr RemoteHostBinding
+  withLock subLock:
+    rb = findRemote(handle)
+    if rb != nil:
+      inc rb.reports
+  if rb == nil:
+    return
+  discard rb.subEnd.report(LogosSubscriptionId(sub), ErrorCode(code))
+  withLock subLock:
+    dec rb.reports
+    broadcast(subCond)
+
 proc runDelivery(f: seq[byte]) =
   ## An event worker: one entry, then `rc_delivered`; or one subscription-end
   ## report (`subscriptionEnded`).
@@ -218,6 +250,9 @@ proc runDelivery(f: seq[byte]) =
     # [SPEC INTERFACE l.1478-1479, l.1484] Once, unless the release
     # suppressed it before it began.
     let e = m.arm_lcn_Carrier_rc_subscription_ended
+    if e.remote.isSome:
+      reportRemoteEnd(e.remote.get, e.sub, e.code)
+      return
     {.cast(gcsafe).}:
       discard bindingSubEnd.report(LogosSubscriptionId(e.sub), ErrorCode(e.code))
     return
@@ -556,14 +591,7 @@ proc rcMaterializeOp(
   bindingEnter()
   consumer.materialize(routeId, expectedRoot, schema, schemaLen, outRoute)
 
-type RemoteHostBinding = object
-  handle: uint64
-  subEnd: SubscriptionEndSlot
-  next: ptr RemoteHostBinding
-
-var
-  remoteRcVtable: LogosRuntimeControlVtable
-  remoteBindings: ptr RemoteHostBinding ## under `subLock`
+var remoteRcVtable: LogosRuntimeControlVtable
 
 proc remoteOf(b: ptr LogosRuntimeControlBinding): ptr RemoteHostBinding =
   if b == nil or b.vtable != addr remoteRcVtable:
@@ -728,6 +756,8 @@ proc remoteReleaseOp(binding: ptr LogosRuntimeControlBinding) {.cdecl.} =
   let rid = nextId()
   discard request(toMessage(LcnCarrierRcReleaseRemote(id: rid, remote: rb.handle)), rid)
   withLock subLock:
+    while rb.reports > 0:
+      wait(subCond, subLock)
     var p = addr remoteBindings
     while p[] != nil:
       if p[] == rb:
@@ -1057,6 +1087,14 @@ proc subscriptionEnded*(f: seq[byte], m: LcnCarrierRcSubscriptionEnded) =
   ## an event worker, never on the registering thread.
   if m.code notin [uint8(ord(ecNotAuthorised)), uint8(ord(ecModule))]:
     carrierLost("a subscription end with another code")
+  if m.remote.isSome:
+    var owed = false
+    withLock subLock:
+      let rb = findRemote(m.remote.get)
+      owed = rb != nil and rb.subEnd.owed
+    if owed:
+      events.post(f)
+    return
   {.cast(gcsafe).}:
     if bindingSubEnd.owed:
       events.post(f)

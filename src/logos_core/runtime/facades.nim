@@ -41,7 +41,9 @@ type
     failure*: Opt[FacadeFailure]
     reason*: Opt[string]
     refreshedAtNs*: int64
+    observedNs*: int64 ## `FacadeRefreshCommit.observedNs`
     remoteProvider*: Opt[string]
+    learnedBy*: string ## the consumer whose refresh learned `remoteProvider`
     surface*: seq[byte]
     surfaceContracts*: seq[Digest]
 
@@ -60,6 +62,7 @@ type
     procFailReason*: Opt[string]
     procRun*: uint64
     configGen*: uint64
+    stops*: uint64 ## the accepted `stop_module` requests
     reflected*: ReflectedState
     seenState*: ModuleState
     seenFailure*: Opt[FacadeFailure]
@@ -120,11 +123,16 @@ func toRuntimeAddress*(
 
 func facadeRemoteProvider*(f: Facade): Opt[string] =
   ## [RUN-0529, RUN-1175] The concrete remote provider id when known from
-  ## configuration or from a fresh reflection.
-  if f.reflected.remoteProvider.isSome:
-    f.reflected.remoteProvider
-  else:
-    f.target.provider
+  ## configuration, or else from a reflection.
+  if f.target.provider.isSome: f.target.provider else: f.reflected.remoteProvider
+
+func forgetProvider*(f: Facade) =
+  ## [RUN-1175; G697] The target no longer lists the provider learned from it;
+  ## its surface goes too.
+  f.reflected.remoteProvider = Opt.none(string)
+  f.reflected.learnedBy = ""
+  f.reflected.surface.setLen(0)
+  f.reflected.surfaceContracts.setLen(0)
 
 func facadeRemoteTarget*(f: Facade): LogosNSRuntimeControlRemoteProviderTarget =
   ## [RUN-0529, RUN-0530, RUN-0604, RUN-1175] The `remote` field of a facade's

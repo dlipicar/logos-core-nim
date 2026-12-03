@@ -906,6 +906,22 @@ proc remoteRouteAdmit*(
     return err(r.error.get)
   ok(RouteSessionAdmit(token: r.id, path: r.legPath, hello: r.bytes))
 
+proc stopFacadeIfDue(e: Engine, instance, attempt, provider: string) =
+  ## [SPEC RUNTIME l.3549; G697] Stops the facade's process, unless a start
+  ## committed meanwhile: the process is then that start's.
+  let d = e.remote
+  let due = e.call(
+    Request(
+      kind: rqFacadeLifecycleCommit,
+      origin: moduleOrigin(instance),
+      attempt: attempt,
+      rc: RcCall(m: rmStopModule),
+      module: provider,
+    )
+  )
+  if d.stopFacade != nil and (due.error.isSome or due.pending):
+    d.stopFacade(d.data, provider)
+
 proc facadeLifecycleWork(
     e: Engine, instance, attempt: string, rc: RcCall, phase1: Reply
 ): Reply =
@@ -917,8 +933,9 @@ proc facadeLifecycleWork(
   of fwNone:
     return phase1
   of fwStop:
-    if d.stopFacade != nil:
-      d.stopFacade(d.data, w.provider)
+    # A start accepted after phase 1 may have committed before this thread got
+    # the lock.
+    e.stopFacadeIfDue(instance, attempt, w.provider)
     return phase1
   of fwStart:
     if d.startFacade == nil:
@@ -937,10 +954,11 @@ proc facadeLifecycleWork(
         rc: rc,
         module: w.provider,
         facadeRun: started.get,
+        facadeStops: w.facadeStops,
       )
     )
-    if reply.error.isSome and d.stopFacade != nil:
-      d.stopFacade(d.data, w.provider)
+    if reply.error.isSome:
+      e.stopFacadeIfDue(instance, attempt, w.provider)
     reply.capture = phase1.capture
     return reply
 

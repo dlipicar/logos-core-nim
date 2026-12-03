@@ -36,6 +36,7 @@ when defined(posix) or defined(windows):
   import
     ../../src/logos_core/testing/kit/vault_impl,
     ../../src/logos_core/testing/generated/vault_module_calls
+  from ./fakeca import fakeCaRecord, fakeCaRegistration
   import ./scriptedtarget
 
   const
@@ -84,6 +85,10 @@ when defined(posix) or defined(windows):
       ("logos_client_module_MODULE_destroy", cast[pointer](clientDestroy)),
     ]
     checkStaticRegistration("client", syms).tryGet
+
+  proc lastClientRc*(): ptr LogosRuntimeControlBinding =
+    ## The binding of the client initialized last (a restarted one's new one).
+    clientSlots[clientCount.load - 1].rc
 
   proc resetClientSlots*() =
     clientCount.store(0)
@@ -167,6 +172,8 @@ when defined(posix) or defined(windows):
       meterRoot, vaultRoot: Digest,
       denyMeter = false,
       allowVault = true,
+      denyMeterTo = "",
+      denyDescribeTo = "",
   ): seq[byte] =
     var scopes: seq[LcnApScope] = @[
       LcnApScope(
@@ -233,17 +240,50 @@ when defined(posix) or defined(windows):
       arm_lcn_Ap_allow: LcnApAllow(subject: LcnApSubject(), scopes: localExecScopes),
     )
     var rules = @[allowFwd, allowLocalExec]
-    if denyMeter:
+    if denyMeter or denyMeterTo.len > 0:
       rules.add(
         LcnApRule(
           kind: LcnApRuleKind.lcn_Ap_deny,
           arm_lcn_Ap_deny: LcnApDeny(
-            subject: LcnApSubject(runtimes: Opt.some(@[sourceRuntimeId])),
+            subject: LcnApSubject(
+              runtimes: Opt.some(@[sourceRuntimeId]),
+              instances: (
+                if denyMeterTo.len > 0: Opt.some(@[denyMeterTo])
+                else: Opt.none(seq[string])
+              ),
+            ),
             scopes: @[
               LcnApScope(
                 kind: LcnApScopeKind.lcn_Ap_provider_access,
                 arm_lcn_Ap_provider_access: LcnApProviderAccess(
                   contract: contractComm(meterRoot), actions: allProviderActions()
+                ),
+              )
+            ],
+            code: Opt.some(
+              LcnApDenyCodeChoice(kind: LcnApDenyCodeChoiceKind.Consumer_denied)
+            ),
+          ),
+        )
+      )
+    if denyDescribeTo.len > 0:
+      rules.add(
+        LcnApRule(
+          kind: LcnApRuleKind.lcn_Ap_deny,
+          arm_lcn_Ap_deny: LcnApDeny(
+            subject: LcnApSubject(
+              runtimes: Opt.some(@[sourceRuntimeId]),
+              instances: Opt.some(@[denyDescribeTo]),
+            ),
+            scopes: @[
+              LcnApScope(
+                kind: LcnApScopeKind.lcn_Ap_runtime_control,
+                arm_lcn_Ap_runtime_control: LcnApRuntimeControl(
+                  methods: Opt.some(
+                    @[
+                      LcnApDecl(kind: LcnApDeclKind.Tstr, arm_Tstr: "describe_provider")
+                    ]
+                  )
                 ),
               )
             ],
@@ -345,6 +385,8 @@ when defined(posix) or defined(windows):
     PairOpts* = object
       srcPolicy*: AuthzPolicy
       srcCaPolicy*: Opt[seq[byte]]
+      srcFakeCa*: bool ## `support/fakeca` as the source's Capability Authority
+      srcEventBound*: int ## [G710] 0: `newRemoteSrc`'s own
       srcEnrolled*: seq[Party] ## default: @[dst]
       srcStopDeadlineMs*: int
       srcFacades*: seq[RemoteFacadeConfig]
@@ -353,6 +395,12 @@ when defined(posix) or defined(windows):
       srcWithLocalMeter*: bool
       dstPort*: uint16
       dstDenyMeter*: bool
+      dstDenyMeterTo*: string ## one consumer instance of the source
+      dstDenyDescribeTo*: string ## the same, for `describe_provider`
+      dstNotEnrolled*: bool
+        ## the target enrolls the extra party's Runtime, and not the source's
+      dstOtherPolicy*: bool
+        ## its policy allows the extra party's consumers, and none of the source's
       dstAllowVault*: bool
       dstExportVault*: bool
       dstExportMeter*: bool
@@ -395,6 +443,21 @@ when defined(posix) or defined(windows):
       )
     ).tryGet
 
+  func referenceBytes*(runtimeId, consumer: string): seq[byte] =
+    ## [SPEC RUNTIME l.1694] The deterministic CBOR of a module instance address,
+    ## written out: its two keys, the shorter one first.
+    proc text(s: string): seq[byte] =
+      result =
+        if s.len < 24:
+          @[0x60'u8 + byte(s.len)]
+        else:
+          @[0x78'u8, byte(s.len)]
+      for c in s:
+        result.add(byte(c))
+
+    @[0xA2'u8] & text("module_instance_id") & text(consumer) &
+      text("runtime_instance_id") & text(runtimeId)
+
   proc caRecord(): ModuleRecord =
     ModuleRecord(
       module: AuthorityModule,
@@ -436,7 +499,9 @@ when defined(posix) or defined(windows):
         freePort()
     let dstDir = workDir / "dst"
     createDir(dstDir / "state" / "ca")
-    let dstSnap = snapshotMessage(enrolled([srcParty])).encode.get
+    let dstSnap = snapshotMessage(
+      enrolled([if opts.dstNotEnrolled: extraParty else: srcParty])
+    ).encode.get
     let dstHooks = RemoteHooks(
       certificate: dstParty.cert,
       sign: pairSignHook,
@@ -449,11 +514,13 @@ when defined(posix) or defined(windows):
     doAssert dstSup != nil
     let dstFacts = newSharedFacts(dstParty.id)
     let dstPol = buildTargetPolicy(
-      srcParty.id,
+      (if opts.dstOtherPolicy: extraParty.id else: srcParty.id),
       meterRoot,
       vaultRoot,
       denyMeter = opts.dstDenyMeter,
       allowVault = opts.dstAllowVault,
+      denyMeterTo = opts.dstDenyMeterTo,
+      denyDescribeTo = opts.dstDenyDescribeTo,
     )
     wireAuthority(
       dstDir / "state" / "ca",
@@ -461,7 +528,11 @@ when defined(posix) or defined(windows):
         policy: dstPol,
         runtimeId: dstParty.id,
         facts: dstFacts,
-        enrolled: @[srcParty.id],
+        enrolled:
+          if opts.dstOtherPolicy:
+            @[srcParty.id, extraParty.id]
+          else:
+            @[srcParty.id],
       ),
     ).tryGet
     var dstCfg = defaultConfig(dstDir)
@@ -620,8 +691,21 @@ when defined(posix) or defined(windows):
         )
       )
       srcCfg.facts = srcFacts
+    elif opts.srcFakeCa:
+      srcCfg.statics.add(fakeCaRegistration())
+      srcCfg.authority = Opt.some(
+        AuthorityPolicy(
+          instance: CaInstance, evaluationDeadline: initDuration(seconds = 60)
+        )
+      )
     let src = newEngine(srcCfg)
-    let srcRsrc = newRemoteSrc(src, srcSup, srcParty.id, srcEnrolledIds)
+    let srcRsrc =
+      if opts.srcEventBound == 0:
+        newRemoteSrc(src, srcSup, srcParty.id, srcEnrolledIds)
+      else:
+        newRemoteSrc(
+          src, srcSup, srcParty.id, srcEnrolledIds, eventBound = opts.srcEventBound
+        )
     src.remoteSrc = srcRsrc
     src.remoteSrcHooks = makeRemoteSrcHooks()
     for fc in opts.srcFacades:
@@ -629,8 +713,10 @@ when defined(posix) or defined(windows):
         let runRes = srcSup.startFacadeProc(fc.provider, fc.target.runtimeInstanceId)
         if runRes.isOk:
           discard src.activateConfiguredFacade(fc.provider, runRes.get)
-    if opts.srcCaPolicy.isSome:
-      discard src.create(caRecord(), CaInstance).tryGet
+    if opts.srcCaPolicy.isSome or opts.srcFakeCa:
+      discard src.create(
+        (if opts.srcFakeCa: fakeCaRecord() else: caRecord()), CaInstance
+      ).tryGet
       doAssert src.start(CaInstance).tryGet.state == msReady
     var localMeterP = ""
     if opts.srcWithLocalMeter:
@@ -693,9 +779,10 @@ when defined(posix) or defined(windows):
     if p == nil:
       return
     p.src.shutdown()
+    stopRemoteSrc(p.srcRsrc)
     closeRemoteSupervisor(p.srcSup)
-    closeRemoteSrc(p.srcRsrc)
     discard p.src.close(initDuration(seconds = 10 * Slow))
+    freeRemoteSrc(p.srcRsrc)
     if p.srcCaDir.len > 0:
       unwireAuthority(p.srcCaDir)
     if p.srcFacts != nil:

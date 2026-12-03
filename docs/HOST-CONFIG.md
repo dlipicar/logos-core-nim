@@ -728,7 +728,10 @@ instance …, which is not in modules", "stop_deadlines names the reserved Modul
 The figure bounds what `stop_deadline_ms` bounds: an explicit `stop_module`, an enforcement stop
 (a permission replacement, a revoked authority), the route drains of the stopping instance, the
 cleanup of a failed instance's routes, and the host kill after an expired configuration hook. These
-are deployment figures: no package, manifest or module names its own.
+are deployment figures: no package, manifest or module names its own. The calls on a stopping instance's
+remote Runtime Control bindings are failed min(1 s, a quarter of what is left) before the deadline, so a
+stop deadline under 4 s leaves the module a quarter of it after a remote call that does not answer, and
+the same holds under `shutdown_grace_ms` (DECISIONS G575).
 
 **Inside a Runtime shutdown no stop deadline is applied** (RUNTIME l.3700, l.3723, l.3732): the one
 `shutdown_grace_ms` bounds every release, and a module late in `ordering` gets what is left of it, not

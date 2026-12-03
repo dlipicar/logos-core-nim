@@ -534,6 +534,9 @@ type
     targetRuntime*: string
     targetAddress*: LogosNSRuntimeControlRemoteListenerAddress
     targetProvider*: Opt[string]
+    mayForget*: bool
+      ## `targetProvider` is an earlier answer's, not configuration, and this
+      ## consumer may find it gone
     targetModule*: Opt[string]
     primaryContract*: Digest
     implements*: seq[Digest]
@@ -562,13 +565,20 @@ type
     ## [5-7b; RUN-1045..1049, RUN-1059, RUN-1174..1176] Result of one
     ## consumer-attributed facade refresh, guarded by `(providerId, configGen)`.
     providerId*: string
+    consumer*: string ## the consumer the refresh was for
     configGen*: uint64
     ready*: bool
-    failureCode*: string ## empty when `ready`; exact NL-07 spelling otherwise
+    failureCode*: string
+      ## exact NL-07 spelling; empty when `ready`, or when no state is shown
     reason*: Opt[string]
     remoteProvider*: Opt[string]
+    forgot*: Opt[string] ## the learned provider the target no longer lists
+    unselected*: bool ## not `ready`: the request named no provider
+    shownOf*: Opt[string] ## not `ready`: the provider whose record shows it
     surface*: seq[byte]
     surfaceContracts*: seq[Digest]
+    observedNs*: int64
+      ## `getMonoTime` ticks when the target's answer was received; 0: unknown
 
   FacadeResolveResult* = object ## [5-7b] Result of `RemoteSrcHooks.resolveFacades`.
     ok*: bool
@@ -583,6 +593,9 @@ type
     .}
     onEndAttempt*:
       proc(src: pointer, consumer, attempt: string) {.nimcall, gcsafe, raises: [].}
+    authorityChanged*: proc(src: pointer) {.nimcall, gcsafe, raises: [].}
+      ## [G574; CA l.929-943] What the authority decided may no longer hold.
+      ## Runtime thread; it returns at once.
     hasRoute*: proc(src: pointer, consumer, routeId: string): bool {.
       nimcall, gcsafe, raises: []
     .}
@@ -615,9 +628,10 @@ type
       nimcall, gcsafe, raises: []
     .}
     endFacadeRoutes*:
-      proc(src: pointer, provider: string) {.nimcall, gcsafe, raises: [].}
+      proc(src: pointer, provider, failure: string) {.nimcall, gcsafe, raises: [].}
       ## [5-7b; RUN-0610, TXT-0187] Terminates remote routes directly backed by
-      ## facade `provider` (never continuation-resolved routes).
+      ## facade `provider` (never continuation-resolved routes), with their
+      ## `route_failure.code`.
     resolveFacades*: proc(src: pointer, work: FacadeEstablishWork): FacadeResolveResult {.
       nimcall, gcsafe, raises: []
     .}
@@ -685,6 +699,7 @@ type
     stop*: bool ## phase 1 disabled the listener: end its process
     facadeWork*: FacadeWorkKind ## [5-7b] facade target process start/stop work
     facadeTargetRuntime*: string ## [5-7b] target Runtime UUIDv4 for fwStart
+    facadeStops*: uint64 ## fwStart: `Facade.stops` when the start was accepted
     key*: seq[byte] ## the listener address's deterministic-CBOR bytes
     host*: string
     port*: uint16
@@ -1291,6 +1306,7 @@ type
     packagePin*: PackagePin ## [5-8 D1(b)] rqSetPackagePin: exact package pin
     persistentState*: bool ## [5-8 D1(b)] rqSetPackagePin: fresh state assignment
     facadeRun*: uint64 ## [5-7b] facade target process run id
+    facadeStops*: uint64 ## `RemoteWork.facadeStops`
     facadeRefresh*: FacadeRefreshCommit ## [5-7b] rqFacadeRefreshCommit
     reply*: ReplyChannel
 

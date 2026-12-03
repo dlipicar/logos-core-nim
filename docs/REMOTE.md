@@ -374,8 +374,9 @@ process in the `target` role (`runtime/remotesup.nim`; `remote/target.nim`):
 - **One connection per binding and per session:** Each `connect_remote` opens one TLS 1.3 connection
   carrying the caller's deterministic-CBOR `logos.runtime.module_instance_address` as the Hello token
   (RUN-0337, RUN-0339, RUN-0341), and validates the target's Hello (`module`, empty `token`, and
-  `expected_root`) before returning the binding. Releasing the binding closes that RC connection while
-  leaving materialized provider sessions open (RUN-0341). Each materialized route opens its own TLS
+  `expected_root`) before returning the binding. Releasing the binding closes that RC connection, once
+  no prepared call of it still runs (G710), while leaving materialized provider sessions open
+  (RUN-0341). Each materialized route opens its own TLS
   connection with its single-use route ticket (never reused, RUN-0535) and binds its local leg to the
   connection's `tls-exporter` value (TRN-0231).
 - **Hosted consumers (G573):** For a `process_hosted_dynamic` consumer, the Runtime holds the remote
@@ -390,12 +391,18 @@ process in the `target` role (`runtime/remotesup.nim`; `remote/target.nim`):
   specifies `methods`, `events`, or `targets`. A `runtime-control` rule without `runtimes` still
   applies only to this Runtime. **Cost:** the source operator can limit which remote Runtimes a local
   module may connect to, not which providers on those Runtimes it may reach; provider-level
-  enforcement belongs to the target Runtime's Capability Authority (RUN-0577, RUN-0578).
+  enforcement belongs to the target Runtime's Capability Authority (RUN-0577, RUN-0578). A policy or
+  grant change is applied to open bindings too: each is evaluated again before its next operation, and
+  a deny or a narrowed allow fails it with `NOT_AUTHORISED` (CA l.929-943).
 - **Stop deadline enforcement (G575):** When a module instance begins stopping, admission closes on
   its remote bindings and in-flight calls are signalled to cancel. Before the instance's stop
   deadline (`cleanup-timeout`), any remaining in-flight synchronous remote calls are aborted with
   `TRANSPORT_ERROR` and their connections closed (with no replay) so `_MODULE_destroy` completes on
   time.
+- **Routes after a consumer's stop (G573):** The stop closes the consumer's remote routes, and the
+  Runtimes that own them are asked to close them too, over the connections the consumer still has. A
+  consumer that starts again establishes with a new `request_key`: the old one replays a route that is
+  closed here.
 - **Marked methods and dial failures:** Source-side materialization refuses any remote route whose
   permitted scope includes a marked method before opening a session (defence in depth beside target
   enforcement). Dial-side TLS handshake failures are folded and recorded by cause and verifier step,
@@ -420,15 +427,17 @@ as local execution intent (`RUN-0286`, `RUN-0628`, `RUN-0992`, `RUN-1050`).
   timed out reports `error` + `remote-state-unknown` (`RUN-1054`, `RUN-1058`, `RUN-1061`, `RUN-1062`, `RUN-1190`).
   State mapping (NL-07 / G355): locally stopped -> `unloaded` (no failure); started with `remote-not-ready` or
   `remote-stopped` -> `loaded`; started with `remote-state-unknown`, `facade-failed`, `remote-unreachable`,
-  `remote-failed`, `contract-mismatch` or `authority-denied` -> `error`; fresh compatible readiness -> `ready`
-  (clearing prior failure, `RUN-1059`).
+  `remote-failed` or `contract-mismatch` -> `error`; fresh compatible readiness -> `ready`
+  (clearing prior failure, `RUN-1059`). A target's refusal of the consumer itself (`NOT_AUTHORISED`,
+  `INVALID_PARAMS`) is answered to that caller and changes no state.
 - **Continuations.** For a forwarded consumer, an authorized, started, exported facade whose remote target
   provider is known emits a `route_continuation` (`RUN-0554`, `RUN-0560`, `RUN-0561`) instead of dialing onward;
   unexported, unauthorized, or stopped facades are hidden. For a local consumer, the Runtime transparently
   follows continuations within `max_continuation_hops` (default 4) with `(runtimeId, providerId)` cycle detection
   (`RUN-0562`) and enrolled-target authentication at every hop (`RUN-0868`, `RUN-0937`). A resolved route whose
-  identifier collides with any route the consumer already holds (local or remote) fails resolution with
-  `TRANSPORT_ERROR` (`RUN-1167`). Final resolved routes carry the final provider's route id, `target_provider`,
+  identifier collides with any route the consumer already holds (local or remote) fails that resolution with
+  `TRANSPORT_ERROR` (`RUN-1167`); an `all-runtime-visible` request omits it. Final resolved routes carry the final
+  provider's route id, `target_provider`,
   and descriptor bound to the original consumer (`TXT-0182`–`TXT-0185`), are materializable, renewable, and
   closable directly on the consumer's local Runtime Control binding (direct and hosted), and stay independent of
   traversed intermediate facades (`TXT-0186`, `TXT-0187`). Over a `connect_remote` binding, `resp.continuations`

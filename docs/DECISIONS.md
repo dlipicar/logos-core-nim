@@ -10145,6 +10145,21 @@ their history.
 - **Status:** built 2026-11-30 in step 5-7a-4 (`runtime/carrier.cddl`, `runtime/hostsup.nim`,
   `host/rcbinding.nim`, `host/consumer.nim`, `tests/test_hosted_routes.nim`,
   `tests/test_boundary_invariance.nim`).
+- **Amended 2026-12-02 (RUNTIME l.3072-3082):** a replay's record has no `invocation`. It goes to the consumer as it is: a
+  route held here keeps its state, ended ones included, and one this Runtime has no record of is kept without a
+  ticket, so that `renew_route` is forwarded for its next descriptor.
+- **Amended 2026-12-02 (RUNTIME l.589-594):** the stop of a consumer closes its remote routes, and an unexpected end fails them,
+  in the source actor as in the engine; the actor keeps the ended record until the route's expiry. [IMPL] until the
+  spec says: at the stop the Runtime that owns each route is asked to close it, best effort, over the connections this
+  consumer already has there, before l.594 invalidates them. A Runtime that sees a connection end may refuse a request
+  it has just read there, so a connection with such a request unanswered outlives its invalidated binding, out of the
+  consumer's reach, until the answer or for 2 s at most; nothing else goes over it (l.1697). A consumer that comes back
+  needs a new `request_key`: a replay of the old one answers a route that its own stop closed, which is never set back
+  (l.3078-3082).
+- **Amended 2026-12-02 (review A10):** a remote route's one-time ticket, the local leg's ticket and the Hello that
+  carries the first are erased in what `remotesrc` holds of them: the kept record, the reply to the session's opener,
+  the decoded records, and the message to the target process. As for G414, the codec's temporaries and the frames
+  queued to the process are not, and a refc build's channels copy their messages.
 
 ### G574 — Source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal
 - **Kind:** IMPL · **Specs:** RUNTIME l.1824-1833, §9.3; CA §3.4 (TXT-0360); AUTHORITY-POLICY.md.
@@ -10165,18 +10180,48 @@ their history.
 - **Status:** built 2026-11-30 in step 5-7a-4 (`authority/policy.cddl`, `authority/policy.nim`,
   `authority/core.nim`, `runtime/authscopes.nim`, `runtime/authz.nim`, `tests/test_authority.nim`,
   `tests/test_runtime_authority.nim`, `tests/test_remote_source.nim`).
+- **Amended 2026-12-02 (owner decision O6, settled by the spec: CA l.893-899, l.920-922, l.929-943):** the binding depends on that decision after it is
+  open too. When the Runtime processes a `policy_changed`, a `grant_changed` that ends a grant, or the loss of its
+  authority, every open binding of a `connect_remote` is evaluated again at once, for the same scope; so is one whose
+  decision reached its `valid_until`, at its next use. Until the new decision comes, new calls, the submission of
+  prepared calls, new subscriptions and event deliveries wait for it, the events in order and within G710's bound.
+  - An allow that is not narrowed keeps the binding, under the new decision.
+  - A deny or a narrowed allow fails it with NOT_AUTHORISED: its subscriptions end with NOT_AUTHORISED (INTERFACE
+    l.1474-1476), its calls in flight answer TRANSPORT_ERROR, [IMPL] since their outcome is unknown, and its
+    connection closes.
+  - An evaluation that fails leaves it unusable: what waited is NOT_AUTHORISED, and the next operation or event asks
+    again.
+  - [IMPL] Every open binding is evaluated on every such change, not only those whose decision used the grant. The
+    evaluations run one after the other on a thread of their own, each within the evaluation deadline. Connections a
+    facade or a continuation opened have no G574 decision (5-7b) and are not concerned.
+  - Under an internal policy nothing changes while the Runtime runs.
+- **Tests:** `tests/test_remote_source.nim` (`[SPEC CA l.929-943] [IMPL-DECISION G574]`).
 
 ### G575 — Stop-deadline abort of in-flight calls on remote bindings
 - **Kind:** IMPL · **Amends:** G260 · **Specs:** RUNTIME §10.1, l.225-232 (RUN-0045).
 - **Decision (5-7a-4 plan §3.10; Fable §11.2):**
   - When a module instance enters stop (`engine.stopInstance`), admission closes on all its remote
     bindings and in-flight calls are signalled to cancel.
-  - Slightly inside the instance's stop deadline (`min(100 ms, remaining / 4)` before
+  - Inside the instance's stop deadline (`min(1 s, remaining / 4)` before
     `cleanup-timeout`), any remaining in-flight synchronous remote RC calls are aborted with
     `TRANSPORT_ERROR` and their target connections closed (no replay), unblocking module quiescence
     so `_MODULE_destroy` completes before `cleanup-timeout` and releases the failed binding once.
 - **Status:** built 2026-11-30 in step 5-7a-4 (`runtime/remotesrc.nim`, `runtime/engine.nim`,
   `tests/test_remote_source.nim`, and SDK `tests/test_kit_remote.nim`).
+- **Amended 2026-12-02 (review A1, A7):** prepared calls in flight are signalled as synchronous ones are. A dial for
+  `connect_remote` or a session ends with NOT_READY when its consumer's stop begins, and new ones are refused; a
+  connection that opens after that is closed (G713). Only the `once` connection of a forwarded `close_route` or
+  `renew_route` still opens, and it ends by the same time as the calls.
+- **Amended 2026-12-02 (the margin; planning, settled with Fable):** the margin was `min(100 ms, remaining / 4)`.
+  The abort fires within `StopPollMs` of its time, so 100 ms was all the module had to wake its thread, return and
+  finish destroy, and one loaded CI runner missed it. The call that is cut was already cancelled when the stop began,
+  and only a target that did not answer the cancel is cut.
+  - Below a stop deadline of 4 s the quarter decides: a 500 ms one leaves the module 125 ms (HOST-CONFIG.md,
+    `stop_deadlines`).
+  - Not changed now: inside a Runtime shutdown the margin is taken from the shutdown deadline (`stopInstance` in
+    `runtime/engine.nim`), and a prerequisite waits for its dependents (`shutdownStep`). A module whose remote call
+    does not answer is released only the margin before the grace ends, and its prerequisites in `ordering` get less
+    than that. The rule wanted there would be a bound on the wait after the cancel, not a margin.
 
 ### G97 — Today's lifecycle and configuration methods
 - **Kind:** FREE · **Specs:** INTERFACE §1.4 (contract content is the author's); CONFIG; RUNTIME §3.4.
@@ -13749,6 +13794,54 @@ their history.
   - Each started facade pins one dedicated `logos_remote target` process keyed by `facade:<providerId>` in `remotesup.nim` (still sending the 36-byte target Runtime UUIDv4 in `LcnRchTargetInit`). Unexpected exit posts `mkFacadeProcEnded` into the engine, transitioning the facade to `msError` + `facade-failed`, emitting `module_state_changed_event`, and terminating directly-backed routes (`RUN-0607`, `RUN-0608`, `RUN-0610`).
   - Reflection is strictly consumer-attributed at `establish_route` over the requesting consumer's outbound RC connection (zero background polling, `RUN-0600`, `RUN-0601`), committed via `rqFacadeRefreshCommit` guarded by `(providerId, configGen)` and `localStarted and not procFailed` (`RUN-1045`–`RUN-1049`). Reflected state older than `facade_freshness_ms`, uninitialized, or timed out reports `msError` + `remote-state-unknown` (`RUN-1054`, `RUN-1058`, `RUN-1061`, `RUN-1062`, `RUN-1190`).
 - **Status:** built in Step 5-7b Phase A (I174).
+- **Amended 2026-12-02 (review B1; `RUN-1049`):** a route that ended with its facade stays ended. Source-side,
+  `renew_route` for it is refused without asking the Runtime that owns it (NOT_AUTHORISED when revoked, else
+  NOT_READY), a `ready` record from there does not set it back, and neither does a materialization on the Runtime
+  thread. `close_route` for it still goes there, and answers the state the route has here (l.3350). When its facade
+  ends it, that Runtime is asked to close it over a Runtime Control connection the consumer already has there;
+  [IMPL] none is opened for it, since the stop is not the consumer's call: without one the route ends there at its
+  expiry.
+- **Amended 2026-12-02 (review B2; RUNTIME l.3050, l.3060-3066, l.3202-3204; `RUN-0608`, `RUN-0610`):** a target that
+  answers the refresh's `establish_route` with NOT_AUTHORISED or INVALID_PARAMS has judged that consumer or its
+  request: the caller gets that code, and the facade's reflected state and every other route stay as they are. A
+  facade therefore no longer reports `authority-denied`: the value is in l.3605's list and l.3199 names authority
+  failure, but a refusal of one consumer is no state "reported or proven" about the module (l.3177), and visibility
+  and access are judged per consumer (l.3050). The refusal is one diagnostic line at the source, naming the target
+  Runtime, the facade, the operation, its code and the consumer (l.3140-3152); an enrollment failure and a peer that
+  does not authenticate have one too (l.3144).
+- **Amended 2026-12-02 (RUNTIME l.3044, l.3063):** NOT_READY is about the provider only when the request carried a
+  selector. Without one it says only that no provider this consumer may get is ready: then, as for any other code,
+  only what the `list_modules` probe itself shows is committed (unloaded, loaded, error, another contract, or no
+  answer), and not over a provider that another consumer's refresh learned meanwhile. A timeout and a lost connection
+  are committed, as before. An empty `list_modules` is no evidence of a stop: the facade is `remote-not-ready`
+  (l.2437), not `remote-stopped` (l.2438, l.3232).
+- **Amended 2026-12-02 (RUN-1058):** what this Runtime itself ended (the consumer stops, the binding is released, the
+  Runtime closes) is marked as its own, with no code, and commits nothing: neither the request nor the probe.
+- **Amended 2026-12-02 (RUN-1175):** a `describe_provider` that is refused or not answered keeps the stored surface
+  while the remote provider id is the same, and clears it when that id changes or the contract does not match.
+- **Amended 2026-12-02 (RUNTIME l.3121-3123, l.3068-3069, l.2444):** a route that ended with its facade is `failed` in the engine as
+  in the source actor, with the cause as its `failure`: the commit's class, `facade-failed` for a process that ended,
+  `provider-unavailable` for a stop. Leaving it to its expiry at the Runtime that owns it is the usual case: the
+  refresh's own connection is `once`, so a consumer has one there only if it called `connect_remote` itself.
+- **Amended 2026-12-02 (RUN-1045, RUN-1048; l.3543-3547):** a start accepted before a stop does not start the facade after it: each
+  stop has a number, and a start commits only under the number it was accepted with.
+- **Amended 2026-12-02 (review B5; `RUN-0529`, `RUN-1175`):** the configured `target.provider` is never replaced by a
+  learned id. A learned id that the target refuses (NOT_AUTHORISED or NOT_READY) and no longer lists is not asked for
+  again: the same refresh asks once more without a selector, under a key of its own, and either learns another id or,
+  when that fails as NOT_READY, forgets the old one. Only the consumer whose refresh learned the id may find it gone,
+  whose view showed it once, or any consumer when that one is no longer live (l.3044, l.3050). A consumer with a
+  narrower view gets its refusal and changes nothing, so two consumers that both retry do not flip the id.
+- **Amended 2026-12-02 (review B3; RUNTIME l.3056, l.3072-3076, l.2026):** every `request_key` of a refresh or a
+  continuation is `fac-` and 128 bits from the OS CSPRNG in lowercase hexadecimal. A counter restarted with the
+  Runtime, while the target keeps a consumer's keys.
+- **Amended 2026-12-02 (review B7 (a); `RUN-1045`, `RUN-1046`):** a resolution whose commit is refused, because the facade
+  was stopped, reconfigured or removed meanwhile, returns no route: the one it retained is closed here and at the
+  Runtime that owns it, and the caller gets NOT_READY.
+- **Amended 2026-12-02 (review B7 (b); `RUN-0609`, `RUN-1176`):** two refreshes of one `configGen` are ordered by when the
+  target's answer reached this Runtime (its monotonic clock): an older answer does not replace a later one, and an
+  older `ready` one returns no route when the later one found the target unusable.
+- **Amended 2026-12-02 (review B7 (c)):** a `stop_module` ends the facade's process only if the facade is still stopped
+  once the stop has the remote lock: a start accepted after it may have committed on that process first.
 
 ### G698 — Transparent continuation resolution, final-provider independence, and route-ID collision refusal
 - **Kind:** Choice (owner Batch B7, rows 37 & 38) · **Specs:** RUNTIME §9.3.13 (`RUN-0554`, `RUN-0560`–`RUN-0562`, `RUN-0941`, `RUN-1167`, `TXT-0182`–`TXT-0188`), §9.3.14 (`RUN-0868`, `RUN-0935`–`RUN-0937`).
@@ -13759,6 +13852,24 @@ their history.
   - Final resolved routes preserve the final provider's route id, `target_provider`, and `remote-transport` descriptor bound to the original consumer (`TXT-0182`–`TXT-0185`), are materializable/renewable/closable directly on the consumer's local RC binding (both direct and hosted Module Host consumers), and are retained with `facadeProvider = ""` and `targetKey = ""` so stopping or removing any traversed intermediate facade never ends them (`TXT-0186`, `TXT-0187`).
   - `connect_remote` bindings pass `resp.continuations` through unchanged (`TXT-0188`).
 - **Status:** built in Step 5-7b Phase A (I174).
+- **Amended 2026-12-02 (review B4; `RUN-0605`, `RUN-0607`, `RUN-0609`, `RUN-1176`):** every failure past a continuation
+  commits its classification to the facade before the caller is answered: `remote-unreachable` for a connection that
+  fails and, [IMPL], for the hop limit, a cycle, an unsupported address and a Runtime that is not enrolled (it is
+  approximate for the cycle and the hop limit, where every Runtime may have been reached: `reason` has the true cause);
+  `remote-state-unknown` for a timeout, an incomplete continuation, a malformed answer and a route descriptor this
+  Runtime cannot use; `contract-mismatch` for a route of another contract; `remote-not-ready` for neither a route nor
+  a continuation; and for a refused `establish_route` what G697 commits at the facade's own target, probed at the
+  Runtime that refused it. A refusal of the consumer itself commits nothing (G697).
+- **Amended 2026-12-02 (review B5; `RUN-0529`, `RUN-1175`):** the provider id a facade learns from continuations is the
+  first one's `provider`, when that names the facade's own target Runtime: the later ones name providers of other
+  Runtimes.
+- **Amended 2026-12-02 (review B6; RUNTIME l.3026-3029; `RUN-1167`):** a collision fails that resolution only. A `single`
+  request answers TRANSPORT_ERROR; an `all-runtime-visible` one omits that provider, sets `partial` and returns the
+  others (TRANSPORT_ERROR if none is left). [IMPL] A resolved route that is not returned is closed at the Runtime that
+  owns it, best effort, unless the route the consumer holds under that identifier is of the same Runtime.
+- **Amended 2026-12-02 (`RUN-1054`, `RUN-1058`; l.3604):** whether a connection timed out is a typed cause, from the target
+  process's `TIMEOUT` and this Runtime's own deadline, not read from a message. A returned route whose contract or
+  surface is not the facade's is closed at the Runtime that owns it, as a colliding one is.
 
 ### G699 — Remote Runtime Control event subscriptions (lifting G413 interim)
 - **Kind:** FREE · **Specs:** RUNTIME §9.3.14 l.3184, §9.3.15 (`RUN-0676`, `RUN-0677`).
@@ -14375,6 +14486,64 @@ their history.
 - **Tests:** `tests/test_hosted_routes.nim` `[IFC-0765]` P-8b.
 - **Status:** built 2026-12-02.
 
+### G710 — Prepared calls and callback threads of a `connect_remote` binding
+- **Kind:** IMPL · **Specs:** INTERFACE §2.5 (l.1471-1473), §2.9.1 (l.2000-2046), §5.2 (l.3880-3900).
+- **Decision (review A1, A6, 2026-12-02):**
+  - The source actor (`runtime/remotesrc.nim`) decides each prepared call: a response, a timeout, a cancellation, the
+    release of the call and the failure of its binding are ordered there, and the first one is its outcome. The
+    timeout runs from `submit`; a zero one is TIMEOUT without dispatch. A cancel, a timeout and a release complete the
+    call here at once; the target gets a Cancel, and its late answer is discarded.
+  - `asynccall.nim` is not used: it drives a call from a worker thread that blocks for it, and a remote call may take
+    as long as its target likes.
+  - A prepared call keeps its binding's consumer and connection when the binding is released (l.2000-2005): the
+    connection closes with the last call that has no completion yet.
+  - Callbacks run on at most two threads per consumer attempt (`runtime/rccallbacks.nim`): handlers and
+    subscription-end reports on one, in order, completions on the other. A callback that blocks delays no other
+    consumer, and no completion of its own consumer.
+  - The documented bound of one subscription's pending deliveries is 256 events that wait for its handler, as
+    `EngineLimits.rcQueue` (G178). At the bound the binding unsubscribes at the target and ends the subscription with
+    MODULE_ERROR; no single event is dropped.
+- **Tests:** `tests/test_remote_source.nim`, suite "prepared calls and callbacks of a remote binding".
+
+### G711 — What gives a remote binding's callback state back waits for the callback
+- **Kind:** IMPL · **Specs:** INTERFACE l.1408, l.1416-1427, l.1484, l.1949-1962, l.2038-2046, l.3893-3900.
+- **Decision (review A2, 2026-12-02):**
+  - Each subscription, each binding and each prepared call has a gate every callback of it begins through.
+    `unsubscribe`, the release of a binding and the release of a call shut it, discard what has not begun, and return
+    once no other thread is inside. From inside the callback itself they do not wait.
+  - The waiting thread holds the gate, not the actor, so the wait holds after the actor forgot the attempt.
+  - At the end of an attempt the gates are shut and nobody waits: a module that conforms has given everything back
+    before `_MODULE_destroy` returns (l.1949-1962, l.3898-3900). For a hosted consumer `hostsup.nim` releases the
+    calls and the bindings of an ended host, which waits, before it frees the records their callbacks use. Those
+    callbacks end with the host.
+- **Tests:** `tests/test_remote_source.nim`, `tests/test_hosted_routes.nim` (`[IMPL-DECISION G711]`, under ASan too).
+
+### G712 — Subscription ends of a `connect_remote` binding
+- **Kind:** IMPL · **Specs:** INTERFACE l.1400, l.1474-1484.
+- **Decision (review A5, 2026-12-02):** `observe_subscription_end` takes one registration; a null handler or a second one
+  is INVALID_PARAMS. A subscription is reported once when the target ends it (NOT_AUTHORISED if it says so, else
+  MODULE_ERROR), when the connection is lost (MODULE_ERROR), at its bound (G710) and when the binding's authority ends
+  (G574). Its `unsubscribe` is then LOGOS_OK once, and INVALID_PARAMS after that. For a hosted consumer the ends go over the
+  host carrier as `rc_subscription_ended` with `remote`, and a subscribe that fails leaves no record in `hostsup.nim`.
+- **Tests:** `tests/test_remote_source.nim`, `tests/test_hosted_routes.nim` (`[IMPL-DECISION G712]`).
+
+### G713 — Connections and route identifiers of the source side
+- **Kind:** IMPL · **Specs:** RUNTIME `RUN-0341`, `RUN-1167`, l.585-594; G575.
+- **Decision (review A4, A7, A8, 2026-12-02):**
+  - A binding that fails (a protocol error, the stop deadline, its authority) closes its connection at once, not with its
+    release. A connection that opens after its waiter gave up is closed as it opens.
+  - `(consumer, route)` names one route of one Runtime. A record for an identifier the consumer holds at another Runtime
+    is refused with TRANSPORT_ERROR, replayed or not, and the one held stays as it is.
+- **Tests:** `tests/test_remote_source.nim` (`[IMPL-DECISION G713]`).
+
+### G714 — Order of the remote side's shutdown
+- **Kind:** IMPL · **Specs:** RUNTIME §10.1; G413, G416.
+- **Decision (review A9, 2026-12-02):** the source side stops first, while the supervisor and the engine still run: every
+  call, dial and binding of it is answered NOT_READY, and it waits until no thread is inside one of its operations. Then the
+  supervisor and the inbound Runtime Control close, then the engine, and the stopped source side is freed last. A
+  module callback that does not return is waited for 2 s; its thread and the source side's memory then stay.
+- **Tests:** `tests/test_remote_source.nim` (`[IMPL-DECISION G714]`).
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -14806,6 +14975,12 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G730 | a handoff is decoded and verified on a worker of its own | IMPL | 12 |
 | G731 | a `create_module` that waited for its handoff is authorized again | Reading | 12 |
 | G732 | completions and `request_cancel` in the Module Host need no dispatch worker | IMPL | 12 |
+
+| G710 | prepared calls, callback threads and the event bound of a `connect_remote` binding | IMPL | 12 |
+| G711 | what gives a remote binding's callback state back waits for the callback | IMPL | 12 |
+| G712 | subscription ends of a `connect_remote` binding | IMPL | 12 |
+| G713 | connections and route identifiers of the source side | IMPL | 12 |
+| G714 | order of the remote side's shutdown | IMPL | 12 |
 
 ---
 

@@ -40,6 +40,10 @@ when defined(posix) or defined(windows):
       smNotReadyState ## establish_route -> NOT_READY; list_modules returns `moduleState`
       smContinuation
         ## establish_route returns a route_continuation to `contRuntimeId`/`contPort`
+      smNoResult ## establish_route returns neither a route nor a continuation
+
+    EstablishSeen* = tuple[key, provider: string]
+      ## one `establish_route` Request: its key and its provider selector, or ""
 
     ScriptConfig* = object
       server*: Party ## identity presented in TLS handshake
@@ -49,13 +53,20 @@ when defined(posix) or defined(windows):
       providerName*: string ## provider module name in scripted descriptor
       providerRoot*: Digest ## expected_contract root in scripted descriptor
       providerAccess*: LogosNSRuntimeControlRouteAccess
-      routeId*: string
+      routeId*: string ## empty: another one for each `establish_route`
+      descPort*: uint16 ## the descriptor's port; 0: this target's
       moduleState*: LogosNSRuntimeControlStateKind ## for smNotReadyState
       moduleReason*: string ## for smNotReadyState
       contRuntimeId*: string ## for smContinuation
       contPort*: uint16 ## for smContinuation
-      contProvider*: string ## for smContinuation
+      contProvider*: string ## for smContinuation; empty: the target names none
       contFacadeProvider*: string ## for smContinuation
+      contQuic*: bool ## for smContinuation: the target has a quic address
+      refusal*: ErrorCode ## for smNotReadyState: `establish_route`'s code, if not OK
+      badSurface*: bool ## `describe_provider` gives a surface that is none
+      replayed*: bool
+        ## `establish_route` answers as a replay, without `invocation`, and
+        ## `renew_route` with it
 
     WireConfig = object
       ## Value-only copy sent across `cfgChan` so no `P256Key` ref crosses
@@ -72,12 +83,17 @@ when defined(posix) or defined(windows):
       providerRoot: Digest
       providerAccess: LogosNSRuntimeControlRouteAccess
       routeId: string
+      descPort: uint16
       moduleState: LogosNSRuntimeControlStateKind
       moduleReason: string
       contRuntimeId: string
       contPort: uint16
       contProvider: string
       contFacadeProvider: string
+      contQuic: bool
+      refusal: ErrorCode
+      badSurface: bool
+      replayed: bool
 
     ScriptedTargetObj = object
       cfgChan: Channel[WireConfig]
@@ -89,7 +105,29 @@ when defined(posix) or defined(windows):
       rcRequests*: Atomic[int]
       ticketOffers*: Atomic[int]
       activeConns*: Atomic[int]
-      lastHelloTokenLen*: Atomic[int]
+      closeRequests*: Atomic[int]
+      holdEstablish*: Atomic[bool] ## `establish_route` is answered once this is off
+      holdDescribe*: Atomic[bool] ## and so is `describe_provider`
+      holdList*: Atomic[bool] ## and `list_modules`
+      holdSelf*: Atomic[bool] ## and `get_self`
+      holdHello*: Atomic[bool] ## and the Runtime Control Hello
+      muteClose*: Atomic[bool] ## `close_route` gets no answer
+      cancels*: Atomic[int] ## in smUnresponsiveRc
+      subscribes*, unsubscribes*: Atomic[int]
+      emit*: Atomic[int] ## how many Events each subscription has had in all
+      endSubs*: Atomic[bool] ## from now on subscriptions are ended
+      breakConns*: Atomic[bool] ## from now on a Request gets a malformed answer
+      hidden*: Atomic[bool]
+        ## from now on the asking consumer may not see the provider: NOT_AUTHORISED
+        ## where it is selected, and NOT_READY where none is
+      otherStopped*: Atomic[bool]
+        ## while hidden, `list_modules` shows another, stopped provider
+      held*: Atomic[int] ## the Requests held so far
+      stopped*: Atomic[bool]
+        ## from now on the provider is `unloaded`, as for smNotReadyState
+      establishCount: Atomic[int]
+      establishes: Channel[EstablishSeen]
+      tokens: Channel[seq[byte]] ## the token of each Runtime Control Hello
       thread: Thread[ptr ScriptedTargetObj]
       started: bool
 
@@ -120,9 +158,9 @@ when defined(posix) or defined(windows):
       .expect("RC contract")
     boundary(set, set.primary.root).expect("RC boundary")
 
-  proc buildScriptedEstablishResp(
+  proc buildScriptedRecord(
       t: ScriptedTarget, cfg: WireConfig, routeId: string
-  ): seq[byte] =
+  ): LogosNSRuntimeControlRouteRecord =
     let descRuntime =
       if cfg.mode == smBadDescWrongRuntime: cfg.wrongRuntimeId else: cfg.serverId
     let endpoint =
@@ -141,8 +179,9 @@ when defined(posix) or defined(windows):
         LogosNSRuntimeControlRemoteListenerAddress(
           kind:
             LogosNSRuntimeControlRemoteListenerAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
-          arm_logos_NS_runtime_control_Tls_tcp_runtime_address:
-            LogosNSRuntimeControlTlsTcpRuntimeAddress(host: "127.0.0.1", port: t.port),
+          arm_logos_NS_runtime_control_Tls_tcp_runtime_address: LogosNSRuntimeControlTlsTcpRuntimeAddress(
+            host: "127.0.0.1", port: (if cfg.descPort > 0: cfg.descPort else: t.port)
+          ),
         )
     var tk = newSeq[byte](32)
     for i in 0 ..< tk.len:
@@ -150,7 +189,7 @@ when defined(posix) or defined(windows):
     let desc = LogosNSRuntimeControlInvocationDescriptorAR1Map(
       runtime: descRuntime, provider: cfg.providerName, endpoint: endpoint, ticket: tk
     )
-    let rec = LogosNSRuntimeControlRouteRecord(
+    LogosNSRuntimeControlRouteRecord(
       route: routeId,
       module: cfg.providerName,
       consumer: LogosNSRuntimeModuleInstanceAddress(
@@ -170,6 +209,13 @@ when defined(posix) or defined(windows):
         )
       ),
     )
+
+  proc buildScriptedEstablishResp(
+      t: ScriptedTarget, cfg: WireConfig, routeId: string
+  ): seq[byte] =
+    var rec = buildScriptedRecord(t, cfg, routeId)
+    if cfg.replayed:
+      rec.invocation = Opt.none(LogosNSRuntimeControlInvocationDescriptor)
     let resp = LogosNSRuntimeControlEstablishRouteResponse(routes: @[rec])
     encode(resp).get(@[])
 
@@ -191,6 +237,83 @@ when defined(posix) or defined(windows):
     )
     discard await s.writeFrame(msg)
 
+  proc waitHeld(t: ScriptedTarget, on: ptr Atomic[bool]) {.async.} =
+    if on[].load:
+      discard t.held.fetchAdd(1)
+      while on[].load and not t.stopping.load:
+        await sleepAsync(milliseconds(5))
+
+  proc badHello(t: ScriptedTarget, s: TlsStream, frame: seq[byte]) {.async.} =
+    ## The connection then stays open until the source ends it.
+    if (await s.writeFrame(frame)).isOk:
+      while not t.stopping.load:
+        let f = await s.readFrame()
+        if f.isErr or f.get.isNone:
+          return
+
+  type EndedSubs = ref seq[uint64] ## ids a connection's Unsubscribes ended
+
+  proc pump(
+      t: ScriptedTarget, s: TlsStream, rcB: Boundary, sub: Subscribe, ended: EndedSubs
+  ) {.async.} =
+    ## The Events of one subscription, and its end. None follows the answer to
+    ## its Unsubscribe [SPEC TRANSPORT l.567].
+    let data = encode(
+        LogosNSRuntimeControlInventoryChangedEvent(
+          collection: LogosNSRuntimeControlInventoryCollection(
+            kind: LogosNSRuntimeControlInventoryCollectionKind.Modules
+          )
+        )
+      )
+      .get(@[])
+    let val = decodeCbor(data).valueOr:
+      return
+    let comm = rcB.commitEvent(sub.event, val).valueOr:
+      doAssert false, "scriptedtarget commitEvent failed: " & error.msg
+      return
+    var sent = 0
+    while not t.stopping.load and sub.id notin ended[]:
+      if sent < t.emit.load:
+        inc sent
+        let w = await s.writeFrame(
+          encodeCbor(
+            toCbor(
+              Message(
+                kind: mkEvent,
+                event: envelope.Event(
+                  sub: sub.id, event: sub.event, data: val, commitment: comm
+                ),
+              )
+            )
+          )
+        )
+        if w.isErr:
+          return
+      elif t.endSubs.load:
+        discard await s.writeFrame(
+          encodeCbor(
+            toCbor(
+              Message(
+                kind: mkSubscriptionEnd,
+                subscriptionEnd: SubscriptionEnd(
+                  id: sub.id, failure: InvocationFailure(code: ecNotAuthorised)
+                ),
+              )
+            )
+          )
+        )
+        return
+      else:
+        await sleepAsync(milliseconds(5))
+
+  proc pumpSpawned(
+      t: ScriptedTarget, s: TlsStream, rcB: Boundary, sub: Subscribe, ended: EndedSubs
+  ) {.async: (raises: []).} =
+    try:
+      await t.pump(s, rcB, sub, ended)
+    except CatchableError:
+      discard
+
   proc handleConn(
       t: ScriptedTarget, cfg: WireConfig, s: TlsStream, rcB: Boundary
   ): Future[void] {.async.} =
@@ -204,7 +327,6 @@ when defined(posix) or defined(windows):
     discard t.hellos.fetchAdd(1)
     let (h, _) = readHello(f.get.get.body).valueOr:
       return
-    t.lastHelloTokenLen.store(h.token.len)
     if h.module != "logos_runtime_control":
       # Provider session Hello: count every ticket offer even when refused!
       discard t.ticketOffers.fetchAdd(1)
@@ -221,23 +343,25 @@ when defined(posix) or defined(windows):
       discard await s.writeFrame(errFrame)
       return
     # RC Hello
+    t.tokens.send(h.token)
+    await t.waitHeld(addr t.holdHello)
     case cfg.mode
     of smBadHelloModule:
       let bad = helloRequest("meter_module", @[], rcB.selected).valueOr:
         return
-      discard await s.writeFrame(bad)
+      await t.badHello(s, bad)
       return
     of smBadHelloToken:
       let bad = helloRequest("logos_runtime_control", @[0x01'u8], rcB.selected).valueOr:
         return
-      discard await s.writeFrame(bad)
+      await t.badHello(s, bad)
       return
     of smBadHelloRoot:
       var wrongRoot: Digest
       wrongRoot[0] = 0xAB'u8
       let bad = helloRequest("logos_runtime_control", @[], wrongRoot).valueOr:
         return
-      discard await s.writeFrame(bad)
+      await t.badHello(s, bad)
       return
     else:
       let okHello = helloRequest("logos_runtime_control", @[], rcB.selected).valueOr:
@@ -252,9 +376,13 @@ when defined(posix) or defined(windows):
         if rf.isErr or rf.get.isNone:
           return
         discard t.rcRequests.fetchAdd(1)
+        let dm = decodeMessage(rf.get.get.body, defaultLimits().payloadDepth)
+        if dm.isOk and dm.get.kind == mkCancel:
+          discard t.cancels.fetchAdd(1)
         # Intentionally never answer; keep connection open until client closes!
       return
 
+    let ended = new EndedSubs
     while not t.stopping.load:
       let rf = await s.readFrame()
       if rf.isErr or rf.get.isNone:
@@ -262,10 +390,34 @@ when defined(posix) or defined(windows):
       discard t.rcRequests.fetchAdd(1)
       let dm = decodeMessage(rf.get.get.body, defaultLimits().payloadDepth).valueOr:
         return
+      if dm.kind in {mkSubscribe, mkUnsubscribe}:
+        let id = if dm.kind == mkSubscribe: dm.subscribe.id else: dm.unsubscribe.id
+        if dm.kind == mkUnsubscribe:
+          ended[].add(id)
+        discard await s.writeFrame(
+          encodeCbor(
+            toCbor(
+              Message(
+                kind: mkSubscriptionResult,
+                subscriptionResult: SubscriptionResult(id: id, operation: dm.kind),
+              )
+            )
+          )
+        )
+        if dm.kind == mkSubscribe:
+          discard t.subscribes.fetchAdd(1)
+          asyncSpawn t.pumpSpawned(s, rcB, dm.subscribe, ended)
+        else:
+          discard t.unsubscribes.fetchAdd(1)
+        continue
       if dm.kind != mkRequest:
         continue
       let req = dm.request
+      if t.breakConns.load:
+        discard await s.writeFrame(@[0xA0'u8])
+        continue
       if req.methodName == "get_self":
+        await t.waitHeld(addr t.holdSelf)
         let resp = encode(
           LogosNSRuntimeControlGetSelfResponse(
             consumer: LogosNSRuntimeModuleInstanceAddress(
@@ -276,7 +428,21 @@ when defined(posix) or defined(windows):
           return
         await sendOkResponse(s, rcB, req.id, "get_self", resp)
       elif req.methodName == "establish_route":
-        if cfg.mode == smNotReadyState:
+        let er = LogosNSRuntimeControlEstablishRouteRequest.decode(
+          encodeCbor(req.params)
+        ).valueOr:
+          return
+        let nth = t.establishCount.fetchAdd(1) + 1
+        t.establishes.send(
+          (
+            key: er.request_key,
+            provider: (if er.provider.isSome: er.provider.get.provider else: ""),
+          )
+        )
+        let stopped = t.stopped.load
+        let hidden = t.hidden.load
+        await t.waitHeld(addr t.holdEstablish)
+        if cfg.mode == smNotReadyState or stopped or hidden:
           let errResp = encodeCbor(
             toCbor(
               Message(
@@ -285,7 +451,11 @@ when defined(posix) or defined(windows):
                   id: req.id,
                   ok: false,
                   failure: InvocationFailure(
-                    code: ecNotReady,
+                    code: (
+                      if hidden and er.provider.isSome: ecNotAuthorised
+                      elif cfg.refusal == ecOk: ecNotReady
+                      else: cfg.refusal
+                    ),
                     message: Opt.some(
                       if cfg.moduleReason.len > 0:
                         cfg.moduleReason
@@ -301,22 +471,38 @@ when defined(posix) or defined(windows):
         elif cfg.mode == smContinuation:
           let fp =
             if cfg.contFacadeProvider.len > 0: cfg.contFacadeProvider else: "fac-hop"
+          let address =
+            if cfg.contQuic:
+              LogosNSRuntimeControlRuntimeAddress(
+                kind:
+                  LogosNSRuntimeControlRuntimeAddressKind.logos_NS_runtime_control_Quic_runtime_address,
+                arm_logos_NS_runtime_control_Quic_runtime_address: LogosNSRuntimeControlQuicRuntimeAddress(
+                  host: "127.0.0.1",
+                  port: cfg.contPort,
+                  profile: Opt.some("logos.remote.quic"),
+                  alpn: Opt.some("logos.remote.quic"),
+                ),
+              )
+            else:
+              LogosNSRuntimeControlRuntimeAddress(
+                kind:
+                  LogosNSRuntimeControlRuntimeAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
+                arm_logos_NS_runtime_control_Tls_tcp_runtime_address: LogosNSRuntimeControlTlsTcpRuntimeAddress(
+                  host: "127.0.0.1", port: cfg.contPort
+                ),
+              )
           let cont = LogosNSRuntimeControlRouteContinuation(
             provider: LogosNSRuntimeModuleProviderAddress(
               runtime_instance_id: Opt.some(cfg.serverId), provider: fp
             ),
             target: LogosNSRuntimeControlRemoteProviderTarget(
               runtime: LogosNSRuntimeControlRuntimeEndpoint(
-                runtime_instance_id: Opt.some(cfg.contRuntimeId),
-                address: LogosNSRuntimeControlRuntimeAddress(
-                  kind:
-                    LogosNSRuntimeControlRuntimeAddressKind.logos_NS_runtime_control_Tls_tcp_runtime_address,
-                  arm_logos_NS_runtime_control_Tls_tcp_runtime_address: LogosNSRuntimeControlTlsTcpRuntimeAddress(
-                    host: "127.0.0.1", port: cfg.contPort
-                  ),
-                ),
+                runtime_instance_id: Opt.some(cfg.contRuntimeId), address: address
               ),
-              provider: Opt.some(cfg.contProvider),
+              provider: (
+                if cfg.contProvider.len > 0: Opt.some(cfg.contProvider)
+                else: Opt.none(string)
+              ),
             ),
           )
           let resp = encode(
@@ -324,11 +510,63 @@ when defined(posix) or defined(windows):
             )
             .get(@[])
           await sendOkResponse(s, rcB, req.id, "establish_route", resp)
+        elif cfg.mode == smNoResult:
+          let resp = encode(LogosNSRuntimeControlEstablishRouteResponse()).get(@[])
+          await sendOkResponse(s, rcB, req.id, "establish_route", resp)
         else:
-          let rid = (if cfg.routeId.len > 0: cfg.routeId else: "route-scripted-1")
+          var rid = cfg.routeId
+          if rid.len == 0:
+            rid = "route-scripted-" & $nth
           let resp = buildScriptedEstablishResp(t, cfg, rid)
           await sendOkResponse(s, rcB, req.id, "establish_route", resp)
-      elif req.methodName == "list_modules" and cfg.mode == smNotReadyState:
+      elif req.methodName == "renew_route" and cfg.replayed:
+        let rr = LogosNSRuntimeControlRenewRouteRequest.decode(encodeCbor(req.params)).valueOr:
+          return
+        let resp = encode(
+            LogosNSRuntimeControlRenewRouteResponse(
+              route: buildScriptedRecord(t, cfg, rr.route)
+            )
+          )
+          .get(@[])
+        await sendOkResponse(s, rcB, req.id, "renew_route", resp)
+      elif req.methodName == "close_route":
+        discard t.closeRequests.fetchAdd(1)
+        if t.muteClose.load:
+          continue
+        let cr = LogosNSRuntimeControlCloseRouteRequest.decode(encodeCbor(req.params)).valueOr:
+          return
+        let resp = encode(
+            LogosNSRuntimeControlCloseRouteResponse(
+              route: cr.route,
+              state: LogosNSRuntimeControlRouteState(
+                kind: LogosNSRuntimeControlRouteStateKind.Closed
+              ),
+            )
+          )
+          .get(@[])
+        await sendOkResponse(s, rcB, req.id, "close_route", resp)
+      elif req.methodName == "list_modules" and t.hidden.load:
+        var resp = LogosNSRuntimeControlListModulesResponse()
+        if t.otherStopped.load:
+          resp.modules.add(
+            LogosNSRuntimeControlModuleRecord(
+              module: cfg.providerName,
+              provider: Opt.some(
+                LogosNSRuntimeModuleProviderAddress(
+                  runtime_instance_id: Opt.some(cfg.serverId), provider: "p-other"
+                )
+              ),
+              state: LogosNSRuntimeControlState(
+                kind: LogosNSRuntimeControlStateKind.Unloaded
+              ),
+              mode:
+                LogosNSRuntimeControlMode(kind: LogosNSRuntimeControlModeKind.Direct),
+            )
+          )
+        await t.waitHeld(addr t.holdList)
+        await sendOkResponse(s, rcB, req.id, "list_modules", encode(resp).get(@[]))
+      elif req.methodName == "list_modules" and
+          (cfg.mode == smNotReadyState or t.stopped.load):
         let rec = LogosNSRuntimeControlModuleRecord(
           module: (if cfg.providerName.len > 0: cfg.providerName else: "meter_module"),
           provider: Opt.some(
@@ -336,7 +574,12 @@ when defined(posix) or defined(windows):
               runtime_instance_id: Opt.some(cfg.serverId), provider: "p-scripted"
             )
           ),
-          state: LogosNSRuntimeControlState(kind: cfg.moduleState),
+          state: LogosNSRuntimeControlState(
+            kind: (
+              if t.stopped.load: LogosNSRuntimeControlStateKind.Unloaded
+              else: cfg.moduleState
+            )
+          ),
           mode: LogosNSRuntimeControlMode(kind: LogosNSRuntimeControlModeKind.Direct),
           primary_contract: Opt.some(SchemaCommitment(schema_root: @(cfg.providerRoot))),
           reason: (
@@ -347,7 +590,20 @@ when defined(posix) or defined(windows):
         let resp =
           encode(LogosNSRuntimeControlListModulesResponse(modules: @[rec])).get(@[])
         await sendOkResponse(s, rcB, req.id, "list_modules", resp)
+      elif req.methodName == "describe_provider" and cfg.badSurface:
+        let resp = encode(
+            LogosNSRuntimeControlDescribeProviderResponse(
+              provider: LogosNSRuntimeModuleProviderAddress(
+                runtime_instance_id: Opt.some(cfg.serverId), provider: "p-scripted"
+              ),
+              surface: @[0xA0'u8],
+            )
+          )
+          .get(@[])
+        await sendOkResponse(s, rcB, req.id, "describe_provider", resp)
       else:
+        if req.methodName == "describe_provider":
+          await t.waitHeld(addr t.holdDescribe)
         let errResp = encodeCbor(
           toCbor(
             Message(
@@ -424,15 +680,22 @@ when defined(posix) or defined(windows):
       providerRoot: cfg.providerRoot,
       providerAccess: cfg.providerAccess,
       routeId: cfg.routeId,
+      descPort: cfg.descPort,
       moduleState: cfg.moduleState,
       moduleReason: cfg.moduleReason,
       contRuntimeId: cfg.contRuntimeId,
       contPort: cfg.contPort,
       contProvider: cfg.contProvider,
       contFacadeProvider: cfg.contFacadeProvider,
+      contQuic: cfg.contQuic,
+      refusal: cfg.refusal,
+      badSurface: cfg.badSurface,
+      replayed: cfg.replayed,
     )
     let t = createShared(ScriptedTargetObj)
     t.cfgChan.open()
+    t.establishes.open()
+    t.tokens.open()
     t.cfgChan.send(wire)
     t.port = freePort()
     try:
@@ -452,4 +715,26 @@ when defined(posix) or defined(windows):
       joinThread(t.thread)
       t.started = false
     t.cfgChan.close()
+    while t.establishes.tryRecv()[0]:
+      discard # a closed channel keeps what nobody read
+    t.establishes.close()
+    while t.tokens.tryRecv()[0]:
+      discard
+    t.tokens.close()
     freeShared(t)
+
+  proc seenEstablishes*(t: ScriptedTarget): seq[EstablishSeen] =
+    ## The `establish_route` Requests since the last call, in order.
+    while true:
+      let (some, e) = t.establishes.tryRecv()
+      if not some:
+        return
+      result.add(e)
+
+  proc seenTokens*(t: ScriptedTarget): seq[seq[byte]] =
+    ## The tokens of the Runtime Control Hellos since the last call, in order.
+    while true:
+      let (some, k) = t.tokens.tryRecv()
+      if not some:
+        return
+      result.add(k)

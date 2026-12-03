@@ -225,9 +225,11 @@ type
     host: Host
     call: LogosAsyncCall
     hostCall: uint64
+    remote: bool ## through a remote RC binding
     next: ptr ProxyAsyncObj
 
   ProxyRemoteObj = object ## [G573; IFC-0508] One remote RC binding held by a host.
+    host: Host
     id: uint64
     binding: LogosRuntimeControlBinding
     refs: int ## 1 while in `h.remotes`, +1 per active proxy worker using it
@@ -509,7 +511,36 @@ when defined(posix) or defined(windows):
     withLock h.lock:
       h.services = services
 
+  proc releaseRemoteAsyncs(h: Host) =
+    ## [G573; G711] Gives back the calls an ended host had prepared through its
+    ## remote bindings: their completions use its records. Nothing of the host
+    ## runs any more.
+    while true:
+      var call: LogosAsyncCall
+      withLock h.lock:
+        var a = h.asyncs
+        while a != nil:
+          if a.remote and a.call.vtable != nil:
+            call = a.call
+            a.call.vtable = nil
+            break
+          a = a.next
+      if call.vtable == nil:
+        return
+      call.vtable.release(addr call)
+
   proc freeHost(h: Host) =
+    # [G711] First what may still call back with `subs` and `asyncs`.
+    h.releaseRemoteAsyncs()
+    var rem = h.remotes
+    h.remotes = nil
+    while rem != nil:
+      let n = rem.next
+      if rem.binding.vtable != nil:
+        rem.binding.vtable.release(addr rem.binding)
+        rem.binding.vtable = nil
+      freeShared(rem)
+      rem = n
     if h.services != nil:
       freeShared(h.services)
     if h.listenerFd >= 0:
@@ -550,15 +581,6 @@ when defined(posix) or defined(windows):
       let n = a.next
       freeShared(a)
       a = n
-    var rem = h.remotes
-    h.remotes = nil
-    while rem != nil:
-      let n = rem.next
-      if rem.binding.vtable != nil:
-        rem.binding.vtable.release(addr rem.binding)
-        rem.binding.vtable = nil
-      freeShared(rem)
-      rem = n
     h.lane0.drainClose()
     h.writer.deinitWriter()
     deinitCond(h.cond)
@@ -1395,7 +1417,14 @@ when defined(posix) or defined(windows):
 
   proc releaseAllRemotes(h: Host) =
     ## [IFC-0508] Releases every remote RC binding still held by a dead/ending
-    ## Module Host once no proxy worker is mid-op on it.
+    ## Module Host once no proxy worker is mid-op on it, and the calls prepared
+    ## through them once none is in an operation at all. Each release waits for
+    ## a callback that runs: it ends with the host.
+    var idle: bool
+    withLock h.lock:
+      idle = h.ops == 0
+    if idle:
+      h.releaseRemoteAsyncs()
     var victims: seq[ptr ProxyRemoteObj]
     withLock h.lock:
       var prev: ptr ptr ProxyRemoteObj = addr h.remotes
@@ -1619,6 +1648,21 @@ when defined(posix) or defined(windows):
       owner.release(owner.state)
     discard p.host.sendMsg(toMessage(done))
 
+  proc forwardRemoteSubEnd(
+      id: LogosSubscriptionId, reason: CErrorCode, userData: pointer
+  ) {.cdecl.} =
+    ## [G712] A subscription a remote binding of the host ended.
+    bindingEnter()
+    let p = cast[ptr ProxyRemoteObj](userData)
+    notify(
+      p.host,
+      toMessage(
+        LcnCarrierRcSubscriptionEnded(
+          sub: uint64(id), code: uint8(int64(reason)), remote: Opt.some(p.id)
+        )
+      ),
+    )
+
   proc rcCallReply*(
       rc: ptr LogosRuntimeControlBinding, c: LcnCarrierRcCall
   ): LcnCarrierRcReply =
@@ -1721,6 +1765,18 @@ when defined(posix) or defined(windows):
       var r = LcnCarrierRcReply(id: c.id, failure: failed(res))
       if r.failure.isNone:
         r.sub = Opt.some(uint64(id))
+      else:
+        # [SPEC INTERFACE l.1400] No subscription and no handler: nothing has
+        # its record.
+        withLock h.lock:
+          var q = addr h.subs
+          while q[] != nil:
+            if q[] == p:
+              q[] = p.next
+              break
+            q = addr q[].next
+        p.nested.drainClose()
+        freeShared(p)
       h.reply(r)
     of K.lcn_Carrier_rc_unsubscribe:
       h.unsubscribe(m.arm_lcn_Carrier_rc_unsubscribe)
@@ -1736,6 +1792,7 @@ when defined(posix) or defined(windows):
       var r = LcnCarrierRcReply(id: c.id, failure: failed(res))
       if r.failure.isNone:
         let pr = createShared(ProxyRemoteObj)
+        pr.host = h
         pr.binding = b
         pr.refs = 1
         withLock h.lock:
@@ -1743,6 +1800,11 @@ when defined(posix) or defined(windows):
           pr.id = h.nextRemote
           pr.next = h.remotes
           h.remotes = pr
+        # [SPEC INTERFACE l.1476-1481; G225, G712] Every end goes to the host,
+        # which knows whether its module registered a handler.
+        discard pr.binding.vtable.observeSubscriptionEnd(
+          addr pr.binding, forwardRemoteSubEnd, pr
+        )
         r.remote = Opt.some(pr.id)
       h.reply(r)
     of K.lcn_Carrier_rc_release_remote:
@@ -1829,6 +1891,7 @@ when defined(posix) or defined(windows):
       let p = createShared(ProxyAsyncObj)
       p.host = h
       p.hostCall = c.call
+      p.remote = pr != nil
       var opts = LogosAsyncOptions(
         abiVersion: AsyncCallAbiVersion,
         structSize: csize_t(sizeof(LogosAsyncOptions)),
