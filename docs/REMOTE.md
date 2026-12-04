@@ -403,7 +403,11 @@ process in the `target` role (`runtime/remotesup.nim`; `remote/target.nim`):
 - **Routes after a consumer's stop (G573):** The stop closes the consumer's remote routes, and the
   Runtimes that own them are asked to close them too, over the connections the consumer still has. A
   consumer that starts again establishes with a new `request_key`: the old one replays a route that is
-  closed here.
+  closed here. The stop does not wait for those answers: each such connection is kept, out of the
+  consumer's reach, until its answers or the consumer's stop deadline (2 s at least), and keeps the
+  target process in use meanwhile. A close that is refused or not answered by then is recorded in the
+  Runtime's diagnostics, one line per stop and owning Runtime, with the count and the route but no
+  ticket; that route stays ready at its owner until it expires.
 - **Marked methods and dial failures:** Source-side materialization refuses any remote route whose
   permitted scope includes a marked method before opening a session (defence in depth beside target
   enforcement). Dial-side TLS handshake failures are folded and recorded by cause and verifier step,

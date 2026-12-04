@@ -10279,6 +10279,51 @@ their history.
   `873c3244` (`runtime/hostsup.nim`). Accepted by planning the same day at `ff43f756` (G416). Test:
   `tests/test_module_host.nim`, "the host's release of a remote binding, sent before its connect_remote was
   answered, waits …"; on the old code a heap-use-after-free in `runJob` under ASan.
+- **Amended 2026-12-03 [IMPL] (the stop's `close_route`: RUN-1093 failed on `nix (ubuntu-24.04-arm, asan 4/4)`;
+  owner: fix in v0.5.1; design reviewed by Fable):** the 2 s bound of the connection kept for the answers was too
+  short on a loaded runner: the owner answered later, refused the request it had read once the connection ended, and
+  the route stayed ready there.
+  - **The bound:** such a connection stays until the later of the consumer's stop deadline (`b.stopDeadline`, with
+    G575's margin, `plumbing.insideStop`) and 2 s from its binding's end. An unexpected end (no stop) and a stop
+    deadline under 2 s keep the 2 s, so no case is shorter than before. The stop does not wait for the answers. At
+    the stop deadline itself a binding that is still stopping fails as before (G575), and its closes are given up.
+  - **The target process's use:** the kept connection holds its binding's use of the target process (G572) and
+    gives it back when it ends: all its closes answered, its bound, `conn_closed`, the Runtime closing; not when the
+    process itself ended. Without it the supervisor stopped the process after `TargetIdleGrace` (2 s), whatever
+    connection was open, so a consumer that stayed stopped lost its closes at 2 s.
+  - **The record:** a close that the owning Runtime refuses, or does not answer before its connection ends (the
+    bound, the stop deadline, the connection or the target process ending), is recorded in the source Runtime's
+    diagnostics (RUNTIME l.1149, `engine.diagnose`): one line per stop and owning Runtime, once each of its closes
+    there has an outcome, `close_route at the Runtime <id> for consumer <c>: <n> route(s) ended here not closed
+    there (<r> refused[, the last <code>], <u> not answered): route "<route>" (text from <id>)[ and <n-1> more]`.
+    The route identifier is that Runtime's text (I95); no ticket is in it. Nothing is recorded once the Runtime
+    itself closes (`smStop`). A close of an ended facade route (G697) is counted the same way. Test builds read the
+    number of closes without an outcome (`remotesrc.closesOpenForTests`); the line is written before it drops.
+  - **Measured** (RUN-1093; before, core `2c34e207` with the 2 s bound, with timing logs; after, the three tests
+    named below):
+    - before: Mac arm64 ASan idle 0/15 lost (answers 58–86 ms), under `taskpolicy -b` 4/15 lost (answered ones up to
+      1976 ms); framework.lan x86_64 ASan on 4 CPUs 0/10 (108–146 ms), on 1 CPU 0/10 (201–259 ms, one 1097 ms), on 1
+      CPU with two `yes` burners 1/10; Mac TSan idle 0/3, about 1150 ms each; CI runs 47181385083 and 47222521213
+      (attempt 1, core `b34c6891` and `2c34e207`) failed so;
+    - after: Mac arm64 ASan under `taskpolicy -b` 15/15 runs of RUN-1093 and the two tests below, no close lost
+      or recorded; framework.lan x86_64 ASan on 1 CPU with two `yes` burners 10/10; the whole suite 40/40 under orc,
+      refc and ASan on framework.lan and under TSan on the Mac, with no TSan report.
+  - **Ready at the owner by design,** until the route's expiry (the authority's `valid_until`; 1 h at most,
+    `RemoteRouteValidityMs`): when the consumer had no open binding to that Runtime at its stop (`closeAtTarget`
+    opens no connection, `runtime/remotesrc.nim` l.1281-1285); when the source Runtime crashes or loses its network;
+    and, a third way with the same bound, when its close is refused or given up, as recorded above.
+  - **The owner's answer to a request read just before its connection ends is not deterministic today:** the
+    session thread queues `jbClosed` on the same worker queue as `jbCall` (`runtime/remoterc.nim` l.476, l.303-306),
+    and `invoke` asks the engine twice (`rcAuthorizeMethod` l.234, `rcInvoke` l.260), either of which can come after
+    `remoteClosed` dropped the connection's token. Keeping such a `close_route` at the owner (option (b)) is not
+    taken now; if it is taken later, it amends G413 and applies to `close_route` only.
+  - Core `9ec89f82` (`runtime/remotesrc.nim` `keepForLast`, `endLast`, `onLastFrame`, `closeEnded`, `failBinding`;
+    `runtime/remoterc.nim` `setCloseRouteDelayForTests`, a `close_route` delay in test builds only). Tests:
+    `tests/test_remote_source.nim` RUN-1093, which now waits for its close's outcome and refuses a recorded one
+    before it reconnects; [IMPL-DECISION G573] "a close the Runtime that owns the route answers after 2 s, within the
+    consumer's stop deadline, lands while the consumer stays stopped" and "… does not answer by the consumer's stop
+    deadline is given up and recorded"; the test of a connection whose close is not answered takes a 3 s × Slow stop
+    deadline, until which that connection now stays.
 
 ### G574 — Source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal
 - **Kind:** IMPL · **Specs:** RUNTIME l.1824-1833, §9.3; CA §3.4 (TXT-0360); AUTHORITY-POLICY.md.
