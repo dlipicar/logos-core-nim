@@ -15743,12 +15743,12 @@ their history.
   `testHooksMarker("remotesrc")` (D27 rule 3), which G573's `closesOpenForTests` lacked until now; the hook
   is in CONFORMANCE's list. `remotepair.newRemotePair` and the continuation chain
   (`test_remote_continuations.newChain3`) set `5_000 * min(Slow, 3)`: 5 s in an unsanitized build, 15 s
-  under ASan, MSan and TSan (TSan's `Slow` of 10 would make a refused refresh wait 50 s). The setting is
-  process-wide: a suite that sets it raises it for every facade of that process, and the suites that do
-  not (`test_runtime_authority`'s facade) keep 5 s. A test whose facade freshness is below the cap keeps
-  its own bound (`test_remote_facades`' freshness test sets 5 000 ms on purpose; if a branch run goes red
-  there, it is scaled too). A release build has no setting: the expression it compiles is the one
-  before.
+  under ASan, MSan and TSan (with TSan's `Slow` of 10, an unanswered call would wait 30 s with the default
+  freshness). The setting is process-wide: a suite that sets it raises it for every facade of that
+  process, and the suites that do not (`test_runtime_authority`'s facade) keep 5 s. A test whose facade
+  freshness is below the cap keeps its own bound (`test_remote_facades`' freshness test sets 5 000 ms on
+  purpose; if a branch run goes red there, it is scaled too). A release build has no setting: the
+  expression it compiles is the one before.
 - **The other two bounds are left:** the target process's start (10 s from spawn to `target_ready`,
   `remotesup.ListenDeadline`) and the open of a connection (15 s, `remotesrc.OpenTimeoutMs`). The remote
   suites print a facade establish's or probe's time from 1 s, and `startFacadeProc`'s in the fixtures; the
