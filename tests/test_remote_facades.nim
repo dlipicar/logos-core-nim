@@ -1818,7 +1818,11 @@ when defined(posix) or defined(windows):
       let deadPort = freePort()
       # A refresh's calls have this time too (`min(max(freshnessMs, 500), 5_000)`),
       # and what it learned is asked for within it: a loaded machine needs 5 s.
-      const freshnessMs = 5_000'u32
+      # [G797] Scaled as the remote pair's cap is (`5_000 * min(Slow, 3)`): 5 s
+      # in an unsanitized build, 15 s under the sanitizers. Core CI run
+      # 47379137740 (ASan, shared runner) met the unscaled 5 s on the honest
+      # facade's refresh: k-honest-1 NOT_READY after 10 390 ms.
+      const freshnessMs = uint32(5_000 * min(Slow, 3))
 
       let p = newRemotePair(
         w,

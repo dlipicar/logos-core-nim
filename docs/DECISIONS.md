@@ -15802,6 +15802,11 @@ their history.
   percentile 8 400 ms over the 130 printed); each call within them stays under the 15 s cap. The NOT_READY timeouts
   printed are `k-unresp` and `hop-7`, which expect one. The run's two reds are outside this row: Windows 1/6
   (`test_remote_routes`, G570's expiry test) and MSan 3/5 (`test_module_host` H-6b).
+- **The freshness test, scaled** (2026-12-04): master run 47379137740 on 29ff881d went red in ASan 2/4 at
+  `test_remote_facades` l.1904, the case whose facades keep a 5 000 ms freshness on purpose (above): `k-honest-1`
+  via `fac-honest` NOT_READY "timed out waiting for remote Runtime Control response" after 10 390 ms, two refresh
+  calls at that 5 s; the same case's `k-loaded` took 7 664 ms. As this row said it would be, the case's freshness is
+  now scaled as the pair's cap is, `5_000 * min(Slow, 3)`: 15 s under the sanitizers, its expiry sleep with it.
 - **Reading a chain red after the hook:** A's timed call to B covers all of B's continuation work (B's target start
   on demand, since its 2 s idle grace ends the process between uses, the open, and B's own call to C), and the hook is
   process-wide, so A and B have the same 15 s. A's call can still end at the cap while B is inside its own bounds; a
