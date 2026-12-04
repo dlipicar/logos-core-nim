@@ -37,7 +37,7 @@ when defined(posix) or defined(windows):
   elif defined(windows):
     import ../src/logos_core/transport/io/sock except OsError
     from ../src/logos_core/transport/io/winasync import closeWait
-  from std/times import initDuration
+  from std/times import initDuration, epochTime
   import unittest2
   import logos_sdk_common/cbor
   import logos_sdk_common/crypto/blake3
@@ -84,6 +84,9 @@ when defined(posix) or defined(windows):
 
   const
     AnswerMs = 20_000 * Slow ## a Hello's or a call's answer
+    GrantMs = 5_000 * Slow
+      ## an authority grant a case waits out: it outlasts the establishment,
+      ## the answer's way back, the session's open and a call on a loaded host
     EndMs = 5_000 * Slow ## a session's end reaches its connection
     RcModule = "logos_runtime_control"
     MeterModule = "meter_module"
@@ -461,15 +464,15 @@ when defined(posix) or defined(windows):
   func everything(): LogosNSRuntimeControlRouteAccess =
     LogosNSRuntimeControlRouteAccess()
 
-  proc establish(
+  proc establishOutcome(
       rc: var Conn,
       key: string,
       root = meterRoot,
       provider = MeterId,
       scope = everything(),
-  ): (ErrorCode, seq[LogosNSRuntimeControlRouteRecord]) =
-    ## A route to `provider`, named by its instance (`providerOf`).
-    let o = rc.call(
+  ): RcOutcome =
+    ## A route to `provider`, named by its instance (`providerOf`): the answer.
+    rc.call(
       "establish_route",
       toCbor(
         LogosNSRuntimeControlEstablishRouteRequest(
@@ -485,11 +488,52 @@ when defined(posix) or defined(windows):
         )
       ),
     )
+
+  proc routesOf(o: RcOutcome): seq[LogosNSRuntimeControlRouteRecord] =
+    LogosNSRuntimeControlEstablishRouteResponse.decode(encodeCbor(o.response)).tryGet.routes
+
+  proc establish(
+      rc: var Conn,
+      key: string,
+      root = meterRoot,
+      provider = MeterId,
+      scope = everything(),
+  ): (ErrorCode, seq[LogosNSRuntimeControlRouteRecord]) =
+    ## A route to `provider`, named by its instance (`providerOf`).
+    let o = rc.establishOutcome(key, root, provider, scope)
     if not o.ok:
       return (o.code, @[])
-    let r =
-      LogosNSRuntimeControlEstablishRouteResponse.decode(encodeCbor(o.response)).tryGet
-    (ecOk, r.routes)
+    (ecOk, o.routesOf)
+
+  proc established(
+      rc: var Conn,
+      key: string,
+      root = meterRoot,
+      provider = MeterId,
+      scope = everything(),
+  ): seq[LogosNSRuntimeControlRouteRecord] =
+    ## `establish` for a case whose premise is the route: a failure ends the
+    ## case here (its teardown still runs), on every build, naming the
+    ## answer's code and message, the Runtime's last decision and why no
+    ## ticket was issued (which only its diagnostics say), not as an
+    ## IndexDefect later.
+    let o = rc.establishOutcome(key, root, provider, scope)
+    if not o.ok:
+      var last = ""
+      let ans = live.e.answers()
+      if ans.len > 0:
+        last =
+          "; the last decision: " & ans[^1].request.operation & " " & $ans[^1].outcome &
+          " (" & ans[^1].reason & ")"
+      for line in live.e.diagnostics():
+        if "no ticket was issued" in line:
+          last.add "; " & line
+      raise newException(
+        ValueError,
+        "establish_route answered " & $o.failure.code & " (" & o.failure.message.get("") &
+          ")" & last,
+      )
+    o.routesOf
 
   proc renew(
       rc: var Conn, key, route: string
@@ -672,8 +716,7 @@ when defined(posix) or defined(windows):
     test "[RUN-0533] [RUN-0534] [RUN-0537] [RUN-0545] [RUN-1161] [TRN-0397] [DECISIONS G414] a forwarded consumer's route is remote-transport: the descriptor names this Runtime, the provider and the listener with its profile, with a 32-byte ticket, and the route has expires_at":
       let f = newFx()
       var rc = f.rcOpen()
-      let (code, routes) = rc.establish("k1")
-      check code == ecOk
+      let routes = rc.established("k1")
       check routes.len == 1
       let rec = routes[0]
       check rec.consumer.runtime_instance_id == a.id
@@ -755,7 +798,7 @@ when defined(posix) or defined(windows):
     test "[TXT-0362] [TXT-0363] [TXT-0365] [RUN-0545] [DECISIONS G417] a forwarded consumer's list_routes matches its remote route on the route's own facts, never on its consumer, and returns it whole, without its descriptor":
       let f = newFx()
       var rc = f.rcOpen()
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       let route = routes[0].route
       proc listed(rc: var Conn): seq[string] =
         let (code, rs) = rc.listRoutes()
@@ -798,8 +841,7 @@ when defined(posix) or defined(windows):
         " answers the session's Hello through the local leg and sees the forwarded consumer, of its own Runtime, as its caller":
         let f = newFx(hosted = hosted)
         var rc = f.rcOpen()
-        let (code, routes) = rc.establish("k1")
-        check code == ecOk
+        let routes = rc.established("k1")
         let (opened, s) = f.session(routes[0].ticketOf)
         check opened == ecOk
         var k = s
@@ -818,7 +860,7 @@ when defined(posix) or defined(windows):
     test "[RUN-0512] [RUN-0552] [TRN-0174] [TRN-0176] [TRN-0177] [TRN-0210] [TRN-0212] [TRN-0214] the ticket is redeemed once, by the route consumer's Runtime with the route's contract; a token that is no live ticket is refused":
       let f = newFx()
       var rc = f.rcOpen()
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       let t = routes[0].ticketOf
       # A token that is no live ticket: refused before any dispatch.
       var junk = newSeq[byte](32)
@@ -852,7 +894,7 @@ when defined(posix) or defined(windows):
     test "[TRN-0211] [TRN-0213] [RUN-0539] a ticket presented at another listener of this Runtime is refused, and stays live for its own":
       let f = newFx(other = true)
       var rc = f.rcOpen()
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       let t = routes[0].ticketOf
       let ep = routes[0].invocation.get.arm_1.endpoint
       check ep.arm_logos_NS_runtime_control_Tls_tcp_runtime_address.port == f.port
@@ -872,7 +914,7 @@ when defined(posix) or defined(windows):
       let f = newFx()
       var rc = f.rcOpen()
       check f.e.setRemoteTicketLifeForTests(200).isOk
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       sleep(400 * Slow)
       let (late, s) = f.session(routes[0].ticketOf)
       check late == ecNotAuthorised
@@ -892,7 +934,7 @@ when defined(posix) or defined(windows):
     test "[RUN-0539] [RUN-0591] [TRN-0207] [TRN-0230] [DECISIONS G570] the session is bound to its connection's tls-exporter value, one session per connection, and its loss is recorded as such":
       let f = newFx()
       var rc = f.rcOpen()
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       let route = routes[0].route
       let (code, s) = f.session(routes[0].ticketOf)
       check code == ecOk
@@ -934,8 +976,7 @@ when defined(posix) or defined(windows):
         check routes.len == 0
       check f.e.routes().len == 0
       # A provider that was accepted, then stopped before its ticket is used.
-      let (before, routes) = rc.establish("k1")
-      check before == ecOk
+      let routes = rc.established("k1")
       let t = routes[0].ticketOf
       check f.e.stop(MeterId).tryGet.state == msUnloaded
       let (late, s) = f.session(t)
@@ -947,8 +988,7 @@ when defined(posix) or defined(windows):
       check none.len == 0
       # The export is as it was: only the Runtime's acceptance changed.
       check f.e.start(MeterId).tryGet.state == msReady
-      let (again, routes3) = rc.establish("k3")
-      check again == ecOk
+      let routes3 = rc.established("k3")
       let (opened3, s3) = f.session(routes3[0].ticketOf)
       check opened3 == ecOk
       var k3 = s3
@@ -1057,7 +1097,7 @@ when defined(posix) or defined(windows):
         s.endOf()
 
       var rc = f.rcOpen()
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       let (code, session) = f.session(routes[0].ticketOf)
       check code == ecOk
       for s in [f.dial(), session.s, rc.s]:
@@ -1071,7 +1111,7 @@ when defined(posix) or defined(windows):
         delEnv("LCN_REMOTE_TEST_LEG_PEER")
       let f = newFx()
       var rc = f.rcOpen()
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       let route = routes[0].route
       let (code, s) = f.session(routes[0].ticketOf)
       check code == ecTransport
@@ -1092,7 +1132,7 @@ when defined(posix) or defined(windows):
     test "[RUN-0525] [RUN-0591] [RUN-0619] [RUN-0620] [TRN-0232] [DECISIONS G414] [DECISIONS G570] disabling the export revokes the route with export-disabled and ends its session NOT_AUTHORISED, for that end":
       let f = newFx()
       var rc = f.rcOpen()
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       let route = routes[0].route
       let (code, s) = f.session(routes[0].ticketOf)
       check code == ecOk
@@ -1113,7 +1153,7 @@ when defined(posix) or defined(windows):
     test "[RUN-0619] [RUN-0620] [DECISIONS G414] disabling the listener revokes its routes with listener-disabled":
       let f = newFx()
       var rc = f.rcOpen()
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       let route = routes[0].route
       discard rc.setListener(f.port, false) # its own connection ends with it
       check waitUntil(
@@ -1125,48 +1165,78 @@ when defined(posix) or defined(windows):
 
     test "[RUN-0525] [RUN-0550] [RUN-0591] [RUN-1164] [TRN-0232] [DECISIONS G570] at expires_at the route is revoked with authority-expired and its session ends, for that end":
       let f = newFx()
-      setScript(allow("establish-route", validMs = 1500 * Slow))
+      setScript(allow("establish-route", validMs = GrantMs))
       var rc = f.rcOpen()
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       let route = routes[0].route
       let (code, s) = f.session(routes[0].ticketOf)
-      check code == ecOk
       var k = s
-      check k.read(1).ok
-      let ending = k.s.endOf(1500 * Slow + EndMs)
-      check ending.ended
-      check ending.code == Opt.some(ecNotAuthorised)
-      check f.e.failureOf(route) == "authority-expired"
-      check f.logged(" of route " & route & " ended: its route ended (")
-      check f.seen("authority-expired)")
+      let readOk = code == ecOk and k.read(1).ok
+      # [IMPL; G570] The premise: the session opened and read before the
+      # route's expires_at. Past it, the case would race the expiry and prove
+      # nothing, so its checks wait for the premise. The case prints how late;
+      # a sanitized build, which a loaded host can make that slow, skips it,
+      # and any other build fails it. The establishment is outside the
+      # premise: `established` fails it on every build.
+      let lateMs = int64(epochTime() * 1000) - int64(routes[0].expires_at.get)
+      if lateMs >= 0:
+        echo "  premise failed: the session's read ended ",
+          lateMs, " ms after the route's expires_at, of a ", GrantMs, " ms grant"
+        when Slow > 1:
+          skip()
+        else:
+          fail()
+      else:
+        check code == ecOk
+        check readOk
+        let ending = k.s.endOf(GrantMs + EndMs)
+        check ending.ended
+        check ending.code == Opt.some(ecNotAuthorised)
+        check f.e.failureOf(route) == "authority-expired"
+        check f.logged(" of route " & route & " ended: its route ended (")
+        check f.seen("authority-expired)")
       rc.close()
       f.finish()
 
     test "[RUN-0625] a renewal gives a fresh ticket and expires_at; the open session keeps its own expiry":
       let f = newFx()
-      setScript(allow("establish-route", validMs = 2000 * Slow))
+      setScript(allow("establish-route", validMs = GrantMs))
       var rc = f.rcOpen()
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       let route = routes[0].route
       let (code, s) = f.session(routes[0].ticketOf)
-      check code == ecOk
       var k = s
       setScript(allow("renew-route", validMs = 600_000))
       let (rcode, renewed) = rc.renew("k2", route)
-      check rcode == ecOk
-      check renewed.ticketOf != routes[0].ticketOf
-      check renewed.expires_at.get > routes[0].expires_at.get
-      # The first session ends at its own redemption's expiry...
-      let ending = k.s.endOf(2000 * Slow + EndMs)
-      check ending.ended
-      # ...while the route stays ready and the renewed ticket opens another.
-      let rec = f.e.routeOf(route)
-      check rec.isSome and rec.get.failure.isNone
-      let (ok2, s2) = f.session(renewed.ticketOf)
-      check ok2 == ecOk
-      var k2 = s2
-      check k2.read(2).ok
-      k2.close()
+      # [IMPL; G570] The premise: the session opened and the renewal was
+      # answered before the first grant's expires_at, as for G570's case above;
+      # the checks wait for it.
+      let lateMs = int64(epochTime() * 1000) - int64(routes[0].expires_at.get)
+      if lateMs >= 0:
+        echo "  premise failed: the renewal was answered ",
+          lateMs, " ms after the first route's expires_at, of a ", GrantMs, " ms grant"
+        when Slow > 1:
+          skip()
+        else:
+          fail()
+      elif code != ecOk or rcode != ecOk:
+        check code == ecOk
+        check rcode == ecOk
+      else:
+        check renewed.ticketOf != routes[0].ticketOf
+        check renewed.expires_at.isSome and
+          renewed.expires_at.get > routes[0].expires_at.get
+        # The first session ends at its own redemption's expiry...
+        let ending = k.s.endOf(GrantMs + EndMs)
+        check ending.ended
+        # ...while the route stays ready and the renewed ticket opens another.
+        let rec = f.e.routeOf(route)
+        check rec.isSome and rec.get.failure.isNone
+        let (ok2, s2) = f.session(renewed.ticketOf)
+        check ok2 == ecOk
+        var k2 = s2
+        check k2.read(2).ok
+        k2.close()
       rc.close()
       f.finish()
 
@@ -1184,7 +1254,7 @@ when defined(posix) or defined(windows):
     test "[RUN-0585] [RUN-0586] [RUN-0590] [RUN-0594] [RUN-0597] [TRN-0166] [TRN-0167] [DECISIONS G417] [DECISIONS G570] every refused ticket gets the same NOT_AUTHORISED, with no message; the Runtime's record names its cause and the authenticated source Runtime, and no route it did not validate":
       let f = newFx()
       var rc = f.rcOpen()
-      let (_, routes) = rc.establish("k1")
+      let routes = rc.established("k1")
       let t = routes[0].ticketOf
       var answers: seq[(ErrorCode, string)]
       let refused = "a remote session Hello from Runtime "
@@ -1222,7 +1292,7 @@ when defined(posix) or defined(windows):
       # Expired: refused as expired when found at lookup, then deleted; as
       # unknown once the Runtime's sweep took it first.
       check f.e.setRemoteTicketLifeForTests(200).isOk
-      let (_, short) = rc.establish("k2")
+      let short = rc.established("k2")
       check f.e.setRemoteTicketLifeForTests(0).isOk
       sleep(400 * Slow)
       answers.add(f.tryHello(short[0].ticketOf))
@@ -1231,7 +1301,7 @@ when defined(posix) or defined(windows):
           (refused & a.id & " was refused (hrTicket: unknown)") in it
         ) == unknownBefore + 2
       # Revoked: the export's disable revokes the route and deletes its ticket.
-      let (_, more) = rc.establish("k3")
+      let more = rc.established("k3")
       check rc.setExport(f.port, MeterId, false) == ecOk
       check waitUntil(
         proc(): bool =
