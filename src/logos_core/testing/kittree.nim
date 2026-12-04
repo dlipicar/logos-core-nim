@@ -4,20 +4,20 @@
 ## `fixtureDir`). Their directories are absolute, under this file's own
 ## directory, in a checkout and in an installed package alike, so a suite reads
 ## them through these templates, never by a path from the working directory. On
-## a phone they follow `LCN_CORE_ROOT` (`logos_sdk_common/testing/repopaths`;
-## DECISIONS G901).
+## a phone they follow `LCN_CORE_ROOT` (`coreroot`; DECISIONS G901).
 
 import std/os
 import logos_sdk/testing/kitbuild
+import ./coreroot
 
 export kitbuild
 
-const coreRootBuilt = sourceDir(3)
-  ## core's root as compiled: a checkout's, or an installed package's directory
+const coreTestingBuilt = sourceDir()
+  ## `logos_core/testing/` as compiled, in a checkout or an installed package
 
 template coreTestingDir*(): string =
   ## `logos_core/testing/`, wherever the package is
-  rootIn("LCN_CORE_ROOT", coreRootBuilt) / "src" / "logos_core" / "testing"
+  coreDirAt(coreTestingBuilt)
 
 template coreKitDir*(): string =
   ## the kit sources and their contracts

@@ -16757,13 +16757,25 @@ their history.
     under a `tests/` or `testing/` directory.
 - **In core:** every suite's `repo` is `repoRoot(1)` (`repoRoot(2)` under `tests/support`) and its scratch is
   `scratchBase(repoRoot(1) / "build") / …`. `childbuild.coreSrcDir` and `kittree`'s three directories are
-  templates over `rootIn("LCN_CORE_ROOT", sourceDir(3)) / "src" / …`, so a dependent's suites still find core's
+  templates over `coreroot.coreDirAt(<the directory as compiled>)`, so a dependent's suites still find core's
   installed files. So are `testing/coredocs.nim`'s three schema paths (`hostConfigPrimary`, `policyPrimary`,
-  `pmInputPrimary`), which `test_gen_current` and `test_rmap_system` read; `schemas.coreSchemaDir`, product
-  code, keeps its compiled place. `testing/shortdir`'s endpoint bases start from `scratchBase` too, so a
-  phone's are under `LCN_TMP_DIR` when it holds sockets (a desktop's under `TMPDIR`, as before). What only
-  the compiling host reads takes `sourceDir`: `tests/support/hostbuild.nim`, `tests/support/tlspeers.nim`,
-  `test_windows_profile`.
+  `pmInputPrimary`), which `test_gen_current` and `test_rmap_system` read, over
+  `coreDirAt(schemas.coreSchemaDir)`; `schemas.coreSchemaDir`, product code, keeps its compiled place.
+  - `coreDirAt(built)` is `built`, the directory as compiled, while `LCN_CORE_ROOT` is unset, as in a checkout
+    and in a Nimble install, whose package directory holds `logos_core/` at its own root, with no `src/`. Set,
+    as a phone's runner sets it to core's checkout tree, it is the same directory below that tree's `src/`, by
+    `built`'s place below the directory that holds `logos_core/` as compiled, so a checkout's build and an
+    installed one map onto the tree alike. While compiling it is `built` itself, as `rootIn` gives.
+  - Corrected 2026-12-04, before the landing: the first form spelled each directory as
+    `rootIn("LCN_CORE_ROOT", sourceDir(3)) / "src" / …`. It named a checkout's layout, so an installed core's
+    helpers would have looked for a `src/` its package has none of (G435, G459). Its literal directory name also
+    made the affected-suites self-test read every file under `src/logos_core/testing/` as a dependency of
+    `test_routes` and `test_routes_ca`, `pmbuild.nim` among them, so they were found loading a library. The
+    self-test (`dlopen_suites.py --self-test`) caught it on the landing branch.
+  - `testing/shortdir`'s endpoint bases start from `scratchBase` too, so a phone's are under `LCN_TMP_DIR`
+    when it holds sockets (a desktop's under `TMPDIR`, as before).
+  - What only the compiling host reads takes `sourceDir`: `tests/support/hostbuild.nim`,
+    `tests/support/tlspeers.nim`, `test_windows_profile`.
   - **`LCN_CORE_ROOT`** (closed 2026-12-03 with Fable's answer to the M1 report; was open): core's helpers
     follow a root of their own, as common's and sdk-nim's do, not `LCN_REPO_ROOT`, the repository under test,
     which a dependent's suites on a phone would set to their own tree (none today: logosd-nim has no list).

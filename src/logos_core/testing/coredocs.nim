@@ -6,18 +6,17 @@
 ## Nothing here is a working-directory path, so a generator in another repository reads the same
 ## text from an installed core. Core's schemas are absolute paths below core's root as compiled
 ## (`schemas.coreSchemaDir`'s place), in a checkout and an installed package alike, and on a phone
-## below `LCN_CORE_ROOT` (`logos_sdk_common/testing/repopaths`; DECISIONS G901). The SDK's mirrors
+## the same place below `LCN_CORE_ROOT` (`coreroot`; DECISIONS G901). The SDK's mirrors
 ## go through `mirror()`, which reads the working directory's `spec/` and then the installed SDK's.
 
 import std/[os, strutils]
-import logos_sdk_common/testing/[repopaths, specdata]
-
-const coreRootBuilt = sourceDir(3)
-  ## core's root as compiled: a checkout's, or an installed package's directory
+import logos_sdk_common/testing/specdata
+import ../schemas
+import ./coreroot
 
 template coreSchemas(): string =
   ## `logos_core/`, as `schemas.coreSchemaDir` names it
-  rootIn("LCN_CORE_ROOT", coreRootBuilt) / "src" / "logos_core"
+  coreDirAt(coreSchemaDir)
 
 template hostConfigPrimary*(): string =
   coreSchemas / "runtime" / "host_config.cddl"

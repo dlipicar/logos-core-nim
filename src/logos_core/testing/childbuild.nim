@@ -29,18 +29,18 @@ elif defined(windows):
   ): WINBOOL {.stdcall, dynlib: "kernel32", importc: "LockFileEx".}
 
 import logos_sdk/testing/kitbuild
+import ./coreroot
 
 export kitbuild
 
-const coreRootBuilt = sourceDir(3)
-  ## core's root as compiled: a checkout's, or an installed package's directory
+const coreSrcBuilt = sourceDir(2) ## the directory that holds `logos_core/` as compiled
 
 template coreSrcDir*(): string =
   ## [DECISIONS G459] The directory that holds `logos_core/`: `src/` in a
-  ## checkout or an installed package (Nimble and the Nix dependencies keep
-  ## `src/`). Core's own sources, such as its programs, are found from here. On
-  ## a phone it follows `LCN_CORE_ROOT` (DECISIONS G901).
-  rootIn("LCN_CORE_ROOT", coreRootBuilt) / "src"
+  ## checkout, the package's directory in a Nimble install. Core's own sources,
+  ## such as its programs, are found from here. On a phone, the same place below
+  ## `LCN_CORE_ROOT` (`coreroot`; DECISIONS G901).
+  coreDirAt(coreSrcBuilt)
 
 proc buildChild*(
     source, name, subdir: string, defines: seq[string] = @[], mm = kitMm
