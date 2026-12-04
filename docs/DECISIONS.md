@@ -15771,6 +15771,30 @@ their history.
 - **Evidence:** _to be written from the branch runs._
 - **Status:** built 2026-12-04 for v0.5.1 (branch `v051-msan`).
 
+### G798 — The remote RC's channels are drained before they close
+- **Kind:** IMPL · **Specs:** none (the order of the Runtime's shutdown is the implementation's). With G797.
+- **Found by** core v0.5.1's branch run 47322214293 (`v051-msan` at 1ac162ce, test code only): on the arm runner's
+  `asan 1/4` shard `test_remote_routes` passed 41 of 41, and LeakSanitizer reported a direct leak of 103 bytes, a
+  `seq[byte]` copied in `remoterc.invoke` (`result.response = res.get`) on a worker thread. It is the first report
+  of it; no earlier sanitizer run kept one.
+- **Cause:** `closeRemoteRc` sends `ikStop`, joins the session thread, which joins the workers, and closes the
+  inbox. A worker that ends a forwarded call after the session thread read `ikStop` sends its `ikDone` into an
+  inbox nobody reads. Under ORC `Channel.send` moves the value into the channel's buffer and `close` frees that
+  buffer without destroying it (Nim 2.2.14 `system/channels_builtin.nim`, `send` with `wasMoved`,
+  `deinitRawChannel`), so the answer's heap parts are lost. It leaks only on a call that succeeds in that window:
+  `test_remote_source`'s G573 case keeps a `close_route` past the close, but it is refused, and nothing it
+  allocates is left.
+- **Decision (`runtime/remoterc.nim`):** `closeRemoteRc` drains the inbox and the jobs channel with `tryRecv`
+  before it closes them (`drainClose`, as `loader/core` and `authority/core` close theirs). What is drained is
+  destroyed; nothing reads it.
+- **Tests:** none of its own. The leak needs a forwarded call to succeed after the session thread stopped, a
+  window no hook opens now; the sanitizer suites that found it (`test_remote_routes`, `test_remote_continuations`,
+  `test_remote_facades` under ASan) are the check.
+- **Not here:** the other channels closed without a drain, `remotesrc.freeRemoteSrc` (inbox, engine jobs,
+  close jobs), `remotesup` (jobs, sign jobs), the engine's channels other than its inbox, `rccallbacks` and the I/O
+  loop. None has a report; an audit of them is for the next release.
+- **Status:** built 2026-12-04 on `v051-msan`; whether it goes into v0.5.1 is the owner's.
+
 ### G725 — Each `implements` entry against the primary contract (PKG-0287)
 - **Kind:** Reading · **Specs:** PACKAGE MANAGER §9 l.1139-1140, l.1143; INTERFACE §1.2 l.162-172; COMMITMENT §3.1 step 7.
 - **Found by** the review of 2026-12-02 (C1): the unit was claimed at step 5-8 and the check was not built.
@@ -16880,6 +16904,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G795 | core dumps off in every program of ours, with the switch `allow_core_dumps` | IMPL | 12 |
 | G796 | what a failed `_MODULE_init` said is in the host's log | IMPL | 12 |
 | G797 | each call of a facade's refresh waits 5 s at most; the remote suites raise that in a test build | IMPL | 12 |
+| G798 | the remote RC's channels are drained before they close | IMPL | 12 |
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
 | G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |

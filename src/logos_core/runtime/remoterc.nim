@@ -683,6 +683,20 @@ proc newRemoteRc*(e: Engine, sup: RemoteSupervisor, snapshot: seq[byte]): Remote
   )
   r
 
+proc drainClose[T](ch: var Channel[T]) =
+  ## [IMPL; G798] Closes `ch` once whatever is still queued in it is destroyed:
+  ## under ORC `send` moves a value into the channel's buffer and `close` frees
+  ## that buffer without destroying it (as `loader/core` and `authority/core`
+  ## close theirs).
+  while true:
+    try:
+      let (ok, _) = ch.tryRecv()
+      if not ok:
+        break
+    except Exception:
+      break
+  ch.close()
+
 proc closeRemoteRc*(r: RemoteRc) =
   ## Every worker joined; after the supervisor's close, before the engine's.
   ## Idempotent on nil.
@@ -690,8 +704,10 @@ proc closeRemoteRc*(r: RemoteRc) =
     return
   r.inbox.send(Inbox(kind: ikStop))
   joinThread(r.thread)
-  r.inbox.close()
-  r.jobs.close()
+  # [IMPL; G798] A worker that ends a forwarded call after the session thread
+  # read `ikStop` leaves its answer in the inbox.
+  r.inbox.drainClose()
+  r.jobs.drainClose()
   {.cast(gcsafe).}:
     `=destroy`(r[]) # its channels are closed; nothing else shares it
   freeShared(r)
