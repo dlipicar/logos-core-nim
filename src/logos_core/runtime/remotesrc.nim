@@ -53,6 +53,19 @@ const
     ## whose binding is gone, at least: until the consumer's stop deadline when
     ## it stops (`keepForLast`)
 
+when defined(lcnTestHooks):
+  var refreshCapForTests: Atomic[int]
+
+  proc setRefreshCapForTests*(ms: int) =
+    ## [IMPL; D27, G797] A test build's most for each call of a facade's
+    ## refresh, in place of 5 s, for a sanitized build on a slow host; 0 gives
+    ## 5 s back. A release build has no such setting.
+    refreshCapForTests.store(ms)
+
+  proc refreshCap(): int =
+    let ms = refreshCapForTests.load
+    if ms > 0: ms else: 5_000
+
 type
   BindingPhase = enum
     bpOpen
@@ -3345,7 +3358,13 @@ proc resolveOneFacade(
   ## [5-7b; B6, B7; RUN-0554, RUN-0562, RUN-0600, RUN-0607..0611, RUN-0868,
   ## RUN-0937, RUN-1045..1049, RUN-1054, RUN-1058, RUN-1059, RUN-1167,
   ## RUN-1174..1176; TXT-0182..0187]
-  let refreshTimeoutMs = min(max(int(work.freshnessMs), 500), 5_000)
+  # [IMPL; G797] Each call of the refresh waits at most 5 s, whatever the facade
+  # freshness; a test build may raise that (`setRefreshCapForTests`, D27).
+  let refreshTimeoutMs =
+    when defined(lcnTestHooks):
+      min(max(int(work.freshnessMs), 500), refreshCap())
+    else:
+      min(max(int(work.freshnessMs), 500), 5_000)
   let rcRoot = srcRcBoundary().selected
   let enr = r.ask(SrcMsg(kind: smCheckEnroll, textA: t.targetRuntime))
   let localRuntimeId = enr.textA

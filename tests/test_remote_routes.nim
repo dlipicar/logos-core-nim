@@ -1468,7 +1468,7 @@ when defined(posix) or defined(windows):
       let ended = pending.endedWithin(10_000 * Slow)
       let endMs = (getMonoTime().ticks - t0.ticks) div 1_000_000
       require ended
-      # [IMPL; G573 follow-up] The premise: the stop ended the pending handshake,
+      # [IMPL; G797] The premise: the stop ended the pending handshake,
       # not the handshake's own deadline. Ended at or over that deadline, the
       # test would race the timeout line and prove nothing, so it fails here.
       let deadlineMs = defaultTlsConfig().handshakeTimeoutMs
@@ -1481,7 +1481,7 @@ when defined(posix) or defined(windows):
       check f.failedCount(fcEnrollment, EnrollmentStep) == 2
       check f.linesOf(fcTls).len == 0
       if f.linesOf(fcTimeout).len != 0:
-        # [IMPL; G573 follow-up] Two times from the pending handshake's open: until
+        # [IMPL; G797] Two times from the pending handshake's open: until
         # `set_remote_listener` was answered and the session closed (the engine
         # answers at once; the listener stops later, on the supervision thread),
         # and until the timeout line was seen. Both at or over the handshake's

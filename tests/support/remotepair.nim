@@ -473,6 +473,9 @@ when defined(posix) or defined(windows):
       opts = PairOpts(dstAllowVault: true),
   ): RemotePair =
     resetClientSlots()
+    # [IMPL; G797] a facade refresh's calls wait 5 s at most: a sanitized build
+    # on a slow host gets that times `Slow` (D27's test hook)
+    setRefreshCapForTests(5_000 * Slow)
     let rExe = remoteProgram()
     let meterSet = acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet
     let meterRoot = meterSet.primary.root
@@ -710,7 +713,7 @@ when defined(posix) or defined(windows):
     src.remoteSrcHooks = makeRemoteSrcHooks()
     for fc in opts.srcFacades:
       if fc.started:
-        # [IMPL; G573 follow-up] a facade the pair starts is started and active, or
+        # [IMPL; G797] a facade the pair starts is started and active, or
         # the test ends here and says why, not later as a NOT_READY
         let t0 = getMonoTime()
         let runRes = srcSup.startFacadeProc(fc.provider, fc.target.runtimeInstanceId)

@@ -125,7 +125,7 @@ when defined(posix) or defined(windows):
     let t0 = getMonoTime()
     let r = rcCall(rb, "establish_route", encode(req).tryGet)
     if r.code != ecOk:
-      # [IMPL; G573 follow-up] which bound a failed establish met
+      # [IMPL; G797] which bound a failed establish met
       echo "  establish ",
         key,
         " via ",
@@ -140,7 +140,7 @@ when defined(posix) or defined(windows):
       return (r.code, LogosNSRuntimeControlEstablishRouteResponse(), r.msg)
     let ms = (getMonoTime() - t0).inMilliseconds
     if ms >= 1_000:
-      # [IMPL; G573 follow-up] a slow success: how near it came to a bound
+      # [IMPL; G797] a slow success: how near it came to a bound
       echo "  establish ", key, " via ", provider.get("-"), ": OK after ", ms, " ms"
     (ecOk, LogosNSRuntimeControlEstablishRouteResponse.decode(r.bytes).tryGet, "")
 
@@ -348,7 +348,7 @@ when defined(posix) or defined(windows):
     ErrorCode(t.code.load)
 
   proc noteProbe(cmd, line: string, t0: MonoTime) =
-    ## [IMPL; G573 follow-up] a probe answer other than OK, whole, or a slow OK
+    ## [IMPL; G797] a probe answer other than OK, whole, or a slow OK
     ## (from 1 s, its first 80 characters), with the verb and how long it took:
     ## which bound it met, or how near it came
     let parts = line.splitWhitespace()

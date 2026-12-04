@@ -15721,6 +15721,44 @@ their history.
 - **Tests:** `test_engine`, `test_hosted` (direct and hosted). No test has a Module Host that sends other words.
 - **Status:** built 2026-12-02 (review fixes).
 
+### G797 — Each call of a facade's refresh waits 5 s at most; the remote suites raise that in a test build
+- **Kind:** IMPL · **Specs:** RUNTIME §9.3.17–§9.3.19 (`RUN-1054`, `RUN-1058`: timed-out reflected state is
+  `remote-state-unknown`); the bound itself is the implementation's. D27 (test hooks). With G355 and G573.
+- **The bound:** `resolveOneFacade` (`runtime/remotesrc.nim`) gives each call of a facade's refresh
+  `min(max(facade_freshness_ms, 500), 5_000)` ms: the establish at the facade's target, for a continuation
+  the establish at the next Runtime, and the surface query. Configuration cannot raise it:
+  `remote.facade_freshness_ms` goes to 3 600 000 (default 30 000), the 5 s stays. A call that meets it ends
+  the establish with NOT_READY, and the facade shows `remote-state-unknown` until a refresh succeeds.
+- **Why a hook:** core v0.5.1's CI went red four times under MSan on GitHub's shared runner, where the
+  suites run about five times slower than on our Linux host: `test_remote_continuations` l.909 and l.1165
+  and `test_remote_facades` l.1380, each a facade establish answered NOT_READY, and `test_remote_routes`
+  l.1453 (G571, below). Each call of the refresh is held to the 5 s. A bound that only limits how long a
+  test waits is multiplied by `Slow` (`testing/slowdown`); this one is the Runtime's own, so a test can
+  only raise it by a hook.
+- **The hook:** `remotesrc.setRefreshCapForTests(ms)`, inside `when defined(lcnTestHooks)` (D27): a test
+  build's cap in place of 5 s, 0 for 5 s again. `remotepair.newRemotePair` and the continuation chain
+  (`test_remote_continuations.newChain3`) set `5_000 * Slow`: 5 s in an unsanitized build, 15 s under
+  ASan and MSan, 50 s under TSan. A test whose facade freshness is below the cap keeps its own bound
+  (`test_remote_facades`' freshness test sets 5 000 ms on purpose). A release build has no setting: the
+  expression it compiles is the one before.
+- **The other two bounds are left:** the target process's start (10 s from spawn to `target_ready`,
+  `remotesup.ListenDeadline`) and the open of a connection (15 s, `remotesrc.OpenTimeoutMs`). The remote
+  suites print a facade establish's or probe's time from 1 s, and `startFacadeProc`'s in the fixtures; the
+  largest of those on the shared runner sets whether they have margin (Evidence).
+- **G571's stop test:** its red was a pending handshake recorded as timed out (`fcTimeout`). The test now
+  waits until the stop ended that handshake's connection before its checks that no line came, and fails,
+  saying so, when the connection ended at or over the handshake's own 10 s deadline: then the deadline, not
+  the stop, ended it, and the test proves nothing. Its print gives the time until `set_remote_listener` was
+  answered and the time the timeout line was seen.
+- **For the owner (next release, not v0.5.1):** whether the 5 s should follow configuration, a product
+  question the hook does not answer.
+- **Not here:** the fold-window change Fable proposed for G571's test (a held failure only the stop's flush can
+  deliver, so `reaches(…, 2)` orders the checks after it). It changes what the test proves; next release.
+- **Reruns:** a branch run of the fix is not a tag attempt, and its reruns are not under the tag's rule (a red
+  on the facade, continuation or routes path is not rerun for the tag).
+- **Evidence:** _to be written from the branch runs._
+- **Status:** built 2026-12-04 for v0.5.1 (branch `v051-msan`).
+
 ### G725 — Each `implements` entry against the primary contract (PKG-0287)
 - **Kind:** Reading · **Specs:** PACKAGE MANAGER §9 l.1139-1140, l.1143; INTERFACE §1.2 l.162-172; COMMITMENT §3.1 step 7.
 - **Found by** the review of 2026-12-02 (C1): the unit was claimed at step 5-8 and the check was not built.
@@ -16829,6 +16867,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G769 | a nix build starts as many C compilers as its `cores`, not the machine's processors | IMPL | 12 |
 | G795 | core dumps off in every program of ours, with the switch `allow_core_dumps` | IMPL | 12 |
 | G796 | what a failed `_MODULE_init` said is in the host's log | IMPL | 12 |
+| G797 | each call of a facade's refresh waits 5 s at most; the remote suites raise that in a test build | IMPL | 12 |
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
 | G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |
