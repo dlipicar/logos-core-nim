@@ -2,37 +2,44 @@ name: CI
 
 # `nix flake check` on each leg: every test suite under orc and refc, nph, and the spec checks
 # (mirrors, pins, requirement ledger, coverage gate, oracle selftest) against the pinned specs.
-# A second job runs the Nimble path from the same checkout so it cannot rot (R2), once per OS,
-# memory manager and shard. A third runs it on Windows (A6, G334), where there is no Nix.
+# A second job runs the Nimble path from the same checkout so it cannot rot (R2), once per OS
+# and memory manager. A third runs it on Windows (A6, G334), where there is no Nix.
 # Legs per R6: Linux x86_64, Linux aarch64 and macOS arm64 in the first two jobs, Windows x86_64
 # in the third; Android and iOS join with M12.
 # The Linux x86_64 and macOS legs run on bladerunner (bladerunner-linux, bladerunner-macos); Linux
 # aarch64 and Windows stay on GitHub-hosted runners. The minutes below were measured on the
 # GitHub-hosted ubuntu-latest and macos-latest runners those two legs used before.
-# Each leg runs as parallel jobs, one per check group (flake.nix `ciGroups`): a single runner took
+# The checks are in groups (flake.nix `ciGroups`), each check in exactly one: a single runner took
 # over two hours for every check on Linux x86_64, and 86 of its 90 minutes on macOS (5bd731f,
-# 2026-11-13). Each check is in exactly one group, and the first orc-spec shard also evaluates every
-# flake output. Linux has six groups; macOS has no sanitizer checks, so only orc-spec, refc and
-# orc-release. On Linux orc-spec runs as four shards, refc and orc-release as three, asan and
-# tsan as four and msan as five (flake.nix `ciShards`, balanced by each check's minutes in a saved
-# run, nix/ci-weights.json). A shard's heaviest check, when it takes 25 minutes or more, is its head:
-# it builds on one build slot from the start and the rest beside it on three, since Nix starts a
-# build's checks in no order of weight. On 0a459c9 (2026-11-21, run 44888184613) the x86_64 shards
+# 2026-11-13). Linux has six groups; macOS has no sanitizer checks, so only orc-spec, refc and
+# orc-release. The job that builds orc-spec, or its first shard, also evaluates every flake output.
+# On bladerunner a job builds whole groups, so that a run holds few runners there: one job per
+# group on Linux x86_64, and one job for macOS's three groups, one after the other. Such a job's
+# limit (`minutes` in the nix job's matrix) is about one and a half times what the shards it
+# replaces took together as jobs of their own on GitHub-hosted runners (run 47222521213 on
+# 2c34e207: orc-spec 188 minutes, refc 159, orc-release 112, asan 282, tsan 204 and msan 299 on
+# x86_64; macOS's three groups 325). No head builds apart there.
+# Linux aarch64 runs one job per shard, as x86_64 did on GitHub-hosted runners: orc-spec as four
+# shards, refc and orc-release as three, asan and tsan as four and msan as five (flake.nix
+# `ciShards`, balanced by each check's minutes in a saved run, nix/ci-weights.json). A shard's
+# heaviest check, when it takes 25 minutes or more, is its head: it builds on one build slot from
+# the start and the rest beside it on three, since Nix starts a build's checks in no order of
+# weight. On 0a459c9 (2026-11-21, run 44888184613) the x86_64 shards
 # holding test_lcn_call under asan and msan, and orc-spec's holding kit-toolchains, passed the
 # 90-minute limit when those checks started late; under asan and msan test_lcn_call alone still
 # takes 80 and 73 minutes there. On b823baa (2026-11-25, run 45616293974) the two orc-release shards
 # on x86_64 reached it too: the Package Manager's and the remote suites take 11 to 37 minutes each
 # there.
-# macOS builds orc-spec as three shards and refc and orc-release as two, without heads: on b823baa
-# refc and orc-release, each whole, reached the 90-minute limit with 87 and 76 suites done, and
-# orc-spec's two shards took 88 and 83 minutes. Its seven jobs and the nimble job's four share the
-# bladerunner-macos pool, so some may wait for a runner; a job's timeout-minutes count from when
-# it starts.
-# The sanitizer jobs (asan, tsan, msan) have 150 minutes and every other job 90 (the nix job's
-# `timeout-minutes`): on b823baa one suite alone takes up to 73 minutes there (test_logosd under
-# asan on x86_64), so a shard holding it cannot be balanced under 90 by more shards. They do not
-# fail the run between waves; the repository variable SANITIZERS_BLOCKING makes them block again
-# (the nix job's `continue-on-error`).
+# macOS built orc-spec as three shards and refc and orc-release as two, without heads, while it
+# ran on GitHub-hosted runners (flake.nix still lays them out so): on b823baa refc and orc-release,
+# each whole, reached the 90-minute limit with 87 and 76 suites done, and orc-spec's two shards
+# took 88 and 83 minutes. A job's timeout-minutes count from when it starts, not from when it
+# waits for a runner.
+# A shard's job has 150 minutes for a sanitizer group (asan, tsan, msan) and 90 for any other (the
+# nix job's `timeout-minutes`): on b823baa one suite alone takes up to 73 minutes there
+# (test_logosd under asan on x86_64), so a shard holding it cannot be balanced under 90 by more
+# shards. The sanitizer jobs do not fail the run between waves; the repository variable
+# SANITIZERS_BLOCKING makes them block again (the nix job's `continue-on-error`).
 
 on:
   pull_request:
@@ -57,99 +64,80 @@ concurrency:
 jobs:
   nix:
     if: ${{ !inputs.windows_only && !inputs.nimble_only }}
-    name: nix (${{ matrix.os }}, ${{ matrix.group }}${{ (matrix.os != 'bladerunner-macos' && format(' {0}/{1}', matrix.shard, (matrix.group == 'msan' && 5) || ((matrix.group == 'refc' || matrix.group == 'orc-release') && 3) || 4)) || format(' {0}/{1}', matrix.shard, (matrix.group == 'orc-spec' && 3) || 2) }})
+    name: nix (${{ matrix.os }}, ${{ matrix.group }}${{ matrix.shard && format(' {0}/{1}', matrix.shard, (matrix.group == 'msan' && 5) || ((matrix.group == 'refc' || matrix.group == 'orc-release') && 3) || 4) || '' }})
     # ATTIC_TOKEN_PUBLIC only exists in the public-cache environment.
     environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [bladerunner-linux, ubuntu-24.04-arm, bladerunner-macos]
+        # GitHub-hosted (Linux aarch64): one job per shard. `shardCount` in flake.nix's
+        # `legacyPackages` on Linux: 4 for orc-spec, 3 for refc and orc-release, 4 for asan and
+        # tsan and 5 for msan (the shards past 2 in `include`).
+        os: [ubuntu-24.04-arm]
         group: [orc-spec, refc, orc-release, asan, tsan, msan]
-        # `shardCount` in flake.nix's `legacyPackages`. On Linux: 4 for orc-spec, 3 for refc and
-        # orc-release, 4 for asan and tsan and 5 for msan (the shards past 2 in `include`). On
-        # macOS: 3 for orc-spec and 2 for refc and orc-release.
         shard: [1, 2]
-        # nix/sdk.nix defines the sanitizer variants on Linux only.
-        exclude:
-          - os: bladerunner-macos
-            group: asan
-          - os: bladerunner-macos
-            group: tsan
-          - os: bladerunner-macos
-            group: msan
         include:
-          - os: bladerunner-linux
-            group: orc-spec
-            shard: 3
           - os: ubuntu-24.04-arm
             group: orc-spec
             shard: 3
-          - os: bladerunner-linux
-            group: orc-spec
-            shard: 4
           - os: ubuntu-24.04-arm
             group: orc-spec
             shard: 4
-          - os: bladerunner-linux
-            group: refc
-            shard: 3
           - os: ubuntu-24.04-arm
             group: refc
-            shard: 3
-          - os: bladerunner-linux
-            group: orc-release
             shard: 3
           - os: ubuntu-24.04-arm
             group: orc-release
             shard: 3
+          - os: ubuntu-24.04-arm
+            group: asan
+            shard: 3
+          - os: ubuntu-24.04-arm
+            group: asan
+            shard: 4
+          - os: ubuntu-24.04-arm
+            group: tsan
+            shard: 3
+          - os: ubuntu-24.04-arm
+            group: tsan
+            shard: 4
+          - os: ubuntu-24.04-arm
+            group: msan
+            shard: 3
+          - os: ubuntu-24.04-arm
+            group: msan
+            shard: 4
+          - os: ubuntu-24.04-arm
+            group: msan
+            shard: 5
+          # bladerunner: a job has no `shard` and builds its groups whole, with `minutes` as its
+          # limit (the header). One job per group on Linux x86_64; one job for the three groups
+          # on macOS, where nix/sdk.nix defines no sanitizer variants.
+          - os: bladerunner-linux
+            group: orc-spec
+            minutes: 300
+          - os: bladerunner-linux
+            group: refc
+            minutes: 240
+          - os: bladerunner-linux
+            group: orc-release
+            minutes: 180
+          - os: bladerunner-linux
+            group: asan
+            minutes: 420
+          - os: bladerunner-linux
+            group: tsan
+            minutes: 300
+          - os: bladerunner-linux
+            group: msan
+            minutes: 450
           - os: bladerunner-macos
-            group: orc-spec
-            shard: 3
-          - os: bladerunner-linux
-            group: asan
-            shard: 3
-          - os: ubuntu-24.04-arm
-            group: asan
-            shard: 3
-          - os: bladerunner-linux
-            group: asan
-            shard: 4
-          - os: ubuntu-24.04-arm
-            group: asan
-            shard: 4
-          - os: bladerunner-linux
-            group: tsan
-            shard: 3
-          - os: ubuntu-24.04-arm
-            group: tsan
-            shard: 3
-          - os: bladerunner-linux
-            group: tsan
-            shard: 4
-          - os: ubuntu-24.04-arm
-            group: tsan
-            shard: 4
-          - os: bladerunner-linux
-            group: msan
-            shard: 3
-          - os: ubuntu-24.04-arm
-            group: msan
-            shard: 3
-          - os: bladerunner-linux
-            group: msan
-            shard: 4
-          - os: ubuntu-24.04-arm
-            group: msan
-            shard: 4
-          - os: bladerunner-linux
-            group: msan
-            shard: 5
-          - os: ubuntu-24.04-arm
-            group: msan
-            shard: 5
+            group: orc-spec refc orc-release
+            minutes: 480
     runs-on: ${{ matrix.os }}
-    # 150 minutes for a sanitizer group, 90 for the others (the header).
-    timeout-minutes: ${{ contains(fromJSON('["asan", "tsan", "msan"]'), matrix.group) && 150 || 90 }}
+    # A bladerunner job's `minutes`; for a shard, 150 minutes for a sanitizer group and 90 for the
+    # others (the header).
+    timeout-minutes: ${{ matrix.minutes || (contains(fromJSON('["asan", "tsan", "msan"]'), matrix.group) && 150 || 90) }}
     # The owner's decision of 2026-11-21: between waves the sanitizer groups do not block. A failed
     # asan, tsan or msan job still shows as failed, but the run succeeds, and planning triages each
     # run. For the end-of-tier sanitizer pass, set the repository variable SANITIZERS_BLOCKING to
@@ -188,15 +176,29 @@ jobs:
           fi
 
       - name: Evaluate every flake output
-        if: matrix.group == 'orc-spec' && matrix.shard == 1
+        if: contains(matrix.group, 'orc-spec') && (!matrix.shard || matrix.shard == 1)
         run: nix flake check --no-build
 
       # A shard with a head (flake.nix `ciLayout.<label>.head`, "" for none) builds it with one
       # build slot while its tail builds with the runner's other three, so the shard's longest
       # check starts with the job; a shard without one builds whole. Both builds run to the end,
       # and the step fails if either does.
+      # A job without a shard (bladerunner) builds each of its groups whole instead: a group that
+      # fails does not stop the ones after it, and the step fails if any did.
       - name: Checks in group ${{ matrix.group }}
         run: |
+          if [ -z "$SHARD" ]; then
+            failed=
+            for group in $GROUP; do
+              echo "== group $group"
+              nix build -L --keep-going --no-link ".#ciGroups.$group" || failed="$failed $group"
+            done
+            if [ -n "$failed" ]; then
+              echo "::error::failed:$failed"
+              exit 1
+            fi
+            exit
+          fi
           label="$GROUP-$SHARD"
           head=$(nix eval --raw ".#ciLayout.$label.head")
           if [ -z "$head" ]; then
@@ -213,33 +215,25 @@ jobs:
           echo "head of $label: exit $headRc; tail: exit $tailRc"
           [ "$headRc" = 0 ] && [ "$tailRc" = 0 ]
 
-  # One job per OS, Nimble test task and shard of the suites (`LCN_SHARD`, logos_core.nimble). Both
-  # tasks in one Linux job passed 60 minutes on 2026-11-13 (orc 27 min, then refc); one job per task
-  # took 49 and 51 minutes on 18b7867, almost all of it compiling suites one after another. Linux
-  # runs three shards: on dc2e7ef (2026-11-16) its test_refc shards of two took 66 and 69 minutes.
-  # macOS runs two (its test_refc shards took 44 and 46).
+  # One job per OS and Nimble test task, running every suite, so a run holds four bladerunner
+  # runners here rather than ten. Both tasks in one Linux job passed 60 minutes on 2026-11-13 (orc
+  # 27 min, then refc); one job per task took 49 and 51 minutes on 18b7867, almost all of it
+  # compiling suites one after another. The suites then ran as shards (`LCN_SHARD`,
+  # logos_core.nimble), three on Linux and two on macOS, each a job of its own on GitHub-hosted
+  # runners: on 2c34e207 (run 47222521213) a task's shards took 185 and 167 minutes together on
+  # Linux and 119 and 126 on macOS. The limit is about one and a half times that.
   nimble:
     if: ${{ !inputs.windows_only }}
-    name: nimble (${{ matrix.os }}, ${{ matrix.task }}, ${{ matrix.shard }}/${{ matrix.os == 'bladerunner-macos' && 2 || 3 }})
+    name: nimble (${{ matrix.os }}, ${{ matrix.task }})
     strategy:
       fail-fast: false
       matrix:
         os: [bladerunner-linux, bladerunner-macos]
         task: [test, test_refc]
-        shard: [1, 2]
-        include:
-          - os: bladerunner-linux
-            task: test
-            shard: 3
-          - os: bladerunner-linux
-            task: test_refc
-            shard: 3
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.os == 'bladerunner-macos' && 180 || 270 }}
     env:
       TASK: ${{ matrix.task }}
-      # The shard count: macOS has `shard` 1 and 2, Linux also the 3 in `include`.
-      LCN_SHARD: ${{ matrix.shard }}/${{ matrix.os == 'bladerunner-macos' && 2 || 3 }}
     steps:
       - uses: actions/checkout@v4
 
@@ -279,7 +273,7 @@ jobs:
       # cache of ~/.nimble: a runner starts empty, so nothing an earlier run fetched or installed
       # decides this run's lock or packages.
       - name: nimble.lock matches logos_core.nimble
-        if: matrix.task == 'test' && matrix.shard == 1
+        if: matrix.task == 'test'
         run: |
           nix develop -c python3 -I tools/ci/lock_check.py --self-test
           nix develop -c python3 -I tools/ci/lock_check.py
@@ -302,7 +296,7 @@ jobs:
       # elsewhere the test is skipped. In this job because the nix job's dev shell has no Nim
       # dependencies.
       - name: Peer check against another user's listener (G129)
-        if: runner.os == 'Linux' && matrix.task == 'test' && matrix.shard == 1
+        if: runner.os == 'Linux' && matrix.task == 'test'
         run: |
           sudo useradd --system --no-create-home lcnpeer
           echo "$USER ALL=(lcnpeer) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/lcnpeer
