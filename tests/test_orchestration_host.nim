@@ -867,19 +867,24 @@ suite "orch.host: the preparation service (W3-S) [IMPL-DECISION G562] [IMPL-DECI
     rt.finish()
 
   test "[IMPL-DECISION G565] unavailable at once: no orchestrator for that Runtime, invalid entries, or the orchestrator stopped; the stop or shutdown that follows completes":
+    # Timed: the answers and the stop, not the boot between them. The bound
+    # stays under the 30 s default grace, so no answer may wait it out.
     let t0 = getMonoTime()
     check not prepareForShutdown("no-such-runtime", []).available
+    var took = getMonoTime() - t0
     let (rt, e) = bootPrep(prepDeployment(work / "prep-unavailable", @[0]))
     check waitUntil(e.isReady(stopperInstance(0)))
     check waitService()
     var bad = stopperPrep(0)
     bad.module = StopperModule # both module and instance
+    let t1 = getMonoTime()
     check not prepareForStop(RtId, StopperModule, stopperInstance(0), [bad]).available
     check "the preparations are invalid" in diagText()
     check not prepareForShutdown(RtId, [stopperPrep(0)], prepareGraceMs = 0).available
     check e.stop(Orch).tryGet.state == msUnloaded
     check not prepareForShutdown(RtId, [stopperPrep(0)]).available
-    check (getMonoTime() - t0).inMilliseconds < 5_000 * Slow
+    took += getMonoTime() - t1
+    check took.inMilliseconds < 5_000 * Slow
     check stopper[0].prepares.load == 0
     rt.finish()
 

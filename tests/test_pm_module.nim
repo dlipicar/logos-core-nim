@@ -881,10 +881,14 @@ when defined(posix) or defined(windows):
       check noted(ins) + noted(outs) == 17
 
     test "[IMPL-DECISION G449] [IMPL-DECISION G402] during a long extraction the module thread answers: a second operation and a route renewal go through; a stop with the install's call in flight: the handler ends, its operation cancelled and one line logged; the caller's call fails; the stop ends inside its deadline, the record's directory deleted":
-      # Were the extraction not stopped, it would run about 24 s, past the 10 s stop
-      # deadline. The stop cancels the call (G338): the handler's operation is cancelled in
-      # the engine, `_MODULE_destroy` comes, and the worker stops at its next piece.
-      putEnv("LCN_TEST_EXTRACT_PACE_MS", "1500")
+      # Were the extraction not stopped, it would run about 24 s (72 s under a sanitizer),
+      # past the 10 s stop deadline. The stop cancels the call (G338): the handler's
+      # operation is cancelled in the engine, `_MODULE_destroy` comes, and the worker stops
+      # at its next piece. Under MemorySanitizer the operation and the renewal took 25.8 s
+      # (CI run 47253671528), and the install had ended by the stop; the pace is tripled
+      # there, not scaled by `Slow`: the worker's pause is not cut short, so one pause must
+      # stay well inside the stop deadline [IMPL].
+      putEnv("LCN_TEST_EXTRACT_PACE_MS", $(1500 * min(Slow, 3)))
       defer:
         delEnv("LCN_TEST_EXTRACT_PACE_MS")
       var cfg = hosted()

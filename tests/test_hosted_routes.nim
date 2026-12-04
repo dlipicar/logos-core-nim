@@ -1667,7 +1667,12 @@ when defined(posix) or defined(windows):
         proc(): bool =
           hostsFreedForTests() == freed + 1
       )
-      check e.asyncCallsForTests == before
+      # The prepared call's place is given back as its last reference goes,
+      # which may come after the host's free.
+      check waitUntil(
+        proc(): bool =
+          e.asyncCallsForTests == before
+      )
       e.finish()
 
     test "[RUN-0177] [RUN-0178] [RUN-0179] C-2 the Runtime's own checks at materialization: another contract's construction input is VERSION_MISMATCH and malformed input INVALID_PARAMS, the host keeping its material; a route closed between establishment and materialization is NOT_READY":

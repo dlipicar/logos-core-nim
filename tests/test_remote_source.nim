@@ -24,6 +24,7 @@ when defined(posix) or defined(windows):
   import
     ../src/logos_core/testing/
       [modulehostbuild, remotebuild, shortdir, slowdown, tls_fixtures]
+  from ../src/logos_core/remote/failfold import FoldWindowMs
   from ../src/logos_core/transport/tls/params import FailureCause, HandshakeFailure
   import ./support/[fakeca, remotepair, scriptedtarget]
   when defined(windows):
@@ -992,6 +993,7 @@ when defined(posix) or defined(windows):
       )
       defer:
         p.finish()
+      let t0 = getMonoTime()
       for i in 0 ..< Asks:
         var rb: LogosRuntimeControlBinding
         # Another id each time, and one that is none.
@@ -1001,10 +1003,12 @@ when defined(posix) or defined(windows):
           else:
             "aaaaaaaa-bbbb-4ccc-8ddd-" & align($i, 12, '0')
         check connectRem(p.c1Rc, id, p.dstPort, p.rcRoot, rb).code == ecNotAuthorised
+      let t1 = getMonoTime()
       for i in 0 ..< Denied:
         var rb: LogosRuntimeControlBinding
         check connectRem(p.c1Rc, partyC.id, p.dstPort, p.rcRoot, rb).code ==
           ecNotAuthorised
+      let t2 = getMonoTime()
       proc counted(kind, tail: string): seq[int] =
         ## What the lines of one kind stand for, in order.
         for line in p.refusedLines:
@@ -1015,13 +1019,22 @@ when defined(posix) or defined(windows):
             else:
               result.add(1)
 
-      proc folds(kind, tail: string, asks: int) =
+      proc folds(kind, tail: string, asks: int, took: times.Duration) =
+        ## A key's windows double from `FoldWindowMs` (G571), so the one open
+        ## when its asks end, `took` after its first, ends less than
+        ## `took + FoldWindowMs` after them: the wait covers that window on a
+        ## slow host, with the usual margin.
         checkpoint kind
-        require until(counted(kind, tail).foldl(a + b, 0) == asks)
+        let bound = int(took.inMilliseconds + FoldWindowMs) + 5_000 * Slow
+        require waitUntil(
+          proc(): bool =
+            counted(kind, tail).foldl(a + b, 0) == asks,
+          bound,
+        )
         check counted(kind, tail).len in 2 .. 10 # one at once, then one per window
 
-      folds(": not enrolled", ", of any Runtime)", Asks)
-      folds(partyC.id & ": refused under decision ", ")", Denied)
+      folds(": not enrolled", ", of any Runtime)", Asks, t1 - t0)
+      folds(partyC.id & ": refused under decision ", ")", Denied, t2 - t1)
       check p.refusedLines.anyIt(
         it.startsWith(
           "connect_remote to the Runtime (no Runtime id): not enrolled for consumer c1 ("
