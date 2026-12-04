@@ -15811,7 +15811,8 @@ their history.
   on exhaustion only: `newRemoteSupervisor` returns nil when a thread cannot start without closing its four channels
   or freeing the supervisor, and when the sign thread is the one that failed, the supervision thread already runs
   on it.
-- **Status:** built 2026-12-04 on `v051-msan`; whether it goes into v0.5.1 is the owner's.
+- **Status:** built 2026-12-04 on `v051-msan`; in v0.5.1, the `remoterc` and the `remotesup` drains both, on the
+  owner's yes (2026-12-04, "Yes, include both").
 
 ### G799 — The inbound Runtime Control can post through the supervisor after its free (open)
 - **Kind:** IMPL, open · **Specs:** RUNTIME §10.2 (graceful shutdown). With G714 and G798.
