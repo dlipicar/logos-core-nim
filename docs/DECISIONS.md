@@ -16667,6 +16667,8 @@ their history.
 - **G125's mobile half stays with M12.** Remote transport runs in a program of its own today, so the define
   refuses `remote_program`. A form for phones needs no such program; the define's default does not reverse G125.
 - **Desktop builds are unchanged.**
+- **Local transport is not the define's.** It follows the platform: iOS has no unix-stream profile and refuses
+  a `local-transport` rule at create, while Android's direct-static build accepts one (G904).
 - **Tests:** `test_direct_static`, whose `.nims` turns the define on, so a desktop runs it too: the Loader's
   contract (`realize` answers `unsupported-strategy` to `direct_dynamic` and `hosted_dynamic` and copies
   nothing), an instance created at run time, and `create`'s refusals. `test_loader`, `test_engine`,
@@ -16838,6 +16840,12 @@ their history.
     `testing/modulehostbuild.nim` lists processes with `libproc.h` on macOS only (Nim's `defined(macosx)`
     holds for `--os:ios`, whose SDK has no such header), and `test_module_host`'s `shellStatus` does not call
     `execShellCmd`, whose C `system` the iOS SDK prohibits (upstream draft 246).
+- **The runs** (orc; common a811f43; sdk-nim 1fc525c, on the Mac a local copy whose lock names that common):
+  - at core e98d91e: Android (framework.lan's emulator) 64 of 64 planned suites ran and passed, 64 of core's
+    94; the iOS simulator (the Mac) 63 of 63, 63 of 94;
+  - at core 7e86425, after Fable's answers: Android 64 of 64, 64 of 94, with `LCN_CORE_ROOT` given; iOS 63 of
+    63, 63 of 94, where `test_host`'s routing case and I90 case pass on their branches without the profile.
+  - No phone run tests local transport.
 - **Status:** built 2026-12-03 (common `mobile-m1` 3031988, 2acbd8d, b947fa3; sdk-nim `mobile-m1` 1fc525c;
   core `mobile-m1`).
 
