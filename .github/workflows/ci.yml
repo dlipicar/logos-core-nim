@@ -6,6 +6,9 @@ name: CI
 # memory manager and shard. A third runs it on Windows (A6, G334), where there is no Nix.
 # Legs per R6: Linux x86_64, Linux aarch64 and macOS arm64 in the first two jobs, Windows x86_64
 # in the third; Android and iOS join with M12.
+# The Linux x86_64 and macOS legs run on bladerunner (bladerunner-linux, bladerunner-macos); Linux
+# aarch64 and Windows stay on GitHub-hosted runners. The minutes below were measured on the
+# GitHub-hosted ubuntu-latest and macos-latest runners those two legs used before.
 # Each leg runs as parallel jobs, one per check group (flake.nix `ciGroups`): a single runner took
 # over two hours for every check on Linux x86_64, and 86 of its 90 minutes on macOS (5bd731f,
 # 2026-11-13). Each check is in exactly one group, and the first orc-spec shard also evaluates every
@@ -23,8 +26,8 @@ name: CI
 # macOS builds orc-spec as three shards and refc and orc-release as two, without heads: on b823baa
 # refc and orc-release, each whole, reached the 90-minute limit with 87 and 76 suites done, and
 # orc-spec's two shards took 88 and 83 minutes. Its seven jobs and the nimble job's four share the
-# five macOS runners a public repository has at once, so some wait for one; a job's timeout-minutes
-# count from when it starts.
+# bladerunner-macos pool, so some may wait for a runner; a job's timeout-minutes count from when
+# it starts.
 # The sanitizer jobs (asan, tsan, msan) have 150 minutes and every other job 90 (the nix job's
 # `timeout-minutes`): on b823baa one suite alone takes up to 73 minutes there (test_logosd under
 # asan on x86_64), so a shard holding it cannot be balanced under 90 by more shards. They do not
@@ -54,13 +57,13 @@ concurrency:
 jobs:
   nix:
     if: ${{ !inputs.windows_only && !inputs.nimble_only }}
-    name: nix (${{ matrix.os }}, ${{ matrix.group }}${{ (matrix.os != 'macos-latest' && format(' {0}/{1}', matrix.shard, (matrix.group == 'msan' && 5) || ((matrix.group == 'refc' || matrix.group == 'orc-release') && 3) || 4)) || format(' {0}/{1}', matrix.shard, (matrix.group == 'orc-spec' && 3) || 2) }})
+    name: nix (${{ matrix.os }}, ${{ matrix.group }}${{ (matrix.os != 'bladerunner-macos' && format(' {0}/{1}', matrix.shard, (matrix.group == 'msan' && 5) || ((matrix.group == 'refc' || matrix.group == 'orc-release') && 3) || 4)) || format(' {0}/{1}', matrix.shard, (matrix.group == 'orc-spec' && 3) || 2) }})
     # ATTIC_TOKEN_PUBLIC only exists in the public-cache environment.
     environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: [bladerunner-linux, ubuntu-24.04-arm, bladerunner-macos]
         group: [orc-spec, refc, orc-release, asan, tsan, msan]
         # `shardCount` in flake.nix's `legacyPackages`. On Linux: 4 for orc-spec, 3 for refc and
         # orc-release, 4 for asan and tsan and 5 for msan (the shards past 2 in `include`). On
@@ -68,77 +71,77 @@ jobs:
         shard: [1, 2]
         # nix/sdk.nix defines the sanitizer variants on Linux only.
         exclude:
-          - os: macos-latest
+          - os: bladerunner-macos
             group: asan
-          - os: macos-latest
+          - os: bladerunner-macos
             group: tsan
-          - os: macos-latest
+          - os: bladerunner-macos
             group: msan
         include:
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             group: orc-spec
             shard: 3
           - os: ubuntu-24.04-arm
             group: orc-spec
             shard: 3
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             group: orc-spec
             shard: 4
           - os: ubuntu-24.04-arm
             group: orc-spec
             shard: 4
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             group: refc
             shard: 3
           - os: ubuntu-24.04-arm
             group: refc
             shard: 3
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             group: orc-release
             shard: 3
           - os: ubuntu-24.04-arm
             group: orc-release
             shard: 3
-          - os: macos-latest
+          - os: bladerunner-macos
             group: orc-spec
             shard: 3
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             group: asan
             shard: 3
           - os: ubuntu-24.04-arm
             group: asan
             shard: 3
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             group: asan
             shard: 4
           - os: ubuntu-24.04-arm
             group: asan
             shard: 4
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             group: tsan
             shard: 3
           - os: ubuntu-24.04-arm
             group: tsan
             shard: 3
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             group: tsan
             shard: 4
           - os: ubuntu-24.04-arm
             group: tsan
             shard: 4
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             group: msan
             shard: 3
           - os: ubuntu-24.04-arm
             group: msan
             shard: 3
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             group: msan
             shard: 4
           - os: ubuntu-24.04-arm
             group: msan
             shard: 4
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             group: msan
             shard: 5
           - os: ubuntu-24.04-arm
@@ -217,18 +220,18 @@ jobs:
   # macOS runs two (its test_refc shards took 44 and 46).
   nimble:
     if: ${{ !inputs.windows_only }}
-    name: nimble (${{ matrix.os }}, ${{ matrix.task }}, ${{ matrix.shard }}/${{ matrix.os == 'macos-latest' && 2 || 3 }})
+    name: nimble (${{ matrix.os }}, ${{ matrix.task }}, ${{ matrix.shard }}/${{ matrix.os == 'bladerunner-macos' && 2 || 3 }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [bladerunner-linux, bladerunner-macos]
         task: [test, test_refc]
         shard: [1, 2]
         include:
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             task: test
             shard: 3
-          - os: ubuntu-latest
+          - os: bladerunner-linux
             task: test_refc
             shard: 3
     runs-on: ${{ matrix.os }}
@@ -236,7 +239,7 @@ jobs:
     env:
       TASK: ${{ matrix.task }}
       # The shard count: macOS has `shard` 1 and 2, Linux also the 3 in `include`.
-      LCN_SHARD: ${{ matrix.shard }}/${{ matrix.os == 'macos-latest' && 2 || 3 }}
+      LCN_SHARD: ${{ matrix.shard }}/${{ matrix.os == 'bladerunner-macos' && 2 || 3 }}
     steps:
       - uses: actions/checkout@v4
 
