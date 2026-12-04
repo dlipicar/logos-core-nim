@@ -10324,6 +10324,30 @@ their history.
     consumer's stop deadline, lands while the consumer stays stopped" and "… does not answer by the consumer's stop
     deadline is given up and recorded"; the test of a connection whose close is not answered takes a 3 s × Slow stop
     deadline, until which that connection now stays.
+  - **v0.5.1's CI on `525c06f0` (run 47253671528):** RUN-1093 passed on `nix (ubuntu-24.04-arm, asan 4/4)` at the
+    first attempt. Four other jobs were red there, each on a test's timing, none in the code above:
+    `nix (macos-latest, orc-spec 2/3)` and `nix (macos-latest, orc-release 2/2)` on `tests/test_remote_source.nim`
+    l.1020 (RUN-0587/RUN-0589, the refusal fold); `nix (ubuntu-latest, tsan 3/4)` on `tests/test_hosted_routes.nim`
+    l.1670; `nix (ubuntu-latest, msan 4/5)` on `tests/test_orchestration_host.nim` l.882 and
+    `tests/test_pm_module.nim` l.935-941. No MemorySanitizer report. One stated rerun: the tsan and msan jobs passed,
+    both macOS jobs failed the same way. A Mac A/B of that test at `2c34e207` and `525c06f0` (three runs each,
+    plain and under `taskpolicy -b`, orc) gave the same times and the same failure under load: the fold's windows
+    double from 1 s (G571), and the test's fixed 5 s wait ended inside the window open when its asks stopped.
+    "Asks" is the time from the first ask to the last denial; "counts" are the refused key's folded records as
+    the wait ended:
+
+    | Commit | Load | Asks | Refused key's wait | Counts | Passed |
+    |---|---|---|---|---|---|
+    | `2c34e207` | plain | 2.48–2.52 s | 133–169 ms | `[1, 49]` | 3/3 |
+    | `525c06f0` | plain | 2.51–2.52 s | 164–173 ms | `[1, 49]` | 3/3 |
+    | `2c34e207` | `taskpolicy -b` | 69.3–70.2 s | 5.16–5.19 s, ran out | `[1, 4, 10, 21]`, `[1, 5, 11, 20]` | 0/3 |
+    | `525c06f0` | `taskpolicy -b` | 69.6–69.9 s | 5.01–5.14 s, ran out | `[1, 4, 10, 20]`, `[1, 4, 11, 21]`, `[1, 5, 11, 21]` | 0/3 |
+    | `0113416c` | `taskpolicy -b` | whole test 96.8–97.9 s | bound: asks + 1 s + 5 s | all 50 | 3/3 |
+
+    So `525c06f0` was not tagged; the four test fixes follow it (`0113416c`, `9636073f`) and the v0.5.1 tag waits
+    for their own green run: the waits cover the open window; the count after a freed host is waited for; G565's bound times
+    the answers, not the boot; and the long-extraction case's pace is tripled under a sanitizer (the install had
+    ended before its stop) and says when its premise did not hold.
 
 ### G574 — Source-side `connect_remote` authority: `runtime-control` `runtimes` grammar and narrowed-allow refusal
 - **Kind:** IMPL · **Specs:** RUNTIME l.1824-1833, §9.3; CA §3.4 (TXT-0360); AUTHORITY-POLICY.md.
