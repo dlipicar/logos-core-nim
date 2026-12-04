@@ -37,7 +37,8 @@ const coreSrcBuilt = sourceDir(2) ## the directory that holds `logos_core/` as c
 
 template coreSrcDir*(): string =
   ## [DECISIONS G459] The directory that holds `logos_core/`: `src/` in a
-  ## checkout, the package's directory in a Nimble install. Core's own sources,
+  ## checkout; `src/` or the package's own directory in an install, which come
+  ## in both shapes. Core's own sources,
   ## such as its programs, are found from here. On a phone, the same place below
   ## `LCN_CORE_ROOT` (`coreroot`; DECISIONS G901).
   coreDirAt(coreSrcBuilt)

@@ -1,14 +1,15 @@
 ## Core's own directories for its test helpers (`kittree`, `coredocs`, `childbuild`): where they were
 ## compiled, in a checkout and an installed package alike (DECISIONS G435, G459), and on a phone the
 ## same place below `LCN_CORE_ROOT` (G901). A directory is named by its compiled place, never by a
-## layout: a checkout holds `logos_core/` under `src/`, a Nimble install at the package's own root.
+## layout: a checkout holds `logos_core/` under `src/`, and an installed core holds it under `src/` or at
+## the package's own root (both are made, G459). The helpers depend on neither.
 
 import std/os
 import logos_sdk_common/testing/repopaths
 
 const coreSrcBuilt = sourceDir(2)
   ## the directory that holds `logos_core/` as compiled (this file is `logos_core/testing/coreroot.nim`):
-  ## a checkout's `src/`, an installed package's own directory
+  ## a checkout's `src/`; an installed package's `src/` or its own directory
 
 proc coreDirBelow(built, below: string): string =
   let root = getEnv("LCN_CORE_ROOT")
