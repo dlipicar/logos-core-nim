@@ -257,8 +257,10 @@ int lcn_sock_info(int fd, int *type, int *domain, int *listening) {
   *listening = (si.psi.soi_options & SO_ACCEPTCONN) ? 1 : 0;
   return 0;
 #else
-  /* iOS (cross-built only, TRANSPORT §8.2.1 is Tier 5): no way to read the
-     listening state, so validation fails closed. */
+  /* The other Apple systems, iOS among them: no supported way to read the
+     listening state, so validation fails closed. lcn_unix_stream_profile
+     answers 0 here, so the Runtime refuses local transport before it gets
+     this far (TRANSPORT §8.2, l.1106; DECISIONS G904). */
   *listening = 0;
   return -ENOSYS;
 #endif
@@ -266,6 +268,22 @@ int lcn_sock_info(int fd, int *type, int *domain, int *listening) {
   n = sizeof *listening;
   if (getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, listening, &n) < 0) return neg();
   return 0;
+#endif
+}
+
+int lcn_unix_stream_profile(void) {
+  /* 1 where lcn_sock_info reads a listener's listening state, which the
+     profile's validation needs (TRANSPORT §8.2, l.1106), else 0. Its branches
+     are lcn_sock_info's, so the two cannot disagree on any Apple system
+     (DECISIONS G904). */
+#if defined(__APPLE__)
+#if TARGET_OS_OSX
+  return 1;
+#else
+  return 0;
+#endif
+#else
+  return 1;
 #endif
 }
 

@@ -582,8 +582,9 @@ and routes already established are never moved (RUNTIME l.879).
 - A `local-transport` rule whose callee is `logos_capability_authority` is allowed: an ordinary
   consumer's route to the authority is then served over a socket like any provider's. The Runtime's own
   policy evaluations stay direct.
-- `local-transport` is refused on platforms without the `logos.local.unix-stream` profile (a Windows
-  build that G333 does not list; TRANSPORT §8.2.1).
+- `local-transport` is refused on platforms without the `logos.local.unix-stream` profile: a Windows
+  build that G333 does not list (TRANSPORT §8.2.1), and iOS, whose listeners' listening state no
+  supported API reads (TRANSPORT §8.2 l.1106; DECISIONS G904).
 - A `direct` rule naming, as callee or as caller, a module this file places `hosted_dynamic` is
   refused ("routing: the direct routing rule ... names ..., which is hosted_dynamic"): a direct route
   needs one address space. For a hosted instance no configuration named (a `create_module` one),
@@ -1387,6 +1388,11 @@ iOS and off everywhere else, so it also holds for a project of another tree that
 - **No rule for `package_manager`.** Its mark needs a `hosted_dynamic` instance (G490), and that check
   alone answers for it. Whether a phone runs a Package Manager is open (DECISIONS G105).
 - `module_host_env` and `allow_core_dumps` are accepted and have no effect.
+- **Local transport on the phones** [DECISIONS G904] follows the platform, not the define. iOS has no
+  `logos.local.unix-stream` profile (TRANSPORT §8.2 l.1106), so `create` refuses a `local-transport`
+  routing rule ("local-transport is not supported on this platform (TRANSPORT §8.2, l.1106)"), as
+  above under `routing`. Android's build accepts one, but local transport on Android is not claimed:
+  no phone run tests it.
 - **The library for phones** [IMPL; DECISIONS G910]: `nix build .#logos-runtime-android-x86_64` and
   `.#logos-runtime-android-arm64` (`lib/liblogos_runtime.so` for API 33 and later, with the headers, on
   x86_64 Linux), and `nix run .#build-ios-runtime -- DIR` (`LogosRuntime.framework` for arm64 devices and

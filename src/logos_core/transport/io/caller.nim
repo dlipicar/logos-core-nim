@@ -165,8 +165,10 @@ proc connect*(io: Io, cmd: var IoCommand) =
     return
   if not unixStreamSupported():
     io.failNow(
-      cmd.conn, ecTransport, cfUnsupported,
-      "unix-stream is not supported on this platform/build (§8.2.1)",
+      cmd.conn,
+      ecTransport,
+      cfUnsupported,
+      "unix-stream is not supported on this platform/build (" & unixStreamAbsent & ")",
     )
     return
   if io.outbound >= io.config.maxOutbound:

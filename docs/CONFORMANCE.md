@@ -1034,7 +1034,7 @@ Tier 5 is closed (step 5-13, DECISIONS G702, I178, 2026-12-01): `spectrace gate 
 - **LOADER** (159/159, core): claimed for `direct_static`, `direct_dynamic`, `hosted_dynamic {process}`, and §5.4 adapter handoff for remote provider sessions. Out of scope: `force_release` (LDR-0163, LDR-0164; K7).
 - **CONFIGURATION** (126/126: sdk 7, core 119): claimed in full for direct and hosted modules, live reconfiguration, and package-backed configuration declarations.
 - **CAPABILITY AUTHORITY** (451/451, core): claimed in full, with permission profile `logos-core-nim.permission-profile.v1` (`logos-core-nim.host-ambient` enforced by Runtime admission) and both `selection.package` and `selection.signer` policy facts (D8 lifted post-Tier-5, DECISIONS I179).
-- **TRANSPORT** (324/324: core 323, daemon 1): claimed for sans-I/O protocol, `logos.local.unix-stream` on POSIX (§8.2) and Windows (§8.2.1, core library scope; step 5-9, I177), §8.1.2 system-service sessions, and `logos.remote.tls-tcp` (§8.4, §8.4.1). Dropped optional profile relabelled `out-of-scope` under Batch E2: `logos.remote.quic` (§8.4.2, 7 units: `TRN-0236`..`TRN-0239`, `TRN-0401`..`TRN-0403`, G702; `TRN-0206` enable refusal remains claimed).
+- **TRANSPORT** (324/324: core 323, daemon 1): claimed for sans-I/O protocol, `logos.local.unix-stream` on POSIX (§8.2; on desktops and servers: iOS has no such profile and Android's is not claimed, "Unix-stream endpoints and peer checks") and Windows (§8.2.1, core library scope; step 5-9, I177), §8.1.2 system-service sessions, and `logos.remote.tls-tcp` (§8.4, §8.4.1). Dropped optional profile relabelled `out-of-scope` under Batch E2: `logos.remote.quic` (§8.4.2, 7 units: `TRN-0236`..`TRN-0239`, `TRN-0401`..`TRN-0403`, G702; `TRN-0206` enable refusal remains claimed).
 - **PACKAGE MANAGER** (487/487: core 478, daemon 9): claimed for manifests, SLH-DSA-SHA2-192s signing, trust continuity, §4.2/§4.4 baseline, §4.5 baseline/refusal (`PKG-0166`, `PKG-0167`, `PKG-0169`), the continuity of its selection (`PKG-0466`, `PKG-0467`) and the refusal of a provenance-signing profile or limit it has no field for (`PKG-0453`, `PKG-0460`; G767), `lgx` realization (`PKG-0189`, `PKG-0190` nix refusal), catalog/fetch over `lcn.storage_fetch`, resolver, durable installation, `logos_package_manager` service (`PKG-0559` system-service isolation included), and Runtime handoff (§12). Dropped optional profiles relabelled `out-of-scope` under Batch E2: Nix realization (`§7.3`, `PKG-0017`, `PKG-0273` — 31 units, G702) and SLSA provenance (`§4.5` 64 units and `PKG-0515`..`PKG-0517` in `§14` — 67 units, G702 as corrected by G767: `PKG-0453`, `PKG-0460`, `PKG-0466`, `PKG-0467` and `PKG-0518` bind without the profile).
 - **SYSTEM BCP** (53/53: common 1, core 20, daemon 32): claimed for §5.1 bootstrap & complete-system composition (E1), §5.2/§5.3/§5.5 profile rules (re-tested for Tier 5), and §5.4 deployment document (`daemon/docs/DEPLOYMENT.md`). Dropped optional profile rows relabelled `out-of-scope` under Batch E2: `BCP-0032` (`quic`) and `BCP-0034` (`nix`), keeping `BCP-0033` (`lgx`) and `BCP-0035` claimed.
 - **SECURITY CONSIDERATIONS** (0/0): 0 live gated units at `6cac8335` (`SEC.toml` `default = "informative"`); all rules are carried by their owning specs.
@@ -1128,8 +1128,17 @@ TRANSPORT §8.2 and §9.1 as built in `src/logos_core/transport/io/` (DECISIONS 
 - **Listener validation** (`validateEndpoint`): socket type and domain, the listening state, the
   bound name, and the directory's and socket's dev/ino against those recorded at creation. Linux
   reads the listening state with `SO_ACCEPTCONN`. macOS does not answer that `getsockopt`, so it
-  reads `soi_options` from `proc_pidfdinfo(PROC_PIDFDSOCKETINFO)`. Other Apple systems have
-  neither, so validation reports the state as unsupported and fails.
+  reads `soi_options` from `proc_pidfdinfo(PROC_PIDFDSOCKETINFO)`. Other Apple systems, iOS among
+  them, have neither, so this platform has no `logos.local.unix-stream` profile (TRANSPORT §8.2
+  l.1106; DECISIONS G904): `unixStreamSupported()` is false there, answered by `sock.c`'s
+  `lcn_unix_stream_profile` from the branches of the code that reads the state, `create` refuses a
+  `local-transport` routing rule as on a Windows build G333 does not list, and every endpoint entry
+  point answers unsupported. The specification says what follows from an unmet requirement for
+  Windows (l.1132-1133) and for the peer check (l.1114), not for this one (reported in
+  `claude-spec-comments-3.md` TF-06, logos-lips `6ad794f7`).
+- **Android.** The profile's code is Linux's, and a `local-transport` rule is accepted, but local
+  transport on Android is not claimed: no phone run tests it (DECISIONS G904; the emulator's
+  `adb shell` may not create a socket where the runner puts its files).
 - **Peer check.** `SO_PEERCRED` on Linux and Android; `getpeereid` with `LOCAL_PEERPID` on Darwin
   and iOS. The caller compares the peer's effective uid with the expected identity before it writes
   any byte, and credentials it cannot read count as a mismatch. On a mismatch it closes without

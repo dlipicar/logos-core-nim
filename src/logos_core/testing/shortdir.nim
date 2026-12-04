@@ -77,7 +77,9 @@ proc registry(): Bases =
 
 proc holdsSockets(dir: string): bool =
   if not unixStreamSupported():
-    return false
+    # [DECISIONS G904] No socket is bound where the profile is absent (iOS),
+    # so any base does: the runner's LCN_TMP_DIR stays the root.
+    return true
   let fd = unixSocket()
   if fd < 0:
     return false

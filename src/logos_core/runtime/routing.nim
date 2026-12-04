@@ -18,6 +18,7 @@
 
 import results
 from ../loader/contract import LoaderModuleName
+from ../transport/io/sock import unixStreamAbsent
 from ./authscopes import AuthorityModule
 
 export results
@@ -110,8 +111,11 @@ func checkRules*(
   ## - [G251; Rev R8] no rule names the Module Loader, as caller or callee:
   ##   every route to it is refused, and the Loader calls nothing;
   ## - the Runtime Control binding is no provider;
-  ## - [SPEC TRANSPORT §8.2.1] no local-transport rule where this platform has
-  ##   no `logos.local.unix-stream` profile (Windows).
+  ## - no local-transport rule where this platform has no
+  ##   `logos.local.unix-stream` profile (`unixStream` false): [SPEC TRANSPORT
+  ##   §8.2.1] a Windows build outside G333's allowlist; [SPEC TRANSPORT §8.2
+  ##   l.1106; DECISIONS G904] a system whose listeners' listening state
+  ##   cannot be read (iOS), refused here rather than at the first route.
   ## A local-transport rule whose callee is the Capability Authority is
   ## allowed: an ordinary consumer's route to it is served like any other
   ## provider's, while the engine's own `evaluate` calls stay direct (G48(a)).
@@ -129,8 +133,9 @@ func checkRules*(
             " -> " & r.callee & ")"
         )
     if r.mode == rmLocalTransport and not unixStream:
-      return
-        err("local-transport is not supported on this platform (TRANSPORT §8.2.1)")
+      return err(
+        "local-transport is not supported on this platform (" & unixStreamAbsent & ")"
+      )
   ok()
 
 func authorityCallee*(r: RoutingRule): bool =

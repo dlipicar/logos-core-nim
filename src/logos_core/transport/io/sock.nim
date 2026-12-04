@@ -4,8 +4,10 @@
 ## returns a non-negative result or a negated errno.
 ##
 ## `unixStream` is true on every platform that compiles the unix-stream code;
-## `unixStreamSupported()` checks at runtime whether this OS build is qualified
-## (always true on POSIX; on Windows, G333's OS + `afunix.sys` allowlist).
+## `unixStreamSupported()` checks at runtime whether this OS build has the
+## profile: on POSIX, whether `sock.c` can read a listener's listening state
+## (false on the Apple systems other than macOS, iOS among them; DECISIONS
+## G904); on Windows, G333's OS + `afunix.sys` allowlist.
 
 {.push raises: [], gcsafe.}
 
@@ -124,9 +126,17 @@ when defined(posix):
   func perm*(s: StatInfo): uint32 =
     s.mode and 0o7777'u32
 
-  proc unixStreamSupported*(): bool =
-    true
+  proc unixStreamProfile(): cint {.importc: "lcn_unix_stream_profile", cdecl.}
 
+  proc unixStreamSupported*(): bool =
+    ## [SPEC TRANSPORT §8.2 l.1106; DECISIONS G904] Whether `lcn_sock_info`
+    ## reads a listener's listening state here, which the profile's validation
+    ## needs. `sock.c` answers, from the branches of `lcn_sock_info` itself.
+    unixStreamProfile() != 0
+
+  const unixStreamAbsent* = "TRANSPORT §8.2, l.1106"
+    ## Where the specification puts a POSIX system without the profile: a
+    ## listening state that cannot be read (DECISIONS G904).
 elif defined(windows):
   const winHeader = currentSourcePath().parentDir() / "sock_win.h"
 
@@ -451,6 +461,9 @@ elif defined(windows):
     let qualified = info.isOk and isQualifiedBuild(info.get)
     cachedBuildState.store(if qualified: 2 else: 1, moRelease)
     qualified
+
+  const unixStreamAbsent* = "TRANSPORT §8.2.1"
+    ## Where the specification puts a Windows build outside G333's allowlist.
 
 proc wouldBlock*(r: SomeInteger): bool =
   ## A negated EAGAIN or EWOULDBLOCK.

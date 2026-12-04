@@ -29,9 +29,10 @@ from std/posix import Mode, chmod
 when defined(windows):
   import std/osproc
   from ../src/logos_core/transport/io/sock import
-    WinFileInfo, winCheckPrivateDir, winFileInfo, winProtectPath, unixStreamSupported
+    WinFileInfo, winCheckPrivateDir, winFileInfo, winProtectPath, unixStreamSupported,
+    unixStreamAbsent
 else:
-  from ../src/logos_core/transport/io/sock import unixStreamSupported
+  from ../src/logos_core/transport/io/sock import unixStreamSupported, unixStreamAbsent
 from ../src/logos_core/transport/framing import MinFrameLimit
 import
   logos_sdk_common/testing/tunerconfig,
@@ -638,7 +639,10 @@ suite "run.host-config: logos-core-nim.app-config.v1 (RUNTIME §13.3; G76)":
       c.routing = Opt.some(@[rule(AuthorityModule)]) # an ordinary consumer's route
       check parse(c).isOk
     else:
-      check parse(c).rejects("local-transport is not supported on this platform")
+      # [G904] No profile here: iOS, or a Windows build G333 does not list.
+      check parse(c).rejects(
+        "local-transport is not supported on this platform (" & unixStreamAbsent & ")"
+      )
     c.routing = Opt.some(@[rule("meter_module", direct = true), rule("meter_module")])
     check parse(c).rejects("two routing rules name the same caller and callee")
     c.routing = Opt.some(@[rule(LoaderModuleName, direct = true)])
@@ -2215,13 +2219,13 @@ suite "run.host-api: startup (RUNTIME §13.2, l.1553, l.3838-3940) [G191]":
       rt.finish()
 
   test "[I90] [IMPL] with a local-transport rule, the endpoint directory is made private at start; an unsafe one fails start":
+    let rule = LcnAppRoutingRule(
+      callee: "meter_module",
+      mode: LcnAppRoutingRuleModeChoice(
+        kind: LcnAppRoutingRuleModeChoiceKind.Local_transport
+      ),
+    )
     if unixStreamSupported():
-      let rule = LcnAppRoutingRule(
-        callee: "meter_module",
-        mode: LcnAppRoutingRuleModeChoice(
-          kind: LcnAppRoutingRuleModeChoiceKind.Local_transport
-        ),
-      )
       # [G58 amended 2026-11-21] The endpoint base must leave `sun_path` room
       # for an endpoint, so the work directories with a rule are short.
       let short = makeShortBase(
@@ -2267,7 +2271,18 @@ suite "run.host-api: startup (RUNTIME §13.2, l.1553, l.3838-3940) [G191]":
       check "writable by others" in r.text
       rt3.finish()
     else:
-      skip()
+      # [G904] No profile here (iOS, or a Windows build G333 does not list):
+      # create refuses the rule, so no endpoint directory is ever made.
+      var c = deployment()
+      c.routing = Opt.some(@[rule])
+      var cfg = runtimeConfig(c.encode.get)
+      var rt = cast[ptr LogosRuntimeHandle](1)
+      let r = runtimeCreate(addr cfg, addr rt)
+      checkpoint r.text
+      check r.ec == ecInvalidParams and rt == nil
+      check "local-transport is not supported on this platform (" & unixStreamAbsent &
+        ")" in r.text
+      check not dirExists(c.runtime.work_dir / "endpoints")
 
 # Persistent Runtime state ---------------------------------------------------------------
 

@@ -27,6 +27,11 @@ from logos_sdk_common/iface/names import checkModuleName
 import ../ticket
 import ./sock
 
+const notSupported =
+  "unix-stream endpoints are not supported (" & unixStreamAbsent & ")"
+  ## `eeUnsupported`'s message, citing where this platform's absence of the
+  ## profile is specified (`sock.unixStreamAbsent`)
+
 export results
 
 type
@@ -37,7 +42,7 @@ type
     eeCreate ## a system call failed
     eeInvalid ## validation failed: the endpoint is not the one created
     eeReplaced ## removal left an object that is no longer the endpoint's
-    eeUnsupported ## no unix-stream profile on this platform/build (§8.2.1)
+    eeUnsupported ## no unix-stream profile on this platform/build (§8.2.1; §8.2, G904)
 
   EndpointError* = object
     kind*: EndpointErrorKind
@@ -212,7 +217,7 @@ proc protectEndpointBase*(base: string): Result[void, EndpointError] =
   ## mode 0700 on POSIX; explicit user owner and protected `D:P(A;OICI;FA;;;<sid>)`
   ## DACL on Windows (G332).
   if not unixStreamSupported():
-    return err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    return err(fail(eeUnsupported, notSupported))
   when defined(posix):
     let fd = openDir(-1, cstring(base))
     if fd < 0:
@@ -228,26 +233,26 @@ proc protectEndpointBase*(base: string): Result[void, EndpointError] =
       return err(fail(eeBase, base & ": " & $cast[cstring](addr errBuf[0])))
     ok()
   else:
-    err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    err(fail(eeUnsupported, notSupported))
 
 proc checkEndpointBase*(base: string): Result[void, EndpointError] =
   ## [IMPL] The base check `makeEndpointDir` runs, for an owner that wants
   ## its configuration refused early (the Runtime at open, I90).
   if not unixStreamSupported():
-    return err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    return err(fail(eeUnsupported, notSupported))
   when defined(posix):
     checkBase(base)
   elif defined(windows):
     checkBaseWin(base)
   else:
-    err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    err(fail(eeUnsupported, notSupported))
 
 proc makeEndpointDir*(base: string): Result[EndpointDir, EndpointError] =
   ## [SPEC TRANSPORT §8.2, §8.2.1; G58, G332] A new directory `<base>/<8 hex>`,
   ## protected and owned by the Runtime's user. Its name is random and never
   ## reused, so a directory a crash left behind is never adopted [IMPL].
   if not unixStreamSupported():
-    return err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    return err(fail(eeUnsupported, notSupported))
   when defined(posix):
     ?checkBase(base)
     let baseFd = openDir(-1, cstring(base))
@@ -349,7 +354,7 @@ proc makeEndpointDir*(base: string): Result[EndpointDir, EndpointError] =
       )
     )
   else:
-    err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    err(fail(eeUnsupported, notSupported))
 
 proc closeDir*(d: EndpointDir) =
   ## Closes the directory's descriptors without removing anything.
@@ -387,7 +392,7 @@ proc removeDir*(d: EndpointDir): Result[void, EndpointError] =
         return err(fail(eeReplaced, d.path & " is no longer the endpoint directory"))
     ok()
   else:
-    err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    err(fail(eeUnsupported, notSupported))
 
 proc validateEndpoint*(ep: Endpoint): Result[void, EndpointError] {.gcsafe.}
 
@@ -401,7 +406,7 @@ proc bindEndpoint*(
   ## at the path, a symbolic link or junction included, makes `bind` fail; it is
   ## never followed, removed or replaced (`eeExists`).
   if not unixStreamSupported():
-    return err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    return err(fail(eeUnsupported, notSupported))
   checkModuleName(moduleName, system = true).isOkOr:
     return err(fail(eeCreate, "not a runtime module name: " & error))
   let name = fittedSocketName(d.path, moduleName, int(sunPathMax())).valueOr:
@@ -528,7 +533,7 @@ proc bindEndpoint*(
       return err(v.error)
     ok(ep)
   else:
-    err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    err(fail(eeUnsupported, notSupported))
 
 proc createEndpoint*(
     base, moduleName: string, backlog = 128
@@ -546,7 +551,7 @@ proc validateEndpoint*(ep: Endpoint): Result[void, EndpointError] {.gcsafe.} =
   ## per-instance directory, ancestors, reparse tag, file id, ownership,
   ## protected DACL, and normalized final path.
   if not unixStreamSupported():
-    return err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    return err(fail(eeUnsupported, notSupported))
   template bad(msg: string): untyped =
     return err(fail(eeInvalid, msg))
 
@@ -635,14 +640,14 @@ proc validateEndpoint*(ep: Endpoint): Result[void, EndpointError] {.gcsafe.} =
       bad(ep.path & " final path escaped its endpoint directory")
     ok()
   else:
-    err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    err(fail(eeUnsupported, notSupported))
 
 proc adoptListener*(fd: cint): Result[void, EndpointError] =
   ## [SPEC TRANSPORT §8.2, §8.2.1] The serving side's entry: `fd` must be a
   ## listening AF_UNIX stream socket (the transferred listener). It becomes
   ## non-blocking. Nothing here binds or creates an endpoint (TRN-0359).
   if not unixStreamSupported():
-    return err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    return err(fail(eeUnsupported, notSupported))
   when defined(posix):
     let st = stat(fd).valueOr:
       return err(fail(eeInvalid, "the inherited descriptor: " & errText(error)))
@@ -672,7 +677,7 @@ proc adoptListener*(fd: cint): Result[void, EndpointError] =
       return err(fail(eeCreate, "the transferred socket: " & errText(n)))
     ok()
   else:
-    err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    err(fail(eeUnsupported, notSupported))
 
 proc removeEndpoint*(ep: Endpoint): Result[void, EndpointError] =
   ## [RUNTIME §6.2] Unlinks the socket only while it is still the object bound,
@@ -710,4 +715,4 @@ proc removeEndpoint*(ep: Endpoint): Result[void, EndpointError] =
       res = d
     res
   else:
-    err(fail(eeUnsupported, "unix-stream endpoints are not supported (§8.2.1)"))
+    err(fail(eeUnsupported, notSupported))
