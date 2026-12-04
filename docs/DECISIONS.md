@@ -15807,6 +15807,21 @@ their history.
   and the wipe is a follow-up.
 - **Status:** built 2026-12-04 on `v051-msan`; whether it goes into v0.5.1 is the owner's.
 
+### G799 — The inbound Runtime Control can post through the supervisor after its free (open)
+- **Kind:** IMPL, open · **Specs:** RUNTIME §10.1. With G714 and G798.
+- **Found by** Fable's review of 9905c6f0, by reading; no run has shown it.
+- **The order:** the host stops the source side, then `closeRemoteSupervisor` frees the supervisor, then
+  `closeRemoteRc` stops the inbound Runtime Control (`runtime/host.nim`, G714). `remoterc`'s header gives the reason,
+  "so nothing more arrives", which covers its inbound side only: it keeps `r.sup` and posts through it until its
+  session thread reads `ikStop`.
+- **The gap:** if the session thread still holds a message queued before a run's `ikEnded` when the supervisor is
+  freed, and that message leads to `r.send` (the answer to a Hello in flight, for one), it sends into a closed
+  channel in freed memory. ASan would report a use after free; none has. The window is narrow: each run's `ikEnded`
+  is queued before the free, and the connections the engine closed are `ending`.
+- **Next release:** the supervisor's close split into a stop and a free, with `closeRemoteRc` between them, as G714
+  split the source side's.
+- **Status:** open, not in v0.5.1.
+
 ### G725 — Each `implements` entry against the primary contract (PKG-0287)
 - **Kind:** Reading · **Specs:** PACKAGE MANAGER §9 l.1139-1140, l.1143; INTERFACE §1.2 l.162-172; COMMITMENT §3.1 step 7.
 - **Found by** the review of 2026-12-02 (C1): the unit was claimed at step 5-8 and the check was not built.
@@ -16917,6 +16932,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G796 | what a failed `_MODULE_init` said is in the host's log | IMPL | 12 |
 | G797 | each call of a facade's refresh waits 5 s at most; the remote suites raise that in a test build | IMPL | 12 |
 | G798 | the remote RC's channels are drained before they close | IMPL | 12 |
+| G799 | the inbound Runtime Control can post through the supervisor after its free (open) | IMPL | 12 |
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
 | G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |
