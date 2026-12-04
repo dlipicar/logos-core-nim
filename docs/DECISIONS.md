@@ -13961,6 +13961,34 @@ their history.
   our packages in a lock since the move), both in v0.1.10. The relocks made between the move and v0.1.10 were
   made by hand, so bump.py's own gates did not run on them; each repository's lint-packaging (lock-in-range,
   O2 by package name) and the daemon's lock_check did.
+- **Amended again (2026-12-04), the old account's check dropped:** the packaging lint's check for the account our
+  repositories had before the move is dropped on two answers of the owner's. To Fable's question "must your old
+  account name stay out of the public repositories? Yes: the packaging lint keeps its old-account check, as it is
+  today. No: the check could be dropped.", the owner wrote "You can drop the check" (relayed to planning at
+  08:09). To planning's "did you tell Fable the packaging lint's old-account check can be dropped? Yes, drop it,
+  or no, keep it.", the owner wrote "Drop it" (08:42). Common master `da5bba7` (pushed, untagged) drops the
+  check, and this supersedes the sentence above that begins "The first half stays for the old account": no rule
+  names that account any more.
+  - **What the lint reads now.** Its address pattern is one of our four repositories under any account or
+    directory: the organisation, a fork, the old account, a local path. `is_ours` sees it, and `address-form`
+    refuses every spelling but the organisation's one in a nimble `requires` line and in a `flake.nix` input's
+    `url`, so a stale address there is still a finding. bump.py's lock gate takes the same pattern and refuses a
+    lock entry that names one of our repositories under another account.
+  - **What it no longer reads.** An address anywhere else: CI workflows, shell scripts, `.nix` files other than
+    `flake.nix`, docs. An old-account address in those places worked through GitHub's redirect and was a finding
+    until `da5bba7`; now nothing reports it.
+  - **Home-directory paths are unchecked.** The old rule also caught a local path through a home directory of the
+    old account's name, and it was G434's only check against a home-directory path in a tracked file. A rule
+    that names no account (`/home/` or `/Users/` followed by a name, outside the records) could take it up in a
+    later common release; that is not decided.
+  - **Gaps `address-form` had before and still has:** a flake input written as attributes (`owner` and `repo`),
+    a `requires` statement that spans lines (only the line that begins `requires` is read), and
+    `fetchFromGitHub` in other `.nix` files. The four masters on 2026-12-04 name none of our repositories in the
+    first two shapes, and core's one `fetchFromGitHub` (`nix/core.nix`, the kit variants' sources) is a third
+    party's.
+  - **Core here.** Core still locks common v0.1.10 (`d9a149b`), whose lint keeps the old rule, so core's gate
+    runs v0.1.10's lint, the old-account check included, until a relock onto common v0.1.11. That tag needs the
+    owner.
 - **Status:** built in W2-P.2 (I120); `sdk/docs/MODULE-KIT.md` §9 says it for a module's author.
 
 ### G435 — What each package installs, and kit builds outside this repository
