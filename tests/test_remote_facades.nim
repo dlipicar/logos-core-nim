@@ -138,6 +138,10 @@ when defined(posix) or defined(windows):
         (getMonoTime() - t0).inMilliseconds,
         " ms"
       return (r.code, LogosNSRuntimeControlEstablishRouteResponse(), r.msg)
+    let ms = (getMonoTime() - t0).inMilliseconds
+    if ms >= 1_000:
+      # [IMPL; G573 follow-up] a slow success: how near it came to a bound
+      echo "  establish ", key, " via ", provider.get("-"), ": OK after ", ms, " ms"
     (ecOk, LogosNSRuntimeControlEstablishRouteResponse.decode(r.bytes).tryGet, "")
 
   proc materializeOn(
@@ -344,17 +348,20 @@ when defined(posix) or defined(windows):
     ErrorCode(t.code.load)
 
   proc noteProbe(cmd, line: string, t0: MonoTime) =
-    ## [IMPL; G573 follow-up] a probe answer other than OK, whole, with the verb
-    ## and how long it took, for which bound it met
+    ## [IMPL; G573 follow-up] a probe answer other than OK, whole, or a slow OK
+    ## (from 1 s, its first 80 characters), with the verb and how long it took:
+    ## which bound it met, or how near it came
     let parts = line.splitWhitespace()
-    if parts.len == 0 or parts[0] != $int(ecOk):
+    let ms = (getMonoTime() - t0).inMilliseconds
+    let failed = parts.len == 0 or parts[0] != $int(ecOk)
+    if failed or ms >= 1_000:
       let words = cmd.splitWhitespace()
       echo "  probe ",
         words[0 .. min(1, words.high)].join(" "),
         ": ",
-        line,
+        (if failed: line else: line[0 ..< min(80, line.len)]),
         " after ",
-        (getMonoTime() - t0).inMilliseconds,
+        ms,
         " ms"
 
   type ProbeClient = object
