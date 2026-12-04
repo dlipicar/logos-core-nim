@@ -16788,16 +16788,29 @@ their history.
   A case of a `run` suite that needs a host tool, or maps a library, is skipped by name in the suite, and so
   is one that needs what a direct-static build refuses (G900). Of core's 94 suites, 23 are skipped whole on
   both phones (14 start `logos-module-host`, 4 `logos_remote`, and `test_module_host`, `test_standin_runtime`,
-  `test_host_dylib`, `test_coredumps`, `test_windows_profile`). So 71 run on iOS and 64 on Android.
-  - **Android's seven more** bind unix-stream endpoints: `test_async_lt`, `test_events_lt`,
-    `test_events_ca_lt`, `test_routes_lt`, `test_routes_ca_lt`, `test_transport_io` and `test_transported`.
-    The runner starts each suite through `adb shell`, whose SELinux domain (`shell`, enforcing on the API 35
-    emulator) may not bind one in any directory it can write: `testing/shortdir`'s probe binds none in
-    `LCN_TMP_DIR` (under `/data/local/tmp`), and `bind` is EACCES in `/tmp`, both `shell_data_file`. Every
-    route they make over local transport fails at its endpoint (measured on framework.lan, 2026-12-03). So
-    Android's run tests no local transport; the iOS simulator's does. For the same reason `test_transfer`
-    leaves out its FIFO check on Android when `mkfifo` is EACCES, and says so in the log. An app's own
-    process runs in another SELinux domain; whether the suites can run there is open (M2).
+  `test_host_dylib`, `test_coredumps`, `test_windows_profile`), and seven more that bind unix-stream
+  endpoints. iOS also skips `test_lgx_peak`, which measures a peak in a child process it starts itself: the
+  simulator's dyld refuses it ("DYLD_ROOT_PATH not set for simulator program"), and an iOS app starts none.
+  So 64 suites run on Android and 63 on iOS.
+  - **The seven that bind unix-stream endpoints:** `test_async_lt`, `test_events_lt`, `test_events_ca_lt`,
+    `test_routes_lt`, `test_routes_ca_lt`, `test_transport_io` and `test_transported`. Every route they make over
+    local transport fails at its endpoint on both phones, for two reasons (measured 2026-12-03):
+    - **Android:** the runner starts each suite through `adb shell`, whose SELinux domain (`shell`, enforcing on
+      the API 35 emulator) may not bind one in any directory it can write: `testing/shortdir`'s probe binds none
+      in `LCN_TMP_DIR` (under `/data/local/tmp`), and `bind` is EACCES in `/tmp`, both `shell_data_file`. An
+      app's own process runs in another SELinux domain; whether the suites can run there is open (M2). For the
+      same reason `test_transfer` leaves out its FIFO check on Android when `mkfifo` is EACCES, and says so in
+      the log.
+    - **iOS:** the endpoint's listener validation fails closed (`transport/io/sock.c` `lcn_sock_info`, ENOSYS;
+      `docs/CONFORMANCE.md`, "Listener validation"): Darwin's `getsockopt` has no `SO_ACCEPTCONN`, and the
+      `proc_pidfdinfo` that macOS reads instead is not in the iOS SDK. So a direct-static build on iOS
+      establishes no local-transport route; whether it should refuse such a routing rule at create, as it
+      refuses `module_host` (G900), is open.
+
+    So neither phone's run tests local transport.
+  - **The iOS simulator on a case-insensitive host volume** finds a name by its case alone, yet makes only one
+    of `Notes` and `notes`: `test_pm_store`'s PKG-0489 case leaves out installing both there, and says so in
+    the log (a root that does fold, or that holds both, is tested as before).
   - **Every suite builds for iOS,** skipped ones included, as the runner builds them. Two guards make that so:
     `testing/modulehostbuild.nim` lists processes with `libproc.h` on macOS only (Nim's `defined(macosx)`
     holds for `--os:ios`, whose SDK has no such header), and `test_module_host`'s `shellStatus` does not call
