@@ -15768,22 +15768,37 @@ their history.
   deliver, so `reaches(…, 2)` orders the checks after it). It changes what the test proves; next release.
 - **Reruns:** a branch run of the fix is not a tag attempt, and its reruns are not under the tag's rule (a red
   on the facade, continuation or routes path is not rerun for the tag).
-- **Evidence:** branch run 47322214293 on 1ac162ce (the prints, without the hook), MSan on the shared x86 runner:
+- **Evidence:** branch run 47322214293 on 1ac162ce, MSan on the shared x86 runner. That commit printed an
+  establish's or a probe's time from 1 s; the facade start's time and G571's premise check came later, with
+  a8b5dc1f.
   - `test_remote_continuations` (shard 5/5) red at l.947: the hosted probe's `establish_route` through `fac-via-b`
-    answered NOT_READY, "timed out waiting for remote Runtime Control response", after 13 448 ms. That message is a
-    refresh call's own deadline (`callSyncTimed` with `refreshTimeoutMs`), which `establishRefused` turns into
-    NOT_READY: this red is the cap. The chain's slowest success, `a-cont-1` via `fac-via-b`, took 10 757 ms.
+    answered NOT_READY, "timed out waiting for remote Runtime Control response", after 13 448 ms. That text is made
+    only by a pending call's own deadline, which only `callSyncTimed` sets, always to the refresh's time;
+    `establishRefused` turns the timeout into NOT_READY with that message, and the same text can also come as the
+    probe's or the remote record's reason. In each reading a timed call of the refresh met the cap; which call, and at
+    which Runtime, the run does not say. The chain's slowest success, `a-cont-1` via `fac-via-b`, took 10 757 ms.
   - `test_remote_facades` (shard 1/5) red at l.1182 (G697's surface case): `su-1` via `fac-surf` NOT_READY with the
     same message after 14 556 ms, the cap again. Its slowest success took 11 662 ms; most establishes took 1.0 to
     2.3 s.
-  - `test_remote_routes` (shard 5/5) passed 41 of 41 in 1 203 s; G571's premise held (no print).
-  - No facade start reached 1 s (none printed) and no connection timed out opening, so the target's start (10 s)
-    and the open (15 s) have margin and stay as they are.
+  - `test_remote_routes` (shard 5/5) passed 41 of 41 in 1 203 s, with no timeout line; the premise was not checked
+    at 1ac162ce.
+  - The target's start (10 s): every start in the run succeeded, since the fixtures assert it, so each was under
+    10 s; how far under is not printed at 1ac162ce. The open (15 s): no success took more than 11 662 ms in all, so
+    no open in one took more than that, at least 3.3 s under the bound.
   - The reds are on other lines than v0.5.1's first run (l.909, l.1165, l.1380): the same cap, met from other tests.
     The arm runner's MSan runs no remote suite. The same run's arm ASan shard found G798's leak.
-  - framework.lan, the three suites under MSan on one CPU beside six busy loops (diag051 run 2, 1ac162ce): green
-    in every round (continuations 424 to 545 s, facades 736 to 884 s, routes 559 to 727 s), so the host does not
-    reproduce the shared runner's slowness; the runner is the evidence.
+  - framework.lan, the three suites under MSan on one CPU beside six busy loops (diag051 run 2, 1ac162ce): green in
+    every round run so far (continuations 424 to 545 s, facades 736 to 884 s, routes 559 to 727 s), so the host does
+    not reproduce the shared runner's slowness; the runner is the evidence.
+- **The start and the open stay:** neither was met in an identified red, and both reds are the cap. The start's
+  margin is still to be read from the first run at the fix's tip, which prints it. The rule for that run: a red with
+  "timed out opening remote connection" or a fixture's "did not start", or a start printed over half its bound, gets
+  that bound a hook in this tag, as the cap got one.
+- **Reading a chain red after the hook:** A's timed call to B covers all of B's continuation work (B's target start
+  on demand, since its 2 s idle grace ends the process between uses, the open, and B's own call to C), and the hook is
+  process-wide, so A and B have the same 15 s. A's call can still end at the cap while B is inside its own bounds; a
+  chain red at the cap after the hook is that nesting, not a new bound. So far B's whole hop fit in 5 s in every
+  chain success.
 - **Status:** built 2026-12-04 for v0.5.1 (branch `v051-msan`).
 
 ### G798 — The inbound Runtime Control's and the supervisor's channels are drained before they close
