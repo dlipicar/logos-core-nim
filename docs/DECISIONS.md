@@ -15794,13 +15794,25 @@ their history.
 - **The start and the open stay:** neither was met in an identified red, and both reds are the cap. The start's
   margin is still to be read from the first run at the fix's tip, which prints it. The rule for that run: a red with
   "timed out opening remote connection" or a fixture's "did not start", or a start printed over half its bound, gets
-  that bound a hook in this tag, as the cap got one.
+  that bound a hook, as the cap got one.
+- **The tip run** (master run 47340790445 on 80067778, all five MSan shards on the shared x86 runner): no "timed out
+  opening remote connection", no "did not start", no failed premise. The slowest facade start under MSan was
+  1 434 ms (`fac-cause`; six printed, all under 1.5 s) against remotesup's 10 s ListenDeadline, so no bound gets a
+  hook. Successful establishes under MSan took up to 18 026 ms (`late-k1` via `fac-late`; median 1 370 ms, 90th
+  percentile 8 400 ms over the 130 printed); each call within them stays under the 15 s cap. The NOT_READY timeouts
+  printed are `k-unresp` and `hop-7`, which expect one. The run's two reds are outside this row: Windows 1/6
+  (`test_remote_routes`, G570's expiry test) and MSan 3/5 (`test_module_host` H-6b).
 - **Reading a chain red after the hook:** A's timed call to B covers all of B's continuation work (B's target start
   on demand, since its 2 s idle grace ends the process between uses, the open, and B's own call to C), and the hook is
   process-wide, so A and B have the same 15 s. A's call can still end at the cap while B is inside its own bounds; a
   chain red at the cap after the hook is that nesting, not a new bound. So far B's whole hop fit in 5 s in every
   chain success.
-- **Status:** built 2026-12-04 for v0.5.1 (branch `v051-msan`).
+- **Status:** built 2026-12-04 for v0.5.1 (branch `v051-msan`). Tagged v0.5.1 at 80067778 before any CI run at that
+  commit had ended, on the owner's word (2026-12-04): "we've gotten blocked by this for too long. Can we make things
+  move forward? maybe just merge and push the tag as it is, we can keep working on this issue in parallel while the
+  rest of the work moves forward". Until then a tag waited for a green run at its commit (as G573's record of
+  525c06f0 says). Master run 47340790445 had 1 of its 70 jobs done when the tag was pushed; it ended with the two
+  reds above, neither at the cap.
 
 ### G798 — The inbound Runtime Control's and the supervisor's channels are drained before they close
 - **Kind:** IMPL · **Specs:** none (the order of the Runtime's shutdown is the implementation's). With G797.
@@ -15859,6 +15871,36 @@ their history.
 - **Next release:** the supervisor's close split into a stop and a free, with `closeRemoteRc` between them, as G714
   split the source side's.
 - **Status:** open, not in v0.5.1.
+
+### G950 — The daemon requires every third-party package exactly, as core does
+- **Kind:** Choice (the owner's, 2026-12-04: "Pin first") · **Specs:** none. An exception to the daemon's ranges
+  (G341, G433, G434; `logos_daemon.nimble`'s dependencies).
+- **What failed:** logosd-nim run 47349634081 on f668b86, job `nimble (ubuntu-latest, test)`, at
+  `tools/ci/lock_check.py`, which writes the lock again online and compares. Nimble wrote bearssl 0.2.13 at
+  6a98e65d (tag v0.3.1's commit) and httputils 0.5.1 at 97eafdb8 (tag v0.6.0's), after "Cached version doesn't
+  match expected …, re-downloading"; the committed lock holds the tags' own commits (b6c9a389, 7d771ca3). The job
+  stopped there, before `nimble setup`, the install check and `nimble test`.
+- **The mechanism** (`logos_core.nimble`'s dependencies): Nimble caches each download under the version range of
+  the first requirement that names it. When its discovery follows a range first (the SDK's chronos range, then
+  chronos's own `>=` ranges), the pinned version's entry is checked out at the newest tag in that range. Core
+  requires every transitive package exactly, ahead of chronos; the daemon named them only through the SDK and core.
+- **Shown, and not:** cold (an empty HOME and Nimble directory, online) on the Mac, the daemon's former file with a
+  chronos range placed first fails exactly as CI did, and the pinned file with the same line after the pins passes.
+  The committed former file was never made to fail: it passes cold on the Mac and warm on framework.lan, and the
+  daemon's run on 813f120 took the exact order and matched. What made that run's attempt take the range order is not
+  known, so a green lock check is weak evidence either way.
+- **The choice:** the owner chose to pin before the daemon's v0.5.1 rather than tag f668b86 and pin in the next
+  release. No build was affected (Nix builds from the lock's revisions and hashes); the lock check could go red by
+  chance, and a relock could write the newest tags' commits under the old versions.
+- **Built:** the daemon requires results 0.5.1, unittest2 0.3.0, stew 0.5.2, httputils 0.5.1, bearssl 0.2.13 and
+  chronos 4.4.1 exactly, as core does, ahead of the SDK and core: results and unittest2 too, although their newest
+  tags are the pinned versions today, so that their next tag cannot bring the failure back. zlib and boringssl are
+  not named: only core requires them, exactly. The daemon's own sources import only results; `nimble.lock` does not
+  change. The SDK and core stay ranges by address (G434, G457), and lint-packaging's check that core's lock lies
+  inside the daemon's requirements holds for the exact ones too.
+- **Not here:** the SDK names chronos by a range with nothing pinned ahead of it, so a relock of the SDK has the same
+  exposure (it runs no lock check). For its next release.
+- **Status:** built 2026-12-04 for the daemon's v0.5.1.
 
 ### G725 — Each `implements` entry against the primary contract (PKG-0287)
 - **Kind:** Reading · **Specs:** PACKAGE MANAGER §9 l.1139-1140, l.1143; INTERFACE §1.2 l.162-172; COMMITMENT §3.1 step 7.
@@ -16971,6 +17013,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G797 | each call of a facade's refresh waits 5 s at most; the remote suites raise that in a test build | IMPL | 12 |
 | G798 | the inbound Runtime Control's and the supervisor's channels are drained before they close | IMPL | 12 |
 | G799 | the inbound Runtime Control can post through the supervisor after its free (open) | IMPL | 12 |
+| G950 | the daemon requires every third-party package exactly, as core does | Choice | 12 |
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
 | G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |
