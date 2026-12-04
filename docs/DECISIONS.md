@@ -17501,6 +17501,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G902 | five sdk-nim suites do not run on a phone (amends I46, I47) | IMPL | 12 |
 | G903 | the Android emulator's memory (amends I46) | IMPL | 12 |
 | G904 | the phone runners' inputs, and `tests/mobile.list` in each repository | IMPL | 12 |
+| G905 | `lcn-common static-table`: a module's linker list as its `direct_static` table | IMPL | 12 |
 | G910 | the Host Embedding library for phones, and one audit of any library for a phone | IMPL | 12 |
 
 ---
