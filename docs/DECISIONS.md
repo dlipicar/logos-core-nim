@@ -15799,10 +15799,13 @@ their history.
 - **Read and safe:** `remotesrc`'s channels. Its inbox is empty at the close: `tell` and `ask` refuse once
   `closing` is set, and `stopRemoteSrc` waits for its users and drains the rest with `refuseRest`; an engine job's
   answer is a `tell`. Its engine and close jobs are posted only by the actor, which is joined before their stop, and
-  its reply slots are drained by `closeSlots`. `remotesup`'s jobs and sign jobs are empty in the stated order.
-- **Not here:** `remotesup`'s `signed` and `posts`, which can hold a signature answered or a post sent after the
-  supervision thread's last read (Fable, by reading). The engine's channels other than its inbox, `rccallbacks` and
-  the I/O loop are not read; an audit of them is for the next release. A drained `ikRouteAdmitted` is destroyed
+  its reply slots are drained by `closeSlots`.
+- **And `remotesup` (`closeRemoteSupervisor`):** its four channels are drained the same way. Two can hold
+  something at the close (Fable, by reading): `signed`, since the sign thread answers every job queued before its
+  stop and nobody reads `signed` once the supervision thread is joined, and `posts`, since `post` has no guard and
+  the inbound Runtime Control, which posts, closes after the supervisor (G799). Its jobs and sign jobs are empty in
+  the stated order; the drain costs nothing there.
+- **Not here:** the engine's channels other than its inbox, `rccallbacks` and the I/O loop are not read; an audit of them is for the next release. A drained `ikRouteAdmitted` is destroyed
   without the `wipe` the session thread gives its Hello (G414); before this it leaked unwiped, so it is no worse,
   and the wipe is a follow-up.
 - **Status:** built 2026-12-04 on `v051-msan`; whether it goes into v0.5.1 is the owner's.

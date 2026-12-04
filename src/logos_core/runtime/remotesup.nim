@@ -1806,6 +1806,20 @@ proc driver*(s: RemoteSupervisor): RemoteDriver =
     rcSubEnd: driverRcSubEnd,
   )
 
+proc drainClose[T](ch: var Channel[T]) =
+  ## [IMPL; G798] Closes `ch` once whatever is still queued in it is destroyed:
+  ## under ORC `send` moves a value into the channel's buffer and `close` frees
+  ## that buffer without destroying it (as `remoterc`, `hostsup`,
+  ## `loader/core` and `authority/core` close theirs).
+  while true:
+    try:
+      let (ok, _) = ch.tryRecv()
+      if not ok:
+        break
+    except Exception:
+      break
+  ch.close()
+
 proc closeRemoteSupervisor*(s: RemoteSupervisor) =
   ## [plan §3.1 item 5] Every process ended and reaped, then the threads
   ## joined. Idempotent on nil.
@@ -1828,10 +1842,13 @@ proc closeRemoteSupervisor*(s: RemoteSupervisor) =
         removeDir(s.carrierDir)
       except CatchableError:
         discard
-  s.jobs.close()
-  s.signJobs.close()
-  s.signed.close()
-  s.posts.close()
+  # [IMPL; G798] The sign thread answers every job queued before its stop
+  # into `signed`, which nobody reads once the supervision thread is joined,
+  # and a post can come after the loop's last drain.
+  s.jobs.drainClose()
+  s.signJobs.drainClose()
+  s.signed.drainClose()
+  s.posts.drainClose()
   deinitCond(s.cond)
   deinitLock(s.lock)
   `=destroy`(s[])
