@@ -15788,8 +15788,9 @@ their history.
   - The reds are on other lines than v0.5.1's first run (l.909, l.1165, l.1380): the same cap, met from other tests.
     The arm runner's MSan runs no remote suite. The same run's arm ASan shard found G798's leak.
   - framework.lan, the three suites under MSan on one CPU beside six busy loops (diag051 run 2, 1ac162ce): green in
-    every round run so far (continuations 424 to 545 s, facades 736 to 884 s, routes 559 to 727 s), so the host does
-    not reproduce the shared runner's slowness; the runner is the evidence.
+    all three rounds (continuations 424 to 545 s, facades 736 to 884 s, routes 559 to 727 s), the slowest success
+    12 706 ms (`st-1` via `fac-via-b`), so the host does not reproduce the shared runner's reds; the runner is the
+    evidence. The NOT_READY timeouts it printed (`k-unresp`, `hop-7`) are cases that expect one.
 - **The start and the open stay:** neither was met in an identified red, and both reds are the cap. The start's
   margin is still to be read from the first run at the fix's tip, which prints it. The rule for that run: a red with
   "timed out opening remote connection" or a fixture's "did not start", or a start printed over half its bound, gets
