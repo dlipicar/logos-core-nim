@@ -594,15 +594,24 @@ proc openPreparation*(
     addr opened.route,
   )
   let st = readStatus(r)
-  if st.isErr or checkRoute(addr opened.route).isErr:
+  let shape = (if st.isErr: st else: checkRoute(addr opened.route))
+  if shape.isErr:
     let code = (if st.isErr: st.error.code else: ecModule)
+    # [IMPL; DECISIONS G951] The Runtime's message, or why its answer was
+    # refused: it tells a Hello's deadline from a lost peer. The note reaches
+    # the diagnostic line and the report the embedding host reads (both in
+    # this process), never a status.
+    var note = "materialize_route failed"
+    let why = shape.error.message.get(shape.error.reason)
+    if why.len > 0:
+      note.add(": " & why)
     discard call(
       rc,
       "close_route",
       LogosNSRuntimeControlCloseRouteRequest(route: opened.routeId),
       LogosNSRuntimeControlCloseRouteResponse,
     )
-    return err(failed(code, "materialize_route failed"))
+    return err(failed(code, note))
   opened.open = true
   ok(opened)
 

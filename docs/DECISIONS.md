@@ -15907,6 +15907,73 @@ their history.
   exposure (it runs no lock check). For its next release.
 - **Status:** built 2026-12-04 for the daemon's v0.5.1.
 
+### G951 — The daemon's v0.5.1 tag on 32a5d44, over its run's two test races and nine cut-off jobs
+- **Kind:** Choice, the owner's (2026-12-04). With G570, G797 and G950.
+- **The run:** daemon CI 47365409037 at 32a5d44: 18 jobs green, 2 red, and 9 stopped at their time limits (90 min;
+  150 for the sanitizers) while still building or testing.
+- **Red 1, MSan `test_lcn_call` L-11** (l.717), shown from the failing run's own log as the case's race. The case
+  stops `lcn_call` 500 ms, unscaled, after it starts a `describe` stream whose reader is stalled (6d72cd6,
+  2026-12-02, after v0.5.0). The stop took effect before the command was accepted, so the launcher started
+  `lcn_call` again (a second instance served 21 s after the first one's last command), and the command waited on
+  the full pipe, without a limit by design (`present.nim`'s sink). It ended 130 at the test's own cancel, after
+  Patience (180 s). That instance stayed Ready, so `reaches(Unloaded)` failed too. In the previous run's pass the 130
+  came from the first instance. Not a hang in the stop.
+- **Red 2, Windows `test_remote_e2e`** (l.882): `subscribe --node b --count 1` printed nothing and exited 0. Node b
+  confirms a subscription before the subscribe returns, and the subscriber's window shows it was confirmed before the
+  trigger's call returned; whether before or after node b published, the log does not say. Since 6c84987 (M12.1,
+  2026-12-02) the case triggers once, 800 ms × `Slow` after the spawn; at v0.5.0 it triggered until the subscriber
+  ended, as three sibling tests still do ("Until the subscription is active a publication reaches no one"). Shown on
+  winvm.lan the same day (the run's tree, the leg's own setup, traces in every process): unloaded, 30 of 30 runs green;
+  with two CPU burners, 5 of 20 red as in CI. In each red run with Runtime traces, node b's Runtime computed the
+  publication's targets (none) 140 to 673 ms before it recorded the subscription's activation, and the publish was
+  answered OK: its result does not report delivery (INTERFACE l.3351-3352); in every traced run the event arrived
+  exactly when the targets were computed after the activation. Under load both paths take 6 to 7 s from starts 800 ms
+  apart, so their order flips. A test race, not a lost event. The experiment ended 37 minutes after its 16:30 deadline,
+  and the fix (v0.5.0's loop) was not run there: the daemon's next CI run is its first Windows run.
+- **The time limits:** every daemon master run since 46548950363 (2026-11-30) had jobs stopped at the limit (the
+  orc-spec leg in all four), and the tags before this one went out with that gap without the owner being told. In
+  this run every suite finished in every mode (orc debug, refc, orc-release, ASan, TSan) on at least one platform,
+  and in orc-release on every platform; MSan finished 20 of 21 (`test_lcn_call`, on L-11 only). The thinnest cells:
+  TSan on x86 (9 of 21; arm 21) and orc debug (13 to 15 of 21 per platform). The lints and spec gates were built in
+  all three orc-spec legs with no error. A rerun cannot get further: the jobs push nothing to the cache ("Setup
+  Attic push" is skipped), so a rerun builds from scratch.
+- **G570** (core's Windows route-expiry red, run 47340790445): not reproduced in 62 winvm.lan runs with the real
+  grant, absent from the one later core run, unexplained. Core's test names the cause if it recurs (29ff881d).
+- **Core's master run after its tag** (47379137740 on 29ff881d, whose sources are 80067778's, which the daemon
+  locks): two reds. ASan `test_remote_facades` l.1904 is G797's freshness case, a Runtime bound met on a slow shared
+  runner (scaled in d2be2490). MSan `test_orchestration_host` l.848 is G562's open-limit case: the preparation
+  answered TRANSPORT_ERROR "materialize_route failed" after 14 332 ms, likely the transport's 10 s Hello timeout
+  (G61) or its 10 s admission deadline. Not shown: the orchestrator's note drops the Runtime's message.
+- **The choice:** asked "Daemon v0.5.1: tag 32a5d44 (the commit CI ran) now, or one more CI round first?", the owner
+  answered "Tag 32a5d44 now (Recommended)", whose description read "Signed tag v0.5.1 on 32a5d44, pushed. The time-limit
+  gap, the L-11 race, the e2e result (shown or not shown at 16:30) and G570 are recorded in DECISIONS. The test fixes
+  and the time limits go to master afterwards." The other option was one more round (a workflow and test commit whose
+  sources would equal 32a5d44's, then a full run). On G570 the owner answered "Record it, go on (Recommended)". The
+  question listed L-11, the e2e red, the time limits and G570; core's ASan red had been reported just before it. Core's
+  MSan red (G562, not shown) came two minutes before the question and was not in it: the owner was told after the tag
+  and answered "Keep, record it" (2026-12-04): v0.5.1 stands, with that red recorded here.
+- **Follow-ups:**
+  - **daemon master:** L-11 checks its premise: a stop counts only if `lcn_call` took the command first, which the
+    stream's end shows; a restart after the stop (the execution intent `requested` again, RUNTIME §9.3.17) or the
+    launcher's "did not take the command" (exit 2) shows the stop came first; the case then still checks that the stop
+    completes, and skips the rest under the sanitizers (only when no check failed before it) and fails elsewhere.
+    `test_remote_e2e` triggers until the subscriber ends and prints how many triggers it took. This reverses M12.1
+    (6c84987, 2026-12-02); it is one of the test fixes the owner's answer sends to master, in v0.5.0's form (15 s ×
+    `Slow` for the triggers, 12 s before) now that winvm.lan has shown the race, with the subscriber's `--for` scaled as
+    well and the first failed trigger the one checked. What it gives up: a publication made after the subscription is
+    active and not delivered passes when a later trigger is; only the printed count shows it. A first line from a
+    `--json` stream once its subscription is confirmed would give the strictness back; that changes the product's
+    output, so it is the owner's call. The time limits are raised (240 min for the sanitizers, 120 otherwise) and the
+    legs split by measured weights (`nix/ci-weights.json` from this run).
+  - **core:** the preparation outcome's note (its diagnostic line, and the report the embedding host reads, which
+    stays in its process) keeps the Runtime's message, or why its answer was refused, so the next such red names its
+    cause: the Hello deadline, the admission deadline (also 10 s, not configurable) or a lost peer. No test makes
+    `materialize_route` fail, so the first proof of the text is such a red. G562's case keeps the default deadlines
+    until then (Fable: scaling the Hello first could hide the cause or miss it); a red of this case on the MSan leg is
+    expected until then, and is the evidence waited for. If it shows the Hello deadline, the case sets
+    `transport.hello_timeout_ms` to `ms(10_000)`.
+- **Status:** tagged v0.5.1 on 32a5d44 on 2026-12-04, signed and pushed.
+
 ### G725 — Each `implements` entry against the primary contract (PKG-0287)
 - **Kind:** Reading · **Specs:** PACKAGE MANAGER §9 l.1139-1140, l.1143; INTERFACE §1.2 l.162-172; COMMITMENT §3.1 step 7.
 - **Found by** the review of 2026-12-02 (C1): the unit was claimed at step 5-8 and the check was not built.
@@ -17019,6 +17086,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G798 | the inbound Runtime Control's and the supervisor's channels are drained before they close | IMPL | 12 |
 | G799 | the inbound Runtime Control can post through the supervisor after its free (open) | IMPL | 12 |
 | G950 | the daemon requires every third-party package exactly, as core does | Choice | 12 |
+| G951 | the daemon's v0.5.1 tag on 32a5d44, over its run's two test races and nine cut-off jobs | Choice | 12 |
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
 | G742 | what a private directory is on Windows (amends G332; `durable.ensurePrivateDir`) | IMPL | 12 |
