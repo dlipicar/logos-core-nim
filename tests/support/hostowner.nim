@@ -30,7 +30,13 @@ type HostRun* = object
     carrierDir: string
   reaped*: bool
 
-const DefaultWaitMs* = 10_000
+const DefaultWaitMs* = 30_000
+  ## [IMPL] A wait for the host's next message or its exit, which returns as soon as it
+  ## comes; × `Slow`. 10 s was met once, on CI's MSan runner (run 47340790445, H-6b), while
+  ## the whole runner ran 3 to 13 times slower than usual: the host answers within
+  ## milliseconds of its fd-6 check, so the time went to starting it. The waits that
+  ## expect nothing pass their own bound. The cost: a host that really hangs now fails its
+  ## test after 30 s × `Slow` per wait (300 s under TSan).
 
 proc startHost*(
     program: string,

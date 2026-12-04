@@ -369,6 +369,8 @@ when defined(posix) or defined(windows):
       let pair = makePair(ep)
       for system in [cint(-1), pair[0]]:
         # fd 4 is the endpoint's own listener: only fd 6 is wrong.
+        checkpoint "fd 6: " &
+          (if system < 0: "none" else: "a socket that does not listen")
         var r = startHost(host, listener = ep.listener, system = system)
         defer:
           r.stop()
