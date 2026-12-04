@@ -15781,18 +15781,30 @@ their history.
   inbox. A worker that ends a forwarded call after the session thread read `ikStop` sends its `ikDone` into an
   inbox nobody reads. Under ORC `Channel.send` moves the value into the channel's buffer and `close` frees that
   buffer without destroying it (Nim 2.2.14 `system/channels_builtin.nim`, `send` with `wasMoved`,
-  `deinitRawChannel`), so the answer's heap parts are lost. It leaks only on a call that succeeds in that window:
-  `test_remote_source`'s G573 case keeps a `close_route` past the close, but it is refused, and nothing it
-  allocates is left.
+  `deinitRawChannel`), so the answer's heap parts are lost. Two ways lead into that window: a worker in a call when
+  `ikStop` is read, and jobs still queued ahead of the `jbStop`s, which the workers run first. Any answer with heap
+  parts left unread leaks: an `ikDone`, refused or not, an `ikAdmitted` (its token), an `ikRouteAdmitted` (token,
+  path, Hello) or an `ikSubResult`. A refusal carries the engine error's message (`callside.failureOf`), which is
+  free only while it is a literal: `test_remote_source`'s G573 case, which keeps a `close_route` past the close and
+  is refused, leaves nothing by the wording of that message, not by design.
 - **Decision (`runtime/remoterc.nim`):** `closeRemoteRc` drains the inbox and the jobs channel with `tryRecv`
-  before it closes them (`drainClose`, as `loader/core` and `authority/core` close theirs). What is drained is
-  destroyed; nothing reads it.
-- **Tests:** none of its own. The leak needs a forwarded call to succeed after the session thread stopped, a
-  window no hook opens now; the sanitizer suites that found it (`test_remote_routes`, `test_remote_continuations`,
-  `test_remote_facades` under ASan) are the check.
-- **Not here:** the other channels closed without a drain, `remotesrc.freeRemoteSrc` (inbox, engine jobs,
-  close jobs), `remotesup` (jobs, sign jobs), the engine's channels other than its inbox, `rccallbacks` and the I/O
-  loop. None has a report; an audit of them is for the next release.
+  before it closes them (`drainClose`, as `loader/core`, `authority/core`, `pm/worker` and `hostsup` close theirs).
+  What is drained is destroyed; nothing reads it. Every worker is joined before the drain, and `tryRecv` returns
+  false only on an empty queue, so none is missed. The jobs channel holds something at the close only when no worker
+  ever started.
+- **Tests:** none. Checked by reading (Fable's review of 9905c6f0). The window needs an answer with heap parts sent
+  after the session thread stopped; the present hook delays `close_route` before its checks, so such a call is only
+  refused. A test needs a hook that holds a successful answer between `rcInvoke` and the send, and would show
+  anything only under ASan; not for this tag. The sanitizer suites would show a return of the leak only by chance.
+- **Read and safe:** `remotesrc`'s channels. Its inbox is empty at the close: `tell` and `ask` refuse once
+  `closing` is set, and `stopRemoteSrc` waits for its users and drains the rest with `refuseRest`; an engine job's
+  answer is a `tell`. Its engine and close jobs are posted only by the actor, which is joined before their stop, and
+  its reply slots are drained by `closeSlots`. `remotesup`'s jobs and sign jobs are empty in the stated order.
+- **Not here:** `remotesup`'s `signed` and `posts`, which can hold a signature answered or a post sent after the
+  supervision thread's last read (Fable, by reading). The engine's channels other than its inbox, `rccallbacks` and
+  the I/O loop are not read; an audit of them is for the next release. A drained `ikRouteAdmitted` is destroyed
+  without the `wipe` the session thread gives its Hello (G414); before this it leaked unwiped, so it is no worse,
+  and the wipe is a follow-up.
 - **Status:** built 2026-12-04 on `v051-msan`; whether it goes into v0.5.1 is the owner's.
 
 ### G725 — Each `implements` entry against the primary contract (PKG-0287)
