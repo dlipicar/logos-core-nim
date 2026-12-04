@@ -15771,7 +15771,7 @@ their history.
 - **Evidence:** _to be written from the branch runs._
 - **Status:** built 2026-12-04 for v0.5.1 (branch `v051-msan`).
 
-### G798 — The remote RC's channels are drained before they close
+### G798 — The inbound Runtime Control's and the supervisor's channels are drained before they close
 - **Kind:** IMPL · **Specs:** none (the order of the Runtime's shutdown is the implementation's). With G797.
 - **Found by** core v0.5.1's branch run 47322214293 (`v051-msan` at 1ac162ce, test code only): on the arm runner's
   `asan 1/4` shard `test_remote_routes` passed 41 of 41, and LeakSanitizer reported a direct leak of 103 bytes, a
@@ -15805,13 +15805,16 @@ their history.
   stop and nobody reads `signed` once the supervision thread is joined, and `posts`, since `post` has no guard and
   the inbound Runtime Control, which posts, closes after the supervisor (G799). Its jobs and sign jobs are empty in
   the stated order; the drain costs nothing there.
-- **Not here:** the engine's channels other than its inbox, `rccallbacks` and the I/O loop are not read; an audit of them is for the next release. A drained `ikRouteAdmitted` is destroyed
-  without the `wipe` the session thread gives its Hello (G414); before this it leaked unwiped, so it is no worse,
-  and the wipe is a follow-up.
+- **Not here:** the engine's channels other than its inbox, `rccallbacks` and the I/O loop are not read; an audit of
+  them is for the next release. A drained `ikRouteAdmitted` is destroyed without the `wipe` the session thread gives
+  its Hello (G414); before this it leaked unwiped, so it is no worse, and the wipe is a follow-up. Also a follow-up,
+  on exhaustion only: `newRemoteSupervisor` returns nil when a thread cannot start without closing its four channels
+  or freeing the supervisor, and when the sign thread is the one that failed, the supervision thread already runs
+  on it.
 - **Status:** built 2026-12-04 on `v051-msan`; whether it goes into v0.5.1 is the owner's.
 
 ### G799 — The inbound Runtime Control can post through the supervisor after its free (open)
-- **Kind:** IMPL, open · **Specs:** RUNTIME §10.1. With G714 and G798.
+- **Kind:** IMPL, open · **Specs:** RUNTIME §10.2 (graceful shutdown). With G714 and G798.
 - **Found by** Fable's review of 9905c6f0, by reading; no run has shown it.
 - **The order:** the host stops the source side, then `closeRemoteSupervisor` frees the supervisor, then
   `closeRemoteRc` stops the inbound Runtime Control (`runtime/host.nim`, G714). `remoterc`'s header gives the reason,
@@ -16934,7 +16937,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G795 | core dumps off in every program of ours, with the switch `allow_core_dumps` | IMPL | 12 |
 | G796 | what a failed `_MODULE_init` said is in the host's log | IMPL | 12 |
 | G797 | each call of a facade's refresh waits 5 s at most; the remote suites raise that in a test build | IMPL | 12 |
-| G798 | the remote RC's channels are drained before they close | IMPL | 12 |
+| G798 | the inbound Runtime Control's and the supervisor's channels are drained before they close | IMPL | 12 |
 | G799 | the inbound Runtime Control can post through the supervisor after its free (open) | IMPL | 12 |
 | G740 | the remote leg verifies its endpoint's peer before the Hello (amends G414) | IMPL | 12 |
 | G741 | an accept watch on Windows waits for FD_ACCEPT (amends G329) | IMPL | 12 |
