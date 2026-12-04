@@ -16892,6 +16892,49 @@ their history.
 - **Status:** built 2026-12-03 (common `mobile-m1` 3031988, 2acbd8d, b947fa3; sdk-nim `mobile-m1` 1fc525c;
   core `mobile-m1`).
 
+### G905 — `lcn-common static-table`: a module's linker list as its `direct_static` table
+- **Kind:** IMPL · **Specs:** RUNTIME §13.3 (l.3906-3919); LOADER §3 (l.176-178, l.185-187). **Plan:** M2.1.
+  Reviewed by Fable on common `f025563` (2026-12-04; four corrections applied, cites fixed in `7d7dfce`).
+- **Decision:**
+  - `lcn-common static-table [--out:DIR] [--system] --module:NAME [--binding:ID] LIST` turns a module's linker
+    export list into its `direct_static` registration table, so a host links the module and registers it with no
+    dlsym [SPEC RUNTIME §13.3; LOADER §3 l.185-187].
+  - It writes `NAME_static.h` and `NAME_static.c`: `const logos_runtime_native_symbol_t
+    lcn_<module-C>_static_symbols[N]` and `const logos_runtime_native_binding_t lcn_<module-C>_static_binding`,
+    filled with `LOGOS_RUNTIME_HOST_ABI_VERSION`, sizeof, ID and the table, for `logos_runtime_register_binding`.
+  - LIST is the list the SDKs write beside a module [G341]: an ld64 list (`.exports`, or `.exp` as the C++ SDK
+    names it) or a GNU version script (`.map`), told by its extension. Either kind serves on any host. The table
+    keeps the list's order (no sort), so the two give the same table when they name the same symbols in the same
+    order, as the SDKs write them.
+  - It refuses the table's own faults that registration refuses (RUNTIME l.3915-3916: an empty list, a duplicate
+    name, a malformed canonical name, a missing name/init/destroy symbol); a duplicate binding identifier and a
+    null address it cannot have or cannot know. It also refuses any name outside the module's own family,
+    `logos_<module-C>_MODULE_<suffix>` / `logos_<module-C>_CALL_<namespace>_<Method>`, with module-C projected as
+    INTERFACE §2.1 does, which also gives l.3916's one module family. `--system` admits a system module's list.
+    What depends on the call surface stays with binding (l.3918).
+  - ID defaults to NAME [IMPL] (LOADER l.186: the identifier is deployment-local); it is 1 to 128 bytes (LOADER
+    l.177) of UTF-8 without U+0000 [IMPL].
+  - Generated names begin with `lcn_`, never `logos_`.
+- **Limit:** the `.c` declares each symbol `void(void)` only to take its address (the ABI caller converts it
+  before invocation, RUNTIME l.3909) and must not include the module's own headers; the `.h` includes only
+  `logos_runtime.h`. These declarations are not compatible with the definitions by C's letter (C11 6.2.7 p2).
+  They work on the native toolchains the tests use (Linux and macOS); GCC with link-time optimization may warn of
+  the mismatch, and a WebAssembly linker may not resolve them to the real functions (not checked).
+- **Not covered:** a library that holds two modules (the other module's names are refused, not left out);
+  options of other commands are taken silently with `static-table` (only `--interface` and `--supporting` are
+  refused), and an empty `--binding:` gives the default.
+- **Follow-ups:** the Rust SDK's macOS install name is the cargo path (sdk-rust, @rpath); destroy after a failed
+  start needs a completed shutdown (RUNTIME l.3946 with l.3942, l.3854; core's host docs; lcn-node's
+  `static_table_host.c` cites l.3851); the family rule lives in common and core's `native.nim` (one definition in
+  common later); the C++ package should carry the lists it linked with (sdk-cpp).
+- **Tests:** common `tests/test_static_table.nim` (on Linux and macOS, and on both phones from v0.1.9); sdk-nim
+  `tests/test_kit_static_table.nim` (`8c69b99`, the kit's `StaticSymbols()` against the table for nine kits; a
+  desktop check, skipped on phones in `dc1e6e2`'s list, since M2.1 has no phone part); lcn-node `0d2b4c3` (a Rust
+  `meter_module` and a C++ `greeter_module` registered and realized `direct_static` on Linux and macOS; its Nix
+  plumbing waits for the downstream locks).
+- **Status:** built in common `f025563` and `7d7dfce`, released in v0.1.9 (2026-12-04); sdk-nim's test on master
+  `dc1e6e2`.
+
 ### G910 — The Host Embedding library for phones, and one audit of any library for a phone
 - **Kind:** IMPL · **Specs:** RUNTIME §13 (the Host Embedding API, `logos_runtime.h`); none for what the
   platforms' loaders ask. **Plan:** M1.6.
