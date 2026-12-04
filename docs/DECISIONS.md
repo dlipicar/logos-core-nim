@@ -16689,8 +16689,9 @@ their history.
 - **Decision:**
   - **The roots.** `logos_sdk_common/testing/repopaths.nim` keeps a compile-time path relative to the
     compile-time root of the repository it belongs to, and joins it to that repository's root at run time:
-    `LCN_REPO_ROOT` (the repository under test, also the suite's working directory), `LCN_COMMON_ROOT` and
-    `LCN_SDK_NIM_ROOT` (the packages whose helpers the suites above them compile from their dependencies).
+    `LCN_REPO_ROOT` (the repository under test, also the suite's working directory), `LCN_COMMON_ROOT`,
+    `LCN_SDK_NIM_ROOT` and `LCN_CORE_ROOT` (the packages whose helpers the suites above them compile from their
+    dependencies).
     Unset, as on a desktop, each is the compiled place. `repoRoot(n)` is for a `let`; `sourceDir(n)` for what
     the compiler itself reads; `rootIn` for a template. A `const` made from one keeps the compiled path
     (`repopaths.nim` l.41-42).
@@ -16711,16 +16712,20 @@ their history.
     under a `tests/` or `testing/` directory.
 - **In core:** every suite's `repo` is `repoRoot(1)` (`repoRoot(2)` under `tests/support`) and its scratch is
   `scratchBase(repoRoot(1) / "build") / …`. `childbuild.coreSrcDir` and `kittree`'s three directories are
-  templates over `rootIn("LCN_REPO_ROOT", sourceDir(3)) / "src" / …`, so a dependent's suites still find core's
+  templates over `rootIn("LCN_CORE_ROOT", sourceDir(3)) / "src" / …`, so a dependent's suites still find core's
   installed files. So are `testing/coredocs.nim`'s three schema paths (`hostConfigPrimary`, `policyPrimary`,
   `pmInputPrimary`), which `test_gen_current` and `test_rmap_system` read; `schemas.coreSchemaDir`, product
   code, keeps its compiled place. `testing/shortdir`'s endpoint bases start from `scratchBase` too, so a
   phone's are under `LCN_TMP_DIR` when it holds sockets (a desktop's under `TMPDIR`, as before). What only
   the compiling host reads takes `sourceDir`: `tests/support/hostbuild.nim`, `tests/support/tlspeers.nim`,
   `test_windows_profile`.
-  - **Open:** core's helpers follow `LCN_REPO_ROOT`, the repository under test. A dependent's suites on a phone
-    (none today: logosd-nim has no list) would set it to their own tree, so core's files would need a root of
-    their own (`LCN_CORE_ROOT`), as common's and sdk-nim's have.
+  - **`LCN_CORE_ROOT`** (closed 2026-12-03 with Fable's answer to the M1 report; was open): core's helpers
+    follow a root of their own, as common's and sdk-nim's do, not `LCN_REPO_ROOT`, the repository under test,
+    which a dependent's suites on a phone would set to their own tree (none today: logosd-nim has no list).
+    Nothing falls back to `LCN_REPO_ROOT`: unset, as on a desktop and in the iOS simulator, whose suites are
+    built in the tree they run from, it is the compiled place. Core's flake gives it to the Android runner
+    beside the other two, and common's `nix/android.nix` maps a root that is the repository's own tree to
+    `repo`.
 - **Amends G435 and G690:** testdirs' and kittree's directories are no longer constants found through
   `currentSourcePath` with one answer per layout. They are templates that follow the run-time roots.
 - **Tests:** the phone runs (G904); every desktop suite with the variables unset.
@@ -16769,7 +16774,7 @@ their history.
 - **Kind:** IMPL · **Specs:** none. **Plan:** M1.3, M1.4.
 - **Decision:**
   - `t.android` and `t.ios` take `mobileList` (required) and `variants`; `t.android` also takes `packageRoots`
-    (`LCN_COMMON_ROOT`, `LCN_SDK_NIM_ROOT`). `sdk.lib.repoChecks` takes `mobileList ? null`: a repository with
+    (`LCN_COMMON_ROOT`, `LCN_SDK_NIM_ROOT`; core's flake adds `LCN_CORE_ROOT`, G901). `sdk.lib.repoChecks` takes `mobileList ? null`: a repository with
     no list (logosd-nim) gets no mobile checks.
   - **The list** (`tests/mobile.list`, `tools/mobile.py` of logos-sdk-common) has a verdict for every suite and
     platform: `run`, or `skip` with its reason. The check `mobile-list` fails for a suite without one.
@@ -16791,23 +16796,41 @@ their history.
   `test_host_dylib`, `test_coredumps`, `test_windows_profile`), and seven more that bind unix-stream
   endpoints. iOS also skips `test_lgx_peak`, which measures a peak in a child process it starts itself: the
   simulator's dyld refuses it ("DYLD_ROOT_PATH not set for simulator program"), and an iOS app starts none.
-  So 64 suites run on Android and 63 on iOS.
+  So 64 of core's 94 suites run on Android and 63 of 94 on iOS.
   - **The seven that bind unix-stream endpoints:** `test_async_lt`, `test_events_lt`, `test_events_ca_lt`,
-    `test_routes_lt`, `test_routes_ca_lt`, `test_transport_io` and `test_transported`. Every route they make over
-    local transport fails at its endpoint on both phones, for two reasons (measured 2026-12-03):
+    `test_routes_lt`, `test_routes_ca_lt`, `test_transport_io` and `test_transported`. Neither phone runs them,
+    for two reasons (measured 2026-12-03):
     - **Android:** the runner starts each suite through `adb shell`, whose SELinux domain (`shell`, enforcing on
       the API 35 emulator) may not bind one in any directory it can write: `testing/shortdir`'s probe binds none
       in `LCN_TMP_DIR` (under `/data/local/tmp`), and `bind` is EACCES in `/tmp`, both `shell_data_file`. An
       app's own process runs in another SELinux domain; whether the suites can run there is open (M2). For the
       same reason `test_transfer` leaves out its FIFO check on Android when `mkfifo` is EACCES, and says so in
-      the log.
-    - **iOS:** the endpoint's listener validation fails closed (`transport/io/sock.c` `lcn_sock_info`, ENOSYS;
-      `docs/CONFORMANCE.md`, "Listener validation"): Darwin's `getsockopt` has no `SO_ACCEPTCONN`, and the
-      `proc_pidfdinfo` that macOS reads instead is not in the iOS SDK. So a direct-static build on iOS
-      establishes no local-transport route; whether it should refuse such a routing rule at create, as it
-      refuses `module_host` (G900), is open.
+      the log. Local transport on Android is not claimed (`docs/CONFORMANCE.md`, "Android"; Fable's answer to
+      the M1 report, 2026-12-03).
+    - **iOS has no `logos.local.unix-stream` profile.** The endpoint's listener validation must read the
+      listening state (TRANSPORT §8.2 l.1106), and cannot: Darwin's `getsockopt` has no `SO_ACCEPTCONN`, and
+      the `proc_pidfdinfo` that macOS reads instead is not in the iOS SDK (`transport/io/sock.c`
+      `lcn_sock_info`, ENOSYS). Closed 2026-12-03 with Fable's answer to the M1 report (this row asked whether
+      create should refuse such a rule): it does, through the check that already refuses one on a Windows
+      build G333 does not list.
+      - `unixStreamSupported()` is false wherever `lcn_sock_info` cannot read the state. `sock.c` answers it
+        (`lcn_unix_stream_profile`), under the same `TARGET_OS_OSX` branches as `lcn_sock_info`, so every Apple
+        system that branch covers is covered and no second `defined(ios)` in Nim can drift from it (Nim's
+        `defined(macosx)` holds for `--os:ios`, below).
+      - So `routing.checkRules`, at decode and at `newEngine`, refuses a `local-transport` rule: "local-transport
+        is not supported on this platform (TRANSPORT §8.2, l.1106)". The endpoint entry points and the caller
+        answer unsupported by name (`eeUnsupported`, `cfUnsupported`) with the same citation, which is
+        `sock.unixStreamAbsent` (TRANSPORT §8.2.1 on Windows).
+      - It follows the platform, not `lcnDirectStaticOnly` (G900): Android's direct-static build has the
+        profile.
+      - The specification says what follows from an unmet requirement for Windows (l.1132-1133) and for the
+        peer check (l.1114), not for this one: Fable's remark in `claude-spec-comments-3.md` TF-06 (logos-lips
+        `6ad794f7`), weak, and it stops nothing.
+      - `test_host`'s routing case (RUN-0741) and its I90 endpoint case take their branches without the
+        profile on iOS: the first checks the refusal at decode, the second at create, with no endpoint
+        directory made. The seven suites' iOS line says the platform has no unix-stream profile.
 
-    So neither phone's run tests local transport.
+    So no phone run tests local transport.
   - **The iOS simulator on a case-insensitive host volume** finds a name by its case alone, yet makes only one
     of `Notes` and `notes`: `test_pm_store`'s PKG-0489 case leaves out installing both there, and says so in
     the log (a root that does fold, or that holds both, is tested as before).
