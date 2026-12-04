@@ -11,7 +11,7 @@
 ##   `vault_module`, and binds the real built-in Capability Authority (G415).
 
 when defined(posix) or defined(windows):
-  import std/[atomics, os, times]
+  import std/[atomics, monotimes, os, times]
   import results
   import logos_sdk_common/abi/types
   import logos_sdk_common/cbor
@@ -712,7 +712,12 @@ when defined(posix) or defined(windows):
       if fc.started:
         # [IMPL; G573 follow-up] a facade the pair starts is started and active, or
         # the test ends here and says why, not later as a NOT_READY
+        let t0 = getMonoTime()
         let runRes = srcSup.startFacadeProc(fc.provider, fc.target.runtimeInstanceId)
+        let startMs = (getMonoTime() - t0).inMilliseconds
+        if startMs >= 1_000:
+          # how near the target's start came to its 10 s bound (remotesup's ListenDeadline)
+          echo "  facade ", fc.provider, " started after ", startMs, " ms"
         doAssert runRes.isOk, fc.provider & " did not start: " & runRes.error.message
         let act = src.activateConfiguredFacade(fc.provider, runRes.get)
         doAssert act.isOk, fc.provider & " was not activated: " & act.error.message

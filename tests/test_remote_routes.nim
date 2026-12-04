@@ -1465,7 +1465,18 @@ when defined(posix) or defined(windows):
       let stopMs = (getMonoTime().ticks - t0.ticks) div 1_000_000
       # The stop ends the pending handshake's connection; the checks below that
       # no line came are made after it, not before a line its end could write.
-      require pending.endedWithin(10_000 * Slow)
+      let ended = pending.endedWithin(10_000 * Slow)
+      let endMs = (getMonoTime().ticks - t0.ticks) div 1_000_000
+      require ended
+      # [IMPL; G573 follow-up] The premise: the stop ended the pending handshake,
+      # not the handshake's own deadline. Ended at or over that deadline, the
+      # test would race the timeout line and prove nothing, so it fails here.
+      let deadlineMs = defaultTlsConfig().handshakeTimeoutMs
+      if endMs >= deadlineMs:
+        echo "  premise failed: the pending handshake's connection ended ",
+          endMs, " ms after it opened, at or over its own ", deadlineMs,
+          " ms deadline; set_remote_listener was answered at ", stopMs, " ms"
+      check endMs < deadlineMs
       check f.reaches(fcEnrollment, EnrollmentStep, 2)
       check f.failedCount(fcEnrollment, EnrollmentStep) == 2
       check f.linesOf(fcTls).len == 0

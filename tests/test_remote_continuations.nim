@@ -712,7 +712,12 @@ when defined(posix) or defined(windows):
     supB.startListener(addressKey(tlsAt(portB)), "127.0.0.1", portB).tryGet
     for fc in bFacades:
       if fc.started:
+        let t0 = getMonoTime()
         let runRes = supB.startFacadeProc(fc.provider, fc.target.runtimeInstanceId)
+        let startMs = (getMonoTime() - t0).inMilliseconds
+        if startMs >= 1_000:
+          # how near the target's start came to its 10 s bound (remotesup's ListenDeadline)
+          echo "  facade ", fc.provider, " started after ", startMs, " ms"
         doAssert runRes.isOk, fc.provider & " did not start: " & runRes.error.message
         let act = rtB.activateConfiguredFacade(fc.provider, runRes.get)
         doAssert act.isOk, fc.provider & " was not activated: " & act.error.message
@@ -771,7 +776,11 @@ when defined(posix) or defined(windows):
     let rsrcA = newRemoteSrc(rtA, supA, partyA.id, @[partyB.id, partyC.id])
     rtA.remoteSrc = rsrcA
     rtA.remoteSrcHooks = makeRemoteSrcHooks()
+    let aT0 = getMonoTime()
     let aRun = supA.startFacadeProc(aFac.provider, aFac.target.runtimeInstanceId).tryGet
+    let aStartMs = (getMonoTime() - aT0).inMilliseconds
+    if aStartMs >= 1_000:
+      echo "  facade ", aFac.provider, " started after ", aStartMs, " ms"
     let aAct = rtA.activateConfiguredFacade(aFac.provider, aRun)
     doAssert aAct.isOk, aFac.provider & " was not activated: " & aAct.error.message
     let aSlot = chainClientCount
