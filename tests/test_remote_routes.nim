@@ -1453,9 +1453,20 @@ when defined(posix) or defined(windows):
       check f.failedCount(fcEnrollment, EnrollmentStep) == 2
       check f.linesOf(fcTls).len == 0
       if f.linesOf(fcTimeout).len != 0:
-        # [IMPL; G573 follow-up] how long the stop took after the handshake opened
-        echo "  the stop ended ",
-          stopMs, " ms after the pending handshake opened: ", f.failureLines()
+        # [IMPL; G573 follow-up] Two times from the pending handshake's open: until
+        # `set_remote_listener` was answered and the session closed (the engine
+        # answers at once; the listener stops later, on the supervision thread),
+        # and until the timeout line was seen. Both at or over the handshake's
+        # deadline: the call was slow. The first under it and the second over it:
+        # the stop took effect late, after the engine. Both under it: the line is
+        # not the pending handshake's.
+        let seenMs = (getMonoTime().ticks - t0.ticks) div 1_000_000
+        echo "  set_remote_listener answered and the session closed ",
+          stopMs,
+          " ms after the pending handshake opened; the timeout line seen at ",
+          seenMs,
+          " ms: ",
+          f.failureLines()
       check f.linesOf(fcTimeout).len == 0
       waitFor pending.closeWait()
       f.finish()
