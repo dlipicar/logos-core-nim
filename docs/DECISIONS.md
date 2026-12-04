@@ -15768,7 +15768,22 @@ their history.
   deliver, so `reaches(…, 2)` orders the checks after it). It changes what the test proves; next release.
 - **Reruns:** a branch run of the fix is not a tag attempt, and its reruns are not under the tag's rule (a red
   on the facade, continuation or routes path is not rerun for the tag).
-- **Evidence:** _to be written from the branch runs._
+- **Evidence:** branch run 47322214293 on 1ac162ce (the prints, without the hook), MSan on the shared x86 runner:
+  - `test_remote_continuations` (shard 5/5) red at l.947: the hosted probe's `establish_route` through `fac-via-b`
+    answered NOT_READY, "timed out waiting for remote Runtime Control response", after 13 448 ms. That message is a
+    refresh call's own deadline (`callSyncTimed` with `refreshTimeoutMs`), which `establishRefused` turns into
+    NOT_READY: this red is the cap. The chain's slowest success, `a-cont-1` via `fac-via-b`, took 10 757 ms.
+  - `test_remote_facades` (shard 1/5) red at l.1182 (G697's surface case): `su-1` via `fac-surf` NOT_READY with the
+    same message after 14 556 ms, the cap again. Its slowest success took 11 662 ms; most establishes took 1.0 to
+    2.3 s.
+  - `test_remote_routes` (shard 5/5) passed 41 of 41 in 1 203 s; G571's premise held (no print).
+  - No facade start reached 1 s (none printed) and no connection timed out opening, so the target's start (10 s)
+    and the open (15 s) have margin and stay as they are.
+  - The reds are on other lines than v0.5.1's first run (l.909, l.1165, l.1380): the same cap, met from other tests.
+    The arm runner's MSan runs no remote suite. The same run's arm ASan shard found G798's leak.
+  - framework.lan, the three suites under MSan on one CPU beside six busy loops (diag051 run 2, 1ac162ce): green
+    in every round (continuations 424 to 545 s, facades 736 to 884 s, routes 559 to 727 s), so the host does not
+    reproduce the shared runner's slowness; the runner is the evidence.
 - **Status:** built 2026-12-04 for v0.5.1 (branch `v051-msan`).
 
 ### G798 — The inbound Runtime Control's and the supervisor's channels are drained before they close
