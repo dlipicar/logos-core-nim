@@ -112,8 +112,8 @@
       }
     },
     "logos_sdk": {
-      "version": "0.2.10",
-      "vcsRevision": "dc1e6e27943488ed9018f658114315c3311429d0",
+      "version": "0.2.11",
+      "vcsRevision": "8d68772ceeb70e93d811d3e8a37f9d279a3d1f57",
       "url": "https://github.com/logos-co/logos-sdk-nim",
       "downloadMethod": "git",
       "dependencies": [
@@ -123,7 +123,7 @@
         "logos_sdk_common"
       ],
       "checksums": {
-        "sha1": "cd15c5b0a32961aa12f1fd42b61477cd28523924"
+        "sha1": "d7476b170d3f9a31f6f09a562a543a351d73bd46"
       }
     },
     "boringssl": {
