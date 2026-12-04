@@ -206,6 +206,18 @@ proc helloResponse(limits: TransportLimits): Result[seq[byte], EnvelopeError] =
 
 # Workers ---------------------------------------------------------------------------------
 
+when defined(lcnTestHooks):
+  import std/atomics
+  from std/os import sleep
+
+  var closeRouteDelayMs: Atomic[int]
+
+  proc setCloseRouteDelayForTests*(ms: int) =
+    ## [IMPL; G573] Each `close_route` a forwarded consumer sends here waits
+    ## `ms` on its worker before its checks, as on a loaded Runtime; 0 turns it
+    ## off.
+    closeRouteDelayMs.store(ms)
+
 proc invoke(r: RemoteRc, j: var Job): Inbox =
   ## One Runtime Control Request of a forwarded consumer, in RUNTIME's order
   ## of checks (l.1824-1835).
@@ -215,6 +227,10 @@ proc invoke(r: RemoteRc, j: var Job): Inbox =
   defer:
     if marked:
       wipe(j.params) # [DECISIONS G276]
+  when defined(lcnTestHooks):
+    let late = closeRouteDelayMs.load
+    if late > 0 and bare == "close_route":
+      sleep(late)
   let authorized = r.engine.rcAuthorizeMethod(j.consumer, j.token, bare)
   if authorized.isErr:
     result.failure = authorized.error

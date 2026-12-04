@@ -29,6 +29,7 @@ import
 import results
 import logos_sdk_common/abi/types
 import logos_sdk_common/base/[perthread, wipe]
+from logos_sdk_common/base/logtext import supplied
 import logos_sdk_common/cbor
 import logos_sdk_common/contracts/rc_types
 import logos_sdk_common/hash/hashinput
@@ -49,7 +50,8 @@ const
   LaneStopMs = 2_000 ## [IMPL] for running callbacks when the Runtime closes
   LastCallMs = 2_000
     ## [IMPL; G573] for the answers of `closeAtTarget`'s calls on a connection
-    ## whose binding is gone: a target process without a use stays as long
+    ## whose binding is gone, at least: until the consumer's stop deadline when
+    ## it stops (`keepForLast`)
 
 type
   BindingPhase = enum
@@ -98,6 +100,7 @@ type
     asyncId: Opt[uint64] ## a prepared call's entry; none: `reply` waits
     cancelled: bool
     closing: bool ## `closeAtTarget`'s: not cancelled at the consumer's stop
+    route: string ## [IMPL; G573] a closing call's route
     deadline: Opt[MonoTime] ## [5-7b] optional timeout for facade refresh RPCs
     reply: ptr Channel[SrcReply]
 
@@ -292,9 +295,23 @@ type
     verdict: AuthVerdict
 
   LastCalls = object
-    ## The `closeAtTarget` calls that a connection stays for (`keepForLast`).
-    ids: seq[uint64]
+    ## [IMPL; G573] The `closeAtTarget` calls that a connection stays for
+    ## (`keepForLast`), and the use of its target process it holds meanwhile.
+    calls: seq[tuple[id: uint64, route: string]]
     until: MonoTime
+    consumer, attempt, targetRuntime, targetKey: string
+    targetHeld: bool
+
+  CloseKey = (string, string, string)
+    ## (consumer, attempt, target Runtime): the closes of one stop at one Runtime
+
+  CloseTally = object
+    ## [IMPL; G573] `closeAtTarget`'s calls of one `CloseKey`, until each has
+    ## an outcome: the Runtime closed the route, refused, or did not answer.
+    open: int ## without an outcome yet
+    notClosed: seq[string] ## the routes refused or not answered
+    refused: int
+    refusal: ErrorCode ## the last refusal's
 
   ActorState = object
     localRuntimeId: string
@@ -317,6 +334,8 @@ type
       ## what a forwarded `close_route` or `renew_route` needs, and no longer
     refused: Fold[RefusalKey] ## [RUN-0587, RUN-0589] `connect_remote` refusals held
     refusedLast: Table[RefusalKey, string] ## the last one held, per key
+    closes: Table[CloseKey, CloseTally] ## [IMPL; G573] closes without an outcome
+    closingDown: bool ## `smStop` ran: no close is recorded from then on
 
   RefusalKey = (string, string)
     ## (consumer, what refused it: `NotEnrolled`, or a kind and the Runtime)
@@ -343,6 +362,9 @@ type
     engineStarted: bool
     closing: Atomic[bool]
     users: Atomic[int] ## threads inside an operation
+    closesOpen: Atomic[int]
+      ## [IMPL; G573] `closeAtTarget`'s calls without an outcome; written by
+      ## the actor thread only
 
   RemoteSrc* = ptr RemoteSrcObj
 
@@ -701,45 +723,140 @@ proc dropConn(r: RemoteSrc, st: var ActorState, b: RemoteBindingObj) =
     r.sup.post(b.run, [toMessage(LcnRchCloseConn(id: b.connId))])
   st.byConn.del((b.run, b.connId))
 
+proc closeSent(r: RemoteSrc, st: var ActorState, k: CloseKey) =
+  ## [IMPL; G573] One more of `closeAtTarget`'s calls for `k`.
+  st.closes.mgetOrPut(k, CloseTally()).open.inc
+  discard r.closesOpen.fetchAdd(1)
+
+proc closeEnded(
+    r: RemoteSrc,
+    st: var ActorState,
+    k: CloseKey,
+    route: string,
+    closed: bool,
+    refusal = Opt.none(ErrorCode),
+) =
+  ## [IMPL; G573] One of `closeAtTarget`'s calls for `k` has its outcome:
+  ## `closed`, refused (`refusal`), or no answer. Once all of `k`'s have one,
+  ## the routes that Runtime did not close are recorded, in one line for that
+  ## stop and that Runtime: each stays ready there until its expiry. Nothing
+  ## is recorded once the Runtime closes (`smStop`), and never a ticket. The
+  ## route identifier is that Runtime's text (I95).
+  var line = ""
+  var found, done = false
+  st.closes.withValue(k, t):
+    found = true
+    dec t.open
+    if not closed:
+      t.notClosed.add(route)
+      if refusal.isSome:
+        inc t.refused
+        t.refusal = refusal.get
+    if t.open <= 0:
+      done = true
+      let n = t.notClosed.len
+      if n > 0 and not st.closingDown:
+        line =
+          "close_route at the Runtime " & shown(k[2]) & " for consumer " & k[0] & ": " &
+          $n & (if n == 1: " route" else: " routes") & " ended here not closed there (" &
+          $t.refused & " refused" &
+          (if t.refused > 0: ", the last " & $t.refusal else: "") & ", " &
+          $(n - t.refused) & " not answered): route " &
+          supplied(t.notClosed[0], shown(k[2])) &
+          (if n > 1: " and " & $(n - 1) & " more" else: "")
+  if done:
+    st.closes.del(k)
+  if line.len > 0:
+    r.engine.diagnose(line)
+  if found:
+    discard r.closesOpen.fetchSub(1)
+
 proc keepForLast(st: var ActorState, b: RemoteBindingObj) =
-  ## [G573; IMPL] A Runtime that sees a connection end may refuse a call it has
+  ## [IMPL; G573] A Runtime that sees a connection end may refuse a call it has
   ## just read there. So the connection outlives its binding, out of the
-  ## consumer's reach, until `closeAtTarget`'s calls are answered or
-  ## `LastCallMs` is over.
+  ## consumer's reach, until `closeAtTarget`'s calls are answered: until the
+  ## consumer's stop deadline when it stops, and for `LastCallMs` at least. It
+  ## holds the binding's use of the target process meanwhile, which would
+  ## otherwise stop it after its idle grace (`remotesup.TargetIdleGrace`).
   if not b.connOpen:
     return
-  var ids: seq[uint64]
+  var calls: seq[tuple[id: uint64, route: string]]
   for pc in b.calls.values:
     if pc.closing and not pc.done:
-      ids.add(pc.id)
-  if ids.len > 0:
-    b.connOpen = false
-    st.lastCalls[(b.run, b.connId)] = LastCalls(
-      ids: ids, until: getMonoTime() + initDuration(milliseconds = LastCallMs)
-    )
+      calls.add((pc.id, pc.route))
+  if calls.len == 0:
+    return
+  for c in calls:
+    b.calls.del(c.id)
+  var until = getMonoTime() + initDuration(milliseconds = LastCallMs)
+  if b.stopDeadline.isSome and b.stopDeadline.get > until:
+    until = b.stopDeadline.get
+  b.connOpen = false
+  st.lastCalls[(b.run, b.connId)] = LastCalls(
+    calls: calls,
+    until: until,
+    consumer: b.consumer,
+    attempt: b.attempt,
+    targetRuntime: b.targetRuntime,
+    targetKey: b.targetKey,
+    targetHeld: b.targetHeld,
+  )
+  b.targetHeld = false
 
-proc endLast(r: RemoteSrc, st: var ActorState, k: (uint64, uint64)) =
-  st.lastCalls.del(k)
-  r.sup.post(k[0], [toMessage(LcnRchCloseConn(id: k[1]))])
+proc endLast(
+    r: RemoteSrc,
+    st: var ActorState,
+    k: (uint64, uint64),
+    closeConn = true,
+    release = true,
+) =
+  ## [IMPL; G573] A connection `keepForLast` kept ends: this side closes it
+  ## unless it ended (`closeConn`), and its use of the target process goes
+  ## unless the process is gone (`release`). A call it still has is not
+  ## answered.
+  var l: LastCalls
+  if not st.lastCalls.pop(k, l):
+    return
+  for c in l.calls:
+    r.closeEnded(st, (l.consumer, l.attempt, l.targetRuntime), c.route, closed = false)
+  if closeConn:
+    r.sup.post(k[0], [toMessage(LcnRchCloseConn(id: k[1]))])
+  if release and l.targetHeld:
+    r.sup.releaseTarget(l.targetRuntime, k[0], key = l.targetKey)
 
 proc onLastFrame(
     r: RemoteSrc, st: var ActorState, k: (uint64, uint64), frame: openArray[byte]
 ) =
-  ## A frame on a connection kept by `keepForLast`: only whether it answers one
-  ## of those calls matters, not what it says.
-  var answered = true # what does not decode ends it too
+  ## A frame on a connection kept by `keepForLast`: whether it answers one of
+  ## those calls, and whether the route was closed or the request refused.
   var m = decodeMessage(frame, defaultLimits().payloadDepth)
-  if m.isOk:
-    answered = false
-    if m.get.kind == mkResponse:
-      if m.get.response.ok:
-        wipe(m.get.response.resultMap)
-      else:
-        wipe(m.get.response.failure)
-      let id = m.get.response.id
-      st.lastCalls.withValue(k, l):
-        l.ids.keepItIf(it != id)
-        answered = l.ids.len == 0
+  if m.isErr:
+    r.endLast(st, k) # what does not decode ends it too
+    return
+  if m.get.kind != mkResponse:
+    return
+  let id = m.get.response.id
+  let closed = m.get.response.ok
+  var refusal = Opt.none(ErrorCode)
+  if closed:
+    wipe(m.get.response.resultMap)
+  else:
+    refusal = Opt.some(m.get.response.failure.code)
+    wipe(m.get.response.failure)
+  var key: CloseKey
+  var route = ""
+  var found, answered = false
+  st.lastCalls.withValue(k, l):
+    for i, c in l.calls:
+      if c.id == id:
+        found = true
+        route = c.route
+        key = (l.consumer, l.attempt, l.targetRuntime)
+        l.calls.delete(i)
+        break
+    answered = l.calls.len == 0
+  if found:
+    r.closeEnded(st, key, route, closed, refusal)
   if answered:
     r.endLast(st, k)
 
@@ -979,7 +1096,10 @@ proc failBinding(
     if pc.done:
       continue
     pc.done = true
-    if pc.asyncId.isSome:
+    if pc.closing:
+      # [IMPL; G573] Given up: at the stop deadline, or the connection ended.
+      r.closeEnded(st, (b.consumer, b.attempt, b.targetRuntime), pc.route, false)
+    elif pc.asyncId.isSome:
       let a = st.asyncs.getOrDefault(pc.asyncId.get)
       if a != nil:
         r.endCall(st, a, began, msg)
@@ -1051,7 +1171,21 @@ proc handleRcFrame(
       if pc != nil and not pc.done:
         pc.done = true
         b.calls.del(ev.id)
-        if pc.asyncId.isSome:
+        if pc.closing:
+          # [IMPL; G573] Its answer is only recorded: nobody waits for it.
+          r.closeEnded(
+            st,
+            (b.consumer, b.attempt, b.targetRuntime),
+            pc.route,
+            ev.outcome.ok,
+            (
+              if ev.outcome.ok:
+                Opt.none(ErrorCode)
+              else:
+                Opt.some(ev.outcome.failure.code)
+            ),
+          )
+        elif pc.asyncId.isSome:
           let a = st.asyncs.getOrDefault(pc.asyncId.get)
           if a != nil:
             r.handleAsyncResponse(
@@ -1153,7 +1287,8 @@ proc closeAtTarget(r: RemoteSrc, st: var ActorState, sr: RemoteSourceRoute) =
         return
       let (id, frame) = encodeCallFrame(b, "close_route", params).valueOr:
         return
-      b.calls[id] = PendingCall(id: id, closing: true)
+      b.calls[id] = PendingCall(id: id, closing: true, route: sr.routeId)
+      r.closeSent(st, (b.consumer, b.attempt, b.targetRuntime))
       r.sup.post(b.run, [toMessage(LcnRchRcOut(id: b.connId, frame: frame))])
       return
 
@@ -1495,6 +1630,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
     st.localRuntimeId = m.textA
     st.enrolled = m.list
   of smStop:
+    st.closingDown = true # [IMPL; G573] the closes still open are not recorded
     for w in st.openWaiters.values:
       answer(w.reply, closingRefusal())
     st.openWaiters.clear()
@@ -1506,6 +1642,8 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       r.endBindings(st, consumer, attempt, "the Runtime is closing")
     for k in toSeq(st.lastCalls.keys):
       r.endLast(st, k)
+    st.closes.clear()
+    r.closesOpen.store(0)
     for sr in st.routes.values:
       wipe(sr.ticket)
     st.routes.clear()
@@ -1569,7 +1707,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       let id = decoded.arm_lcn_Rch_conn_closed.id
       let k = (run, id)
       r.endWaiter(st, k, refusal(ecTransport, "the remote connection closed"))
-      st.lastCalls.del(k)
+      r.endLast(st, k, closeConn = false)
       let b = st.byConn.getOrDefault(k)
       if b != nil:
         b.connOpen = false
@@ -1601,7 +1739,7 @@ proc handleMsg(r: RemoteSrc, st: var ActorState, m: var SrcMsg): bool =
       if k[0] == run:
         lasts.add(k)
     for k in lasts:
-      st.lastCalls.del(k)
+      r.endLast(st, k, closeConn = false, release = false) # the process is gone
     var skeys: seq[(uint64, uint64)]
     for k in st.sessionRunByConn.keys:
       if k[0] == run:
@@ -3599,6 +3737,12 @@ proc endAttempt*(r: RemoteSrc, consumer, attempt: string) =
   if r == nil or r.closing.load:
     return
   discard r.ask(SrcMsg(kind: smEndAttempt, textA: consumer, textB: attempt))
+
+when defined(lcnTestHooks):
+  proc closesOpenForTests*(r: RemoteSrc): int =
+    ## [IMPL; G573] `closeAtTarget`'s calls still without an outcome: answered,
+    ## refused or given up. Its record, if any, is written before it drops.
+    r.closesOpen.load
 
 # Lifecycle ----------------------------------------------------------------------------------
 

@@ -20,6 +20,7 @@ when defined(posix) or defined(windows):
   import logos_sdk/testing/generated/[meter_module_calls, meter_module_types]
   import ../src/logos_core/runtime/[authz, engine, plumbing, remotesrc, remotesup]
   from ../src/logos_core/authority/scopes import GrantStatusKind
+  from ../src/logos_core/runtime/remoterc import setCloseRouteDelayForTests
   import
     ../src/logos_core/testing/
       [modulehostbuild, remotebuild, shortdir, slowdown, tls_fixtures]
@@ -496,6 +497,15 @@ when defined(posix) or defined(windows):
       h.vtable.release(addr h)
       require p.src.stop("c1").tryGet.state == msUnloaded
       rb.vtable.release(addr rb)
+      # [IMPL; G573] The Runtime that owns it answered the close, within the
+      # consumer's stop deadline, before the consumer comes back: nothing was
+      # given up or refused.
+      check waitUntil(
+        proc(): bool =
+          p.srcRsrc.closesOpenForTests == 0,
+        10_000 * Slow,
+      )
+      check p.src.diagnostics.allIt("close_route at the Runtime " notin it)
       require p.src.start("c1").tryGet.state == msReady
       let rc = lastClientRc()
       var rb2: LogosRuntimeControlBinding
@@ -516,11 +526,7 @@ when defined(posix) or defined(windows):
               rec.state.kind == LogosNSRuntimeControlRouteStateKind.Ready:
             return true
 
-      check waitUntil(
-        proc(): bool =
-          {.cast(gcsafe).}:
-            not readyThere()
-      )
+      check not readyThere()
       check rcCall(
         addr rb2,
         "renew_route",
@@ -545,6 +551,76 @@ when defined(posix) or defined(windows):
         addr rb2, est2.routes[0].route, p.meterRoot, p.meterSchema, h2
       ).code == ecOk
       h2.vtable.release(addr h2)
+
+    proc readyAtOwner(p: RemotePair, route: string): bool =
+      ## Whether the Runtime that owns `route` lists it `ready`.
+      p.dst.routes.anyIt(
+        it.route == route and it.state.kind == LogosNSRuntimeControlRouteStateKind.Ready
+      )
+
+    proc notClosedLine(route: string, refused, unanswered: int): string =
+      ## [IMPL; G573] The source's record of a close of c1's that its owner,
+      ## partyB, did not make.
+      "close_route at the Runtime " & partyB.id & " for consumer c1: 1 route ended " &
+        "here not closed there (" & $refused & " refused, " & $unanswered &
+        " not answered): route \"" & route & "\" (text from " & partyB.id & ")"
+
+    test "[IMPL-DECISION G573] a close the Runtime that owns the route answers after 2 s, within the consumer's stop deadline, lands while the consumer stays stopped":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(w, s, partyA, partyB, partyC)
+      defer:
+        p.finish()
+      var rb: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecOk
+      let est = establishOn(addr rb, "k-slow", p.meterRoot, p.meterP)
+      require est.code == ecOk
+      let route = est.routes[0].route
+      check p.readyAtOwner(route)
+      # Past `LastCallMs` and the target process's idle grace, both 2 s, and
+      # well inside the pair's stop deadline (10 s × Slow).
+      setCloseRouteDelayForTests(4_000)
+      defer:
+        setCloseRouteDelayForTests(0)
+      require p.src.stop("c1").tryGet.state == msUnloaded
+      rb.vtable.release(addr rb)
+      # The stop did not wait for the answer.
+      check p.srcRsrc.closesOpenForTests == 1
+      check waitUntil(
+        proc(): bool =
+          p.srcRsrc.closesOpenForTests == 0,
+        10_000 * Slow,
+      )
+      check p.src.diagnostics.allIt("close_route at the Runtime " notin it)
+      check not p.readyAtOwner(route)
+      check p.dst.routes.anyIt(it.route == route)
+
+    test "[IMPL-DECISION G573] a close the Runtime that owns the route does not answer by the consumer's stop deadline is given up and recorded":
+      let (w, s) = nextCaseDir()
+      let p = newRemotePair(
+        w, s, partyA, partyB, partyC, PairOpts(srcStopDeadlineMs: 3_000 * Slow)
+      )
+      defer:
+        p.finish()
+      var rb: LogosRuntimeControlBinding
+      require connectRem(p.c1Rc, partyB.id, p.dstPort, p.rcRoot, rb).code == ecOk
+      let est = establishOn(addr rb, "k-late", p.meterRoot, p.meterP)
+      require est.code == ecOk
+      let route = est.routes[0].route
+      # Past the stop deadline, until which the connection is kept.
+      setCloseRouteDelayForTests(3_000 * Slow + 3_000)
+      defer:
+        setCloseRouteDelayForTests(0)
+      require p.src.stop("c1").tryGet.state == msUnloaded
+      rb.vtable.release(addr rb)
+      check waitUntil(
+        proc(): bool =
+          p.srcRsrc.closesOpenForTests == 0,
+        10_000 * Slow,
+      )
+      # One line for the stop and that Runtime, with the route and no ticket.
+      let lines = p.src.diagnostics.filterIt("close_route at the Runtime " in it)
+      check lines.len == 1
+      check lines.anyIt(it.endsWith(notClosedLine(route, 0, 1)))
 
     test "[RUN-0045] killing target process fails binding TRANSPORT_ERROR with no replay, failed binding releases cleanly, and fresh connect spawns a new target":
       let (w, s) = nextCaseDir()
@@ -1862,8 +1938,15 @@ when defined(posix) or defined(windows):
 
     test "[SPEC RUNTIME l.589-594, l.1698-1699] [IMPL-DECISION G573] the connection that asks for a stopped consumer's routes to be closed ends, whether that is answered or not":
       let (w, s) = nextCaseDir()
-      let p =
-        newRemotePair(w, s, partyA, partyB, partyC, PairOpts(withSecondConsumer: true))
+      # [IMPL; G573] One not answered ends at the consumer's stop deadline.
+      let p = newRemotePair(
+        w,
+        s,
+        partyA,
+        partyB,
+        partyC,
+        PairOpts(withSecondConsumer: true, srcStopDeadlineMs: 3_000 * Slow),
+      )
       defer:
         p.finish()
       for (consumer, rc, mute) in [("c1", p.c1Rc, false), ("c2", p.c2Rc, true)]:
