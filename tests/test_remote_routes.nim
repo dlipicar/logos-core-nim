@@ -1359,6 +1359,20 @@ when defined(posix) or defined(windows):
     except CatchableError:
       0
 
+  proc endedWithin(t: StreamTransport, ms: int): bool =
+    ## True once the listener closed the connection, within `ms`; false when the
+    ## connection is still open then (or sent bytes, which a pending handshake's
+    ## listener never does).
+    var buf: array[64, byte]
+    let f = t.readOnce(addr buf[0], buf.len)
+    try:
+      if not waitFor f.withTimeout(milliseconds(ms)):
+        f.cancelSoon()
+        return false
+      f.read() == 0
+    except CatchableError:
+      true
+
   suite "run.remote-routes: failed handshakes at the listener (RUNTIME l.3144; TRANSPORT l.1237-1238) [IMPL-DECISION G571]":
     teardown:
       leftover()
@@ -1449,6 +1463,9 @@ when defined(posix) or defined(windows):
       discard rc.setListener(f.port, false) # its own connection ends with it
       rc.close()
       let stopMs = (getMonoTime().ticks - t0.ticks) div 1_000_000
+      # The stop ends the pending handshake's connection; the checks below that
+      # no line came are made after it, not before a line its end could write.
+      require pending.endedWithin(10_000 * Slow)
       check f.reaches(fcEnrollment, EnrollmentStep, 2)
       check f.failedCount(fcEnrollment, EnrollmentStep) == 2
       check f.linesOf(fcTls).len == 0
