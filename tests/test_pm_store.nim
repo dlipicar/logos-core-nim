@@ -86,6 +86,19 @@ when defined(posix) or defined(windows):
       doAssert lstat(cstring(path), st) == 0, path
       int(st.st_mode) and 0o7777
 
+  proc makesOnlyOneCase(dir: string): bool =
+    ## Whether `dir`, holding `Mixed`, refuses to make `mixed` as well. The iOS simulator looks
+    ## names up by their case on a case-insensitive host volume, which still makes only one.
+    when defined(posix):
+      let fd = posix.open(
+        cstring(dir / "mixed"), O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, 0o600
+      )
+      if fd < 0:
+        return errno == EEXIST
+      discard posix.close(fd)
+      discard posix.unlink(cstring(dir / "mixed"))
+    false
+
   proc entries(dir: string): seq[string] =
     if dirExists(dir):
       for kind, path in walkDir(dir, relative = true):
@@ -161,11 +174,13 @@ when defined(posix) or defined(windows):
       check collides.error.fault == sfPaths
       check "data/Notes" in collides.error.detail
       check entries(dir / "install" / "r").len == 0
-      if not folds:
+      if not folds and not makesOnlyOneCase(dir / "own"):
         s.rules.ignoreCase = false
         let i = s.installed(cased)
         check readFile(i.base & "data/Notes") == "upper"
         check readFile(i.base & "data/notes") == "lower"
+      elif not folds:
+        echo "  left out: this root finds names by their case but makes only one of Notes and notes"
 
   suite "extraction (G446)":
     test "[PKG-0219] [PKG-0499] [PKG-0204] [PKG-0292] the selected variant's files only, 0400 in 0700 directories, named only once committed":
