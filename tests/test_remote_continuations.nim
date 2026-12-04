@@ -140,8 +140,21 @@ when defined(posix) or defined(windows):
     if provider.isSome:
       req.provider =
         Opt.some(rc_types.LogosNSRuntimeModuleProviderAddress(provider: provider.get))
+    let t0 = getMonoTime()
     let r = rcCall(rb, "establish_route", encode(req).tryGet)
     if r.code != ecOk:
+      # [IMPL; G573 follow-up] which bound a failed establish met
+      echo "  establish ",
+        key,
+        " via ",
+        provider.get("-"),
+        ": ",
+        r.code,
+        " ",
+        r.msg,
+        " after ",
+        (getMonoTime() - t0).inMilliseconds,
+        " ms"
       return (r.code, LogosNSRuntimeControlEstablishRouteResponse(), r.msg)
     (ecOk, LogosNSRuntimeControlEstablishRouteResponse.decode(r.bytes).tryGet, "")
 
@@ -204,6 +217,20 @@ when defined(posix) or defined(windows):
     for i in 0 ..< result.len:
       result[i] = byte(parseHexInt(s[i * 2 .. i * 2 + 1]))
 
+  proc noteProbe(cmd, line: string, t0: MonoTime) =
+    ## [IMPL; G573 follow-up] a probe answer other than OK, whole, with the verb
+    ## and how long it took, for which bound it met
+    let parts = line.splitWhitespace()
+    if parts.len == 0 or parts[0] != $int(ecOk):
+      let words = cmd.splitWhitespace()
+      echo "  probe ",
+        words[0 .. min(1, words.high)].join(" "),
+        ": ",
+        line,
+        " after ",
+        (getMonoTime() - t0).inMilliseconds,
+        " ms"
+
   type ProbeClient = object
     dir: string
     seqNo: int
@@ -214,13 +241,15 @@ when defined(posix) or defined(windows):
     let tmp = c & ".tmp"
     let r = pc.dir / ("out-" & $pc.seqNo)
     writeFile(tmp, cmd & "\n")
+    let t0 = getMonoTime()
     moveFile(tmp, c)
     doAssert waitUntil(
       proc(): bool =
         fileExists(r),
       30_000 * Slow,
     ), "probe timed out on: " & cmd
-    readFile(r).strip()
+    result = readFile(r).strip()
+    noteProbe(cmd, result, t0)
 
   proc probeCode(line: string): ErrorCode =
     let parts = line.splitWhitespace()
@@ -677,8 +706,9 @@ when defined(posix) or defined(windows):
     for fc in bFacades:
       if fc.started:
         let runRes = supB.startFacadeProc(fc.provider, fc.target.runtimeInstanceId)
-        doAssert runRes.isOk
-        discard rtB.activateConfiguredFacade(fc.provider, runRes.get)
+        doAssert runRes.isOk, fc.provider & " did not start: " & runRes.error.message
+        let act = rtB.activateConfiguredFacade(fc.provider, runRes.get)
+        doAssert act.isOk, fc.provider & " was not activated: " & act.error.message
     discard rtB.create(caRec, CaInstance).tryGet
     doAssert rtB.start(CaInstance).tryGet.state == msReady
     let bAdminSlot = chainClientCount
@@ -735,7 +765,8 @@ when defined(posix) or defined(windows):
     rtA.remoteSrc = rsrcA
     rtA.remoteSrcHooks = makeRemoteSrcHooks()
     let aRun = supA.startFacadeProc(aFac.provider, aFac.target.runtimeInstanceId).tryGet
-    discard rtA.activateConfiguredFacade(aFac.provider, aRun)
+    let aAct = rtA.activateConfiguredFacade(aFac.provider, aRun)
+    doAssert aAct.isOk, aFac.provider & " was not activated: " & aAct.error.message
     let aSlot = chainClientCount
     discard rtA.create(
       ModuleRecord(module: ClientModule, strategy: stDirectStatic, binding: "chclient"),

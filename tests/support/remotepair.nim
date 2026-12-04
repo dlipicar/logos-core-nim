@@ -710,9 +710,12 @@ when defined(posix) or defined(windows):
     src.remoteSrcHooks = makeRemoteSrcHooks()
     for fc in opts.srcFacades:
       if fc.started:
+        # [IMPL; G573 follow-up] a facade the pair starts is started and active, or
+        # the test ends here and says why, not later as a NOT_READY
         let runRes = srcSup.startFacadeProc(fc.provider, fc.target.runtimeInstanceId)
-        if runRes.isOk:
-          discard src.activateConfiguredFacade(fc.provider, runRes.get)
+        doAssert runRes.isOk, fc.provider & " did not start: " & runRes.error.message
+        let act = src.activateConfiguredFacade(fc.provider, runRes.get)
+        doAssert act.isOk, fc.provider & " was not activated: " & act.error.message
     if opts.srcCaPolicy.isSome or opts.srcFakeCa:
       discard src.create(
         (if opts.srcFakeCa: fakeCaRecord() else: caRecord()), CaInstance

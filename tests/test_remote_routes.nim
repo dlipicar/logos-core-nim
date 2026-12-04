@@ -31,7 +31,7 @@
 ## Waits that only bound a test scale with `Slow`.
 
 when defined(posix) or defined(windows):
-  import std/[algorithm, atomics, os, sequtils, strutils]
+  import std/[algorithm, atomics, monotimes, os, sequtils, strutils]
   when defined(posix):
     import std/posix
   elif defined(windows):
@@ -1444,12 +1444,18 @@ when defined(posix) or defined(windows):
       var rc = f.rcOpen()
       # A handshake in progress at the stop: opened last, since it has its own
       # deadline, which the session above can outlast in a sanitized build.
+      let t0 = getMonoTime()
       let pending = f.tcpTo()
       discard rc.setListener(f.port, false) # its own connection ends with it
       rc.close()
+      let stopMs = (getMonoTime().ticks - t0.ticks) div 1_000_000
       check f.reaches(fcEnrollment, EnrollmentStep, 2)
       check f.failedCount(fcEnrollment, EnrollmentStep) == 2
       check f.linesOf(fcTls).len == 0
+      if f.linesOf(fcTimeout).len != 0:
+        # [IMPL; G573 follow-up] how long the stop took after the handshake opened
+        echo "  the stop ended ",
+          stopMs, " ms after the pending handshake opened: ", f.failureLines()
       check f.linesOf(fcTimeout).len == 0
       waitFor pending.closeWait()
       f.finish()

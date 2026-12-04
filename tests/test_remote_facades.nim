@@ -122,8 +122,21 @@ when defined(posix) or defined(windows):
     if provider.isSome:
       req.provider =
         Opt.some(LogosNSRuntimeModuleProviderAddress(provider: provider.get))
+    let t0 = getMonoTime()
     let r = rcCall(rb, "establish_route", encode(req).tryGet)
     if r.code != ecOk:
+      # [IMPL; G573 follow-up] which bound a failed establish met
+      echo "  establish ",
+        key,
+        " via ",
+        provider.get("-"),
+        ": ",
+        r.code,
+        " ",
+        r.msg,
+        " after ",
+        (getMonoTime() - t0).inMilliseconds,
+        " ms"
       return (r.code, LogosNSRuntimeControlEstablishRouteResponse(), r.msg)
     (ecOk, LogosNSRuntimeControlEstablishRouteResponse.decode(r.bytes).tryGet, "")
 
@@ -330,6 +343,20 @@ when defined(posix) or defined(windows):
     joinThread(t.thread)
     ErrorCode(t.code.load)
 
+  proc noteProbe(cmd, line: string, t0: MonoTime) =
+    ## [IMPL; G573 follow-up] a probe answer other than OK, whole, with the verb
+    ## and how long it took, for which bound it met
+    let parts = line.splitWhitespace()
+    if parts.len == 0 or parts[0] != $int(ecOk):
+      let words = cmd.splitWhitespace()
+      echo "  probe ",
+        words[0 .. min(1, words.high)].join(" "),
+        ": ",
+        line,
+        " after ",
+        (getMonoTime() - t0).inMilliseconds,
+        " ms"
+
   type ProbeClient = object
     dir: string
     seqNo: int
@@ -339,6 +366,7 @@ when defined(posix) or defined(windows):
     let c = pc.dir / ("cmd-" & $pc.seqNo)
     let tmp = c & ".tmp"
     let r = pc.dir / ("out-" & $pc.seqNo)
+    let t0 = getMonoTime()
     for attempt in 0 ..< 50:
       try:
         writeFile(tmp, cmd & "\n")
@@ -355,7 +383,9 @@ when defined(posix) or defined(windows):
     ), "probe timed out on: " & cmd
     for attempt in 0 ..< 50:
       try:
-        return readFile(r).strip()
+        result = readFile(r).strip()
+        noteProbe(cmd, result, t0)
+        return
       except IOError, OSError:
         if attempt == 49:
           raise
