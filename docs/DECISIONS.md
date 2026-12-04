@@ -17008,6 +17008,180 @@ their history.
   `no-test-hooks-android` (D27 over the two).
 - **Status:** built 2026-12-03 (core branch `mobile-m1`; the audit in common `mobile-m1` a811f43).
 
+### G915 — The NDK alone for the SDKs' Android checks (`android-ndk`)
+- **Kind:** IMPL · **Specs:** none (a build input). **Plan:** M1.7, M1.8 (`tier5-plans/mobile-m1.7-plan.md` §6,
+  option (b)); Fable checked the ruling.
+- **Decision:**
+  - logos-sdk-common exported the Android SDK only whole (`android-sdk`): a 7.1 GiB closure (emulator, x86_64
+    system image, platforms, build tools, platform tools, NDK) against 3.3 GiB for the NDK alone. androidenv's
+    packages are unfree, so no binary cache holds them, and an SDK repository's `ubuntu-latest` job would fetch
+    them on every run. Core's phone packages take the NDK alone through common's Android runner, a function of a
+    Nim package that the C++ and Rust SDKs cannot call.
+  - Planning's ruling (2026-12-04; option (b) of the M1.7 plan's §6; Fable checked it): common master `f1116874`
+    exports `packages.x86_64-linux.android-ndk`, androidenv's `ndk-bundle`, the derivation core's phone packages
+    fetch. The licence's acceptance stays in common [I46]. The Rust SDK's Android checks take it [G920], and the
+    C++ SDK's are to take it with M1.7, so their CI fetches the NDK alone, as core's does.
+  - The Rust SDK pins that commit by revision, and the C++ SDK is to with M1.7: v0.1.10 plus two commits
+    (`da5bba7`, `f111687`), untagged. It is a flake input, and neither SDK has a nimble lock of common, so G457
+    and G462 are not touched; common's `version` there is still 0.1.10, so outputs named 0.1.10 come from that
+    source.
+  - The Rust SDK's Android outputs are chosen by the host, never by the package's presence [G917]: over a common
+    without `android-ndk` they alone fail, and every other output evaluates, so a flake that follows an older
+    common (lcn-node) keeps its desktop modules (Fable's final review of M1.8). The C++ SDK is to follow the same
+    rule with M1.7.
+- **Follow-up:** re-pin both SDKs to common v0.1.11 once it is tagged (the owner's word).
+- **Status:** common master `f1116874` (pushed 2026-12-04); the Rust SDK pins it (G920), the C++ SDK with M1.7.
+
+### G916 — The Rust SDK's `mkLogosRustModule` takes a phone's target
+- **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.8
+  (`tier5-plans/mobile-m1.8-plan.md`, draft 2); Fable reviewed the plan, the result and the final branch
+  (`tier5-plans/fable-checks/mobile-m1.8-{plan,result,final}.md`).
+- **Decision:**
+  - `nix/mkLogosRustModule.nix`: `target ? null`. Null is the host build, unchanged: `modulePkg` is untouched,
+    reads neither the new `mobile` argument nor `target`, and is what the helper returns for a null target;
+    evaluated for one module at `0400bc4`, `8218050` and the tip `e7ff6d6`, the helper gives the same derivation
+    on aarch64-darwin and on x86_64-linux, common's new source included. No host check in the repository calls
+    the helper (as on master); the macOS export fix brings the first.
+  - A phone's Rust triple goes to `nix/mobile.nix`: `x86_64-linux-android` and `aarch64-linux-android` give a
+    derivation, on x86_64 Linux, where logos-sdk-common has `android-ndk`; `aarch64-apple-ios` and
+    `aarch64-apple-ios-sim` give an app that builds the library with the host's Xcode when it runs [I47; D31:
+    Xcode is not pinned]. Another triple, or a triple on a host that cannot build it, is refused at evaluation
+    with its reason (each refusal evaluated: `x86_64-apple-ios`, an Android triple on a Mac, an iOS triple on
+    Linux, `placement = "process"`, `sharedRuntime`).
+  - Not `x86_64-apple-ios` [IMPL]: core's `LogosRuntime.framework` is built for arm64 devices and the arm64
+    simulator alone [G910], as common's `test-ios` [I47], so nothing could link an x86_64 simulator module;
+    G910's audit reads thin arm64 libraries alone; rln does not need it. Planning's ruling, 2026-12-04: the two
+    arm64 triples alone (the parent plan's row M1.8 now says so).
+  - One triple per call [IMPL]: M2.3's rln needs four.
+  - `placement` must be `direct` [G106: a phone runs one process, the app's; G900: no Module Host on a phone];
+    the assert says so.
+  - A phone's library gets logos-sdk-common's `mobile-audit` [G910] in place of `logos-module-check`, whose
+    rules are a desktop library's (glibc floor, `/nix/store` RUNPATH, the host's ELF or Mach-O). `lcn-conform`
+    does not run: it loads the library on the host (`passthru.conformCheck` is empty). `logos-rust-lint` reads
+    the sources and runs as before. An `asyncApiSymbol` is passed to the audit as `--allow-export`, which
+    requires the library to export it; since only the module's list decides what the linker exports, an async
+    module's list carries the symbol, as logos-sdk-gen renders it with `--async-api` (MODULE-KIT §8). Run with
+    sensor_module on both platforms, its lists so rendered: 9 exports with the symbol, rc 0. Run with
+    meter_module and a symbol it does not have: refused on both, "does not export meter_module_async_api".
+    `lintSrcDir` ran in the same runs ("ok").
+  - The toolchain [IMPL]: Rust 1.100.0 with the `std` of the phone targets this host builds for, from the pinned
+    rust-overlay (`.override { targets }`). Host builds keep the minimal toolchain. The MSRV (1.85.0) is not
+    built for phones; MODULE-KIT says so.
+  - The pin under it: logos-sdk-common for the Rust checks is common master `f1116874`, v0.1.10 plus two commits
+    (da5bba7, f111687), untagged (`130a24a`; the first re-pin, `0400bc4`, took v0.1.3 to v0.1.10). Common's
+    `version` there is still 0.1.10, so outputs named 0.1.10 come from that source. The daemon keeps the common
+    its nimble.lock names and the Nim SDK follows the daemon's [G462's guard], so no Nim input moved.
+- **Status:** logos-sdk-rust `mobile-m1`, tip `e7ff6d6` (2026-12-04), a fast-forward of master `c21aac0`.
+
+### G917 — The Rust SDK's Android build
+- **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.8
+  (`tier5-plans/mobile-m1.8-plan.md`, draft 2); Fable reviewed the plan, the result and the final branch
+  (`tier5-plans/fable-checks/mobile-m1.8-{plan,result,final}.md`).
+- **Decision:**
+  - `cargo build --release --offline --locked --target <triple>` in a derivation; API 33 [I46]. The NDK is
+    logos-sdk-common's `android-ndk`, the NDK alone [G920]. The Android targets are decided by the host (x86_64
+    Linux), not by the NDK's presence, so over a common without `android-ndk` the Android packages and checks
+    fail with "logos-sdk-common has no android-ndk" and every other output evaluates (`logos-sdk-gen`,
+    `logos-rust-lint`, `logos-module-check`, the host checks): a flake whose common lacks it (lcn-node's v0.1.7)
+    keeps its desktop modules, and this repository's own check fails loudly. Shown with common overridden to
+    v0.1.10, for the three packages and three of the 22 host checks (`fmt`, `module-check-1.100.0`,
+    `test-1.100.0`); the others by reading.
+  - The linker `logos-rust-<triple>-cc`: the NDK's clang with `--target=<triple>33`, as the NDK's own wrapper
+    scripts call it, without rustc's own `-Wl,--version-script=<dir>/list`: only the module's list decides what
+    it exports, as the host build's `logos-rust-cc` on Linux.
+  - Linked with `-Wl,-z,defs`, the module's version script, `-Wl,-soname,lib<name>.so` (the audit's rule) and
+    `-Wl,-z,max-page-size=16384` [IMPL; the NDK's default since r28, written out as core's library does].
+    rustc links the NDK's static libunwind for `panic = "unwind"` [G611]; the SDK has no C++, so no C++ runtime.
+  - The output keeps `build.log` (rustc's `--print=link-args`) and `audit.txt`; no host fixup. Build and audit
+    run under `pipefail`.
+  - Measured with meter_module at the tip (NDK 29.0.14206865): both ABIs 7 exported, 54 undefined (bionic's libc
+    alone), needs libdl.so and libc.so; the audit's pass shows the SONAME is the file's name and the 16 KiB
+    alignment. On the spike, the same code: four LOAD segments at 0x4000, BIND_NOW.
+- **Status:** logos-sdk-rust `mobile-m1`, tip `e7ff6d6` (2026-12-04), a fast-forward of master `c21aac0`.
+
+### G918 — The Rust SDK's iOS build
+- **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.8
+  (`tier5-plans/mobile-m1.8-plan.md`, draft 2); Fable reviewed the plan, the result and the final branch
+  (`tier5-plans/fable-checks/mobile-m1.8-{plan,result,final}.md`).
+- **Decision:**
+  - An app per triple (`nix/build-ios-module.sh`) writing `DIR/lib<name>.dylib` with `build.log` and
+    `audit.txt`. It removes the earlier three first, runs `logos-rust-lint` when the module gives `lintSrcDir`,
+    builds, audits the library in its work directory, and installs it only on a pass, so a library that fails
+    the lint, the build or the audit is never left in `DIR`. `audit.txt` takes both of the audit's streams, so a
+    refusal keeps its faults. Run at the tip: a lint refusal stops before anything compiles and leaves `DIR`
+    empty; an audit refusal leaves `build.log` and `audit.txt` with its fault.
+  - It unsets `DEVELOPER_DIR`, `SDKROOT` and `MACOSX_DEPLOYMENT_TARGET` and calls `/usr/bin/xcrun`, so a Nix
+    shell's macOS SDK does not stand in for Xcode's iOS SDK; it uses the Xcode `xcode-select` names. It sets
+    `SDKROOT` to the target's SDK and `IPHONEOS_DEPLOYMENT_TARGET=15.0` [I47], which rustc reads for the device
+    and the simulator.
+  - The linker `logos-rust-ios-cc`: Xcode's clang without rustc's own export list. rustc passes it as two
+    arguments, `-Wl,-exported_symbols_list` then `-Wl,<dir>/list`, and the wrapper matches that form alone. ld64
+    exports the union of its lists, so rustc's would export a dependency's `#[no_mangle]` functions beside the
+    module's. Measured on the spike: a planted `#[no_mangle]` function in the SDK crate is exported by
+    meter_module with Xcode's clang as the linker (8 exports) and not with the wrapper (7). At `8218050`, with
+    the wrapper's pattern made never to match, the planted library is refused ("exports
+    logos_sdk_planted_ffi, which is not on the list" in its `audit.txt`) and not written.
+  - `-Wl,-exported_symbols_list,<module>.exports` and `-Wl,-install_name,@rpath/lib<name>.dylib` [G910's
+    `@rpath/` rule]. A plain dylib, which M2.2 (b)'s executable links. An app ships a module as an embedded
+    framework [G106 (a)], install name `@rpath/<name>.framework/<name>`: that shape is M2.4's.
+  - Measured with meter_module (Xcode 27.2, SDK 27.2): device and arm64 simulator 7 exported, 72 undefined
+    (libSystem alone), platform 2 and 7, minos 15.0.
+- **Follow-up:** the desktop macOS build has this fault: `mkLogosRustModule`'s macOS flags add the module's list
+  beside rustc's, so a dependency's `#[no_mangle]` functions are exported on macOS too. It fails closed
+  (`logos-module-check` refuses such a library). Planning's ruling, 2026-12-04: its own branch from master once
+  M1.8 is merged, before M2.3, with a check that a macOS module with a `#[no_mangle]` dependency builds and
+  exports exactly its list.
+- **Status:** logos-sdk-rust `mobile-m1`, tip `e7ff6d6` (2026-12-04), a fast-forward of master `c21aac0`.
+
+### G919 — `meter_module` on phones, and the refusal list
+- **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.8
+  (`tier5-plans/mobile-m1.8-plan.md`, draft 2); Fable reviewed the plan, the result and the final branch
+  (`tier5-plans/fable-checks/mobile-m1.8-{plan,result,final}.md`).
+- **Decision:**
+  - `flake.nix`: meter_module, the module M2.1 registered `direct_static` on Linux and macOS, with the SDK crate
+    under it, built by `mkLogosRustModule` for each target: packages and checks `meter-module-android-x86_64`
+    and `meter-module-android-arm64` (x86_64 Linux), and the app `build-ios-meter-module [DIR]`
+    (aarch64-darwin), which runs the two iOS builds into `DIR/<triple>`. The SDK's `template/` is a skeleton
+    with no contract, so there is no template library to build; the outputs are named for meter_module, not the
+    C++ SDK's `template-*` (planning's ruling, 2026-12-04; M2.2's row reads "the SDKs' example modules",
+    meter_module the Rust one).
+  - A standing check that only the module's list decides what a library exports:
+    `meter-module-android-x86_64-planted`, meter_module with a `#[no_mangle]` function appended to the SDK
+    crate, as a dependency's C entry point would be (rln's `ffi_*` in M2.3); and the app's last step, the same
+    for `aarch64-apple-ios-sim` into a temporary directory, removed after, so `DIR` holds the real libraries
+    alone. Both export the 7 symbols alone. Controls: with the Android wrapper's pattern made never to match,
+    the check fails ("exports logos_sdk_planted_ffi, which is not on the list"); the same on iOS at `8218050`.
+  - The refusal list is G900's whole list [G900]: `dlopen`, `android_dlopen_ext`, `dlsym`, `dlvsym`,
+    `posix_spawn*`, `fork`, `vfork`, `exec*`, `fexecve`, `system`, `popen`. meter_module's libraries reference
+    none of them. Rust's `std` does: 1.100.0's `libstd` for both iOS triples references `_dlopen`, `_dlsym`,
+    `_execvp`, `_fork`, `_posix_spawnp` and nine `posix_spawn` file-action and attribute functions, and for both
+    Android triples `execvp` and `fork`. A module that uses those parts of `std` is refused, and the audit names
+    the symbol. The first module that meets it (rln in M2.3, openmetrics in M2.4) brings it to planning, which
+    decides whether the list or the module changes. MODULE-KIT §8 says so.
+  - Not built or not shown [IMPL], for M2.3's row: the crate's tests for the targets (nothing runs them before
+    M2.2); C compilers for dependencies' build scripts (`CC_<triple>`, `AR_<triple>`); the host side of a cross
+    build (build scripts and proc macros: stdenv's gcc in the Android derivation, the caller's `cc` in the iOS
+    app; M1.8 builds none); vendored sources (`--offline --locked` works with no outside crate; the helper's
+    `cargoLock` is not read, as on master).
+- **Follow-up:** M2.3's row takes the "not built or not shown" list above.
+- **Status:** logos-sdk-rust `mobile-m1`, tip `e7ff6d6` (2026-12-04), a fast-forward of master `c21aac0`.
+
+### G920 — The NDK alone for the Rust SDK's Android checks
+- **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.8
+  (`tier5-plans/mobile-m1.8-plan.md`, draft 2); Fable reviewed the plan, the result and the final branch
+  (`tier5-plans/fable-checks/mobile-m1.8-{plan,result,final}.md`).
+- **Decision:**
+  - The Android checks are on x86_64-linux, so the repository's `ubuntu-latest` CI job builds them. With
+    logos-sdk-common's whole `android-sdk` it would fetch a 7.1 GiB closure (emulator, system image, platforms,
+    build tools, NDK; unfree, no binary cache) on every run, as G915 says for the C++ SDK.
+  - Planning's ruling (2026-12-04, with G915): common exports the NDK alone, `packages.x86_64-linux.android-ndk`
+    (androidenv's `ndk-bundle`, the derivation core's phone packages fetch; 3.3 GiB closure), from common master
+    `f1116874`. The Rust SDK pins that revision (`130a24a`) and its Android derivations and the audit's
+    `--platform-libs` read the NDK from it (`6d61b0c`); the paths inside are androidenv's, unchanged. The
+    checks' closure has the NDK and no composed SDK. With that the branch can be pushed.
+- **Follow-up:** re-pin to common v0.1.11 once it is tagged (the owner's word).
+- **Status:** logos-sdk-rust `mobile-m1`, tip `e7ff6d6` (2026-12-04), a fast-forward of master `c21aac0`.
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -17518,6 +17692,12 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G904 | the phone runners' inputs, and `tests/mobile.list` in each repository | IMPL | 12 |
 | G905 | `lcn-common static-table`: a module's linker list as its `direct_static` table | IMPL | 12 |
 | G910 | the Host Embedding library for phones, and one audit of any library for a phone | IMPL | 12 |
+| G915 | the NDK alone for the SDKs' Android checks (`android-ndk`) | IMPL | 12 |
+| G916 | the Rust SDK's `mkLogosRustModule` takes a phone's target | IMPL | 12 |
+| G917 | the Rust SDK's Android build | IMPL | 12 |
+| G918 | the Rust SDK's iOS build | IMPL | 12 |
+| G919 | `meter_module` on phones, and the refusal list | IMPL | 12 |
+| G920 | the NDK alone for the Rust SDK's Android checks | IMPL | 12 |
 
 ---
 
