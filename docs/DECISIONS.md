@@ -16029,6 +16029,21 @@ their history.
     until then (Fable: scaling the Hello first could hide the cause or miss it); a red of this case on the MSan leg is
     expected until then, and is the evidence waited for. If it shows the Hello deadline, the case sets
     `transport.hello_timeout_ms` to `ms(10_000)`.
+- **The runs after the follow-ups:**
+  - **Core** 47417648953 on 7d67cf96: 70 of 70 green. G562's MSan red did not recur, so its cause is still not shown.
+  - **The daemon** 47418017386 on 2516fa6: 39 of 40 green, and no job stopped at its limit (the longest, macOS refc,
+    97 minutes of 120). Windows `test_remote_e2e` passed on one trigger; MSan `test_lcn_call` passed L-11. The red:
+    refc 1/2 `test_daemon_start` l.584, G560's start-timeout case. The answer's log tail lacked logosd's first line:
+    `logosd.log` was empty 3 s after the command began, on a runner that was building `test_logosd_pm` beside it. The
+    3 s run from the command's start (logosctl's `deadline`), so they cover the spawn and logosd's load; the run does
+    not show how long logosd's own start-up took. No earlier run of ours shows this case red.
+  - **The fix** (daemon master, test only): the case's timeout is 10 s × `Slow` on every leg but TSan's (30 s), the
+    value the ASan, MSan and Windows legs already had. The bound is chosen, not measured: one occurrence, and how late
+    the line came is not known. A recurrence prints how long after the command's start the first line came. Not a
+    premise skip, as L-11's: an empty log from a slow runner and one from a regression in what logosd writes first
+    look the same to the test (Fable). The gate shows the case passes at 10 s; it cannot show the red is gone. Daemon
+    master 75cba94; a probe with a 1 ms timeout printed "logosd's first line came about 272 ms after the command
+    began".
 - **Status:** tagged v0.5.1 on 32a5d44 on 2026-12-04, signed and pushed.
 
 ### G725 — Each `implements` entry against the primary contract (PKG-0287)
