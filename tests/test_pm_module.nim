@@ -888,7 +888,8 @@ when defined(posix) or defined(windows):
       # (CI run 47253671528), and the install had ended by the stop; the pace is tripled
       # there, not scaled by `Slow`: the worker's pause is not cut short, so one pause must
       # stay well inside the stop deadline [IMPL].
-      putEnv("LCN_TEST_EXTRACT_PACE_MS", $(1500 * min(Slow, 3)))
+      const PaceMs = 1500 * min(Slow, 3)
+      putEnv("LCN_TEST_EXTRACT_PACE_MS", $PaceMs)
       defer:
         delEnv("LCN_TEST_EXTRACT_PACE_MS")
       var cfg = hosted()
@@ -929,6 +930,13 @@ when defined(posix) or defined(windows):
         Answer,
       )
       checkpoint "the operation and the renewal took " & $(getMonoTime() - began)
+      # The case's premise: the install is still extracting at the stop. A file below
+      # `a/` alone does not show it, an installed record has them too.
+      let extraction = initDuration(milliseconds = 16 * PaceMs)
+        # big: 16 MiB, one pause each
+      if getMonoTime() - began >= extraction:
+        checkpoint "the premise does not hold: the extraction (about " & $extraction &
+          ") may have ended before the stop"
       check bAnswer.load == -1
       check extracting(s.pmDir)
       let stopped = s.e.stopTimed()
