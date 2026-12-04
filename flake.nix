@@ -88,9 +88,11 @@
               ;
             inherit (core) testFiles;
             # [DECISIONS G901] The packages' own files on the emulator, beside core's.
+            # Core's own root is the repository's tree, which the runner names `repo`.
             packageRoots = {
               LCN_COMMON_ROOT = common.tree.nimSources;
               LCN_SDK_NIM_ROOT = sdk.tree.nimSources;
+              LCN_CORE_ROOT = nimSources;
             };
           };
         in

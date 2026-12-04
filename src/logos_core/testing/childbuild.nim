@@ -39,8 +39,8 @@ template coreSrcDir*(): string =
   ## [DECISIONS G459] The directory that holds `logos_core/`: `src/` in a
   ## checkout or an installed package (Nimble and the Nix dependencies keep
   ## `src/`). Core's own sources, such as its programs, are found from here. On
-  ## a phone it follows `LCN_REPO_ROOT` (DECISIONS G901).
-  rootIn("LCN_REPO_ROOT", coreRootBuilt) / "src"
+  ## a phone it follows `LCN_CORE_ROOT` (DECISIONS G901).
+  rootIn("LCN_CORE_ROOT", coreRootBuilt) / "src"
 
 proc buildChild*(
     source, name, subdir: string, defines: seq[string] = @[], mm = kitMm
