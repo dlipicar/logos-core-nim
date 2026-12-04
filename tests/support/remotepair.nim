@@ -474,8 +474,9 @@ when defined(posix) or defined(windows):
   ): RemotePair =
     resetClientSlots()
     # [IMPL; G797] a facade refresh's calls wait 5 s at most: a sanitized build
-    # on a slow host gets that times `Slow` (D27's test hook)
-    setRefreshCapForTests(5_000 * Slow)
+    # on a slow host gets that times `Slow`, never more than three times (D27's
+    # test hook; TSan's 10 would make a refused refresh's wait 50 s)
+    setRefreshCapForTests(5_000 * min(Slow, 3))
     let rExe = remoteProgram()
     let meterSet = acceptContractSet(mirror("IFC/3.9.1.module.cddl")).tryGet
     let meterRoot = meterSet.primary.root

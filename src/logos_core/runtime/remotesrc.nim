@@ -54,6 +54,10 @@ const
     ## it stops (`keepForLast`)
 
 when defined(lcnTestHooks):
+  import logos_sdk_common/base/testhooks
+
+  testHooksMarker("remotesrc")
+
   var refreshCapForTests: Atomic[int]
 
   proc setRefreshCapForTests*(ms: int) =

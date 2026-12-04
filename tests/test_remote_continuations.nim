@@ -547,8 +547,9 @@ when defined(posix) or defined(windows):
   ): Chain3 =
     ## `hideFrom`: a second consumer of A, denied `hidden` at B.
     chainClientCount = 0
-    # [IMPL; G797] as the pair: a refresh's calls wait 5 s times `Slow` at most
-    setRefreshCapForTests(5_000 * Slow)
+    # [IMPL; G797] as the pair: a refresh's calls wait at most 5 s times
+    # `Slow`, which counts three at most
+    setRefreshCapForTests(5_000 * min(Slow, 3))
     let rExe = remoteProgram()
     let (mRoot, mSchema) = meterContract()
     let rcRoot = rcContractRoot()

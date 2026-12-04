@@ -1984,7 +1984,7 @@ Hooks under `src/` follow one rule (D27, revised 2026-11-13; DECISIONS I89):
 
 The hooks so far (markers `host`, `engine`, `plumbing`, `sidetable`, `loader`, `orchestration`,
 `hostsup`, `wipeaudit`, `ctlmodule`, `evstore`, `tls_engine`, `tls_stream`, `tls_keysigner`,
-`pm_store`, `pm_jobs`, `pm_admission` and `keyholder`):
+`pm_store`, `pm_jobs`, `pm_admission`, `keyholder` and `remotesrc`):
 
 - `host.setPolicyForTests`: the authority policy the next `start` installs.
 - `engine.loaderJournalForTests`: the Module Loader's request journal, kept in the engine's side table.
@@ -2030,6 +2030,11 @@ The hooks so far (markers `host`, `engine`, `plumbing`, `sidetable`, `loader`, `
 - `logos_remote` (marker `remote_listener`): `LCN_REMOTE_TEST_LEG_PEER` (G740) makes the process expect
   another identity than its Runtime's at a provider session's local leg. `remotesup` passes the variable
   on in a test-hook build only.
+
+- `remotesrc` (DECISIONS G573, G797): `closesOpenForTests` counts `closeAtTarget`'s calls still
+  without an outcome, and `setRefreshCapForTests` sets the most each call of a facade's refresh waits,
+  in place of 5 s (0 gives 5 s back). The remote suites raise it on a sanitized build (`tests/support/remotepair.nim`,
+  the three-Runtime chain); the setting is process-wide.
 
 - logosctl's closing (DECISIONS I97): `plumbing.holdRcAnswerForTests`, `releaseRcAnswerForTests` and
   `rcAnswerHeldForTests` hold a Runtime Control method's successful call between the Runtime's answer

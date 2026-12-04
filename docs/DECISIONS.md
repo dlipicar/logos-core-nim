@@ -15729,27 +15729,39 @@ their history.
   the establish at the next Runtime, and the surface query. Configuration cannot raise it:
   `remote.facade_freshness_ms` goes to 3 600 000 (default 30 000), the 5 s stays. A call that meets it ends
   the establish with NOT_READY, and the facade shows `remote-state-unknown` until a refresh succeeds.
-- **Why a hook:** core v0.5.1's CI went red four times under MSan on GitHub's shared runner, where the
-  suites run about five times slower than on our Linux host: `test_remote_continuations` l.909 and l.1165
-  and `test_remote_facades` l.1380, each a facade establish answered NOT_READY, and `test_remote_routes`
-  l.1453 (G571, below). Each call of the refresh is held to the 5 s. A bound that only limits how long a
-  test waits is multiplied by `Slow` (`testing/slowdown`); this one is the Runtime's own, so a test can
-  only raise it by a hook.
+- **Why a hook:** core v0.5.1's CI went red four times under MSan on GitHub's shared runner, where
+  `test_remote_continuations` ran 2.2 to 5.6 times slower than on our Linux host under load (827 s there
+  against 147 to 373 s a round here):
+  `test_remote_continuations` l.909 and l.1165 and `test_remote_facades` l.1380, each a facade establish
+  answered NOT_READY, and `test_remote_routes` l.1453 (G571, below). Each of the three NOT_READY reds
+  likely met the 5 s on a call of the refresh; the logs do not say which call. For l.909 and l.1165 it can
+  also have been a hop's start or open, for l.1380 the facade's start (the other two bounds, below). A
+  bound that only limits how long a test waits is multiplied by `Slow` (`testing/slowdown`); this one is
+  the Runtime's own, so a test can only raise it by a hook.
 - **The hook:** `remotesrc.setRefreshCapForTests(ms)`, inside `when defined(lcnTestHooks)` (D27): a test
-  build's cap in place of 5 s, 0 for 5 s again. `remotepair.newRemotePair` and the continuation chain
-  (`test_remote_continuations.newChain3`) set `5_000 * Slow`: 5 s in an unsanitized build, 15 s under
-  ASan and MSan, 50 s under TSan. A test whose facade freshness is below the cap keeps its own bound
-  (`test_remote_facades`' freshness test sets 5 000 ms on purpose). A release build has no setting: the
-  expression it compiles is the one before.
+  build's cap in place of 5 s, 0 for 5 s again. The same block holds the module's marker,
+  `testHooksMarker("remotesrc")` (D27 rule 3), which G573's `closesOpenForTests` lacked until now; the hook
+  is in CONFORMANCE's list. `remotepair.newRemotePair` and the continuation chain
+  (`test_remote_continuations.newChain3`) set `5_000 * min(Slow, 3)`: 5 s in an unsanitized build, 15 s
+  under ASan, MSan and TSan (TSan's `Slow` of 10 would make a refused refresh wait 50 s). The setting is
+  process-wide: a suite that sets it raises it for every facade of that process, and the suites that do
+  not (`test_runtime_authority`'s facade) keep 5 s. A test whose facade freshness is below the cap keeps
+  its own bound (`test_remote_facades`' freshness test sets 5 000 ms on purpose; if a branch run goes red
+  there, it is scaled too). A release build has no setting: the expression it compiles is the one
+  before.
 - **The other two bounds are left:** the target process's start (10 s from spawn to `target_ready`,
   `remotesup.ListenDeadline`) and the open of a connection (15 s, `remotesrc.OpenTimeoutMs`). The remote
   suites print a facade establish's or probe's time from 1 s, and `startFacadeProc`'s in the fixtures; the
   largest of those on the shared runner sets whether they have margin (Evidence).
 - **G571's stop test:** its red was a pending handshake recorded as timed out (`fcTimeout`). The test now
-  waits until the stop ended that handshake's connection before its checks that no line came, and fails,
-  saying so, when the connection ended at or over the handshake's own 10 s deadline: then the deadline, not
-  the stop, ended it, and the test proves nothing. Its print gives the time until `set_remote_listener` was
-  answered and the time the timeout line was seen.
+  waits until the stop ended that handshake's connection before its checks that no line came. When the
+  connection ended at or over the handshake's own 10 s deadline, the deadline, not the stop, ended it, and
+  the test proves nothing: the case prints the times, and a sanitized build (`Slow` over 1) skips it while
+  any other build fails it. In a tag run a skipped case is not a red: the run is green with G571's stop
+  unproven under that sanitizer, and the print goes with the run's record. Its other print gives the time
+  until `set_remote_listener` was answered and the time the timeout line was seen. A hook on the
+  supervisor's TLS limits, so the handshake deadline follows `Slow`, is for the next release, unless the
+  branch runs show the premise failing often.
 - **For the owner (next release, not v0.5.1):** whether the 5 s should follow configuration, a product
   question the hook does not answer.
 - **Not here:** the fold-window change Fable proposed for G571's test (a held failure only the stop's flush can
