@@ -13946,6 +13946,21 @@ their history.
   slash, in every spelling, and allows an address of ours only where §3.6 does, in its one spelling;
   `flake.lock` and this record are exempt. The extraction keeps the old names unused and re-tags each
   repository after its address commit.
+- **Amended with common v0.1.10 (2026-12-04), the move to `logos-co`:** our packages are the four repositories
+  `logos-co/logos-sdk-common`, `logos-sdk-nim`, `logos-core-nim` and `logosd-nim`; another repository of the
+  organisation, such as the specs' `logos-lips` input, is a third party's. The Addresses item's second half
+  (an address of ours only where §3.6 allows it, in one spelling) ends: its reason, moving the repositories in
+  one edit, ended with the move, so docs, CI and tools may name the four addresses, and `lint-packaging`
+  checks their spelling only in nimble `requires` lines and `flake.nix` input URLs. The first half stays for
+  the old account: any spelling of it outside the records and the tool-written files is a finding (a stale
+  address works only through GitHub's redirect). Between the move and this amendment `is_ours` looked only for
+  the old account, so a requirement by our new address was not seen as ours: the never-by-commit check
+  (`own-requirement`) was blind to it, while its range was checked against the lock all along, as a third
+  party's. None of the four masters had such a requirement. Built in common `a1c479a`; bump.py and
+  overrides.py, which take the lint's address pattern, follow it in `c4b4e10` (overrides.py had found none of
+  our packages in a lock since the move), both in v0.1.10. The relocks made between the move and v0.1.10 were
+  made by hand, so bump.py's own gates did not run on them; each repository's lint-packaging (lock-in-range,
+  O2 by package name) and the daemon's lock_check did.
 - **Status:** built in W2-P.2 (I120); `sdk/docs/MODULE-KIT.md` §9 says it for a module's author.
 
 ### G435 — What each package installs, and kit builds outside this repository
