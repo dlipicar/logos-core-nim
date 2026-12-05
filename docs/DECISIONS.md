@@ -15281,7 +15281,13 @@ their history.
     lint asks of one that starts no Module Host with our library in it.
   - **`tools/ci/lock_check.py`** (one copy in core, one in the daemon; its own self-test) is the CI step "nimble.lock
     matches": `nimble lock` from scratch, the same file byte for byte. The one difference accepted is in the entry
-    of a package of ours, whose newest tag Nimble would take (G457). It needs the network, so it is a step of the
+    of a package of ours, whose newest tag Nimble would take (G457), and only when that entry names the tagged
+    commit: its URL is the address the nimble file requires, its version lies inside the requirement's range, and
+    its revision is the commit the tag `v<version>` names at that address (the script's docstring has the exact
+    rule). So a lock entry of ours at an untagged commit is refused, even under a tagged version: core CI
+    47433559956 refused sdk-nim `dc1e6e27`, which said 0.2.10 while v0.2.10 named `439dbfd` (planning's miss,
+    fixed by sdk-nim v0.2.11 and core `ec9545db`, 2026-12-04). A relock's gate therefore runs this check from
+    scratch (fresh clone, empty HOME) once the tags exist. It needs the network, so it is a step of the
     workflow and no flake check. It is not in logos-sdk-nim or logos-sdk-common: the first re-solves to other
     bearssl, stew and httputils than its D-5 pins. Planning accepted that on 2026-12-02, because those locks hold
     revisions chosen on purpose (D-5).
