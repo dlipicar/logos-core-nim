@@ -17182,6 +17182,46 @@ their history.
 - **Follow-up:** re-pin to common v0.1.11 once it is tagged (the owner's word).
 - **Status:** logos-sdk-rust `mobile-m1`, tip `e7ff6d6` (2026-12-04), a fast-forward of master `c21aac0`.
 
+### G952 — The Rust SDK on macOS: only the module's list decides a desktop module's exports
+- **Kind:** IMPL · **Specs:** none for what the platforms' linkers do. **Plan:** M1.8's first follow-up (G918's
+  fault on the desktop macOS build), ruled by planning on 2026-12-04 to come before M2.3; Fable read the branch.
+- **Decision:**
+  - `mkLogosRustModule` with no `target` on macOS (`nix/mkLogosRustModule.nix`) links through a wrapper,
+    `logos-rust-cc`: the host's `cc` without rustc's own export list. rustc passes it as two arguments,
+    `-Wl,-exported_symbols_list` then `-Wl,<dir>/list`, and the wrapper matches that form alone, as G918's iOS
+    linker does. ld64 exports the union of its lists, so rustc's would export a dependency's `#[no_mangle]`
+    functions (a C-FFI crate's entry points, rln's `ffi_*`) beside the module's `exportsFile`, and
+    `logos-module-check`'s exact-export rule refuses that library. Linux's wrapper, which drops
+    `--version-script=*/list`, is unchanged; so are the Android and iOS builds (G917, G918).
+  - The module passes the `.exports` list on macOS and the `.map` list on Linux (`docs/MODULE-KIT.md` §8).
+  - Every other check's derivation and the packages are master's on x86_64-linux and aarch64-darwin (compared in
+    the logs: the checks, 13 x86_64-linux and 11 aarch64-darwin packages, and the iOS app's program path). The
+    helper's macOS module derivations change, but no repository calls the helper today (lcn-node, `lcn-node-m2`
+    and the six module repositories; Fable's read): the four Rust modules link through wrappers of their own, so
+    no lcn-node derivation changes with it.
+- **Limit** (older than this row; Fable's read of cargo's rule, not measured): the helper sets `RUSTFLAGS` with
+  no `--target`, so cargo gives the linker and both link arguments to build scripts and proc macros too. A proc
+  macro would lose rustc's list and get the module's, on Linux already and now on macOS. meter_module has
+  neither, so no run has met it. The phone builds pass `--target`.
+- **Follow-up, the modules' own wrappers:** the two rln modules' wrappers match rustc's two-argument form on
+  macOS; the blockchain module's (`logos_module/nix/blockchain-module.nix` l.49) and the membership module's
+  (`logos_module/nix/crate.nix` l.25) match the joined form `-Wl,-exported_symbols_list,*/list` alone, which
+  rustc 1.100.0 does not pass. On a Mac they would leave rustc's list in the link, so a Rust dependency's
+  `#[no_mangle]` functions would be exported and `logos-module-check` would refuse the library (it fails
+  closed). Not yet seen in a run. The repair, the rln modules' two-argument branch in those two wrappers, is a
+  commit on each module branch, in R6's list (`tier5-plans/release-round-plan.md`), shown by a macOS build of
+  each.
+- **Follow-up:** before a module with derive macros goes through the helper's host build, a check for that case.
+  It needs a new dependency, so it goes to planning and Fable first.
+- **Tests:** the check `meter-module-host-planted`, defined on all three systems and run on two (aarch64-linux
+  not run): meter_module built for the host by the helper from the source with `logos_sdk_planted_ffi` planted
+  in the SDK crate (G919's planted source), under `logos-module-check`. At `1e644df` it passes on aarch64-darwin
+  (7 exports, exactly `meter_module.exports`; the planted function is not exported) and on x86_64-linux (7
+  exports; the first check of Linux's host build through the helper). The control, the same check over master's
+  helper, fails on macOS: "unexpected exported symbols: logos_sdk_planted_ffi". The whole flake check passes on
+  both systems at `1e644df` and `003081d`.
+- **Status:** logos-sdk-rust `macos-exports`, tip `003081d` (2026-12-04), a fast-forward of master `e7ff6d6`.
+
 ## 13. Implementation defaults chosen without a separate question
 
 These were set while writing the plan, are not spec matters, and can be vetoed at any time:
@@ -17698,6 +17738,7 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G918 | the Rust SDK's iOS build | IMPL | 12 |
 | G919 | `meter_module` on phones, and the refusal list | IMPL | 12 |
 | G920 | the NDK alone for the Rust SDK's Android checks | IMPL | 12 |
+| G952 | the Rust SDK on macOS: only the module's list decides a desktop module's exports | IMPL | 12 |
 
 ---
 
