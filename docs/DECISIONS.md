@@ -17014,6 +17014,118 @@ their history.
   `no-test-hooks-android` (D27 over the two).
 - **Status:** built 2026-12-03 (core branch `mobile-m1`; the audit in common `mobile-m1` a811f43).
 
+### G911 — The C++ SDK's CMake package on Android
+- **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.7
+  (`tier5-plans/mobile-m1.7-plan.md`); Fable reviewed the plan and the result
+  (`tier5-plans/fable-checks/mobile-m1.7-review.md`).
+- **Decision:**
+  - `cmake/LogosSdkConfig.cmake`, `logos_configure_module_target`: an `elseif(ANDROID)` branch before the other
+    UNIX one links with `-Wl,-z,defs -static-libstdc++ -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384` and
+    the version script.
+  - `-static-libstdc++` is the NDK's static libc++ (libc++_static, libc++abi) whatever `ANDROID_STL` says: on a
+    phone every module shares the app's process, the case Q9(a)'s static runtime is for [I46: no
+    `libc++_shared.so`]. The NDK's `c++_shared` adds no flag of its own (its legacy toolchain file, l.375), so
+    the SDK's flag decides; the check `template-android-x86_64-ndk-shared-stl` measures it.
+  - Several static C++ runtimes in one process, one per module, are safe for Q9(a)'s reason, against the NDK
+    guide's general warning: nothing C++ crosses a module's boundary (C functions and CBOR), and each copy's
+    symbols are hidden twice, by `--exclude-libs,ALL` and by the version script. The audit's "exports are
+    exactly the list's" holds it.
+  - No `-static-libgcc`: with NDK r29's clang 21.0.0 it changes nothing (`-l:libunwind.a` and compiler-rt's
+    builtins are linked statically either way); the NDK has had no libgcc since r23.
+  - 16 KiB pages are written out [IMPL]: NDK r28 and later align to them by default, an older NDK to 4 KiB,
+    which a 16 KiB-page Android 15 device cannot load. With NDK r29 the branch changes nothing in the library;
+    it makes the phone's rules explicit and independent of the NDK's defaults.
+  - A module author configures with the NDK's toolchain file and
+    `-DLogosSdk_DIR=<logos-sdk-cpp>/lib/cmake/LogosSdk`: the toolchain file sets
+    `CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY`, so `CMAKE_PREFIX_PATH` finds nothing (MODULE-KIT §8).
+- **Limit:** an author who sets `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=OFF` adds the NDK's
+  `-Wl,-z,max-page-size=4096`, and CMake's generator decides which flag wins (measured at the scratch control
+  `e5817dc`): Unix Makefiles (the checks' generator) puts the NDK's flag last, so the library's four LOAD
+  segments are aligned to 0x1000 and `mobile-audit` refuses it; Ninja (Gradle's) puts the SDK's last, 0x4000,
+  and it passes. Either way no 4 KiB library passes the audit. CMake's own Android support (no NDK toolchain
+  file) is not built.
+- **Tests:** the checks `template-android-{x86_64,arm64}`, their `-noexc` builds and
+  `template-android-x86_64-ndk-shared-stl` [G914].
+- **Status:** logos-sdk-cpp master `20e32b3` (merged 2026-12-04, a fast-forward of `ad8f267`).
+
+### G912 — The C++ SDK's CMake package on iOS
+- **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.7, as G911.
+- **Decision:**
+  - `if(IOS)` inside `if(APPLE)`: `MACOSX_RPATH ON`, so the install name is `@rpath/<file>` whatever CMP0042 is
+    set to, and the app that embeds the library finds it through its run paths [I47; G910's audit requires
+    `@rpath/`]. A project's `INSTALL_NAME_DIR` or `CMAKE_INSTALL_NAME_DIR` still wins, by CMake's own rule,
+    and the audit refuses the result.
+  - The C++ runtime is the system's `/usr/lib/libc++.1.dylib`, as on macOS: Apple's platforms have no other, and
+    the audit allows it. Q9(a)'s static runtime is a Linux and Android rule.
+  - The deployment target and the SDK are the caller's (`CMAKE_OSX_DEPLOYMENT_TARGET`, `CMAKE_OSX_SYSROOT`);
+    `build-ios-template` passes 15.0 [I47].
+  - macOS is unchanged.
+- **Limit:** the package builds a plain dylib. An app ships a module as an embedded framework [G106 (a)],
+  install name `@rpath/<name>.framework/<name>`; that shape is M2.4's (a framework build or a re-link).
+- **Tests:** the app `build-ios-template` [G914].
+- **Status:** as G911.
+
+### G913 — No process placement on a phone
+- **Kind:** IMPL · **Specs:** none; G106, G900. **Plan:** M1.7, as G911.
+- **Decision:**
+  - `logos_configure_module_target` refuses `PLACEMENT process` when `ANDROID` or `IOS` is set, at configure
+    time, citing G106 and G900. A phone runs one process, the app's, where every module is linked in and
+    registered `direct_static` [G106]; G900 makes no Module Host there (it refuses `module_host` and
+    `remote_program`), so there is nothing to place a module in. `SHARED_RUNTIME` needs `process` (P2) and is
+    refused with it.
+  - The alternative was to let it build and leave the refusal to core's `create` (G900); refusing here names
+    the cause before anything is linked. It costs nothing else: `PLACEMENT` gates only `SHARED_RUNTIME` in that
+    function.
+- **Status:** as G911.
+
+### G914 — The C++ SDK on a phone opens no library; the template's phone builds and their audit
+- **Kind:** IMPL · **Specs:** INTERFACE l.375 (the terminate guard); none for what the platforms' loaders ask.
+  **Plan:** M1.7, as G911.
+- **Decision:**
+  - **The terminate guard** (`include/logos/sdk/guard.hpp`): `LOGOS_SDK_PINS_LIBRARY` is 0 on Android
+    (`__ANDROID__`), on iOS and its simulator (`TARGET_OS_IPHONE`, from `<TargetConditionals.h>`), and on
+    Windows as before; 1 on Linux and macOS, which are unchanged. Where it is 0, `install_terminate_handler`
+    sets the handler as with `stays_loaded`, and `keep_library_loaded` (`dladdr`, then `dlopen(own path,
+    RTLD_NOLOAD | RTLD_NODELETE)`), `<dlfcn.h>` and `<sys/auxv.h>` are not compiled. Why:
+    - the pin protects nothing there: the module is a link-time dependency of the app [G106, G905], which never
+      closes it, and the Runtime maps and unmaps nothing [G900];
+    - a pin that fails (as bionic's `dlopen` might for a library inside an APK, `base.apk!/lib/<abi>/…`) would
+      leave the previous handler to write an exception's `what()`, which the guard is there to stop [SPEC
+      INTERFACE l.375];
+    - the audit keeps G900's list whole (below), so it can tell a module that maps a library.
+  - **Android** (`nix/mobile.nix`, x86_64 Linux): packages and checks `template-android-{x86_64,arm64}`, their
+    `-noexc` builds and `template-android-x86_64-ndk-shared-stl`. The template is configured by nixpkgs' CMake
+    with the NDK's toolchain file (`ANDROID_PLATFORM=android-33`), in `stdenvNoCC` with nixpkgs' CMake hook
+    off; the output keeps `build.log` and `audit.txt`. The NDK is logos-sdk-common's `android-ndk`, the NDK
+    alone [G915], at common v0.1.11 (`e701e58`).
+  - **The Android names are chosen by the host** (x86_64 Linux), never by whether common has `android-ndk`
+    [G915]: over a common without it the Android packages and checks fail with "logos-sdk-common has no
+    android-ndk", their names stay in `checks`, and no other output is touched (shown with common overridden
+    to v0.1.10).
+  - **iOS** (`nix run .#build-ios-template [DIR]`, aarch64-darwin): Xcode's clang, nixpkgs' CMake with
+    `CMAKE_SYSTEM_NAME=iOS`, arm64, 15.0, `iphoneos` and `iphonesimulator`, exceptions on and off. The Xcode
+    is the one `xcode-select` names: the app unsets `DEVELOPER_DIR`, `SDKROOT` and `MACOSX_DEPLOYMENT_TARGET`,
+    which a Nix shell points at Nix's macOS SDK, and calls `/usr/bin/xcrun`. Each library is audited where it
+    was built and written to DIR only if it passes; `audit.txt` keeps both of the audit's streams, a refused
+    library's too.
+  - Each library passes `mobile-audit` [G910] with **G900's refusals whole**: `dlopen`, `android_dlopen_ext`,
+    `dlsym`, `dlvsym`, `posix_spawn*`, `fork`, `vfork`, `exec*`, `fexecve`, `system`, `popen`. The control
+    commit `0b77d02` (the guard as before) shows the list biting: its Android and iOS libraries are refused
+    for `dlopen`.
+  - Measured at `20e32b3`: Android x86_64 7 exported and 59 undefined symbols, arm64 7 and 61, each needing
+    only libm, libdl and libc, four LOAD segments aligned to 0x4000; iOS device and simulator 7 exported, 75
+    undefined with exceptions and 60 without, platform 2 and 7, minos 15.0, `@rpath/`; no `dl*` on either.
+- **Limit:** the audit reads an ld64 list only as `.exports`; the C++ SDK writes `.exp`, so the app audits
+  against a copy named `greeter_module.exports`. Common v0.1.11 does not take `.exp`.
+- **Not covered:** no test runs `install_terminate_handler` with the pin compiled out: it compiles only for a
+  phone, where M2.2 runs it. Nothing ran on a phone or on aarch64-linux, and the sanitizers job did not run
+  (on Linux `guard.hpp` preprocesses to the same code).
+- **Follow-ups:** logos-sdk-common's `tools/libaudit.py` takes `.exp` as `lcn-common static-table` does
+  [G905], at a later release; M2.4, a module as an embedded framework.
+- **Tests:** x86_64-linux `nix flake check`, 34 checks, the five Android ones among them; aarch64-darwin, 16
+  checks; the app `build-ios-template`.
+- **Status:** as G911.
+
 ### G915 — The NDK alone for the SDKs' Android checks (`android-ndk`)
 - **Kind:** IMPL · **Specs:** none (a build input). **Plan:** M1.7, M1.8 (`tier5-plans/mobile-m1.7-plan.md` §6,
   option (b)); Fable checked the ruling.
@@ -17035,8 +17147,11 @@ their history.
     without `android-ndk` they alone fail, and every other output evaluates, so a flake that follows an older
     common (lcn-node) keeps its desktop modules (Fable's final review of M1.8). The C++ SDK is to follow the same
     rule with M1.7.
-- **Follow-up:** re-pin both SDKs to common v0.1.11 once it is tagged (the owner's word).
-- **Status:** common master `f1116874` (pushed 2026-12-04); the Rust SDK pins it (G920), the C++ SDK with M1.7.
+- **Follow-up, done:** both SDKs pin common v0.1.11 (`e701e58`, tagged 2026-12-04), which differs from
+  `f1116874` only in its `version`: the Rust SDK at `3e10bba` (R5 of `tier5-plans/release-round-plan.md`), the
+  C++ SDK at `20e32b3` [G914].
+- **Status:** common master `f1116874` (pushed 2026-12-04), released in v0.1.11; the Rust SDK (G920) and the C++
+  SDK (G914) pin v0.1.11.
 
 ### G916 — The Rust SDK's `mkLogosRustModule` takes a phone's target
 - **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.8
@@ -17076,8 +17191,10 @@ their history.
   - The pin under it: logos-sdk-common for the Rust checks is common master `f1116874`, v0.1.10 plus two commits
     (da5bba7, f111687), untagged (`130a24a`; the first re-pin, `0400bc4`, took v0.1.3 to v0.1.10). Common's
     `version` there is still 0.1.10, so outputs named 0.1.10 come from that source. The daemon keeps the common
-    its nimble.lock names and the Nim SDK follows the daemon's [G462's guard], so no Nim input moved.
-- **Status:** logos-sdk-rust `mobile-m1`, tip `e7ff6d6` (2026-12-04), a fast-forward of master `c21aac0`.
+    its nimble.lock names and the Nim SDK follows the daemon's [G462's guard], so no Nim input moved. Since
+    `3e10bba` (2026-12-04) the pin is v0.1.11 (`e701e58`), which differs from `f1116874` only in its `version`.
+- **Status:** logos-sdk-rust master `e7ff6d6` (merged and pushed 2026-12-04, a fast-forward of `c21aac0`), CI
+  green.
 
 ### G917 — The Rust SDK's Android build
 - **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.8
@@ -17103,7 +17220,8 @@ their history.
   - Measured with meter_module at the tip (NDK 29.0.14206865): both ABIs 7 exported, 54 undefined (bionic's libc
     alone), needs libdl.so and libc.so; the audit's pass shows the SONAME is the file's name and the 16 KiB
     alignment. On the spike, the same code: four LOAD segments at 0x4000, BIND_NOW.
-- **Status:** logos-sdk-rust `mobile-m1`, tip `e7ff6d6` (2026-12-04), a fast-forward of master `c21aac0`.
+- **Status:** logos-sdk-rust master `e7ff6d6` (merged and pushed 2026-12-04, a fast-forward of `c21aac0`), CI
+  green.
 
 ### G918 — The Rust SDK's iOS build
 - **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.8
@@ -17132,12 +17250,13 @@ their history.
     framework [G106 (a)], install name `@rpath/<name>.framework/<name>`: that shape is M2.4's.
   - Measured with meter_module (Xcode 27.2, SDK 27.2): device and arm64 simulator 7 exported, 72 undefined
     (libSystem alone), platform 2 and 7, minos 15.0.
-- **Follow-up:** the desktop macOS build has this fault: `mkLogosRustModule`'s macOS flags add the module's list
-  beside rustc's, so a dependency's `#[no_mangle]` functions are exported on macOS too. It fails closed
-  (`logos-module-check` refuses such a library). Planning's ruling, 2026-12-04: its own branch from master once
-  M1.8 is merged, before M2.3, with a check that a macOS module with a `#[no_mangle]` dependency builds and
-  exports exactly its list.
-- **Status:** logos-sdk-rust `mobile-m1`, tip `e7ff6d6` (2026-12-04), a fast-forward of master `c21aac0`.
+- **Follow-up, done in G952:** the desktop macOS build had this fault: `mkLogosRustModule`'s macOS flags add
+  the module's list beside rustc's, so a dependency's `#[no_mangle]` functions are exported on macOS too. It
+  fails closed (`logos-module-check` refuses such a library). Planning's ruling, 2026-12-04: its own branch from
+  master once M1.8 is merged, before M2.3, with a check that a macOS module with a `#[no_mangle]` dependency
+  builds and exports exactly its list.
+- **Status:** logos-sdk-rust master `e7ff6d6` (merged and pushed 2026-12-04, a fast-forward of `c21aac0`), CI
+  green.
 
 ### G919 — `meter_module` on phones, and the refusal list
 - **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.8
@@ -17170,7 +17289,8 @@ their history.
     app; M1.8 builds none); vendored sources (`--offline --locked` works with no outside crate; the helper's
     `cargoLock` is not read, as on master).
 - **Follow-up:** M2.3's row takes the "not built or not shown" list above.
-- **Status:** logos-sdk-rust `mobile-m1`, tip `e7ff6d6` (2026-12-04), a fast-forward of master `c21aac0`.
+- **Status:** logos-sdk-rust master `e7ff6d6` (merged and pushed 2026-12-04, a fast-forward of `c21aac0`), CI
+  green.
 
 ### G920 — The NDK alone for the Rust SDK's Android checks
 - **Kind:** IMPL · **Specs:** none for what the platforms' loaders ask. **Plan:** M1.8
@@ -17185,8 +17305,9 @@ their history.
     `f1116874`. The Rust SDK pins that revision (`130a24a`) and its Android derivations and the audit's
     `--platform-libs` read the NDK from it (`6d61b0c`); the paths inside are androidenv's, unchanged. The
     checks' closure has the NDK and no composed SDK. With that the branch can be pushed.
-- **Follow-up:** re-pin to common v0.1.11 once it is tagged (the owner's word).
-- **Status:** logos-sdk-rust `mobile-m1`, tip `e7ff6d6` (2026-12-04), a fast-forward of master `c21aac0`.
+- **Follow-up, done:** re-pinned to common v0.1.11 (`e701e58`) at `3e10bba` (2026-12-04) [G915].
+- **Status:** logos-sdk-rust master `e7ff6d6` (merged and pushed 2026-12-04, a fast-forward of `c21aac0`), CI
+  green.
 
 ### G952 — The Rust SDK on macOS: only the module's list decides a desktop module's exports
 - **Kind:** IMPL · **Specs:** none for what the platforms' linkers do. **Plan:** M1.8's first follow-up (G918's
@@ -17226,7 +17347,8 @@ their history.
   exports; the first check of Linux's host build through the helper). The control, the same check over master's
   helper, fails on macOS: "unexpected exported symbols: logos_sdk_planted_ffi". The whole flake check passes on
   both systems at `1e644df` and `003081d`.
-- **Status:** logos-sdk-rust `macos-exports`, tip `003081d` (2026-12-04), a fast-forward of master `e7ff6d6`.
+- **Status:** logos-sdk-rust master `003081d`, merged and pushed with `3e10bba` (2026-12-04, a fast-forward of
+  `e7ff6d6`).
 
 ## 13. Implementation defaults chosen without a separate question
 
@@ -17738,6 +17860,10 @@ These were set while writing the plan, are not spec matters, and can be vetoed a
 | G904 | the phone runners' inputs, and `tests/mobile.list` in each repository | IMPL | 12 |
 | G905 | `lcn-common static-table`: a module's linker list as its `direct_static` table | IMPL | 12 |
 | G910 | the Host Embedding library for phones, and one audit of any library for a phone | IMPL | 12 |
+| G911 | the C++ SDK's CMake package on Android | IMPL | 12 |
+| G912 | the C++ SDK's CMake package on iOS | IMPL | 12 |
+| G913 | no process placement on a phone | IMPL | 12 |
+| G914 | the C++ SDK on a phone opens no library; the template's phone builds and their audit | IMPL | 12 |
 | G915 | the NDK alone for the SDKs' Android checks (`android-ndk`) | IMPL | 12 |
 | G916 | the Rust SDK's `mkLogosRustModule` takes a phone's target | IMPL | 12 |
 | G917 | the Rust SDK's Android build | IMPL | 12 |
